@@ -95,3 +95,5 @@ outbox или аудита. Изолированный E2E собирает се
 или работу ещё не реализованных нативных доменов.
 
 Метки и подписки TAS-363: [native API, current recipients, schema и rollout](LABELS-WATCHERS.md).
+
+Поиск и доска TAS-344: [нативные запросы](TENANT-QUERIES.md).
