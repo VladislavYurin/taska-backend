@@ -1,0 +1,37 @@
+# tenant-issue-subresources Specification
+
+## Purpose
+
+Изолированные комментарии и учёт времени задач в границах компании и проекта. REST-контракт задаёт `api-gateway/src/main/resources/static/openapi.yml`, RPC — `grpc-common-lib/src/main/proto/v1/issue-service.proto`, таблицы — owner migration `issue-comments-worklogs.sql`. В RPC передаются `project_id`, `expected_version` и `idempotency_key`; MCP add_comment/log_work передают обязательный ключ команды в REST.
+
+## Requirements
+### Requirement: Nested scope and authority
+Система SHALL проверять tenant/project/issue/resource цепочку и актуальные права до чтения или записи.
+#### Scenario: Foreign nested identifier
+- **WHEN** UUID проекта, задачи или дочернего ресурса принадлежит другой области
+- **THEN** запрос получает отказ без раскрытия данных и без записи
+#### Scenario: Revoked membership or archived issue
+- **WHEN** caller removed/suspended либо обычная mutation направлена в архивную/удалённую задачу
+- **THEN** запись и её побочные эффекты не выполняются
+### Requirement: Atomic mutations and replay
+Система SHALL сохранять данные, версии, totals, историю, outbox, аудит и receipt атомарно.
+#### Scenario: Concurrent version
+- **WHEN** два изменения используют одну ожидаемую версию
+- **THEN** успешно ровно одно и totals меняются однократно
+#### Scenario: Explicit replay key
+- **WHEN** REST-мутация или MCP add_comment/log_work вызвана без явного idempotency key
+- **THEN** запрос отклоняется до записи, новый HTTP requestId не подменяет ключ команды
+#### Scenario: Repeated worklog command
+- **WHEN** тот же actor повторяет ключ с тем же payload
+- **THEN** возвращается сохранённый результат без второго изменения totals
+#### Scenario: Failed effect
+- **WHEN** запись outbox/аудита не удалась
+- **THEN** дочерний ресурс, задача и totals остаются прежними
+### Requirement: Author privacy and ownership
+Система SHALL брать автора из verified actor и не раскрывать прежний профиль удалённого автора.
+#### Scenario: Deleted author
+- **WHEN** профиль автора отсутствует или больше не доступен через текущий directory
+- **THEN** комментарий/история сохраняются, автор показан как «Удалённый пользователь», свободный текст не переписывается
+#### Scenario: Foreign author mutation
+- **WHEN** обычный участник изменяет чужой комментарий или worklog без manage-worklog права
+- **THEN** операция отклоняется без записи

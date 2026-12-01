@@ -5,7 +5,7 @@
 - [x] 1.4 Scoped author enrichment и безопасный deleted-user placeholder.
 ## 2. Проверки
 - [x] 2.1 PostgreSQL/RLS, конкуренция, replay, rollback, nested A/B и права.
-- [ ] 2.2 Native REST/RPC E2E с собственными фикстурами и cleanup.
-- [ ] 2.3 CI, нейроревью, исправления и повтор E2E итогового head.
+- [x] 2.2 Native REST/RPC E2E с собственными фикстурами и cleanup.
+- [x] 2.3 CI, нейроревью, исправления и повтор E2E итогового head.
 ## 3. Передача
-- [ ] 3.1 Русскоязычный PR, актуальный handoff, specs/archive, Jira In Review без merge.
+- [x] 3.1 Русскоязычный PR, актуальный handoff, specs/archive, Jira In Review без merge.
