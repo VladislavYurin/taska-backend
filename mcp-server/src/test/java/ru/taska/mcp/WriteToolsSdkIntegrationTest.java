@@ -68,7 +68,7 @@ class WriteToolsSdkIntegrationTest {
               tool -> {
                 assertThat(tool.name()).isEqualTo("add_comment");
                 assertThat(tool.annotations().readOnlyHint()).isFalse();
-                assertThat(tool.annotations().idempotentHint()).isTrue();
+                assertThat(tool.annotations().idempotentHint()).isFalse();
                 assertThat(tool.annotations().destructiveHint()).isFalse();
               });
       var create =

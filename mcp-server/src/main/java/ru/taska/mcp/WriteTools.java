@@ -73,8 +73,9 @@ public class WriteTools implements ToolContributor {
         tool(
             "add_comment",
             "Добавить один комментарий (до 10000 символов). Обязателен idempotency_key: новый UUID"
-                + " для новой команды, прежний UUID и те же аргументы при повторе.",
-            true,
+                + " для новой команды. Native tenant-storage поддерживает повтор с прежним ключом и"
+                + " аргументами; на legacy после обрыва сначала перечитайте комментарии.",
+            false,
             call ->
                 issueWrite(
                     call,
@@ -84,8 +85,9 @@ public class WriteTools implements ToolContributor {
         tool(
             "log_work",
             "Добавить один worklog за дату, 1..1440 минут, comment до 2000 символов. Обязателен"
-                + " idempotency_key: сохраняйте UUID и аргументы при повторе команды.",
-            true,
+                + " idempotency_key. Native tenant-storage поддерживает повтор с прежним ключом и"
+                + " аргументами; на legacy после обрыва сначала перечитайте worklogs.",
+            false,
             this::logWork),
         tool(
             "add_label",

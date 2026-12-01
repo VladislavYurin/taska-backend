@@ -108,7 +108,11 @@ class IssueSubresourcesLocal(IssueAclLocal):
         e.require(self.snapshot(tenant, issue) == before, 'Suspended author changed effects')
         self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='ACTIVE',version=version+1 WHERE tenant_id='%s' AND user_id='%s';" % (tenant, member))
         owner.expect('DELETE', path + '/comments/' + authored['id'], 403)
-        owner.expect('DELETE', path + '/worklogs/' + own_work['id'], 204, headers={'If-Match': '1', 'Idempotency-Key': str(uuid.uuid4())})
+        manager_delete = {'If-Match': '1', 'Idempotency-Key': str(uuid.uuid4())}
+        owner.expect('DELETE', path + '/worklogs/' + own_work['id'], 204, headers=manager_delete)
+        after_manager_delete = self.snapshot(tenant, issue)
+        owner.expect('DELETE', path + '/worklogs/' + own_work['id'], 204, headers=manager_delete)
+        e.require(self.snapshot(tenant, issue) == after_manager_delete, 'Manager delete replay changed effects')
         e.require(authored['author']['displayName'] == 'Старое приватное имя', 'Current author profile missing')
         before_deletion = self.snapshot(tenant, issue)
         self.sql('auth_db', "DELETE FROM taska.tenant_sessions WHERE user_id='%s';DELETE FROM taska.web_sessions WHERE user_id='%s';DELETE FROM taska.users WHERE id='%s';" % (member, member, member))
@@ -118,6 +122,11 @@ class IssueSubresourcesLocal(IssueAclLocal):
         e.require(hidden['author']['displayName'] == 'Удалённый пользователь' and hidden['body'] == comment_body['body'], 'Deleted author privacy/body contract broken')
         e.require('Старое приватное имя' not in str(listed) and 'deleted-private' not in str(listed), 'Deleted author profile leaked')
         # Архив, soft-delete задачи и отзыв членства запрещают записи без побочных эффектов.
+        delete_comment = {'If-Match': '2', 'Idempotency-Key': str(uuid.uuid4())}
+        owner.expect('DELETE', comment_path, 204, headers=delete_comment)
+        after_delete_comment = self.snapshot(tenant, issue)
+        owner.expect('DELETE', comment_path, 204, headers=delete_comment)
+        e.require(self.snapshot(tenant, issue) == after_delete_comment, 'Comment delete replay changed effects')
         panel = owner.expect('GET', '/api/v1/issues/' + issue, 200).json()['issue']
         rows = owner.expect('GET', path + '/comments', 200).json()
         e.require(panel['commentCount'] == rows['totalCount'], 'Panel comment count differs from scoped list')
