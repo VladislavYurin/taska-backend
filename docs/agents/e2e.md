@@ -39,6 +39,20 @@ python3 scripts/harness.py cleanup --run-state target/harness-e2e/0123456789abcd
 
 Для создания проекта сначала сохраняется pending intent, затем отправляется единственный POST. После transport timeout повтор записи не выполняется. Stage cleanup ищет свой projectKey и createdBy через публичный список, проверяет также уникальный creation marker из исходного POST description, сохраняет найденный ID и архивирует. Совпадения actor/projectKey недостаточно: старый проект с другим marker не принимается в registry. При явном отказе 4xx intent удаляется; после timeout/5xx сохраняется для безопасного reconcile. Если запись ещё не видна, pending intent остаётся unresolved: повторите cleanup позже. Отсутствие объекта сразу после timeout не считается доказательством отсутствия записи.
 
+## Native directory (TAS-321)
+
+```sh
+python3 scripts/harness/tenant_directory_e2e.py
+python3 scripts/harness/tenant_directory_e2e.py --cleanup /absolute/owned/run/state.json
+```
+
+Собственные auth-service, gateway и tenant-service проверяют REST → managed mTLS:
+пагинацию участников, композицию глобального профиля, изоляцию списка и поиска,
+hasMore и отказ после отзыва membership. Публичный список участников обращается
+к Root через `taska.capabilities.tenant-host/tenant-port`; runner задаёт для своего
+контура `tenant-service:9090`, сохраняя production defaults. Загрузка/замена аватара
+не входят в этот сценарий. Cleanup и evidence используют тот же подписанный run-state.
+
 ## Native project outbox (TAS-545)
 
 ```sh

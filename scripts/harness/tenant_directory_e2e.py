@@ -7,6 +7,13 @@ from tenant_rename_e2e import TenantRenameLocal
 
 
 class TenantDirectoryLocal(TenantRenameLocal):
+    def configure_service(self, name, env, props):
+        super().configure_service(name, env, props)
+        if name == 'api-gateway':
+            # The owned stack exposes all service RPCs on 9090; production defaults stay unchanged.
+            props['taska.capabilities.tenant-host'] = 'tenant-service'
+            props['taska.capabilities.tenant-port'] = '9090'
+
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
         self.edge('api-gateway', 'tenant-service',
