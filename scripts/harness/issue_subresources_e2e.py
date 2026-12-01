@@ -1,5 +1,6 @@
 """TAS-362: comments/worklogs через REST, подписанный RPC и реальные tenant PostgreSQL."""
 import uuid
+from datetime import datetime, timedelta, timezone
 from threading import Barrier
 from concurrent.futures import ThreadPoolExecutor
 
@@ -72,6 +73,15 @@ class IssueSubresourcesLocal(IssueAclLocal):
         before = self.subresource_state(tenant, issue)
         e.require(owner.expect('POST', path + '/worklogs', 201, work_body, work_headers).json() == work, 'Worklog replay differs')
         e.require(self.subresource_state(tenant, issue) == before, 'Worklog replay doubled totals')
+        future = (datetime.now(timezone.utc).date() + timedelta(days=2)).isoformat()
+        before_validation = self.subresource_state(tenant, issue)
+        invalid = owner.expect('POST', path + '/worklogs', 400, {**work_body, 'workDate': future}).json()
+        e.require(invalid.get('details', {}).get('code') == 'INVALID_WORK_DATE', 'Future create lost validation cause')
+        invalid = owner.expect('PUT', path + '/worklogs/' + work['id'], 400, {'workDate': future}).json()
+        e.require(invalid.get('details', {}).get('code') == 'INVALID_WORK_DATE', 'Future update lost validation cause')
+        invalid = owner.expect('PUT', path + '/worklogs/' + work['id'], 400, {}).json()
+        e.require(invalid.get('details', {}).get('code') == 'EMPTY_WORKLOG_UPDATE', 'Empty update was not refused')
+        e.require(self.subresource_state(tenant, issue) == before_validation, 'Worklog validation changed state')
         comment_path = path + '/comments/' + comment['id']
         work_path = path + '/worklogs/' + work['id']
         owner.expect('PUT', comment_path, 200, {'body': comment_body['body']}, {'If-Match': '1', 'Idempotency-Key': str(uuid.uuid4())})
@@ -155,7 +165,7 @@ class IssueSubresourcesLocal(IssueAclLocal):
         e.require(owner.request('POST', path + '/comments', comment_body).status in (401, 403), 'Suspended membership retained access')
         e.require(self.subresource_state(tenant, issue) == before, 'Suspended refusal changed state')
         return {key: 'PASS' for key in ('nestedTenantIsolation', 'authorAndManagerRules', 'atomicReplayAndTotals',
-                'concurrentVersionConflict', 'deletedAuthorPrivacy', 'archivedDeletedRevokedRefusal', 'removedMembershipRefusal')}
+                'concurrentVersionConflict', 'deletedAuthorPrivacy', 'archivedDeletedRevokedRefusal', 'removedMembershipRefusal', 'worklogValidationParity')}
 
 
 def main():

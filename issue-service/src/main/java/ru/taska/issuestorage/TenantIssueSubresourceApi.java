@@ -1,5 +1,6 @@
 package ru.taska.issuestorage;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.List;
@@ -46,7 +47,8 @@ public final class TenantIssueSubresourceApi {
   private final TenantIssueMetadataStore issues;
   private final TenantIssueAccess access;
   private final Authors authors;
-  private final int defaultSize, maxSize;
+  private final int defaultSize, maxSize, maxFutureDays;
+  private final Clock clock;
 
   public TenantIssueSubresourceApi(
       TenantIssueSubresourceStore store,
@@ -55,6 +57,20 @@ public final class TenantIssueSubresourceApi {
       Authors authors,
       int defaultSize,
       int maxSize) {
+    this(store, issues, access, authors, defaultSize, maxSize, 1, Clock.systemDefaultZone());
+  }
+
+  public TenantIssueSubresourceApi(
+      TenantIssueSubresourceStore store,
+      TenantIssueMetadataStore issues,
+      TenantIssueAccess access,
+      Authors authors,
+      int defaultSize,
+      int maxSize,
+      int maxFutureDays,
+      Clock clock) {
+    this.maxFutureDays = maxFutureDays;
+    this.clock = java.util.Objects.requireNonNull(clock);
     this.store = store;
     this.issues = issues;
     this.access = access;
@@ -99,6 +115,13 @@ public final class TenantIssueSubresourceApi {
                   || change.text().isBlank()
                   || change.text().length() > 10000)) throw invalid("INVALID_COMMENT");
           if (change.kind() == Kind.WORKLOG) {
+            if (change.date() != null
+                && change.date().isAfter(LocalDate.now(clock).plusDays(maxFutureDays)))
+              throw invalid("INVALID_WORK_DATE");
+            if (change.operation() == Operation.UPDATE
+                && change.minutes() == null
+                && change.date() == null
+                && change.text() == null) throw invalid("EMPTY_WORKLOG_UPDATE");
             if (change.minutes() != null && change.minutes() < 1)
               throw invalid("INVALID_SPENT_MINUTES");
             if (change.text() != null && change.text().length() > 2000)
@@ -190,7 +213,7 @@ public final class TenantIssueSubresourceApi {
   }
 
   private static DomainException invalid(String code) {
-    return new DomainException(DomainStatus.INVALID_ARGUMENT, code);
+    return new DomainException(DomainStatus.INVALID_ARGUMENT, code, Map.of("code", code));
   }
 
   public Mono<AddIssueCommentResponse> addIssueComment(AddIssueCommentRequestBody q) {

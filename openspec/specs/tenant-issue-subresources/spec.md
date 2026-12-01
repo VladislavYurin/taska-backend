@@ -35,3 +35,12 @@
 #### Scenario: Foreign author mutation
 - **WHEN** обычный участник изменяет чужой комментарий или worklog без manage-worklog права
 - **THEN** операция отклоняется без записи
+
+### Requirement: Existing worklog validation
+Система SHALL сохранять действующие ограничения worklog при переходе в tenant-storage.
+#### Scenario: Future work date
+- **WHEN** дата при создании или изменении позже текущей даты плюс настроенный maxFutureDays
+- **THEN** запрос получает INVALID_ARGUMENT без изменения записи, totals, истории и receipts
+#### Scenario: Empty worklog update
+- **WHEN** в UPDATE не переданы минуты, дата и комментарий
+- **THEN** запрос получает INVALID_ARGUMENT без изменения состояния

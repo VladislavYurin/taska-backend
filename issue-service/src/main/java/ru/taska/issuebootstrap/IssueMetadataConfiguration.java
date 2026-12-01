@@ -59,6 +59,8 @@ public class IssueMetadataConfiguration {
         access,
         new ru.taska.issuestorage.IssueAuthorClient(reads),
         properties.pagination().defaultPageSize(),
-        properties.pagination().maxPageSize());
+        properties.pagination().maxPageSize(),
+        properties.maxFutureDays(),
+        Clock.systemDefaultZone());
   }
 }
