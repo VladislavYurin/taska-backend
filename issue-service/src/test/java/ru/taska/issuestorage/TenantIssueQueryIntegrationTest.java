@@ -625,4 +625,23 @@ class TenantIssueQueryIntegrationTest {
         denied(api.board(q.toBuilder().setPageSizePerColumn(201).build()), "listIssuesForBoard").getStatus());
   }
 
+  @Test
+  void attachmentCountsExcludePendingDeletionAndForeignScope() {
+    var own = seed(A, PROJECT, "attachments");
+    var foreign = seed(B, PROJECT, "foreign attachments");
+    for (var tenant : List.of(A, B)) {
+      var issue = tenant.equals(A) ? own.id() : foreign.id();
+      for (String state : tenant.equals(A) ? List.of("CONFIRMED", "DELETE_PENDING") : List.of("CONFIRMED")) {
+        var id = UUID.randomUUID();
+        sql("INSERT INTO taska.attachment_object_manifest(id,tenant_id,project_id,issue_id,actor_id,object_key,staging_object_key,reservation_id,operation_id,generation,state,expected_bytes,confirmed_bytes,content_type,checksum_sha256,expires_at,created_at,staging_version_id,final_object_version,maximum_attachment_bytes,policy_version,request_hash,reservation_version) VALUES('"
+            + id + "','" + tenant + "','" + PROJECT + "','" + issue + "','" + ACTOR + "','" + id + "','staging-" + id + "','" + UUID.randomUUID() + "','" + UUID.randomUUID() + "',1,'" + state
+            + "',1,1,'text/plain',repeat('a',64),now()+interval '1 hour',now(),'staging-v','final-v',1,1,repeat('b',64),1)");
+        sql("INSERT INTO taska.issue_attachments(id,tenant_id,project_id,issue_id,uploaded_by,file_name,content_type,size_bytes,checksum,created_at,object_key,object_version) VALUES('"
+            + id + "','" + tenant + "','" + PROJECT + "','" + issue + "','" + ACTOR + "','owned.txt','text/plain',1,repeat('a',64),now(),'" + id + "','final-v')");
+      }
+    }
+    var counts = as(A, ACTOR, "listIssuesForBoard", queries.attachmentCounts(PROJECT, List.of(own.id(), foreign.id()))).block(WAIT);
+    assertEquals(java.util.Map.of(own.id(), 1), counts);
+  }
+
 }

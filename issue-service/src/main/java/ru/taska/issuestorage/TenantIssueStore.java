@@ -302,7 +302,7 @@ public final class TenantIssueStore {
 
     Mono<java.util.Map<UUID, Integer>> attachmentCounts(UUID project, List<UUID> ids) {
       if (ids.isEmpty()) return Mono.just(java.util.Map.of());
-      return db.sql("SELECT issue_id,count(*) n FROM taska.issue_attachments WHERE tenant_id=:t AND project_id=:p AND issue_id IN (:ids) GROUP BY issue_id")
+      return db.sql("SELECT a.issue_id,count(*) n FROM taska.issue_attachments a JOIN taska.attachment_object_manifest m ON m.tenant_id=a.tenant_id AND m.id=a.id AND m.project_id=a.project_id AND m.issue_id=a.issue_id WHERE a.tenant_id=:t AND a.project_id=:p AND a.issue_id IN (:ids) AND m.state='CONFIRMED' GROUP BY a.issue_id")
           .bind("t", tenant).bind("p", project).bind("ids", ids).map((r,m) -> java.util.Map.entry(r.get("issue_id", UUID.class), Math.toIntExact(r.get("n", Long.class))))
           .all().collectMap(java.util.Map.Entry::getKey, java.util.Map.Entry::getValue);
     }
