@@ -2565,6 +2565,14 @@ paths:
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Стабильный ключ команды. При повторе запроса используйте прежний ключ.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
         - name: projectId
           in: path
           required: true
@@ -2606,13 +2614,27 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление worklog
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. Idempotency-Key задаёт ключ повтора (без заголовка используется X-Request-Id); необязательный If-Match содержит положительную версию записи для update/delete.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. Idempotency-Key обязателен для мутаций и задаёт стабильный ключ повтора; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: updateIssueWorklog
       tags:
         - worklogs
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Стабильный ключ команды. При повторе запроса используйте прежний ключ.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -2659,13 +2681,27 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление worklog
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. Idempotency-Key задаёт ключ повтора (без заголовка используется X-Request-Id); необязательный If-Match содержит положительную версию записи для update/delete.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. Idempotency-Key обязателен для мутаций и задаёт стабильный ключ повтора; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: deleteIssueWorklog
       tags:
         - worklogs
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Стабильный ключ команды. При повторе запроса используйте прежний ключ.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -3333,13 +3369,21 @@ paths:
     post:
       x-pat-scope: write
       summary: Добавление комментария к задаче
-      description: В tenant-storage projectId и issueId проверяются совместно. Idempotency-Key задаёт ключ повтора; без него используется X-Request-Id.
+      description: В tenant-storage projectId и issueId проверяются совместно. Idempotency-Key обязателен и задаёт стабильный ключ повтора.
       operationId: addComment
       tags:
         - comments
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Стабильный ключ команды. При повторе запроса используйте прежний ключ.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
         - name: projectId
           in: path
           required: true
@@ -3376,13 +3420,27 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление комментария
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. Idempotency-Key задаёт ключ повтора (без заголовка используется X-Request-Id); необязательный If-Match содержит положительную версию записи для update/delete.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. Idempotency-Key обязателен для мутаций и задаёт стабильный ключ повтора; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: updateComment
       tags:
         - comments
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Стабильный ключ команды. При повторе запроса используйте прежний ключ.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -3423,13 +3481,27 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление комментария
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. Idempotency-Key задаёт ключ повтора (без заголовка используется X-Request-Id); необязательный If-Match содержит положительную версию записи для update/delete.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. Idempotency-Key обязателен для мутаций и задаёт стабильный ключ повтора; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: deleteComment
       tags:
         - comments
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Стабильный ключ команды. При повторе запроса используйте прежний ключ.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true

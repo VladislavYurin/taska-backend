@@ -7,6 +7,18 @@ import trusted_rpc_e2e as t
 from issue_acl_e2e import IssueAclLocal
 
 
+class KeyedHttp:
+    """Каждая новая команда получает свой ключ; повторы явно передают прежний ключ."""
+    def __init__(self, client):
+        self.client = client
+    def request(self, method, path, body=None, headers=None):
+        if method in ('POST', 'PUT', 'DELETE'):
+            headers = {'Idempotency-Key': str(uuid.uuid4()), **(headers or {})}
+        return self.client.request(method, path, body, headers)
+    def expect(self, method, path, status, body=None, headers=None):
+        return e.Http.expect(self, method, path, status, body, headers)
+
+
 class IssueSubresourcesLocal(IssueAclLocal):
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
@@ -22,6 +34,7 @@ class IssueSubresourcesLocal(IssueAclLocal):
         fixtures = []
         for tenant, client in clients:
             client.timeout = 60
+            client = KeyedHttp(client)
             project, issue = str(uuid.uuid4()), str(uuid.uuid4())
             self.sql('billing_db', "INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode) SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p WHERE id='00000000-0000-8000-8000-000000000001';" % tenant)
             self.sql('project_db', "INSERT INTO taska.projects(tenant_id,id,project_key,name,created_by,admission_state) VALUES('%s','%s','SUB','Owned subresources','%s','OPEN');INSERT INTO taska.project_members(tenant_id,project_id,user_id,role,added_by,root_membership_version) VALUES('%s','%s','%s','ADMIN','%s',1);" % (tenant, project, actor, tenant, project, actor, actor))
@@ -34,6 +47,9 @@ class IssueSubresourcesLocal(IssueAclLocal):
         _, other, foreign_project, foreign_issue, foreign_path = fixtures[1]
         # Каталог прогревается отдельным чтением собственного профиля до первой записи.
         t.wait_protected_read(owner, '/api/v1/projects/' + project + '/members', 200)
+        before_missing_key = self.snapshot(tenant, issue)
+        owner.client.expect('POST', path + '/comments', 400, {'body': 'Без ключа'})
+        e.require(self.snapshot(tenant, issue) == before_missing_key, 'Missing key refusal changed state')
         comment_body = {'body': 'Свободный текст: имя внутри текста не переписывается'}
         headers = {'Idempotency-Key': str(uuid.uuid4())}
         comment = owner.expect('POST', path + '/comments', 200, comment_body, headers).json()
@@ -65,6 +81,7 @@ class IssueSubresourcesLocal(IssueAclLocal):
         self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('%s','%s','MEMBER','ACTIVE');" % (tenant, member))
         self.sql('project_db', "INSERT INTO taska.project_members(tenant_id,project_id,user_id,role,added_by,root_membership_version) VALUES('%s','%s','%s','MEMBER','%s',1);" % (tenant, project, member, actor))
         client, _ = self.member_client(tenant, member, 1)
+        client = KeyedHttp(client)
         t.wait_protected_read(client, path + '/comments', 200)
         before = self.snapshot(tenant, issue)
         client.expect('DELETE', comment_path, 403)

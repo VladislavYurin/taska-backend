@@ -128,94 +128,11 @@ public final class TenantIssueSubresourceStore {
                   version ->
                       tx.execute(
                           db -> {
-                            var s = new Session(db, c, p);
-                            return s.issue(change.issue(), true)
-                                .flatMap(
-                                    issue -> {
-                                      Mono<Entry> old =
-                                          change.operation() == Operation.CREATE
-                                              ? Mono.just(
-                                                  new Entry(
-                                                      UUID.randomUUID(),
-                                                      issue.id(),
-                                                      issue.project(),
-                                                      s.actor,
-                                                      "",
-                                                      0,
-                                                      null,
-                                                      s.now,
-                                                      s.now,
-                                                      0,
-                                                      null))
-                                              : s.child(change, true);
-                                      return old.flatMap(
-                                          previous -> {
-                                            if (!previous.author().equals(s.actor)
-                                                && !(change.kind() == Kind.WORKLOG
-                                                    ? p.manageWorklogs() || p.platformAdmin()
-                                                    : p.platformAdmin()))
-                                              return Mono.error(
-                                                  new DomainException(
-                                                      DomainStatus.PERMISSION_DENIED,
-                                                      "RESOURCE_AUTHOR_REQUIRED"));
-                                            String hash = hash(change);
-                                            return s.receipt(change, hash)
-                                                .switchIfEmpty(
-                                                    Mono.defer(
-                                                        () -> {
-                                                          if (previous.deleted() != null)
-                                                            return Mono.error(missing());
-                                                          int expected =
-                                                              change.expectedVersion() == null
-                                                                  ? version
-                                                                  : change.expectedVersion();
-                                                          if (change.operation() != Operation.CREATE
-                                                              && previous.version() != expected)
-                                                            return Mono.error(
-                                                                new DomainException(
-                                                                    DomainStatus.ABORTED,
-                                                                    "VERSION_CONFLICT"));
-                                                          Entry next =
-                                                              new Entry(
-                                                                  previous.id(),
-                                                                  issue.id(),
-                                                                  issue.project(),
-                                                                  previous.author(),
-                                                                  change.text() == null
-                                                                      ? previous.text()
-                                                                      : change.text(),
-                                                                  change.minutes() == null
-                                                                      ? previous.minutes()
-                                                                      : change.minutes(),
-                                                                  change.date() == null
-                                                                      ? previous.date()
-                                                                      : change.date(),
-                                                                  previous.created(),
-                                                                  s.now,
-                                                                  previous.version() + 1,
-                                                                  change.operation()
-                                                                          == Operation.DELETE
-                                                                      ? s.now
-                                                                      : null);
-                                                          int delta =
-                                                              change.kind() == Kind.COMMENT
-                                                                  ? 0
-                                                                  : (next.deleted() == null
-                                                                          ? next.minutes()
-                                                                          : 0)
-                                                                      - previous.minutes();
-                                                          return s.save(change, next)
-                                                              .then(
-                                                                  s.effects(
-                                                                      issue, change, next, delta))
-                                                              .then(s.audit())
-                                                              .then(
-                                                                  s.saveReceipt(change, hash, next))
-                                                              .thenReturn(next);
-                                                        }));
-                                          });
-                                    })
-                                .doOnNext(v -> s.check());
+                            var session = new Session(db, c, p);
+                            return session
+                                .issue(change.issue(), true)
+                                .flatMap(issue -> session.mutate(issue, change, version))
+                                .doOnNext(value -> session.check());
                           }));
             });
   }
@@ -273,6 +190,67 @@ public final class TenantIssueSubresourceStore {
           .map((r, m) -> entry(r, q.kind()))
           .one()
           .switchIfEmpty(Mono.error(missing()));
+    }
+
+    Mono<Entry> mutate(Issue issue, Change q, int observedVersion) {
+      Mono<Entry> old =
+          q.operation() == Operation.CREATE
+              ? Mono.just(
+                  new Entry(
+                      UUID.randomUUID(),
+                      issue.id(),
+                      issue.project(),
+                      actor,
+                      "",
+                      0,
+                      null,
+                      now,
+                      now,
+                      0,
+                      null))
+              : child(q, true);
+      return old.flatMap(
+          previous -> {
+            if (!previous.author().equals(actor)
+                && !(q.kind() == Kind.WORKLOG
+                    ? permit.manageWorklogs() || permit.platformAdmin()
+                    : permit.platformAdmin()))
+              return Mono.error(
+                  new DomainException(DomainStatus.PERMISSION_DENIED, "RESOURCE_AUTHOR_REQUIRED"));
+            String hash = hash(q);
+            return receipt(q, hash)
+                .switchIfEmpty(Mono.defer(() -> apply(issue, q, previous, observedVersion, hash)));
+          });
+    }
+
+    Mono<Entry> apply(Issue issue, Change q, Entry previous, int observedVersion, String hash) {
+      // Только точный receipt может вернуть удалённую запись; новая мутация всегда запрещена.
+      if (previous.deleted() != null) return Mono.error(missing());
+      int expected = q.expectedVersion() == null ? observedVersion : q.expectedVersion();
+      if (q.operation() != Operation.CREATE && previous.version() != expected)
+        return Mono.error(new DomainException(DomainStatus.ABORTED, "VERSION_CONFLICT"));
+      Entry next =
+          new Entry(
+              previous.id(),
+              issue.id(),
+              issue.project(),
+              previous.author(),
+              q.text() == null ? previous.text() : q.text(),
+              q.minutes() == null ? previous.minutes() : q.minutes(),
+              q.date() == null ? previous.date() : q.date(),
+              previous.created(),
+              now,
+              previous.version() + 1,
+              q.operation() == Operation.DELETE ? now : null);
+      int delta =
+          q.kind() == Kind.COMMENT
+              ? 0
+              : (next.deleted() == null ? next.minutes() : 0) - previous.minutes();
+      return save(q, next)
+          .then(effects(issue, q, next, delta))
+          .then(audit())
+          .then(saveReceipt(q, hash, next))
+          .thenReturn(next);
     }
 
     Mono<Entry> receipt(Change q, String hash) {

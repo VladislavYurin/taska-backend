@@ -155,6 +155,23 @@ class TenantIssueSubresourceIntegrationTest {
     var deleted = run(change(Kind.WORKLOG, Operation.DELETE, first.id(), null, null, 2, "delete"));
     assertEquals(
         deleted, run(change(Kind.WORKLOG, Operation.DELETE, first.id(), null, null, 2, "delete")));
+    String afterDelete = state();
+    assertEquals(
+        DomainStatus.NOT_FOUND,
+        assertThrows(
+                DomainException.class,
+                () ->
+                    run(
+                        change(
+                            Kind.WORKLOG,
+                            Operation.UPDATE,
+                            first.id(),
+                            null,
+                            null,
+                            null,
+                            "update-deleted")))
+            .getStatus());
+    assertEquals(afterDelete, state());
     assertTrue(state().contains("\"spent\": 0"));
     assertTrue(state().contains("\"remaining\": 120"));
     String events =
@@ -328,5 +345,111 @@ class TenantIssueSubresourceIntegrationTest {
         as(A, ACTOR, "subresource", api.listIssueComments(list.toBuilder().setPage(50).build()))
             .block(WAIT)
             .getTotalCount());
+  }
+
+  private TenantIssueSubresourceApi api() {
+    var metadata =
+        new TenantIssueMetadataStore(
+            TenantIssueStorageIntegrationTest.tx,
+            TenantIssueStorageIntegrationTest.json,
+            Clock.systemUTC());
+    TenantIssueAccess access = org.mockito.Mockito.mock(TenantIssueAccess.class);
+    org.mockito.Mockito.when(
+            access.authorize(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()))
+        .thenReturn(Mono.just(permit(A, ACTOR, PROJECT, false, false)));
+    return new TenantIssueSubresourceApi(
+        store, metadata, access, ids -> Mono.just(Map.of()), 20, 100);
+  }
+
+  @Test
+  void worklogApiRejectsChangedReplayZeroMinutesAndForgedActorBeforeEffects() {
+    var api = api();
+    var q =
+        ru.taska.api.issue.v1.AddIssueWorklogBody.newBuilder()
+            .setProjectId(PROJECT.toString())
+            .setIssueId(issue.toString())
+            .setActorUserId(ACTOR.toString())
+            .setSpentMinutes(30)
+            .setWorkDate("2026-01-01")
+            .setIdempotencyKey("api-replay")
+            .build();
+    var first = as(A, ACTOR, "subresource", api.addIssueWorklog(q)).block(WAIT);
+    String before = state();
+    assertEquals(first, as(A, ACTOR, "subresource", api.addIssueWorklog(q)).block(WAIT));
+    assertEquals(
+        DomainStatus.ALREADY_EXISTS,
+        assertThrows(
+                DomainException.class,
+                () ->
+                    as(
+                            A,
+                            ACTOR,
+                            "subresource",
+                            api.addIssueWorklog(q.toBuilder().setSpentMinutes(40).build()))
+                        .block(WAIT))
+            .getStatus());
+    var zero =
+        ru.taska.api.issue.v1.UpdateIssueWorklogBody.newBuilder()
+            .setProjectId(PROJECT.toString())
+            .setIssueId(issue.toString())
+            .setActorUserId(ACTOR.toString())
+            .setWorklogId(first.getWorklog().getId())
+            .setSpentMinutes(0)
+            .setExpectedVersion(1)
+            .setIdempotencyKey("invalid-zero")
+            .build();
+    assertEquals(
+        DomainStatus.INVALID_ARGUMENT,
+        assertThrows(
+                DomainException.class,
+                () -> as(A, ACTOR, "subresource", api.updateIssueWorklog(zero)).block(WAIT))
+            .getStatus());
+    assertEquals(
+        DomainStatus.PERMISSION_DENIED,
+        assertThrows(
+                DomainException.class,
+                () ->
+                    as(
+                            A,
+                            ACTOR,
+                            "subresource",
+                            api.addIssueWorklog(
+                                q.toBuilder()
+                                    .setActorUserId(UUID.randomUUID().toString())
+                                    .setIdempotencyKey("forged")
+                                    .build()))
+                        .block(WAIT))
+            .getStatus());
+    assertEquals(before, state());
+  }
+
+  @Test
+  void databaseCompositeFkAndRlsRejectMalformedLinksUnderAppLogin() {
+    String before = state();
+    var insert =
+        TenantIssueStorageIntegrationTest.tx.execute(
+            db ->
+                db.sql(
+                        "INSERT INTO"
+                            + " taska.issue_comments(tenant_id,project_id,issue_id,id,author_user_id,body,created_at,updated_at,version)"
+                            + " VALUES(:t,:p,:i,:id,:a,'Owned',now(),now(),1)")
+                    .bind("t", A)
+                    .bind("p", UUID.randomUUID())
+                    .bind("i", issue)
+                    .bind("id", UUID.randomUUID())
+                    .bind("a", ACTOR)
+                    .fetch()
+                    .rowsUpdated());
+    var fk =
+        assertThrows(RuntimeException.class, () -> as(A, ACTOR, "subresource", insert).block(WAIT));
+    assertEquals("23503", TenantIssueStorageIntegrationTest.state(fk));
+    var rls =
+        assertThrows(RuntimeException.class, () -> as(B, ACTOR, "subresource", insert).block(WAIT));
+    assertEquals("42501", TenantIssueStorageIntegrationTest.state(rls));
+    assertEquals(before, state());
+    assertEquals(0, fixtures.count("issue_comments"));
   }
 }

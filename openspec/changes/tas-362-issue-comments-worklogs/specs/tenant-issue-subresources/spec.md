@@ -12,6 +12,9 @@
 #### Scenario: Concurrent version
 - **WHEN** два изменения используют одну ожидаемую версию
 - **THEN** успешно ровно одно и totals меняются однократно
+#### Scenario: Explicit replay key
+- **WHEN** REST-мутация или MCP add_comment/log_work вызвана без явного idempotency key
+- **THEN** запрос отклоняется до записи, новый HTTP requestId не подменяет ключ команды
 #### Scenario: Repeated worklog command
 - **WHEN** тот же actor повторяет ключ с тем же payload
 - **THEN** возвращается сохранённый результат без второго изменения totals

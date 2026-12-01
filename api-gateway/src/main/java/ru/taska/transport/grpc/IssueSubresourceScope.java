@@ -22,6 +22,9 @@ public record IssueSubresourceScope(String projectId, Integer version, String ke
       }
     }
     String key = exchange.getRequest().getHeaders().getFirst("Idempotency-Key");
+    if (key == null
+        && !org.springframework.http.HttpMethod.GET.equals(exchange.getRequest().getMethod()))
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED");
     if (key == null) key = requestId;
     if (key == null || key.isBlank() || key.length() > 200)
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_IDEMPOTENCY_KEY");

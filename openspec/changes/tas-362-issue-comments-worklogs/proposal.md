@@ -15,3 +15,5 @@
 
 ## Impact
 issue-service, api-gateway, auth-service bounded directory, добавочные proto fields и owner migration. Без активации общего стенда и merge.
+
+Потребитель MCP: add_comment/log_work требуют UUID idempotency_key и передают его в GatewayWriteOptions. Каталог и зафиксированные схемы обновляются вместе с REST-контрактом.

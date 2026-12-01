@@ -85,4 +85,20 @@ class IssueSubresourceScopeTest {
           () -> IssueSubresourceScope.from(project, invalid, "fallback"));
     }
   }
+
+  @Test
+  void mutationRequiresExplicitStableKey() {
+    UUID project = UUID.randomUUID();
+    for (String method : List.of("POST", "PUT", "DELETE")) {
+      var exchange =
+          MockServerWebExchange.from(
+              MockServerHttpRequest.method(
+                  org.springframework.http.HttpMethod.valueOf(method), "/"));
+      var error =
+          assertThrows(
+              ResponseStatusException.class,
+              () -> IssueSubresourceScope.from(project, exchange, "random-request-id"));
+      assertEquals("IDEMPOTENCY_KEY_REQUIRED", error.getReason());
+    }
+  }
 }

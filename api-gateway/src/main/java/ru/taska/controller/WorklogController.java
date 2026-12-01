@@ -36,6 +36,7 @@ public class WorklogController implements WorklogsApi {
      */
     @Override
     public Mono<ResponseEntity<IssueWorklogResponseDto>> addIssueWorklog(
+            String idempotencyKey,
             UUID projectId,
             UUID issueId,
             Mono<AddIssueWorklogRequestDto> requestDto,
@@ -57,9 +58,11 @@ public class WorklogController implements WorklogsApi {
      */
     @Override
     public Mono<ResponseEntity<Void>> deleteIssueWorklog(
+            String idempotencyKey,
             UUID projectId,
             UUID issueId,
             UUID worklogId,
+            String ifMatch,
             ServerWebExchange exchange
     ) {
         return executor.execute(exchange, EndpointSecurity.PROTECTED, context ->
@@ -97,10 +100,12 @@ public class WorklogController implements WorklogsApi {
      */
     @Override
     public Mono<ResponseEntity<IssueWorklogResponseDto>> updateIssueWorklog(
+            String idempotencyKey,
             UUID projectId,
             UUID issueId,
             UUID worklogId,
             Mono<UpdateIssueWorklogRequestDto> request,
+            String ifMatch,
             ServerWebExchange exchange
     ) {
         return executor.execute(exchange, EndpointSecurity.PROTECTED, context ->
