@@ -20,6 +20,13 @@ class KeyedHttp:
 
 
 class IssueSubresourcesLocal(IssueAclLocal):
+    def sql(self, database, statement):
+        # Диагностика отказа остаётся приватным артефактом своего прогона.
+        return e.run_command(['docker', 'compose', '--env-file', '/dev/null', '-p', self.project,
+            '-f', str(self.compose_file), 'exec', '-T', 'database', 'psql', '-X', '-qAt', '-U', 'taska',
+            '-d', database, '-v', 'ON_ERROR_STOP=1'], self.root, 600, statement,
+            diagnostic_path=self.dir / 'subresources-sql-diagnostic.json')
+
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
         self.edge('issue-service', 'auth-service', 'ru.taska.b2b.v1.ProjectDirectoryService/Profiles',
@@ -38,6 +45,7 @@ class IssueSubresourcesLocal(IssueAclLocal):
             project, issue = str(uuid.uuid4()), str(uuid.uuid4())
             self.sql('billing_db', "INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode) SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p WHERE id='00000000-0000-8000-8000-000000000001';" % tenant)
             self.sql('project_db', "INSERT INTO taska.projects(tenant_id,id,project_key,name,created_by,admission_state) VALUES('%s','%s','SUB','Owned subresources','%s','OPEN');INSERT INTO taska.project_members(tenant_id,project_id,user_id,role,added_by,root_membership_version) VALUES('%s','%s','%s','ADMIN','%s',1);" % (tenant, project, actor, tenant, project, actor, actor))
+            self.sql('issue_db', "INSERT INTO taska.project_counters(tenant_id,project_id,next_issue_number,lifetime_created) VALUES('%s','%s',2,1);" % (tenant, project))
             self.sql('issue_db', "INSERT INTO taska.issues(tenant_id,id,project_id,issue_number,issue_key,issue_type,summary,status_key,priority,reporter_id,remaining_estimate_minutes) VALUES('%s','%s','%s',1,'SUB-1','TASK','Owned subresource fixture','TODO','MEDIUM','%s',120);" % (tenant, issue, project, actor))
             path = '/api/v1/projects/' + project + '/issues/' + issue
             t.wait_protected_read(client, path + '/comments', 200)

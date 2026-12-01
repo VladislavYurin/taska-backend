@@ -152,9 +152,14 @@ class TenantIssueSubresourceIntegrationTest {
                 () -> run(change(Kind.WORKLOG, Operation.UPDATE, first.id(), null, 90, 1, "stale")))
             .getStatus());
     assertEquals(after, state());
-    var deleted = run(change(Kind.WORKLOG, Operation.DELETE, first.id(), null, null, 2, "delete"));
+    var textOnly =
+        run(change(Kind.WORKLOG, Operation.UPDATE, first.id(), "Пояснение", null, 2, "text-only"));
+    assertEquals(3, textOnly.version());
+    assertTrue(state().contains("\"spent\": 50"));
+    assertTrue(state().contains("\"remaining\": 70"));
+    var deleted = run(change(Kind.WORKLOG, Operation.DELETE, first.id(), null, null, 3, "delete"));
     assertEquals(
-        deleted, run(change(Kind.WORKLOG, Operation.DELETE, first.id(), null, null, 2, "delete")));
+        deleted, run(change(Kind.WORKLOG, Operation.DELETE, first.id(), null, null, 3, "delete")));
     String afterDelete = state();
     assertEquals(
         DomainStatus.NOT_FOUND,
@@ -451,5 +456,38 @@ class TenantIssueSubresourceIntegrationTest {
     assertEquals("42501", TenantIssueStorageIntegrationTest.state(rls));
     assertEquals(before, state());
     assertEquals(0, fixtures.count("issue_comments"));
+  }
+
+  @Test
+  void physicalIssueCleanupCascadesBusinessDataAndReplayPayloads() {
+    run(
+        change(
+            Kind.COMMENT,
+            Operation.CREATE,
+            null,
+            "Удаляемые данные",
+            null,
+            null,
+            "cleanup-comment"));
+    run(
+        change(
+            Kind.WORKLOG, Operation.CREATE, null, "Удаляемый учёт", 30, null, "cleanup-worklog"));
+    assertEquals(2, fixtures.count("issue_subresource_receipts"));
+    assertEquals(
+        1L,
+        as(
+                A,
+                ACTOR,
+                "subresource",
+                TenantIssueStorageIntegrationTest.tx.execute(
+                    db ->
+                        db.sql("DELETE FROM taska.issues WHERE tenant_id=:t AND id=:i")
+                            .bind("t", A)
+                            .bind("i", issue)
+                            .fetch()
+                            .rowsUpdated()))
+            .block(WAIT));
+    for (String table : List.of("issue_comments", "issue_worklogs", "issue_subresource_receipts"))
+      assertEquals(0, fixtures.count(table));
   }
 }
