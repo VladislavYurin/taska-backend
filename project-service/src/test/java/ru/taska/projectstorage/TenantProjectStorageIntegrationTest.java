@@ -747,6 +747,7 @@ class TenantProjectStorageIntegrationTest {
   void fullSearchScopeIncludesReadableArchivedProjectsWithoutChangingDefaultList() {
     var archived = create(A, "ARCH");
     create(B, "OTHER");
+    sql("UPDATE taska.project_members SET root_membership_version=1");
     sql("UPDATE taska.projects SET archived_at=now() WHERE tenant_id='" + A + "' AND id='" + archived.getId() + "'");
     var api = lifecycleApi(false, false);
     var normal = as(A, ACTOR, api.list(ACTOR.toString())).block(WAIT);
