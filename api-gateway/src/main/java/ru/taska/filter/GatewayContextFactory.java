@@ -133,6 +133,18 @@ public class GatewayContextFactory {
               .matcher(path);
       if (transfer.matches())
         return new TenantTarget(canonicalTenantId(transfer.group(1)), "transferTenantOwnership");
+      var deletion =
+          java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/projects/[^/]+/deletion$")
+              .matcher(path);
+      if (deletion.matches())
+        return new TenantTarget(canonicalTenantId(deletion.group(1)), "deleteProject");
+    }
+    if ("GET".equals(method)) {
+      var operation =
+          java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/operations/[^/]+$")
+              .matcher(path);
+      if (operation.matches())
+        return new TenantTarget(canonicalTenantId(operation.group(1)), "getProjectDeletion");
     }
     if ("PUT".equals(method) || "DELETE".equals(method)) {
       var pause = java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/pause$").matcher(path);
@@ -213,7 +225,11 @@ public class GatewayContextFactory {
                     if (target != null
                         && !binding
                             .getScopesList()
-                            .contains("getTenant".equals(target.action()) ? "read" : "write"))
+                            .contains(
+                                java.util.Set.of("getTenant", "getProjectDeletion")
+                                        .contains(target.action())
+                                    ? "read"
+                                    : "write"))
                       return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
                     var suppliedTenants =
                         exchange.getRequest().getHeaders().getOrEmpty("X-Tenant-Id");

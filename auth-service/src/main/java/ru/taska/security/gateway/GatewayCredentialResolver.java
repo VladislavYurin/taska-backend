@@ -42,6 +42,8 @@ public final class GatewayCredentialResolver {
           "getTenant",
           "renameTenant",
           "transferTenantOwnership",
+          "deleteProject",
+          "getProjectDeletion",
           "pauseTenant",
           "resumeTenant",
           "setPlatformBlock");
@@ -243,11 +245,11 @@ public final class GatewayCredentialResolver {
                                   .addTenantIds(target.toString())
                                   .build();
                           var level =
-                              !"getTenant".equals(targetAction)
+                              !Set.of("getTenant", "getProjectDeletion").contains(targetAction)
                                   ? AdminGrant.LevelValue.LEVEL_MODIFY
                                   : AdminGrant.LevelValue.LEVEL_READ;
                           var targetScopes =
-                              !"getTenant".equals(targetAction)
+                              !Set.of("getTenant", "getProjectDeletion").contains(targetAction)
                                   ? List.of("read", "write")
                                   : List.of("read");
                           return profile(
@@ -304,7 +306,7 @@ public final class GatewayCredentialResolver {
   }
 
   private static String requiredScope(String action) {
-    return "getTenant".equals(action) ? "read" : "write";
+    return Set.of("getTenant", "getProjectDeletion").contains(action) ? "read" : "write";
   }
 
   private record SessionFacts(Long membershipGeneration, String globalRole, String assurance) {}
