@@ -73,10 +73,16 @@ class IssueQueriesLocal(IssueAclLocal):
         archived = owner.expect('GET', query, 200).json()
         e.require(archived['totalCount'] == 3, 'Global search silently omitted readable archived project')
         self.sql('project_db', "UPDATE taska.projects SET archived_at=NULL WHERE tenant_id='%s' AND id='%s';" % (tenant, project))
+        retired = str(uuid.uuid4())
+        old_name, old_email = 'Retired private fixture', 'retired-' + retired + '@harness.invalid'
+        self.sql('auth_db', "INSERT INTO taska.users(id,email,display_name,status,global_role) VALUES('%s','%s','%s','ACTIVE','USER'); DELETE FROM taska.users WHERE id='%s';" % (retired, old_email, old_name, retired))
+        self.sql('issue_db', "UPDATE taska.issues SET reporter_id='%s' WHERE tenant_id='%s' AND id='%s';" % (retired, tenant, issues[0][1]))
+        historical = owner.expect('GET', '/api/v1/issues/' + issues[0][1], 200).json()
+        e.require(old_name not in str(historical) and old_email not in str(historical), 'Deleted reporter profile was exposed')
         self.sql('issue_db', "UPDATE taska.issues SET status_key='RETIRED_STATUS' WHERE tenant_id='%s' AND id='%s';" % (tenant, issues[0][0]))
         unplaced = owner.expect('GET', '/api/v1/projects/' + project + '/board?issueType=TASK', 200).json()
         e.require(unplaced['unplacedTotalCount'] == 1 and unplaced['unplacedIssues'][0]['id'] == issues[0][0], 'Obsolete status disappeared from unplaced')
-        return {'archivedSearch': 'PASS', 'unplaced': 'PASS', 'rpc': rpc, 'checks': ['global-search-scope', 'search-pagination', 'empty-page-total', 'foreign-project-denied', 'board-scope', 'board-window-total']}
+        return {'archivedSearch': 'PASS', 'deletedReporter': 'PASS', 'boardCursor': 'PASS', 'unplaced': 'PASS', 'rpc': rpc, 'checks': ['global-search-scope', 'search-pagination', 'empty-page-total', 'foreign-project-denied', 'board-scope', 'board-window-total']}
 
 
 if __name__ == '__main__':

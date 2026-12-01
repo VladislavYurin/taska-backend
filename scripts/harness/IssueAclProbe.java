@@ -285,7 +285,7 @@ public class IssueAclProbe {
       var board = call(IssueServiceGrpc.getListIssuesForBoardMethod().getFullMethodName(), "listIssuesForBoard",
           c -> ru.taska.api.issue.v1.ListIssuesForBoardRequest.newBuilder().setContext(c).setHeader(c.getHeader())
               .setBody(ru.taska.api.issue.v1.ListIssuesForBoardRequestBody.newBuilder().setProjectId(value("project"))
-                  .setActorUserId(value("actor")).setIssueTypeKey("TASK").setStatusKey("TODO").setPageSizePerColumn(1)).build(),
+                  .setActorUserId(value("actor")).setIssueTypeKey("TASK").setStatusKey("TODO").setPageSizePerColumn(1).addDoneStatusKeys("TODO")).build(),
           (s, q) -> s.listIssuesForBoard(q));
       require(board.getIssuesCount() == 1 && board.getTotalCount() == 3 && board.getHasMore(), "Direct board lost window/count");
       System.out.println("{\"nativeQueryRpc\":\"PASS\",\"rpcChecks\":3}");
