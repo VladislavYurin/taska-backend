@@ -289,9 +289,18 @@ class GatewayCredentialResolverIntegrationTest {
     assertEquals(List.of(b.toString()), read.getAdministrativeScope().getTenantIdsList());
     assertEquals(AdminGrant.LevelValue.LEVEL_READ, read.getAdministrativeLevel());
 
-    var rename = resolver.resolve(token, b.toString(), "renameTenant").block(WAIT).getBinding();
-    assertEquals(List.of("read", "write"), rename.getScopesList());
-    assertEquals(AdminGrant.LevelValue.LEVEL_MODIFY, rename.getAdministrativeLevel());
+    var deletionStatus =
+        resolver.resolve(token, b.toString(), "getProjectDeletion").block(WAIT).getBinding();
+    assertEquals(b.toString(), deletionStatus.getTenantId());
+    assertEquals(List.of("read"), deletionStatus.getScopesList());
+    assertEquals(AdminGrant.LevelValue.LEVEL_READ, deletionStatus.getAdministrativeLevel());
+
+    for (String action : List.of("renameTenant", "deleteProject", "transferTenantOwnership")) {
+      var mutation = resolver.resolve(token, b.toString(), action).block(WAIT).getBinding();
+      assertEquals(b.toString(), mutation.getTenantId(), action);
+      assertEquals(List.of("read", "write"), mutation.getScopesList(), action);
+      assertEquals(AdminGrant.LevelValue.LEVEL_MODIFY, mutation.getAdministrativeLevel(), action);
+    }
   }
 
   @Test

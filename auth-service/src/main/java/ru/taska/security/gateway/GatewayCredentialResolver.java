@@ -37,9 +37,16 @@ public final class GatewayCredentialResolver {
   private final PublicKey publicKey;
   private final String kid;
   private final Clock clock;
-  private static final Set<String> TENANT_TARGET_ACTIONS = Set.of("getTenant", "renameTenant", "pauseTenant", "resumeTenant", "setPlatformBlock",
+  private static final Set<String> TENANT_TARGET_ACTIONS =
+      Set.of(
+          "getTenant",
+          "renameTenant",
+          "transferTenantOwnership",
           "deleteProject",
-          "getProjectDeletion");
+          "getProjectDeletion",
+          "pauseTenant",
+          "resumeTenant",
+          "setPlatformBlock");
   private static final Set<String> WEB_TENANT_SCOPES = Set.of("read", "write");
   private static final Set<String> WEB_GLOBAL_SCOPES =
       Set.of("tenants:select", "tenants:create", "account:read");
@@ -112,23 +119,23 @@ public final class GatewayCredentialResolver {
                           if (target != null && !b.scopes().contains(requiredScope(targetAction)))
                             return Mono.error(scopeDenied());
                           return membership(b.tenantId(), b.userId(), null)
-                                .flatMap(
-                                    generation ->
-                                        profile(
-                                            b.userId(),
-                                            TrustedTenantContext.newBuilder()
-                                                .setActorUserId(b.userId().toString())
-                                                .setTenantId(b.tenantId().toString())
-                                                .setCredentialKind(
-                                                    CredentialKind.CREDENTIAL_KIND_USER_PAT)
-                                                .setCredentialId(b.tokenId().toString())
-                                                .setGrantId(b.grantId().toString())
-                                                .setActorGeneration(Long.toString(b.authVersion()))
-                                                .setGrantGeneration(Long.toString(b.grantVersion()))
-                                                .setMembershipGeneration(Long.toString(generation))
-                                                .addAllScopes(b.scopes())
-                                                .build(),
-                                            b.tokenId().toString()));
+                              .flatMap(
+                                  generation ->
+                                      profile(
+                                          b.userId(),
+                                          TrustedTenantContext.newBuilder()
+                                              .setActorUserId(b.userId().toString())
+                                              .setTenantId(b.tenantId().toString())
+                                              .setCredentialKind(
+                                                  CredentialKind.CREDENTIAL_KIND_USER_PAT)
+                                              .setCredentialId(b.tokenId().toString())
+                                              .setGrantId(b.grantId().toString())
+                                              .setActorGeneration(Long.toString(b.authVersion()))
+                                              .setGrantGeneration(Long.toString(b.grantVersion()))
+                                              .setMembershipGeneration(Long.toString(generation))
+                                              .addAllScopes(b.scopes())
+                                              .build(),
+                                          b.tokenId().toString()));
                         });
               }
               final io.jsonwebtoken.Claims c;
@@ -158,8 +165,7 @@ public final class GatewayCredentialResolver {
               long account = Long.parseLong(c.get("account_generation", String.class));
               boolean tenant = "WEB_TENANT".equals(c.get("kind", String.class));
               boolean global = "WEB_GLOBAL".equals(c.get("kind", String.class));
-              if (!tenant && !global)
-                return Mono.error(rejected());
+              if (!tenant && !global) return Mono.error(rejected());
               Object rawScopes = c.get("scopes");
               if (!(rawScopes instanceof List<?> supplied) || supplied.isEmpty())
                 return Mono.error(rejected());
@@ -231,7 +237,8 @@ public final class GatewayCredentialResolver {
                                     DomainStatus.PERMISSION_DENIED, "ADMIN_GRANT_REQUIRED"));
                           if (!"ADMIN_EMAIL_MFA".equals(facts.assurance()))
                             return Mono.error(
-                                new DomainException(DomainStatus.PERMISSION_DENIED, "MFA_REQUIRED"));
+                                new DomainException(
+                                    DomainStatus.PERMISSION_DENIED, "MFA_REQUIRED"));
                           var adminScope =
                               AdminScope.newBuilder()
                                   .setKind(AdminScope.KindValue.KIND_TENANT_SET)
@@ -299,7 +306,7 @@ public final class GatewayCredentialResolver {
   }
 
   private static String requiredScope(String action) {
-    return Set.of( "getTenant", "getProjectDeletion").contains(action) ? "read" : "write";
+    return Set.of("getTenant", "getProjectDeletion").contains(action) ? "read" : "write";
   }
 
   private record SessionFacts(Long membershipGeneration, String globalRole, String assurance) {}
