@@ -1,5 +1,6 @@
 """TAS-362: comments/worklogs через REST, подписанный RPC и реальные tenant PostgreSQL."""
 import uuid
+from threading import Barrier
 from concurrent.futures import ThreadPoolExecutor
 
 import e2e as e
@@ -79,9 +80,13 @@ class IssueSubresourcesLocal(IssueAclLocal):
         owner.expect('PUT', '/api/v1/projects/' + foreign_project + '/issues/' + issue + '/comments/' + comment['id'], 404, comment_body)
         other.expect('DELETE', foreign_path + '/worklogs/' + work['id'], 404)
         e.require(self.subresource_state(tenant, issue) == before, 'Foreign path or stale version changed effects')
+        start_writes = Barrier(2)
+        def concurrent_update(minutes):
+            start_writes.wait(timeout=10)
+            return owner.request('PUT', work_path, {'spentMinutes': minutes},
+                {'If-Match': '1', 'Idempotency-Key': str(uuid.uuid4())}).status
         with ThreadPoolExecutor(max_workers=2) as pool:
-            outcomes = list(pool.map(lambda minutes: owner.request('PUT', work_path,
-                {'spentMinutes': minutes}, {'If-Match': '1', 'Idempotency-Key': str(uuid.uuid4())}).status, (40, 50)))
+            outcomes = list(pool.map(concurrent_update, (40, 50)))
         e.require(sorted(outcomes) == [200, 409], 'Concurrent worklog CAS did not have one winner')
         # Участник читает, но не меняет чужой комментарий; менеджер worklog проверяется отдельно.
         member = str(uuid.uuid4())
@@ -95,7 +100,8 @@ class IssueSubresourcesLocal(IssueAclLocal):
         client.expect('DELETE', comment_path, 403)
         client.expect('DELETE', work_path, 403)
         e.require(self.subresource_state(tenant, issue) == before, 'Foreign author refusal changed state')
-        authored = client.expect('POST', path + '/comments', 200, comment_body, {'Idempotency-Key': str(uuid.uuid4())}).json()
+        member_comment_key = {'Idempotency-Key': str(uuid.uuid4())}
+        authored = client.expect('POST', path + '/comments', 200, comment_body, member_comment_key).json()
         own_work = client.expect('POST', path + '/worklogs', 201, work_body, {'Idempotency-Key': str(uuid.uuid4())}).json()
         before = self.subresource_state(tenant, issue)
         self.sql('project_db', "UPDATE taska.project_members SET role='VIEWER' WHERE tenant_id='%s' AND project_id='%s' AND user_id='%s';" % (tenant, project, member))
@@ -104,8 +110,11 @@ class IssueSubresourcesLocal(IssueAclLocal):
         e.require(self.subresource_state(tenant, issue) == before, 'Viewer write changed effects')
         self.sql('project_db', "UPDATE taska.project_members SET role='MEMBER' WHERE tenant_id='%s' AND project_id='%s' AND user_id='%s';" % (tenant, project, member))
         self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='SUSPENDED',version=version+1 WHERE tenant_id='%s' AND user_id='%s';" % (tenant, member))
-        e.require(client.request('POST', path + '/comments', comment_body).status in (401, 403), 'Suspended author retained access')
+        e.require(client.request('POST', path + '/comments', comment_body, member_comment_key).status in (401, 403), 'Suspended author replay retained access')
         e.require(self.subresource_state(tenant, issue) == before, 'Suspended author changed effects')
+        self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='REMOVED',version=version+1 WHERE tenant_id='%s' AND user_id='%s';" % (tenant, member))
+        e.require(client.request('POST', path + '/comments', comment_body, member_comment_key).status in (401, 403), 'Removed author replay retained access')
+        e.require(self.subresource_state(tenant, issue) == before, 'Removed membership changed effects')
         self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='ACTIVE',version=version+1 WHERE tenant_id='%s' AND user_id='%s';" % (tenant, member))
         owner.expect('DELETE', path + '/comments/' + authored['id'], 403)
         manager_delete = {'If-Match': '1', 'Idempotency-Key': str(uuid.uuid4())}
@@ -120,7 +129,7 @@ class IssueSubresourcesLocal(IssueAclLocal):
         listed = owner.expect('GET', path + '/comments', 200).json()
         hidden = next(row for row in listed['items'] if row['id'] == authored['id'])
         e.require(hidden['author']['displayName'] == 'Удалённый пользователь' and hidden['body'] == comment_body['body'], 'Deleted author privacy/body contract broken')
-        e.require('Старое приватное имя' not in str(listed) and 'deleted-private' not in str(listed), 'Deleted author profile leaked')
+        e.require('Старое приватное имя' not in str(listed) and 'subresources-member@harness.invalid' not in str(listed), 'Deleted author profile leaked')
         # Архив, soft-delete задачи и отзыв членства запрещают записи без побочных эффектов.
         delete_comment = {'If-Match': '2', 'Idempotency-Key': str(uuid.uuid4())}
         owner.expect('DELETE', comment_path, 204, headers=delete_comment)
@@ -134,7 +143,9 @@ class IssueSubresourcesLocal(IssueAclLocal):
         e.require(panel['timeSpentMinutes'] == active_minutes and panel['remainingEstimateMinutes'] == 120 - active_minutes, 'Panel time totals differ from active worklogs')
         before = self.subresource_state(tenant, issue)
         self.sql('project_db', "UPDATE taska.projects SET archived_at=now() WHERE tenant_id='%s' AND id='%s';" % (tenant, project))
-        e.require(owner.request('POST', path + '/worklogs', work_body).status in (400, 403, 409), 'Archived project accepted worklog')
+        archived = owner.expect('POST', path + '/worklogs', 403, work_body,
+            {'Idempotency-Key': str(uuid.uuid4())}).json()
+        e.require(archived.get('details', {}).get('code') == 'INVALID_STATE', 'Archive refusal lost its cause')
         self.sql('project_db', "UPDATE taska.projects SET archived_at=NULL WHERE tenant_id='%s' AND id='%s';" % (tenant, project))
         e.require(self.subresource_state(tenant, issue) == before, 'Archived refusal changed effects')
         self.sql('issue_db', "UPDATE taska.issues SET deleted_at=now() WHERE tenant_id='%s' AND id='%s';" % (tenant, issue))
@@ -144,7 +155,7 @@ class IssueSubresourcesLocal(IssueAclLocal):
         e.require(owner.request('POST', path + '/comments', comment_body).status in (401, 403), 'Suspended membership retained access')
         e.require(self.subresource_state(tenant, issue) == before, 'Suspended refusal changed state')
         return {key: 'PASS' for key in ('nestedTenantIsolation', 'authorAndManagerRules', 'atomicReplayAndTotals',
-                'concurrentVersionConflict', 'deletedAuthorPrivacy', 'archivedDeletedRevokedRefusal')}
+                'concurrentVersionConflict', 'deletedAuthorPrivacy', 'archivedDeletedRevokedRefusal', 'removedMembershipRefusal')}
 
 
 def main():
