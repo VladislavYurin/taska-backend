@@ -49,7 +49,6 @@ public final class TenantIssueQueryApi {
       ru.taska.api.issue.v1.ListIssuesForBoardRequestBody q) {
     return VerifiedTenantContext.current().flatMap(c -> {
       if (!c.actorId().equals(q.getActorUserId())) return Mono.error(TenantIssueQueries.invalid());
-      if (q.hasQuery() && q.getQuery().strip().length() < properties.search().minQueryLength()) return Mono.error(TenantIssueQueries.invalid());
       UUID project = TenantIssueApi.uuid(q.getProjectId());
       String type = q.hasIssueTypeKey() ? TenantIssueApi.type(q.getIssueTypeKey()) : TenantIssueApi.legacy(q.getIssueType());
       var f = new TenantIssueQueries.Filter(q.hasQuery() ? q.getQuery() : null, type,
@@ -63,7 +62,7 @@ public final class TenantIssueQueryApi {
       var cursor = created || updated ? new TenantIssueQueries.Cursor(
           instant(updated ? q.getAfterUpdatedAt() : q.getAfterCreatedAt()), TenantIssueApi.uuid(q.getAfterId())) : null;
       int limit = q.hasPageSizePerColumn() ? q.getPageSizePerColumn() : properties.pagination().defaultPageSize();
-      if (limit < 1 || limit > properties.pagination().maxPageSize()) return Mono.error(TenantIssueQueries.invalid());
+      if (limit < 1 || limit > 200) return Mono.error(TenantIssueQueries.invalid());
       return access.boardWorkflow(project, type).flatMap(w -> {
         var ordering = q.hasColumnOrdering() ? java.util.Set.copyOf(q.getColumnOrdering().getUpdatedStatusKeysList()) : w.done();
         if (ordering.stream().anyMatch(k -> k.isBlank() || k.length() > 100)) return Mono.error(TenantIssueQueries.invalid());

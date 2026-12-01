@@ -12,6 +12,12 @@
 - **THEN** REST и прямой RPC отказывают без раскрытия данных и без записи
 ### Requirement: Board contract
 Система SHALL сохранять фильтры, порядок, курсоры и ограничения колонок; DONE определяется workflow authority.
+#### Scenario: Published board boundaries
+- **WHEN** доска запрошена с query из одного символа или pageSize=200
+- **THEN** сохраняется опубликованный контракт без ограничения размером страницы поиска
+#### Scenario: Obsolete own status
+- **WHEN** статус своей задачи отсутствует в текущем workflow её типа
+- **THEN** задача и её total остаются в unplaced, а не исчезают
 #### Scenario: Empty cursor page
 - **WHEN** курсор находится за последней задачей колонки
 - **THEN** страница пуста, total отражает полный разрешённый фильтр, hasMore=false

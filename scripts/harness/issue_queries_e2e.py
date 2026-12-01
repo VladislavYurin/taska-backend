@@ -48,11 +48,26 @@ class IssueQueriesLocal(IssueAclLocal):
         empty = owner.expect('GET', query + '&page=9', 200).json()
         e.require(empty['totalCount'] == 3 and not empty['items'], 'Empty page lost count')
         owner.expect('GET', '/api/v1/issues/search?' + urlencode({'projectId': projects[1]}), 404)
-        board = owner.expect('GET', '/api/v1/projects/' + project + '/board?' + urlencode({'issueType': 'TASK', 'pageSizePerColumn': 1}), 200).json()
+        board = owner.expect('GET', '/api/v1/projects/' + project + '/board?' + urlencode({'issueType': 'TASK', 'pageSizePerColumn': 1, 'query': 'Q'}), 200).json()
         rows = [row for column in board['columns'] for row in column['issues']] + board['unplacedIssues']
         e.require(rows and {row['id'] for row in rows} <= set(issues[0]), 'Board leaked foreign issue')
         column = next(c for c in board['columns'] if c['issues'])
         e.require(column['totalCount'] == 3 and len(column['issues']) == 1 and column['hasMore'], 'Board window lost filtered total')
+        column_path = '/api/v1/projects/' + project + '/board/columns/' + column['statusKey'] + '/issues'
+        large = owner.expect('GET', column_path + '?' + urlencode({'issueType': 'TASK', 'pageSize': 200, 'query': 'Q'}), 200).json()
+        e.require(len(large['issues']) == 3 and not large['hasMore'], 'Published board pageSize=200 is not supported')
+        seen = [column['issues'][0]['id']]
+        last = column['issues'][0]
+        for _ in range(3):
+            cursor_page = owner.expect('GET', column_path + '?' + urlencode({'issueType': 'TASK', 'pageSize': 1, 'query': 'Q',
+                'afterCreatedAt': last['createdAt'], 'afterId': last['id']}), 200).json()
+            e.require(cursor_page['totalCount'] == 3, 'Cursor lost original filtered total')
+            if not cursor_page['issues']:
+                e.require(not cursor_page['hasMore'], 'Empty cursor page hasMore is true')
+                break
+            last = cursor_page['issues'][-1]
+            seen.extend(row['id'] for row in cursor_page['issues'])
+        e.require(len(seen) == 3 and set(seen) == set(issues[0]), 'Board cursor repeated or skipped issues')
         rpc = self.probe(owner, actor, tenant, project, mode='queries', foreignProject=projects[1])
         self.sql('project_db', "UPDATE taska.projects SET archived_at=now() WHERE tenant_id='%s' AND id='%s';" % (tenant, project))
         archived = owner.expect('GET', query, 200).json()

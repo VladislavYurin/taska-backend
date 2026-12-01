@@ -602,4 +602,27 @@ class TenantIssueQueryIntegrationTest {
     assertEquals(Set.of(active), as(A, ACTOR, "listIssuesForBoard", primary.directoryMembers(List.of(removed, active))).block(WAIT));
   }
 
+  @Test
+  void publicBoardAcceptsPublishedPageLimitAndOneCharacterQuery() {
+    var created = seed(A, PROJECT, "query boundary");
+    var metadata = org.mockito.Mockito.mock(TenantIssueMetadataApi.class);
+    when(metadata.enrich(org.mockito.ArgumentMatchers.any(ru.taska.api.issue.v1.IssueResponse.class),
+        org.mockito.ArgumentMatchers.anyString())).thenAnswer(call -> Mono.just(call.getArgument(0)));
+    when(f.access.directoryMembers(anyList())).thenReturn(Mono.just(Set.of()));
+    var api = new TenantIssueQueryApi(queries, f.access, metadata,
+        new ru.taska.config.props.IssueProperties(null,
+            new ru.taska.config.props.IssueProperties.Pagination(20, 100), null, null, null, null,
+            new ru.taska.config.props.IssueProperties.Search(3), null));
+    var q = ru.taska.api.issue.v1.ListIssuesForBoardRequestBody.newBuilder().setProjectId(PROJECT.toString())
+        .setActorUserId(ACTOR.toString()).setIssueTypeKey("TASK").setStatusKey("TODO")
+        .setPageSizePerColumn(200).setQuery("q").build();
+    var page = as(A, ACTOR, "listIssuesForBoard", api.board(q)).block(WAIT);
+    assertEquals(1, page.getTotalCount());
+    assertEquals(1, page.getBoardReadVersion());
+    assertEquals(created.id().toString(), page.getIssues(0).getId());
+    assertFalse(page.getHasMore());
+    assertEquals(DomainStatus.INVALID_ARGUMENT,
+        denied(api.board(q.toBuilder().setPageSizePerColumn(201).build()), "listIssuesForBoard").getStatus());
+  }
+
 }

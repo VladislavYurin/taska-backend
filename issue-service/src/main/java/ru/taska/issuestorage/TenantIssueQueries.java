@@ -18,8 +18,7 @@ public final class TenantIssueQueries {
     public Filter {
       labels = List.copyOf(labels);
       if (labels.size() > 100) throw invalid();
-      if (text != null && text.length() > 500
-          || type != null && !type.matches("[A-Z][A-Z0-9_]{1,31}")
+      if (type != null && !type.matches("[A-Z][A-Z0-9_]{1,31}")
           || status != null && (status.isBlank() || status.length() > 100)
           || priority != null && !Set.of("LOW", "MEDIUM", "HIGH").contains(priority))
         throw invalid();
@@ -74,7 +73,7 @@ public final class TenantIssueQueries {
       java.util.Objects.requireNonNull(filter);
       if (filter.type() == null
           || perColumn < 1
-          || perColumn > 100
+          || perColumn > 200
           || after != null && filter.status() == null) throw invalid();
     }
   }
