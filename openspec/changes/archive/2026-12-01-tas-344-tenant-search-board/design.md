@@ -12,3 +12,6 @@ Tenant predicate и разрешённые project IDs входят в исхо�
 
 ## Migration Plan
 Добавочный changeset индексов после текущих owner migrations. Активация managed trust edges остаётся операторской; merge/deploy не выполняются.
+
+## Совместимость публичного чтения
+Полный scope поиска запрашивается через добавочные include_archived/includes_archived поля ListMyProjects; без подтверждения нового producer запрос завершается UNAVAILABLE. Обычная выдача проектов сохраняет прежний фильтр архива. Доска сохраняет опубликованные pageSize до 200 и query от одного символа; поиск использует собственные IssueProperties. Устаревший статус своей задачи сохраняется в unplaced.
