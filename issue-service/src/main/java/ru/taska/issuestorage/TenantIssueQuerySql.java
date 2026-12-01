@@ -59,8 +59,6 @@ final class TenantIssueQuerySql {
 
   Mono<BoardPage> board(Board q, Workflow w) {
     String filtered = filtered(List.of(q.project()), q.filter());
-    bindings.put("statuses", w.statuses());
-    filtered += " AND status_key IN (:statuses)";
     String done = "false";
     if (!w.done().isEmpty()) {
       bindings.put("done", w.done());

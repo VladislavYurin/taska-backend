@@ -145,10 +145,13 @@ public final class PrimaryIssueAccess implements TenantIssueAccess {
         projectRpc, ProjectServiceGrpc.getListMyProjectsMethod().getFullMethodName(),
         "listMyProjects", c -> ru.taska.api.project.v1.ListMyProjectsRequest.newBuilder()
             .setContext(c).setHeader(c.getHeader()).setBody(
-                ru.taska.api.project.v1.ListMyProjectsRequestBody.newBuilder().setUserId(parent.actorId())).build(),
+                ru.taska.api.project.v1.ListMyProjectsRequestBody.newBuilder().setUserId(parent.actorId()).setIncludeArchived(true)).build(),
         (q, a) -> ReactorProjectServiceGrpc.newReactorStub(reads.channel("project-service"))
             .withInterceptors(a).withDeadlineAfter(5, java.util.concurrent.TimeUnit.SECONDS).listMyProjects(q)))
-        .map(page -> page.getProjectResponseList().stream().map(p -> UUID.fromString(p.getId())).distinct().toList());
+        .map(page -> {
+          if (!page.hasIncludesArchived() || !page.getIncludesArchived()) throw fail(DomainStatus.UNAVAILABLE, "FULL_PROJECT_SCOPE_UNAVAILABLE");
+          return page.getProjectResponseList().stream().map(p -> UUID.fromString(p.getId())).distinct().toList();
+        });
   }
 
   public Mono<ReadBatch> readMany(List<UUID> ids) {

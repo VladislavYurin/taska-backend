@@ -25,7 +25,7 @@ class IssueQueriesLocal(IssueAclLocal):
             result = []
             for i in range(3):
                 result.append(client.expect('POST', '/api/v1/projects/' + project + '/issues', 201,
-                    {'issueType': 'TASK', 'summary': 'Query fixture ' + str(i), 'priority': 'MEDIUM'},
+                    {'issueType': 'TASK', 'summary': 'Query fixture ' + str(i), 'description': 'Owned query fixture', 'priority': 'MEDIUM'},
                     {'Idempotency-Key': str(uuid.uuid4())}).json()['id'])
             issues.append(result)
         tenant, owner = clients[0]
@@ -46,7 +46,14 @@ class IssueQueriesLocal(IssueAclLocal):
         column = next(c for c in board['columns'] if c['issues'])
         e.require(column['totalCount'] == 3 and len(column['issues']) == 1 and column['hasMore'], 'Board window lost filtered total')
         rpc = self.probe(owner, actor, tenant, project, mode='queries', foreignProject=projects[1])
-        return {'rpc': rpc, 'checks': ['global-search-scope', 'search-pagination', 'empty-page-total', 'foreign-project-denied', 'board-scope', 'board-window-total']}
+        self.sql('project_db', "UPDATE taska.projects SET archived_at=now() WHERE tenant_id='%s' AND id='%s';" % (tenant, project))
+        archived = owner.expect('GET', query, 200).json()
+        e.require(archived['totalCount'] == 3, 'Global search silently omitted readable archived project')
+        self.sql('project_db', "UPDATE taska.projects SET archived_at=NULL WHERE tenant_id='%s' AND id='%s';" % (tenant, project))
+        self.sql('issue_db', "UPDATE taska.issues SET status_key='RETIRED_STATUS' WHERE tenant_id='%s' AND id='%s';" % (tenant, issues[0][0]))
+        unplaced = owner.expect('GET', '/api/v1/projects/' + project + '/board?issueType=TASK', 200).json()
+        e.require(unplaced['unplacedTotalCount'] == 1 and unplaced['unplacedIssues'][0]['id'] == issues[0][0], 'Obsolete status disappeared from unplaced')
+        return {'archivedSearch': 'PASS', 'unplaced': 'PASS', 'rpc': rpc, 'checks': ['global-search-scope', 'search-pagination', 'empty-page-total', 'foreign-project-denied', 'board-scope', 'board-window-total']}
 
 
 if __name__ == '__main__':

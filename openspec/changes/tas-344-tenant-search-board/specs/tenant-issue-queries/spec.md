@@ -4,6 +4,9 @@
 #### Scenario: Foreign company
 - **WHEN** пользователь A ищет совпадающие ключи или метки компаний A/B
 - **THEN** строки и агрегаты содержат только разрешённые данные A
+#### Scenario: Readable archived project
+- **WHEN** глобальный поиск выполняется без projectId и доступный проект архивирован
+- **THEN** его задачи не теряются из scope; обычный список проектов сохраняет прежний фильтр архива
 #### Scenario: Revoked authority
 - **WHEN** membership или project permission отозваны
 - **THEN** REST и прямой RPC отказывают без раскрытия данных и без записи

@@ -530,13 +530,21 @@ class TenantIssueQueryIntegrationTest {
             new ru.taska.config.props.IssueProperties.Pagination(20, 100), null, null, null, null,
             new ru.taska.config.props.IssueProperties.Search(3), null));
     when(f.access.visibleProjects()).thenReturn(Mono.just(List.of(PROJECT)));
+    when(f.access.readMany(List.of(PROJECT))).thenAnswer(call -> VerifiedTenantContext.current().map(c ->
+        new TenantIssueAccess.ReadBatch(List.of(permit(c, PROJECT)), 50L, false, java.util.Map.of(PROJECT,
+            ru.taska.api.project.v1.ProjectShortInfo.newBuilder().setId(PROJECT.toString()).setKey("CURRENT")
+                .addIssueTypes(ru.taska.api.project.v1.ProjectIssueTypeResponse.newBuilder().setCode("TASK")
+                    .setName("Задача").setColor("#123456").setShape("diamond")).build()))));
     var q = ru.taska.api.issue.v1.SearchIssuesRequestBody.newBuilder().setActorUserId(ACTOR.toString())
         .setIssueType(ru.taska.api.issue.v1.IssueType.ISSUE_TYPE_TASK)
         .setPriority(ru.taska.api.issue.v1.IssuePriority.ISSUE_PRIORITY_MEDIUM).setPageSize(1).build();
     var page = as(A, ACTOR, "searchIssues", api.search(q)).block(WAIT);
     assertEquals(1, page.getTotalCount());
     assertEquals(created.id().toString(), page.getIssues(0).getId());
-    assertEquals("ABC", page.getIssues(0).getProjectKey());
+    assertEquals("CURRENT", page.getIssues(0).getProjectKey());
+    assertEquals("Задача", page.getIssues(0).getIssueTypeName());
+    assertEquals("diamond", page.getIssues(0).getIssueTypeShape());
+    assertFalse(page.getIssues(0).hasIssueTypeIcon());
     var empty = as(A, ACTOR, "searchIssues", api.search(q.toBuilder().setPage(9).build())).block(WAIT);
     assertEquals(1, empty.getTotalCount());
     assertEquals(0, empty.getIssuesCount());
@@ -552,6 +560,46 @@ class TenantIssueQueryIntegrationTest {
         new Filter(null, "TASK", "TODO", null, null, null), true, 1, null, null, Set.of("TODO")))).block(WAIT);
     assertEquals(first.id(), page.issues().getFirst().issue().identity().id());
     assertEquals(2, page.total());
+  }
+
+  @Test
+  void obsoleteWorkflowStatusRemainsVisibleForUnplacedColumn() {
+    var created = seed(A, PROJECT, "unplaced");
+    sql("UPDATE taska.issues SET status_key='RETIRED_STATUS' WHERE id='" + created.id() + "'");
+    var page = board(null, false, 10, null, null);
+    assertEquals(1, page.total());
+    assertEquals("RETIRED_STATUS", page.issues().getFirst().issue().statusKey());
+  }
+
+  @Test
+  void labelFilterIsAppliedBeforeTotalsAndIgnoresDeletedLabels() {
+    var created = seed(A, PROJECT, "labelled");
+    seed(A, PROJECT, "without label");
+    var label = UUID.randomUUID();
+    sql("INSERT INTO taska.project_labels(tenant_id,id,project_id,name,color,created_by) VALUES('" + A + "','" + label + "','" + PROJECT + "','visible','#123456','" + ACTOR + "');"
+        + "INSERT INTO taska.issue_labels(tenant_id,project_id,issue_id,label_id,created_by) VALUES('" + A + "','" + PROJECT + "','" + created.id() + "','" + label + "','" + ACTOR + "')");
+    var filter = new Filter(null, "TASK", null, null, null, null, List.of(label));
+    var request = new Board(PROJECT, filter, true, 1, null, null);
+    var page = as(A, ACTOR, "listIssuesForBoard", queries.board(request)).block(WAIT);
+    assertEquals(1, page.total());
+    assertEquals(created.id(), page.issues().getFirst().issue().identity().id());
+    sql("UPDATE taska.project_labels SET deleted_at=now() WHERE id='" + label + "'");
+    assertEquals(0, as(A, ACTOR, "listIssuesForBoard", queries.board(request)).block(WAIT).total());
+  }
+
+  @Test
+  void directoryMembershipUsesUuidRatherThanBatchPosition() {
+    var reads = org.mockito.Mockito.mock(ru.taska.capability.ManagedDomainReads.class);
+    var primary = new PrimaryIssueAccess(org.mockito.Mockito.mock(ru.taska.capability.TenantDecisionFacts.class), reads,
+        org.mockito.Mockito.mock(ru.taska.security.tenant.RpcContextSecurity.class));
+    var removed = UUID.randomUUID();
+    var active = UUID.randomUUID();
+    when(reads.memberships(A, List.of(removed, active))).thenReturn(Mono.just(
+        ru.taska.api.b2b.v1.MembershipValidationBatch.newBuilder()
+            .addItems(ru.taska.api.b2b.v1.MembershipValidation.newBuilder().setUserId(active.toString()).setFound(true)
+                .setMembership(ru.taska.api.b2b.v1.MembershipSnapshot.newBuilder().setState(ru.taska.api.b2b.v1.Membership.StateValue.STATE_ACTIVE)))
+            .addItems(ru.taska.api.b2b.v1.MembershipValidation.newBuilder().setUserId(removed.toString()).setFound(false)).build()));
+    assertEquals(Set.of(active), as(A, ACTOR, "listIssuesForBoard", primary.directoryMembers(List.of(removed, active))).block(WAIT));
   }
 
 }
