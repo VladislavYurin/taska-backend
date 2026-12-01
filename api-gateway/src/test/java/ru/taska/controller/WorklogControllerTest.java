@@ -86,6 +86,7 @@ class WorklogControllerTest {
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(contextFactory, "nodeId", "gateway-test-node");
+        webTestClient = webTestClient.mutate().defaultHeader("Idempotency-Key", "owned-test-request").build();
     }
 
     // ============ GET /worklogs ============
@@ -101,7 +102,7 @@ class WorklogControllerTest {
         Mockito.when(worklogClient.listIssueWorklogs(
                         Mockito.eq(ISSUE_ID.toString()),
                         Mockito.eq(0), Mockito.eq(20),
-                        Mockito.any(GatewayContext.class)))
+                        Mockito.any(GatewayContext.class), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class)))
                 .thenReturn(Mono.just(response));
 
         webTestClient.get()
@@ -138,7 +139,7 @@ class WorklogControllerTest {
         Mockito.when(worklogClient.listIssueWorklogs(
                         Mockito.eq(ISSUE_ID.toString()),
                         Mockito.eq(0), Mockito.eq(20),
-                        Mockito.any(GatewayContext.class)))
+                        Mockito.any(GatewayContext.class), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class)))
                 .thenReturn(Mono.error(Status.PERMISSION_DENIED.asRuntimeException()));
 
         webTestClient.get()
@@ -160,7 +161,7 @@ class WorklogControllerTest {
         Mockito.when(worklogClient.listIssueWorklogs(
                         Mockito.eq(ISSUE_ID.toString()),
                         Mockito.eq(0), Mockito.eq(20),
-                        Mockito.any(GatewayContext.class)))
+                        Mockito.any(GatewayContext.class), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class)))
                 .thenReturn(Mono.error(Status.NOT_FOUND.asRuntimeException()));
 
         webTestClient.get()
@@ -185,7 +186,7 @@ class WorklogControllerTest {
     void explicitPageShouldReachClient() {
         mockAuthenticatedUser();
         var response = new ListIssueWorklogsResponseDto().items(List.of()).page(3).pageSize(100).totalCount(250L).hasMore(false);
-        Mockito.when(worklogClient.listIssueWorklogs(Mockito.eq(ISSUE_ID.toString()), Mockito.eq(3), Mockito.eq(100), Mockito.any()))
+        Mockito.when(worklogClient.listIssueWorklogs(Mockito.eq(ISSUE_ID.toString()), Mockito.eq(3), Mockito.eq(100), Mockito.any(), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class)))
                 .thenReturn(Mono.just(response));
         webTestClient.get().uri(WORKLOGS_URI + "?page=3&pageSize=100", PROJECT_ID, ISSUE_ID)
                 .header(HttpHeaders.AUTHORIZATION, TOKEN).exchange().expectStatus().isOk()
@@ -207,7 +208,7 @@ class WorklogControllerTest {
         Mockito.when(worklogClient.addIssueWorklog(
                         Mockito.eq(ISSUE_ID.toString()),
                         Mockito.any(Mono.class),
-                        Mockito.any(GatewayContext.class)))
+                        Mockito.any(GatewayContext.class), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class)))
                 .thenReturn(Mono.just(response));
 
         webTestClient.post()
@@ -226,7 +227,7 @@ class WorklogControllerTest {
         Mockito.verify(worklogClient).addIssueWorklog(
                 Mockito.eq(ISSUE_ID.toString()),
                 Mockito.any(Mono.class),
-                contextCaptor.capture());
+                contextCaptor.capture(), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class));
 
         Assertions.assertThat(contextCaptor.getValue().userContext().userId()).isEqualTo(USER_ID);
     }
@@ -354,7 +355,7 @@ class WorklogControllerTest {
         Mockito.when(worklogClient.addIssueWorklog(
                         Mockito.eq(ISSUE_ID.toString()),
                         Mockito.any(Mono.class),
-                        Mockito.any(GatewayContext.class)))
+                        Mockito.any(GatewayContext.class), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class)))
                 .thenReturn(Mono.error(Status.NOT_FOUND.asRuntimeException()));
 
         webTestClient.post()
@@ -385,7 +386,7 @@ class WorklogControllerTest {
                         Mockito.eq(ISSUE_ID.toString()),
                         Mockito.eq(WORKLOG_ID.toString()),
                         Mockito.any(Mono.class),
-                        Mockito.any(GatewayContext.class)))
+                        Mockito.any(GatewayContext.class), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class)))
                 .thenReturn(Mono.just(response));
 
         webTestClient.put()
@@ -435,7 +436,7 @@ class WorklogControllerTest {
                         Mockito.eq(ISSUE_ID.toString()),
                         Mockito.eq(WORKLOG_ID.toString()),
                         Mockito.any(Mono.class),
-                        Mockito.any(GatewayContext.class)))
+                        Mockito.any(GatewayContext.class), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class)))
                 .thenReturn(Mono.error(Status.PERMISSION_DENIED.asRuntimeException()));
 
         webTestClient.put()
@@ -472,7 +473,7 @@ class WorklogControllerTest {
         Mockito.when(worklogClient.deleteIssueWorklog(
                         Mockito.eq(ISSUE_ID.toString()),
                         Mockito.eq(WORKLOG_ID.toString()),
-                        Mockito.any(GatewayContext.class)))
+                        Mockito.any(GatewayContext.class), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class)))
                 .thenReturn(Mono.empty());
 
         webTestClient.delete()
@@ -486,7 +487,7 @@ class WorklogControllerTest {
         Mockito.verify(worklogClient).deleteIssueWorklog(
                 Mockito.eq(ISSUE_ID.toString()),
                 Mockito.eq(WORKLOG_ID.toString()),
-                Mockito.any(GatewayContext.class));
+                Mockito.any(GatewayContext.class), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class));
     }
 
     @Test
@@ -497,7 +498,7 @@ class WorklogControllerTest {
         Mockito.when(worklogClient.deleteIssueWorklog(
                         Mockito.eq(ISSUE_ID.toString()),
                         Mockito.eq(WORKLOG_ID.toString()),
-                        Mockito.any(GatewayContext.class)))
+                        Mockito.any(GatewayContext.class), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class)))
                 .thenReturn(Mono.error(Status.NOT_FOUND.asRuntimeException()));
 
         webTestClient.delete()
@@ -587,7 +588,7 @@ class WorklogControllerTest {
         Mockito.when(worklogClient.addIssueWorklog(
                         Mockito.eq(ISSUE_ID.toString()),
                         Mockito.any(Mono.class),
-                        Mockito.any(GatewayContext.class)))
+                        Mockito.any(GatewayContext.class), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class)))
                 .thenAnswer(inv -> {
                     Mono<AddIssueWorklogRequestDto> body = inv.getArgument(1);
                     return body.map(dto -> worklogDto());
@@ -642,7 +643,7 @@ class WorklogControllerTest {
                         Mockito.eq(ISSUE_ID.toString()),
                         Mockito.eq(WORKLOG_ID.toString()),
                         Mockito.any(Mono.class),
-                        Mockito.any(GatewayContext.class)))
+                        Mockito.any(GatewayContext.class), Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class)))
                 .thenAnswer(inv -> {
                     Mono<UpdateIssueWorklogRequestDto> body = inv.getArgument(2);
                     return body.doOnNext(received::set).map(responseFactory);

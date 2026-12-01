@@ -16,13 +16,14 @@ import ru.taska.filter.GatewayRequestExecutor;
 import ru.taska.transport.grpc.GrpcIssueWorklogServiceClient;
 
 import java.util.UUID;
+import ru.taska.transport.grpc.IssueSubresourceScope;
 
 /**
  * REST-контроллер для работы с worklog у задач.
  * Делегирует обработку запросов {@link GatewayRequestExecutor}
  * и взаимодействие с issue-сервисом через {@link GrpcIssueWorklogServiceClient}.
  *
- * projectId в пути используется только для REST-иерархии/читаемости URL и не участвует в авторизации.
+ * projectId передаётся в подписанное тело RPC и проверяется вместе с issueId и ACL проекта.
  */
 @RestController
 @RequiredArgsConstructor
@@ -35,6 +36,7 @@ public class WorklogController implements WorklogsApi {
      */
     @Override
     public Mono<ResponseEntity<IssueWorklogResponseDto>> addIssueWorklog(
+            String idempotencyKey,
             UUID projectId,
             UUID issueId,
             Mono<AddIssueWorklogRequestDto> requestDto,
@@ -44,7 +46,8 @@ public class WorklogController implements WorklogsApi {
                 worklogClient.addIssueWorklog(
                         issueId.toString(),
                         requestDto,
-                        context
+                        context,
+                        IssueSubresourceScope.from(projectId, exchange, context.requestId())
                 ).map(responseBody ->
                         ResponseEntity.status(HttpStatus.CREATED).body(responseBody)
                 ));
@@ -55,16 +58,19 @@ public class WorklogController implements WorklogsApi {
      */
     @Override
     public Mono<ResponseEntity<Void>> deleteIssueWorklog(
+            String idempotencyKey,
             UUID projectId,
             UUID issueId,
             UUID worklogId,
+            String ifMatch,
             ServerWebExchange exchange
     ) {
         return executor.execute(exchange, EndpointSecurity.PROTECTED, context ->
                 worklogClient.deleteIssueWorklog(
                         issueId.toString(),
                         worklogId.toString(),
-                        context
+                        context,
+                        IssueSubresourceScope.from(projectId, exchange, context.requestId())
                 ).thenReturn(ResponseEntity.noContent().build()));
     }
 
@@ -84,7 +90,8 @@ public class WorklogController implements WorklogsApi {
                         issueId.toString(),
                         page,
                         pageSize,
-                        context
+                        context,
+                        IssueSubresourceScope.from(projectId, exchange, context.requestId())
                 ).map(ResponseEntity::ok));
     }
 
@@ -93,10 +100,12 @@ public class WorklogController implements WorklogsApi {
      */
     @Override
     public Mono<ResponseEntity<IssueWorklogResponseDto>> updateIssueWorklog(
+            String idempotencyKey,
             UUID projectId,
             UUID issueId,
             UUID worklogId,
             Mono<UpdateIssueWorklogRequestDto> request,
+            String ifMatch,
             ServerWebExchange exchange
     ) {
         return executor.execute(exchange, EndpointSecurity.PROTECTED, context ->
@@ -104,7 +113,8 @@ public class WorklogController implements WorklogsApi {
                         issueId.toString(),
                         worklogId.toString(),
                         request,
-                        context
+                        context,
+                        IssueSubresourceScope.from(projectId, exchange, context.requestId())
                 ).map(ResponseEntity::ok));
     }
 

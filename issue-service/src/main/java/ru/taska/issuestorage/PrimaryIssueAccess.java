@@ -46,6 +46,7 @@ import ru.taska.security.tenant.VerifiedTenantContext;
  * берутся из запроса задачи.
  */
 public final class PrimaryIssueAccess implements TenantIssueAccess {
+  private final Set<String> manageWorklogRoles;
   private final TenantDecisionFacts facts;
   private final ManagedDomainReads reads;
   private final ProjectAccessClient projects;
@@ -53,6 +54,15 @@ public final class PrimaryIssueAccess implements TenantIssueAccess {
 
   public PrimaryIssueAccess(
       TenantDecisionFacts facts, ManagedDomainReads reads, RpcContextSecurity security) {
+    this(facts, reads, security, Set.of("ADMIN"));
+  }
+
+  public PrimaryIssueAccess(
+      TenantDecisionFacts facts,
+      ManagedDomainReads reads,
+      RpcContextSecurity security,
+      Set<String> manageWorklogRoles) {
+    this.manageWorklogRoles = Set.copyOf(manageWorklogRoles);
     this.facts = facts;
     this.reads = reads;
     projects = new ProjectAccessClient(reads, security, "issue-service");
@@ -69,11 +79,15 @@ public final class PrimaryIssueAccess implements TenantIssueAccess {
             && action != Action.ISSUE_SEARCH
             && action != Action.LABEL_READ
             && action != Action.WATCHER_READ
-            && action != Action.ATTACHMENT_READ;
+            && action != Action.ATTACHMENT_READ
+            && action != Action.COMMENT_READ
+            && action != Action.WORKLOG_READ;
     boolean metadata =
         action.name().startsWith("LABEL_")
             || action.name().startsWith("WATCHER_")
-            || action.name().startsWith("ATTACHMENT_");
+            || action.name().startsWith("ATTACHMENT_")
+            || action.name().startsWith("COMMENT_")
+            || action.name().startsWith("WORKLOG_");
     return (metadata
             ? facts.currentAdministrative(write ? "write" : "read")
             : facts.current(write ? "write" : "read"))
@@ -120,7 +134,10 @@ public final class PrimaryIssueAccess implements TenantIssueAccess {
                                           d.auditRequired(),
                                           d.bypassedRestrictions().stream()
                                               .map(Enum::name)
-                                              .collect(java.util.stream.Collectors.toSet())));
+                                              .collect(java.util.stream.Collectors.toSet()),
+                                          manageWorklogRoles.contains(role.name())
+                                              || frame.companyAdmin(),
+                                          frame.webAdmin()));
                         }));
   }
 

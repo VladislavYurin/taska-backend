@@ -78,6 +78,7 @@ class CommentControllerTest {
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(contextFactory, "nodeId", "gateway-test-node");
+        webTestClient = webTestClient.mutate().defaultHeader("Idempotency-Key", "owned-test-request").build();
     }
 
     // ========== LIST COMMENTS ==========
@@ -108,7 +109,7 @@ class CommentControllerTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
-        )).thenReturn(Mono.just(response));
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.just(response));
 
         // Act & Assert
         webTestClient.get()
@@ -140,7 +141,7 @@ class CommentControllerTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
-        )).thenReturn(Mono.just(response));
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.just(response));
 
         // Act & Assert
         webTestClient.get()
@@ -195,7 +196,7 @@ class CommentControllerTest {
                 Mockito.any(UUID.class),
                 Mockito.anyString(),
                 Mockito.any()
-        )).thenReturn(Mono.just(response));
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.just(response));
 
         // Act & Assert
         webTestClient.post()
@@ -248,7 +249,7 @@ class CommentControllerTest {
                 Mockito.any(UUID.class),
                 Mockito.anyString(),
                 Mockito.any()
-        )).thenReturn(Mono.error(new ResponseStatusException(HttpStatus.FORBIDDEN, "Access Denied")));
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.error(new ResponseStatusException(HttpStatus.FORBIDDEN, "Access Denied")));
 
         // Act & Assert
         webTestClient.post()
@@ -279,7 +280,7 @@ class CommentControllerTest {
                 Mockito.any(UUID.class),
                 Mockito.anyString(),
                 Mockito.any()
-        )).thenReturn(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Issue not found")));
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Issue not found")));
 
         // Act & Assert
         webTestClient.post()
@@ -323,7 +324,7 @@ class CommentControllerTest {
                 Mockito.any(UUID.class),
                 Mockito.anyString(),
                 Mockito.any()
-        )).thenReturn(Mono.just(response));
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.just(response));
 
         // Act & Assert
         webTestClient.put()
@@ -357,7 +358,7 @@ class CommentControllerTest {
                 Mockito.any(UUID.class),
                 Mockito.anyString(),
                 Mockito.any()
-        )).thenReturn(Mono.error(new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the author can modify this comment")));
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.error(new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the author can modify this comment")));
 
         // Act & Assert
         webTestClient.put()
@@ -389,7 +390,7 @@ class CommentControllerTest {
                 Mockito.any(UUID.class),
                 Mockito.anyString(),
                 Mockito.any()
-        )).thenReturn(Mono.error(new ResponseStatusException(
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.error(new ResponseStatusException(
                 HttpStatus.CONFLICT,
                 "Comment was modified by another user. Please refresh and try again."
         )));
@@ -424,7 +425,7 @@ class CommentControllerTest {
                 Mockito.any(UUID.class),
                 Mockito.anyString(),
                 Mockito.any()
-        )).thenReturn(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Comment not found")));
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Comment not found")));
 
         // Act & Assert
         webTestClient.put()
@@ -454,7 +455,7 @@ class CommentControllerTest {
                 Mockito.any(UUID.class),
                 Mockito.any(UUID.class),
                 Mockito.any()
-        )).thenReturn(Mono.empty());
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.empty());
 
         // Act & Assert
         webTestClient.delete()
@@ -478,7 +479,7 @@ class CommentControllerTest {
                 Mockito.any(UUID.class),
                 Mockito.any(UUID.class),
                 Mockito.any()
-        )).thenReturn(Mono.error(new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the author can delete the comment")));
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.error(new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the author can delete the comment")));
 
         // Act & Assert
         webTestClient.delete()
@@ -504,7 +505,7 @@ class CommentControllerTest {
                 Mockito.any(UUID.class),
                 Mockito.any(UUID.class),
                 Mockito.any()
-        )).thenReturn(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Comment not found")));
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Comment not found")));
 
         // Act & Assert
         webTestClient.delete()
@@ -577,7 +578,7 @@ class CommentControllerTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
-        )).thenReturn(Mono.error(Status.UNAVAILABLE.withDescription("Service Unavailable").asRuntimeException()));
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.error(Status.UNAVAILABLE.withDescription("Service Unavailable").asRuntimeException()));
 
         // Act & Assert
         webTestClient.get()
@@ -601,7 +602,7 @@ class CommentControllerTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
-        )).thenReturn(Mono.error(Status.DEADLINE_EXCEEDED.withDescription("Timeout Exceeded").asRuntimeException()));
+        , Mockito.any(ru.taska.transport.grpc.IssueSubresourceScope.class))).thenReturn(Mono.error(Status.DEADLINE_EXCEEDED.withDescription("Timeout Exceeded").asRuntimeException()));
 
         // Act & Assert
         webTestClient.get()

@@ -12,9 +12,14 @@
           "type" : "string",
           "minLength" : 1,
           "maxLength" : 10000
+        },
+        "idempotency_key" : {
+          "type" : "string",
+          "pattern" : "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "format" : "uuid"
         }
       },
-      "required" : [ "issue_key", "body" ],
+      "required" : [ "issue_key", "body", "idempotency_key" ],
       "additionalProperties" : false,
       "$schema" : "https://json-schema.org/draft/2020-12/schema"
     },
@@ -1532,9 +1537,14 @@
           "type" : "string",
           "minLength" : 0,
           "maxLength" : 2000
+        },
+        "idempotency_key" : {
+          "type" : "string",
+          "pattern" : "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "format" : "uuid"
         }
       },
-      "required" : [ "issue_key", "spent_minutes", "work_date" ],
+      "required" : [ "issue_key", "spent_minutes", "work_date", "idempotency_key" ],
       "additionalProperties" : false,
       "$schema" : "https://json-schema.org/draft/2020-12/schema"
     },
@@ -1731,7 +1741,7 @@
               "format" : "uuid"
             },
             "author" : {
-              "description" : "Профиль автора в списке worklogs, включая бывших участников проекта. Null при недоступном профиле; authorUserId сохраняется. В ответах записи поле может отсутствовать.",
+              "description" : "Текущий профиль автора. В tenant-storage отсутствующий или недоступный профиль отображается как «Удалённый пользователь» без старых персональных данных; authorUserId сохраняется. Legacy-ответы могут не содержать поле.",
               "$ref" : "#/$defs/NullableUserSummaryDto"
             },
             "spentMinutes" : {
@@ -2941,42 +2951,42 @@
         },
         "story_points" : {
           "anyOf" : [ {
-            "type" : "number",
-            "minimum" : 0
+            "minimum" : 0,
+            "type" : "number"
           }, {
             "type" : "null"
           } ]
         },
         "start_date" : {
           "anyOf" : [ {
-            "type" : "string",
-            "format" : "date"
+            "format" : "date",
+            "type" : "string"
           }, {
             "type" : "null"
           } ]
         },
         "due_date" : {
           "anyOf" : [ {
-            "type" : "string",
-            "format" : "date"
+            "format" : "date",
+            "type" : "string"
           }, {
             "type" : "null"
           } ]
         },
         "original_estimate_minutes" : {
           "anyOf" : [ {
-            "minimum" : 0,
+            "type" : "integer",
             "maximum" : 2147483647,
-            "type" : "integer"
+            "minimum" : 0
           }, {
             "type" : "null"
           } ]
         },
         "remaining_estimate_minutes" : {
           "anyOf" : [ {
-            "minimum" : 0,
+            "type" : "integer",
             "maximum" : 2147483647,
-            "type" : "integer"
+            "minimum" : 0
           }, {
             "type" : "null"
           } ]

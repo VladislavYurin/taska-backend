@@ -92,6 +92,12 @@ class WriteToolsTest {
     var result = call(name, args(name));
     assertThat(result.isError()).as(name + " " + result.structuredContent()).isFalse();
     assertThat(content(result).has("data")).isTrue();
+    if (name.equals("add_comment") || name.equals("log_work")) {
+      assertThat(fixture.calls)
+          .filteredOn(request -> request.method().equals("POST"))
+          .allSatisfy(request -> assertThat(request.idempotencyKey()).isEqualTo(KEY));
+    }
+
     assertThat(content(result).path("request_id").asText()).isEqualTo("write-test");
     assertThat(mapper.writeValueAsString(result)).doesNotContain(context.bearerToken(), "token-1");
     assertThat(fixture.calls)
@@ -378,7 +384,7 @@ class WriteToolsTest {
   }
 
   @Test
-  void disconnectAfterCommentIsNotRetriedAndResponseRequiresReconciliation() {
+  void disconnectAfterCommentIsNotRetriedAndResponseRemainsConservative() {
     fixture.disconnectComment.set(true);
     var result = call("add_comment", args("add_comment"));
     assertThat(result.isError()).isTrue();
@@ -392,6 +398,19 @@ class WriteToolsTest {
                 .asText()
                 .toLowerCase(java.util.Locale.ROOT))
         .contains("не повторяйте", "автоматически");
+  }
+
+  @Test
+  void commentsAndWorklogsRejectMissingKeyBeforeHttpWrite() {
+    assertThatThrownBy(() -> call("add_comment", Map.of("issue_key", "TAS-1", "body", "Текст")))
+        .isInstanceOf(McpError.class);
+    assertThatThrownBy(
+            () ->
+                call(
+                    "log_work",
+                    Map.of("issue_key", "TAS-1", "spent_minutes", 30, "work_date", "2026-01-01")))
+        .isInstanceOf(McpError.class);
+    assertThat(fixture.calls).isEmpty();
   }
 
   private McpSchema.CallToolResult call(String name, Map<String, Object> input) {
@@ -416,7 +435,7 @@ class WriteToolsTest {
       case "update_issue" -> Map.of("issue_key", "TAS-1", "summary", "Changed");
       case "assign_issue" -> Map.of("issue_key", "TAS-1", "assignee", "me");
       case "transition_issue" -> Map.of("issue_key", "TAS-1", "target_status", "READY");
-      case "add_comment" -> Map.of("issue_key", "TAS-1", "body", "Comment");
+      case "add_comment" -> Map.of("issue_key", "TAS-1", "body", "Comment", "idempotency_key", KEY);
       case "log_work" ->
           Map.of(
               "issue_key",
@@ -426,7 +445,9 @@ class WriteToolsTest {
               "work_date",
               "2026-10-20",
               "comment",
-              "Work");
+              "Work",
+              "idempotency_key",
+              KEY);
       case "add_label", "remove_label" -> Map.of("issue_key", "TAS-1", "label", "bug");
       case "link_issues" ->
           Map.of("issue_key", "TAS-1", "target_issue_key", "TAS-2", "link_type", "BLOCKS");
