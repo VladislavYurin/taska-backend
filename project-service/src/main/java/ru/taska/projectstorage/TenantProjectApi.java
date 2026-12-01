@@ -265,6 +265,10 @@ public final class TenantProjectApi {
   }
 
   public Mono<ListMyProjectsResponse> list(String actor) {
+    return list(actor, false);
+  }
+
+  public Mono<ListMyProjectsResponse> list(String actor, boolean includeArchived) {
     return frame("read")
         .flatMap(
             f -> {
@@ -274,7 +278,7 @@ public final class TenantProjectApi {
                       s.database()
                           .sql(
                               visibleSql(f)
-                                  + " AND p.archived_at IS NULL ORDER BY p.created_at,p.id")
+                                  + (includeArchived ? "" : " AND p.archived_at IS NULL") + " ORDER BY p.created_at,p.id")
                           .bind("t", tenant(f))
                           .bind("u", user(f))
                           .bind("g", Long.parseLong(f.membership().getVersion()))
@@ -290,6 +294,7 @@ public final class TenantProjectApi {
                           .map(
                               all ->
                                   ListMyProjectsResponse.newBuilder()
+                                      .setIncludesArchived(includeArchived)
                                       .addAllProjectResponse(all)
                                       .build()));
             });
