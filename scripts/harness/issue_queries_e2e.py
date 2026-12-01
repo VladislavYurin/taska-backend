@@ -38,6 +38,13 @@ class IssueQueriesLocal(IssueAclLocal):
         final = owner.expect('GET', query + '&page=1', 200).json()
         e.require(len(final['items']) == 1 and final['totalCount'] == 3, 'Search lost final page')
         e.require({row['id'] for row in result['items'] + final['items']} == set(issues[0]), 'Search pages overlap')
+        other = clients[1][1]
+        other_first = other.expect('GET', query, 200).json()
+        other_last = other.expect('GET', query + '&page=1', 200).json()
+        e.require(other_first['totalCount'] == 3 and other_last['totalCount'] == 3,
+                  'Company B search lost its own count')
+        e.require({row['id'] for row in other_first['items'] + other_last['items']} == set(issues[1])
+                  and set(issues[0]).isdisjoint(issues[1]), 'Company B search leaked company A')
         empty = owner.expect('GET', query + '&page=9', 200).json()
         e.require(empty['totalCount'] == 3 and not empty['items'], 'Empty page lost count')
         owner.expect('GET', '/api/v1/issues/search?' + urlencode({'projectId': projects[1]}), 404)
