@@ -70,7 +70,7 @@ public final class TenantIssueSubresourceApi {
     return VerifiedTenantContext.current()
         .flatMap(
             c -> {
-              if (!c.actorId().equals(actor))
+              if (!actor.equals(c.actorId()))
                 return Mono.error(
                     new DomainException(DomainStatus.PERMISSION_DENIED, "ACTOR_CONTEXT_MISMATCH"));
               UUID p = id(project), i = id(issue);

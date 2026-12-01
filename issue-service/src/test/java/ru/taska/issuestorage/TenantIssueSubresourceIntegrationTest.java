@@ -428,6 +428,12 @@ class TenantIssueSubresourceIntegrationTest {
                                     .build()))
                         .block(WAIT))
             .getStatus());
+    assertEquals(
+        DomainStatus.PERMISSION_DENIED,
+        assertThrows(
+                DomainException.class,
+                () -> as(A, null, "subresource", api.addIssueWorklog(q)).block(WAIT))
+            .getStatus());
     assertEquals(before, state());
   }
 
