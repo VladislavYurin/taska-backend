@@ -19,6 +19,7 @@ class IssueQueriesLocal(IssueAclLocal):
             project = client.expect('POST', '/api/v1/projects', 201,
                 {'projectKey': 'QUE', 'name': 'Owned query fixture'}, {'Idempotency-Key': str(uuid.uuid4())}).json()['id']
             self.ready_workflow(client, project)
+            t.wait_protected_read(client, '/api/v1/issues/search?' + urlencode({'projectId': project}), 200)
             projects.append(project)
         issues = []
         for (_, client), project in zip(clients, projects):
