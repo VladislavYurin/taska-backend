@@ -1,0 +1,332 @@
+package ru.taska.issuestorage;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static ru.taska.security.tenant.IssueStorageTestContext.as;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import reactor.core.publisher.Mono;
+import ru.taska.api.issue.v1.AddIssueCommentRequestBody;
+import ru.taska.api.issue.v1.ListIssueCommentsRequestBody;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
+import ru.taska.issuestorage.TenantIssueSubresourceStore.Change;
+import ru.taska.issuestorage.TenantIssueSubresourceStore.Entry;
+import ru.taska.issuestorage.TenantIssueSubresourceStore.Kind;
+import ru.taska.issuestorage.TenantIssueSubresourceStore.Operation;
+
+/** Реальные PostgreSQL, LOGIN приложения, RLS/FK и атомарность всех эффектов. */
+@Testcontainers
+@Timeout(120)
+class TenantIssueSubresourceIntegrationTest {
+  @Container static final PostgreSQLContainer<?> pg = TenantIssueStorageIntegrationTest.pg;
+  static final UUID A = TenantIssueStorageIntegrationTest.A,
+      B = TenantIssueStorageIntegrationTest.B,
+      ACTOR = TenantIssueStorageIntegrationTest.ACTOR,
+      PROJECT = TenantIssueStorageIntegrationTest.PROJECT;
+  static final Duration WAIT = Duration.ofSeconds(30);
+  static final TenantIssueStorageIntegrationTest fixtures = new TenantIssueStorageIntegrationTest();
+  static TenantIssueSubresourceStore store;
+  UUID issue;
+
+  @BeforeAll
+  static void setup() throws Exception {
+    TenantIssueStorageIntegrationTest.setup();
+    store =
+        new TenantIssueSubresourceStore(
+            TenantIssueStorageIntegrationTest.tx,
+            TenantIssueStorageIntegrationTest.json,
+            Clock.systemUTC());
+  }
+
+  @AfterAll
+  static void close() {
+    TenantIssueStorageIntegrationTest.close();
+  }
+
+  @BeforeEach
+  void reset() {
+    fixtures.reset();
+    issue = fixtures.create(A, "subresources").id();
+    TenantIssueStorageIntegrationTest.sql("UPDATE taska.issues SET remaining_estimate_minutes=120");
+  }
+
+  TenantIssueAccess.Permit permit(
+      UUID tenant, UUID actor, UUID project, boolean manage, boolean admin) {
+    return new TenantIssueAccess.Permit(
+        tenant,
+        actor,
+        "subresource",
+        project,
+        Instant.now().plusSeconds(60),
+        false,
+        false,
+        Set.of(),
+        manage,
+        admin);
+  }
+
+  Entry run(UUID tenant, UUID actor, UUID project, Change q, boolean manage, boolean admin) {
+    return as(
+            tenant,
+            actor,
+            "subresource",
+            store.mutate(permit(tenant, actor, project, manage, admin), q))
+        .block(WAIT);
+  }
+
+  Change change(
+      Kind kind,
+      Operation op,
+      UUID resource,
+      String text,
+      Integer minutes,
+      Integer version,
+      String key) {
+    return new Change(
+        kind,
+        op,
+        issue,
+        resource,
+        text,
+        minutes,
+        kind == Kind.WORKLOG ? LocalDate.of(2026, 1, 1) : null,
+        version,
+        key);
+  }
+
+  Entry run(Change q) {
+    return run(A, ACTOR, PROJECT, q, false, false);
+  }
+
+  String state() {
+    return TenantIssueStorageIntegrationTest.operator
+        .sql(
+            "SELECT"
+                + " jsonb_build_object('spent',time_spent_minutes,'remaining',remaining_estimate_minutes,'version',version,'history',(SELECT"
+                + " count(*) FROM taska.issue_history),'outbox',(SELECT count(*) FROM"
+                + " taska.outbox_events),'receipts',(SELECT count(*) FROM"
+                + " taska.issue_subresource_receipts))::text AS s FROM taska.issues WHERE id=:i")
+        .bind("i", issue)
+        .map((r, m) -> r.get("s", String.class))
+        .one()
+        .block(WAIT);
+  }
+
+  @Test
+  void worklogReplayVersionAndSoftDeletePreserveAtomicTotals() {
+    var add = change(Kind.WORKLOG, Operation.CREATE, null, "Приватный текст", 30, null, "add");
+    var first = run(add);
+    String after = state();
+    assertEquals(first, run(add));
+    assertEquals(after, state());
+    var update = change(Kind.WORKLOG, Operation.UPDATE, first.id(), "Изменено", 50, 1, "update");
+    var updated = run(update);
+    assertEquals(2, updated.version());
+    assertEquals(updated, run(update));
+    assertTrue(state().contains("\"spent\": 50"));
+    assertTrue(state().contains("\"remaining\": 70"));
+    after = state();
+    assertEquals(
+        DomainStatus.ABORTED,
+        assertThrows(
+                DomainException.class,
+                () -> run(change(Kind.WORKLOG, Operation.UPDATE, first.id(), null, 90, 1, "stale")))
+            .getStatus());
+    assertEquals(after, state());
+    var deleted = run(change(Kind.WORKLOG, Operation.DELETE, first.id(), null, null, 2, "delete"));
+    assertEquals(
+        deleted, run(change(Kind.WORKLOG, Operation.DELETE, first.id(), null, null, 2, "delete")));
+    assertTrue(state().contains("\"spent\": 0"));
+    assertTrue(state().contains("\"remaining\": 120"));
+    String events =
+        TenantIssueStorageIntegrationTest.operator
+            .sql("SELECT string_agg(payload::text,'') AS s FROM taska.outbox_events")
+            .map((r, m) -> r.get("s", String.class))
+            .one()
+            .block(WAIT);
+    assertFalse(events.contains("Приватный"));
+    assertFalse(events.contains("Изменено"));
+  }
+
+  @Test
+  void tenantProjectIssueAuthorAndReceiptHashRefusalsHaveNoEffects() {
+    var add = change(Kind.COMMENT, Operation.CREATE, null, "Текст", null, null, "add");
+    var comment = run(add);
+    String before = state();
+    assertThrows(DomainException.class, () -> run(B, ACTOR, PROJECT, add, false, false));
+    assertThrows(DomainException.class, () -> run(A, ACTOR, UUID.randomUUID(), add, false, false));
+    assertThrows(
+        DomainException.class,
+        () ->
+            run(
+                A,
+                UUID.randomUUID(),
+                PROJECT,
+                change(
+                    Kind.COMMENT, Operation.DELETE, comment.id(), null, null, 1, "foreign-author"),
+                true,
+                false));
+    assertEquals(
+        DomainStatus.ALREADY_EXISTS,
+        assertThrows(
+                DomainException.class,
+                () ->
+                    run(
+                        change(
+                            Kind.COMMENT,
+                            Operation.CREATE,
+                            null,
+                            "Другой текст",
+                            null,
+                            null,
+                            "add")))
+            .getStatus());
+    var foreign =
+        new Change(
+            Kind.COMMENT,
+            Operation.DELETE,
+            UUID.randomUUID(),
+            comment.id(),
+            null,
+            null,
+            null,
+            1,
+            "wrong-issue");
+    assertThrows(DomainException.class, () -> run(foreign));
+    assertEquals(before, state());
+    TenantIssueStorageIntegrationTest.sql("UPDATE taska.issues SET deleted_at=now()");
+    assertThrows(DomainException.class, () -> run(add));
+    assertEquals(before, state());
+  }
+
+  @Test
+  void concurrentCasHasOneWinnerAndOneSetOfEffects() throws Exception {
+    var first = run(change(Kind.WORKLOG, Operation.CREATE, null, null, 10, null, "initial"));
+    var a =
+        as(
+                A,
+                ACTOR,
+                "subresource",
+                store.mutate(
+                    permit(A, ACTOR, PROJECT, false, false),
+                    change(Kind.WORKLOG, Operation.UPDATE, first.id(), null, 30, 1, "parallel-a")))
+            .materialize()
+            .toFuture();
+    var b =
+        as(
+                A,
+                ACTOR,
+                "subresource",
+                store.mutate(
+                    permit(A, ACTOR, PROJECT, false, false),
+                    change(Kind.WORKLOG, Operation.UPDATE, first.id(), null, 40, 1, "parallel-b")))
+            .materialize()
+            .toFuture();
+    var results = List.of(a.get(30, TimeUnit.SECONDS), b.get(30, TimeUnit.SECONDS));
+    assertEquals(1, results.stream().filter(r -> r.isOnNext()).count());
+    assertEquals(
+        1,
+        results.stream()
+            .filter(
+                r ->
+                    r.isOnError()
+                        && r.getThrowable() instanceof DomainException d
+                        && d.getStatus() == DomainStatus.ABORTED)
+            .count());
+    assertEquals(2, fixtures.count("issue_subresource_receipts"));
+    assertEquals(3, fixtures.count("issue_history"));
+  }
+
+  @Test
+  void failedOutboxRollsBackChildTotalsHistoryAndReceipt() {
+    String before = state();
+    TenantIssueStorageIntegrationTest.sql(
+        "ALTER TABLE taska.outbox_events ADD CONSTRAINT reject_worklog CHECK(event_type NOT LIKE"
+            + " 'WORKLOG_%')");
+    try {
+      assertThrows(
+          RuntimeException.class,
+          () -> run(change(Kind.WORKLOG, Operation.CREATE, null, null, 30, null, "rollback")));
+    } finally {
+      TenantIssueStorageIntegrationTest.sql(
+          "ALTER TABLE taska.outbox_events DROP CONSTRAINT reject_worklog");
+    }
+    assertEquals(before, state());
+    assertEquals(0, fixtures.count("issue_worklogs"));
+  }
+
+  @Test
+  void authorPlaceholderUsesCurrentDirectoryAndDoesNotRewriteBody() {
+    var metadata =
+        new TenantIssueMetadataStore(
+            TenantIssueStorageIntegrationTest.tx,
+            TenantIssueStorageIntegrationTest.json,
+            Clock.systemUTC());
+    TenantIssueAccess access = org.mockito.Mockito.mock(TenantIssueAccess.class);
+    org.mockito.Mockito.when(
+            access.authorize(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()))
+        .thenReturn(Mono.just(permit(A, ACTOR, PROJECT, false, false)));
+    var profiles = new java.util.HashMap<UUID, ru.taska.api.common.v1.UserSummaryResponse>();
+    profiles.put(
+        ACTOR,
+        ru.taska.api.common.v1.UserSummaryResponse.newBuilder()
+            .setId(ACTOR.toString())
+            .setDisplayName("Текущее имя")
+            .build());
+    var api =
+        new TenantIssueSubresourceApi(
+            store, metadata, access, ids -> Mono.just(Map.copyOf(profiles)), 20, 100);
+    var q =
+        AddIssueCommentRequestBody.newBuilder()
+            .setProjectId(PROJECT.toString())
+            .setIssueId(issue.toString())
+            .setAuthorUserId(ACTOR.toString())
+            .setBody("Свободный текст сохраняется")
+            .setIdempotencyKey("author")
+            .build();
+    assertEquals(
+        "Текущее имя",
+        as(A, ACTOR, "subresource", api.addIssueComment(q))
+            .block(WAIT)
+            .getComment()
+            .getAuthor()
+            .getDisplayName());
+    profiles.clear();
+    var list =
+        ListIssueCommentsRequestBody.newBuilder()
+            .setActorUserId(ACTOR.toString())
+            .setProjectId(PROJECT.toString())
+            .setIssueId(issue.toString())
+            .build();
+    var result = as(A, ACTOR, "subresource", api.listIssueComments(list)).block(WAIT);
+    assertEquals("Удалённый пользователь", result.getComments(0).getAuthor().getDisplayName());
+    assertEquals(q.getBody(), result.getComments(0).getBody());
+    assertEquals(
+        1,
+        as(A, ACTOR, "subresource", api.listIssueComments(list.toBuilder().setPage(50).build()))
+            .block(WAIT)
+            .getTotalCount());
+  }
+}

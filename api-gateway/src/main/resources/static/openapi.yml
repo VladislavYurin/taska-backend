@@ -2606,6 +2606,7 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление worklog
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. Idempotency-Key задаёт ключ повтора (без заголовка используется X-Request-Id); необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: updateIssueWorklog
       tags:
         - worklogs
@@ -2658,6 +2659,7 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление worklog
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. Idempotency-Key задаёт ключ повтора (без заголовка используется X-Request-Id); необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: deleteIssueWorklog
       tags:
         - worklogs
@@ -3331,6 +3333,7 @@ paths:
     post:
       x-pat-scope: write
       summary: Добавление комментария к задаче
+      description: В tenant-storage projectId и issueId проверяются совместно. Idempotency-Key задаёт ключ повтора; без него используется X-Request-Id.
       operationId: addComment
       tags:
         - comments
@@ -3373,6 +3376,7 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление комментария
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. Idempotency-Key задаёт ключ повтора (без заголовка используется X-Request-Id); необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: updateComment
       tags:
         - comments
@@ -3419,6 +3423,7 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление комментария
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. Idempotency-Key задаёт ключ повтора (без заголовка используется X-Request-Id); необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: deleteComment
       tags:
         - comments
@@ -8678,7 +8683,7 @@ components:
           type: string
           format: uuid
         author:
-          description: Профиль автора в списке worklogs, включая бывших участников проекта. Null при недоступном профиле; authorUserId сохраняется. В ответах записи поле может отсутствовать.
+          description: Текущий профиль автора. В tenant-storage отсутствующий или недоступный профиль отображается как «Удалённый пользователь» без старых персональных данных; authorUserId сохраняется. Legacy-ответы могут не содержать поле.
           $ref: '#/components/schemas/NullableUserSummaryDto'
         spentMinutes:
           type: integer

@@ -894,3 +894,19 @@ state и не затрагивает общий стенд. Invoice/coverage/man
 source head/tree, revisions JAR и cleanup. Результат отдельного запуска хранится
 в ignored target; описание сценария не является отчётом PASS. Протокол и
 активация: [PROJECT-DELETION.md](../../project-service/PROJECT-DELETION.md).
+
+### TAS-362: tenant comments/worklogs
+
+Локальный собственный стенд: `python3 scripts/harness/issue_subresources_e2e.py`.
+Два арендатора, реальные auth/tenant/project/billing/issue, подписанный RPC, app LOGIN/RLS.
+Проверяет вложенные ID, владельца комментария и manager worklog, повторы без новых эффектов,
+конкурентный `If-Match`, суммы времени, архив/удалённую задачу/отозванное членство и текущий
+профиль автора. После удаления аккаунта fixture текст сохраняется, автор отображается как
+«Удалённый пользователь». Удаляются только собственные fixture-аккаунты и контейнеры этого прогона.
+
+Для native-обогащения авторов требуется управляемое ребро `issue-service → auth-service`,
+RPC `ru.taska.b2b.v1.ProjectDirectoryService/Profiles`, action `readProjectProfiles`,
+credential `SERVICE`, purpose `membership`, scopes `memberships:read` и `profiles:read`.
+Получаются только bounded IDs авторов уже авторизованной страницы; email в issue-service не передаётся.
+Без доступного каталога enrichment возвращает отказ, а не старый snapshot.
+Артефакты и состояние cleanup остаются в ignored `target/harness-e2e/`.

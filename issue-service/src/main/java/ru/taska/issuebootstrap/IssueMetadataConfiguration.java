@@ -43,4 +43,22 @@ public class IssueMetadataConfiguration {
         properties.pagination().defaultPageSize(),
         properties.pagination().maxPageSize());
   }
+
+  @Bean
+  ru.taska.issuestorage.TenantIssueSubresourceApi issueSubresourceApi(
+      ConnectionFactory factory,
+      ObjectMapper json,
+      TenantIssueMetadataStore issues,
+      TenantIssueAccess access,
+      ManagedDomainReads reads,
+      IssueProperties properties) {
+    return new ru.taska.issuestorage.TenantIssueSubresourceApi(
+        new ru.taska.issuestorage.TenantIssueSubresourceStore(
+            new TenantTransactionExecutor(factory), json, Clock.systemUTC()),
+        issues,
+        access,
+        new ru.taska.issuestorage.IssueAuthorClient(reads),
+        properties.pagination().defaultPageSize(),
+        properties.pagination().maxPageSize());
+  }
 }

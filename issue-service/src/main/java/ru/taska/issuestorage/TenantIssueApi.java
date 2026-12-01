@@ -254,9 +254,7 @@ public final class TenantIssueApi {
                 b.setOriginalEstimateMinutes(issue.getOriginalEstimateMinutes());
               if (issue.hasRemainingEstimateMinutes())
                 b.setRemainingEstimateMinutes(issue.getRemainingEstimateMinutes());
-              // Комментарии, подписки, связи и файлы активируются отдельными задачами.
-              // Нельзя обогащать авторов через глобальный каталог без контекста арендатора
-              // или создавать вымышленные профили удалённых пользователей.
+              // Метаданные и счётчик комментариев обогащаются отдельными scoped-компонентами.
               return GetIssueDetailsResponse.newBuilder()
                   .setIssue(b)
                   .addAllHistory(value.history())
