@@ -210,7 +210,7 @@ public final class TenantIssueStore {
           () -> new TenantIssueQuerySql(db, tenant, this::snapshot).board(q, workflow));
     }
 
-    private <T> Mono<T> query(
+    <T> Mono<T> query(
         TenantIssueAccess.ReadBatch batch,
         List<UUID> projects,
         java.util.function.Supplier<Mono<T>> work) {
@@ -298,6 +298,13 @@ public final class TenantIssueStore {
                                     })
                                 .collectList());
               }));
+    }
+
+    Mono<java.util.Map<UUID, Integer>> attachmentCounts(UUID project, List<UUID> ids) {
+      if (ids.isEmpty()) return Mono.just(java.util.Map.of());
+      return db.sql("SELECT issue_id,count(*) n FROM taska.issue_attachments WHERE tenant_id=:t AND project_id=:p AND issue_id IN (:ids) GROUP BY issue_id")
+          .bind("t", tenant).bind("p", project).bind("ids", ids).map((r,m) -> java.util.Map.entry(r.get("issue_id", UUID.class), Math.toIntExact(r.get("n", Long.class))))
+          .all().collectMap(java.util.Map.Entry::getKey, java.util.Map.Entry::getValue);
     }
 
     Mono<List<ru.taska.api.issue.v1.ProjectIssueCount>> counts(

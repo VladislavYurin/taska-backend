@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Set;
 import java.util.function.Function;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
@@ -70,26 +71,29 @@ final class TenantIssueQuerySql {
         filtered += " AND (NOT (" + done + ") OR updated_at>=:since)";
       }
     }
+    Set<String> updatedKeys = q.updatedOrder() == null ? w.done() : q.updatedOrder();
+    String updated = "false";
+    if (!updatedKeys.isEmpty()) { bindings.put("updatedKeys", updatedKeys); updated = "status_key IN (:updatedKeys)"; }
     String cursor = "";
     if (q.after() != null) {
       bindings.put("at", OffsetDateTime.ofInstant(q.after().at(), ZoneOffset.UTC));
       bindings.put("after", q.after().id());
       cursor =
-          w.done().contains(q.filter().status())
+          updatedKeys.contains(q.filter().status())
               ? " WHERE (updated_at,id)<(:at,:after)"
               : " WHERE (created_at,id)>(:at,:after)";
     }
     bindings.put("limit", q.perColumn());
     String order =
         "CASE WHEN "
-            + done
+            + updated
             + " THEN updated_at END DESC, CASE WHEN NOT ("
-            + done
+            + updated
             + ") THEN created_at END ASC, "
             + "CASE WHEN "
-            + done
+            + updated
             + " THEN id END DESC, CASE WHEN NOT ("
-            + done
+            + updated
             + ") THEN id END ASC";
     String sql =
         "WITH filtered AS MATERIALIZED ("
@@ -140,6 +144,10 @@ final class TenantIssueQuerySql {
     sql = condition(sql, "priority", "priority", f.priority());
     sql = condition(sql, "assignee_id", "assignee", f.assignee());
     sql = condition(sql, "reporter_id", "reporter", f.reporter());
+    if (!f.labels().isEmpty()) {
+      bindings.put("labels", f.labels());
+      sql += " AND id IN (SELECT a.issue_id FROM taska.issue_labels a JOIN taska.project_labels l ON l.tenant_id=a.tenant_id AND l.project_id=a.project_id AND l.id=a.label_id WHERE a.tenant_id=:tenant AND l.deleted_at IS NULL AND a.label_id IN (:labels))";
+    }
     if (f.text() != null) {
       sql +=
           " AND (issue_key ILIKE :text ESCAPE '!' OR summary ILIKE :text ESCAPE '!' OR description"
@@ -158,7 +166,7 @@ final class TenantIssueQuerySql {
 
   private DatabaseClient.GenericExecuteSpec query(String sql) {
     var q = db.sql(sql);
-    for (var b : bindings.entrySet()) q = q.bind(b.getKey(), b.getValue());
+    for (var b : bindings.entrySet()) if (sql.contains(":" + b.getKey())) q = q.bind(b.getKey(), b.getValue());
     return q;
   }
 }

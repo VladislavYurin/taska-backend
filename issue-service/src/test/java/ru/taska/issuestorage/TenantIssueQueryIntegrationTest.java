@@ -522,32 +522,36 @@ class TenantIssueQueryIntegrationTest {
   }
 
   @Test
-  void searchAndBoardRpcRemainClosedUntilDirectoryAdapterIsReady() {
-    var beans = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
-    beans.registerSingleton(
-        "trust", org.mockito.Mockito.mock(ru.taska.security.tenant.RpcContextSecurity.class));
-    var interceptor =
-        new ru.taska.issuebootstrap.TenantStorageConfiguration()
-            .issueTenantTransportClosed(
-                beans.getBeanProvider(ru.taska.security.tenant.RpcContextSecurity.class), "test");
-    for (var descriptor :
-        List.of(
-            ru.taska.api.issue.v1.IssueServiceGrpc.getSearchIssuesMethod(),
-            ru.taska.api.issue.v1.IssueServiceGrpc.getListIssuesForBoardMethod())) {
-      @SuppressWarnings("unchecked")
-      io.grpc.ServerCall<Object, Object> call = org.mockito.Mockito.mock(io.grpc.ServerCall.class);
-      org.mockito.Mockito.doReturn(descriptor).when(call).getMethodDescriptor();
-      interceptor.interceptCall(
-          call,
-          new io.grpc.Metadata(),
-          (c, h) -> {
-            throw new AssertionError("Blocked RPC must not reach handler");
-          });
-      org.mockito.Mockito.verify(call)
-          .close(
-              org.mockito.ArgumentMatchers.argThat(
-                  status -> status.getCode() == io.grpc.Status.Code.UNAVAILABLE),
-              org.mockito.ArgumentMatchers.any());
-    }
+  void publicSearchPreservesLegacyEnumsAndEmptyPageTotals() {
+    var created = seed(A, PROJECT, "public search");
+    var api = new TenantIssueQueryApi(queries, f.access,
+        org.mockito.Mockito.mock(TenantIssueMetadataApi.class),
+        new ru.taska.config.props.IssueProperties(null,
+            new ru.taska.config.props.IssueProperties.Pagination(20, 100), null, null, null, null,
+            new ru.taska.config.props.IssueProperties.Search(3), null));
+    when(f.access.visibleProjects()).thenReturn(Mono.just(List.of(PROJECT)));
+    var q = ru.taska.api.issue.v1.SearchIssuesRequestBody.newBuilder().setActorUserId(ACTOR.toString())
+        .setIssueType(ru.taska.api.issue.v1.IssueType.ISSUE_TYPE_TASK)
+        .setPriority(ru.taska.api.issue.v1.IssuePriority.ISSUE_PRIORITY_MEDIUM).setPageSize(1).build();
+    var page = as(A, ACTOR, "searchIssues", api.search(q)).block(WAIT);
+    assertEquals(1, page.getTotalCount());
+    assertEquals(created.id().toString(), page.getIssues(0).getId());
+    assertEquals("ABC", page.getIssues(0).getProjectKey());
+    var empty = as(A, ACTOR, "searchIssues", api.search(q.toBuilder().setPage(9).build())).block(WAIT);
+    assertEquals(1, empty.getTotalCount());
+    assertEquals(0, empty.getIssuesCount());
+    assertEquals(DomainStatus.INVALID_ARGUMENT, denied(api.search(q.toBuilder().setQuery(" ").build()), "searchIssues").getStatus());
   }
+
+  @Test
+  void mergedColumnOrderingUsesUpdatedTimeForSelectedNonDoneStatuses() {
+    var first = seed(A, PROJECT, "first");
+    var second = seed(A, PROJECT, "second");
+    sql("UPDATE taska.issues SET updated_at='2030-01-01T00:00:00Z' WHERE id='" + first.id() + "'");
+    var page = as(A, ACTOR, "listIssuesForBoard", queries.board(new Board(PROJECT,
+        new Filter(null, "TASK", "TODO", null, null, null), true, 1, null, null, Set.of("TODO")))).block(WAIT);
+    assertEquals(first.id(), page.issues().getFirst().issue().identity().id());
+    assertEquals(2, page.total());
+  }
+
 }

@@ -156,6 +156,13 @@ public class IssueApiConfiguration {
   }
 
   @Bean
+  ru.taska.issuestorage.TenantIssueQueryApi tenantIssueQueryApi(
+      ru.taska.issuestorage.TenantIssueQueries queries, TenantIssueAccess access,
+      ru.taska.issuestorage.TenantIssueMetadataApi metadata, ru.taska.config.props.IssueProperties properties) {
+    return new ru.taska.issuestorage.TenantIssueQueryApi(queries, access, metadata, properties);
+  }
+
+  @Bean
   TenantIssueApi tenantIssueApi(TenantIssueStore store, TenantIssueAccess access) {
     return new TenantIssueApi(store, access);
   }

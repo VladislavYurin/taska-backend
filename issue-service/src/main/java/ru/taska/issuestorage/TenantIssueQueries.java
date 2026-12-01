@@ -8,11 +8,16 @@ import reactor.core.publisher.Mono;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 
-/** SQL-ядро чтения без directory/enrichment. Публичные RPC остаются закрыты до TAS-321. */
+/** Нативные запросы: проверенная область применяется до SQL-агрегации и страниц. */
 public final class TenantIssueQueries {
   public record Filter(
-      String text, String type, String status, UUID assignee, UUID reporter, String priority) {
+      String text, String type, String status, UUID assignee, UUID reporter, String priority, List<UUID> labels) {
+    public Filter(String text, String type, String status, UUID assignee, UUID reporter, String priority) {
+      this(text, type, status, assignee, reporter, priority, List.of());
+    }
     public Filter {
+      labels = List.copyOf(labels);
+      if (labels.size() > 100) throw invalid();
       if (text != null && text.length() > 500
           || type != null && !type.matches("[A-Z][A-Z0-9_]{1,31}")
           || status != null && (status.isBlank() || status.length() > 100)
@@ -59,8 +64,12 @@ public final class TenantIssueQueries {
       boolean includeDone,
       int perColumn,
       Instant doneSince,
-      Cursor after) {
+      Cursor after, Set<String> updatedOrder) {
+    public Board(UUID project, Filter filter, boolean includeDone, int perColumn, Instant doneSince, Cursor after) {
+      this(project, filter, includeDone, perColumn, doneSince, after, null);
+    }
     public Board {
+      updatedOrder = updatedOrder == null ? null : Set.copyOf(updatedOrder);
       java.util.Objects.requireNonNull(project);
       java.util.Objects.requireNonNull(filter);
       if (filter.type() == null
@@ -70,8 +79,10 @@ public final class TenantIssueQueries {
     }
   }
 
-  public record Page(List<TenantIssueStore.Snapshot> issues, long total) {
+  public record Page(List<TenantIssueStore.Snapshot> issues, long total, java.util.Map<UUID, ru.taska.api.project.v1.ProjectShortInfo> projects) {
+    public Page(List<TenantIssueStore.Snapshot> issues, long total) { this(issues, total, java.util.Map.of()); }
     public Page {
+      projects = java.util.Map.copyOf(projects);
       issues = List.copyOf(issues);
     }
   }
@@ -93,7 +104,7 @@ public final class TenantIssueQueries {
   }
 
   public Mono<Page> search(Search q) {
-    return batch(q.projects(), "searchIssues").flatMap(b -> store.execute(s -> s.search(q, b)));
+    return batch(q.projects(), "searchIssues").flatMap(b -> store.execute(s -> s.search(q, b)).map(p -> new Page(p.issues(), p.total(), b.projects())));
   }
 
   public Mono<BoardPage> board(Board q) {
@@ -108,6 +119,11 @@ public final class TenantIssueQueries {
                     .flatMap(w -> store.execute(s -> s.board(q, w, b))));
   }
 
+  public Mono<java.util.Map<UUID, Integer>> attachmentCounts(UUID project, List<UUID> issues) {
+    return batch(List.of(project), "listIssuesForBoard").flatMap(b -> store.execute(s -> s.query(
+        b, List.of(project), () -> s.attachmentCounts(project, issues))));
+  }
+
   private Mono<TenantIssueAccess.ReadBatch> batch(List<UUID> projects, String action) {
     return ru.taska.security.tenant.VerifiedTenantContext.current()
         .onErrorMap(
@@ -118,7 +134,9 @@ public final class TenantIssueQueries {
         .flatMap(
             c ->
                 c.action().equals(action)
-                    ? Mono.defer(() -> access.readMany(projects))
+                    ? reactor.core.publisher.Flux.fromIterable(projects).buffer(100)
+                        .concatMap(access::readMany).collectList()
+                        .map(parts -> new TenantIssueAccess.ReadBatch(parts.stream().flatMap(p -> p.permits().stream()).toList(), null, true, parts.stream().flatMap(p -> p.projects().entrySet().stream()).collect(java.util.stream.Collectors.toUnmodifiableMap(java.util.Map.Entry::getKey, java.util.Map.Entry::getValue))))
                     : Mono.error(
                         new DomainException(
                             DomainStatus.PERMISSION_DENIED, "QUERY_ACTION_MISMATCH")))
@@ -141,7 +159,6 @@ public final class TenantIssueQueries {
   static List<UUID> scope(List<UUID> projects) {
     projects = List.copyOf(projects);
     if (projects.isEmpty()
-        || projects.size() > 100
         || Set.copyOf(projects).size() != projects.size()) throw invalid();
     return projects;
   }

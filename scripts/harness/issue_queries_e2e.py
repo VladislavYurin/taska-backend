@@ -1,0 +1,53 @@
+"""TAS-344: REST поиска и доски на собственном нативном стеке с A/B-изоляцией."""
+import uuid
+from urllib.parse import urlencode
+
+import e2e as e
+import trusted_rpc_e2e as t
+from issue_acl_e2e import IssueAclLocal
+
+
+class IssueQueriesLocal(IssueAclLocal):
+    def scenarios(self):
+        actor, clients = self.seed()
+        projects = []
+        for tenant, client in clients:
+            client.timeout = 60
+            self.sql('billing_db', "INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode) SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p WHERE id='00000000-0000-8000-8000-000000000001';" % tenant)
+            self.sql('workflow_db', "INSERT INTO taska.tenant_workflow_templates(tenant_id,template_id,code,version,name,graph_schema_version,graph) SELECT '%s',id,code,version,name,graph_schema_version,graph FROM taska.workflow_templates WHERE code='DEFAULT';" % tenant)
+            t.wait_protected_read(client, '/api/v1/projects/' + str(uuid.uuid4()), 404)
+            project = client.expect('POST', '/api/v1/projects', 201,
+                {'projectKey': 'QUE', 'name': 'Owned query fixture'}, {'Idempotency-Key': str(uuid.uuid4())}).json()['id']
+            self.ready_workflow(client, project)
+            projects.append(project)
+        issues = []
+        for (_, client), project in zip(clients, projects):
+            result = []
+            for i in range(3):
+                result.append(client.expect('POST', '/api/v1/projects/' + project + '/issues', 201,
+                    {'issueType': 'TASK', 'summary': 'Query fixture ' + str(i), 'priority': 'MEDIUM'},
+                    {'Idempotency-Key': str(uuid.uuid4())}).json()['id'])
+            issues.append(result)
+        tenant, owner = clients[0]
+        project = projects[0]
+        query = '/api/v1/issues/search?' + urlencode({'query': 'Query fixture', 'pageSize': 2})
+        result = owner.expect('GET', query, 200).json()
+        e.require(result['totalCount'] == 3 and len(result['items']) == 2, 'Search count/page is not scoped')
+        e.require({row['id'] for row in result['items']} <= set(issues[0]), 'Search leaked foreign issue')
+        final = owner.expect('GET', query + '&page=1', 200).json()
+        e.require(len(final['items']) == 1 and final['totalCount'] == 3, 'Search lost final page')
+        e.require({row['id'] for row in result['items'] + final['items']} == set(issues[0]), 'Search pages overlap')
+        empty = owner.expect('GET', query + '&page=9', 200).json()
+        e.require(empty['totalCount'] == 3 and not empty['items'], 'Empty page lost count')
+        owner.expect('GET', '/api/v1/issues/search?' + urlencode({'projectId': projects[1]}), 404)
+        board = owner.expect('GET', '/api/v1/projects/' + project + '/board?' + urlencode({'issueType': 'TASK', 'pageSizePerColumn': 1}), 200).json()
+        rows = [row for column in board['columns'] for row in column['issues']] + board['unplacedIssues']
+        e.require(rows and {row['id'] for row in rows} <= set(issues[0]), 'Board leaked foreign issue')
+        column = next(c for c in board['columns'] if c['issues'])
+        e.require(column['totalCount'] == 3 and len(column['issues']) == 1 and column['hasMore'], 'Board window lost filtered total')
+        rpc = self.probe(owner, actor, tenant, project, mode='queries', foreignProject=projects[1])
+        return {'rpc': rpc, 'checks': ['global-search-scope', 'search-pagination', 'empty-page-total', 'foreign-project-denied', 'board-scope', 'board-window-total']}
+
+
+if __name__ == '__main__':
+    t.main(scenario='issue-queries', local_cls=IssueQueriesLocal)
