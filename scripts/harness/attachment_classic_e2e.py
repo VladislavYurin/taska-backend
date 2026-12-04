@@ -41,7 +41,9 @@ def main():
         for response in (first, repeated):
             # Сверяем срок с реально подписанной S3 capability, не публикуя ссылку.
             signed = urllib.parse.parse_qs(urllib.parse.urlsplit(response['uploadUrl']).query)
-            e.require(response['expiresInSeconds'] == int(signed['X-Amz-Expires'][0]) > 0,
+            expiry = signed.get('X-Amz-Expires', [])
+            e.require(len(expiry) == 1 and expiry[0].isdigit(), 'В подписи S3 отсутствует однозначный срок')
+            e.require(response['expiresInSeconds'] == int(expiry[0]) > 0,
                       'Classic REST потерял фактический срок producer')
         e.require(first['objectKey'] != repeated['objectKey'], 'Classic ошибочно применил native idempotency')
         client.expect('POST', path, 400, dict(body, sizeBytes=2097153))
