@@ -69,6 +69,9 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
     private StorageClient storageClient;
 
     @Autowired
+    private org.springframework.r2dbc.core.DatabaseClient database;
+
+    @Autowired
     private S3AsyncClient s3AsyncClient;
 
     private UUID userId;
@@ -94,6 +97,40 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
     void tearDown() {
         userAvatarRepository.deleteAll().block();
         userRepository.deleteAll().block();
+    }
+
+    @Test
+    void displayNameVersionIsAtomicAndDoesNotRevokeSessions() {
+        String boundary = "\uD83D\uDE03".repeat(128);
+        User updated = profileService.updateMyProfile(userId, "  " + boundary + "  ").block();
+        assertThat(updated.getDisplayName()).isEqualTo(boundary);
+        assertThat(updated.getProfileVersion()).isEqualTo(2);
+        assertThat(profileService.updateMyProfile(userId, boundary).block().getProfileVersion()).isEqualTo(2);
+        StepVerifier.create(profileService.updateMyProfile(userId, boundary + "x"))
+                .expectErrorSatisfies(error -> assertThat(((DomainException) error).getDetails())
+                        .containsEntry("reason", "DISPLAY_NAME_INVALID")).verify();
+        assertThat(userRepository.findById(userId).block().getProfileVersion()).isEqualTo(2);
+        Mono.when(profileService.updateMyProfile(userId, "First"),
+                profileService.updateMyProfile(userId, "Second")).block();
+        User concurrent = userRepository.findById(userId).block();
+        assertThat(concurrent.getProfileVersion()).isEqualTo(4);
+        assertThat(concurrent.getDisplayName()).isIn("First", "Second");
+        assertThat(database.sql("SELECT auth_version FROM taska.users WHERE id=:id").bind("id", userId)
+                .map((r,m) -> r.get("auth_version",Long.class)).one().block()).isEqualTo(1);
+        database.sql("UPDATE taska.users SET profile_version=1 WHERE id=:id").bind("id",userId).then().block();
+        assertThat(userRepository.findById(userId).block().getProfileVersion()).isEqualTo(4);
+        // Только собственная PostgreSQL fixture: воспроизводим состояние перед overflow.
+        database.sql("ALTER TABLE taska.users DISABLE TRIGGER global_profile_version").then().block();
+        try {
+            database.sql("UPDATE taska.users SET profile_version=9223372036854775807 WHERE id=:id")
+                    .bind("id",userId).then().block();
+        } finally {
+            database.sql("ALTER TABLE taska.users ENABLE TRIGGER global_profile_version").then().block();
+        }
+        StepVerifier.create(profileService.updateMyProfile(userId,"Overflow")).expectError().verify();
+        User unchanged = userRepository.findById(userId).block();
+        assertThat(unchanged.getDisplayName()).isEqualTo(concurrent.getDisplayName());
+        assertThat(unchanged.getProfileVersion()).isEqualTo(Long.MAX_VALUE);
     }
 
     @Test

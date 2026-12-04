@@ -40,3 +40,11 @@ Runner SHALL сохранять source revision, фактический scope и
 #### Scenario: Финальный прогон
 - **WHEN** полный native project runner выполнен после актуального review
 - **THEN** результат относится к проверенному head, все заявленные сценарии выполнены, cleanup PASS и собственных остатков нет; доставка Kafka и shared stage не выдаются за проверенные
+
+
+### Requirement: Внешние local-артефакты сохраняют provenance
+Harness SHALL поддерживать явно выбранный приватный абсолютный каталог local-артефактов без изменения checkout в подписанном состоянии. Все каталоги SHALL сохранять проверку владельца, private mode и отсутствие symlink; Maven build lock SHALL быть общим с default store того же checkout. Изменяемое состояние SHALL не определять команды cleanup.
+
+#### Scenario: Docker Desktop не экспортирует ignored target
+- **WHEN** именованный local runner использует приватный системный временный каталог
+- **THEN** runtime файлы доступны Docker, load/cleanup проверяют тот же подписанный checkout, RUN lock и ownership, а подмена state, другой store, symlink или public mode отклоняются

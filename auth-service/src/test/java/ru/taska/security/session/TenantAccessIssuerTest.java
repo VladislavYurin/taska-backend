@@ -37,7 +37,7 @@ class TenantAccessIssuerTest {
     assertEquals("2", globalClaims.getPayload().get("account_generation"));
     assertFalse(globalClaims.getPayload().containsKey("tenant_id"));
     assertEquals(
-        java.util.List.of("tenants:select", "tenants:create", "account:read"),
+        java.util.List.of("tenants:select", "tenants:create", "account:read", "account:write"),
         globalClaims.getPayload().get("scopes"));
     assertEquals(Date.from(now.plusSeconds(300)), globalClaims.getPayload().getExpiration());
 

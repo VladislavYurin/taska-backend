@@ -106,11 +106,41 @@ class UserProfileControllerTest {
     }
 
     @Test
+    void patchNameRejectsPatAndDelegatedOauthBeforeReadingOrWritingProfile() {
+        for (var kind : java.util.List.of(ru.taska.domain.GatewayTokenKind.PAT,
+                ru.taska.domain.GatewayTokenKind.DELEGATION)) {
+            mockAuthenticatedUser();
+            Mockito.when(contextMapper.mapToGatewayUserContext(Mockito.any(UserContext.class)))
+                    .thenReturn(GatewayUserContext.builder().userId(USER_ID).email("test@example.com")
+                            .displayName("Name").status(GatewayUserStatus.ACTIVE).globalRole(GlobalRole.USER)
+                            .tokenKind(kind).scopes(java.util.List.of("read", "write")).build());
+            webTestClient.patch().uri("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, TOKEN)
+                    .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"displayName\":\"Changed\"}")
+                    .exchange().expectStatus().isForbidden().expectBody()
+                    .jsonPath("$.details.reason").isEqualTo("SESSION_REQUIRED");
+            Mockito.verifyNoInteractions(grpcClient, userService);
+        }
+    }
+
+    @Test
+    void profileReadFailureBeforeUpdateCannotLeaveAcceptedNameWithAnErrorResponse() {
+        mockAuthenticatedUser();
+        Mockito.when(userService.getMyInfo(Mockito.any())).thenReturn(Mono.error(
+                Status.UNAVAILABLE.asRuntimeException()));
+        webTestClient.patch().uri("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"displayName\":\"Changed\"}")
+                .exchange().expectStatus().isEqualTo(503);
+        Mockito.verifyNoInteractions(grpcClient);
+    }
+
+    @Test
     void patchNameRequiresAuthenticationAndPropagatesValidationReason() {
         webTestClient.patch().uri("/api/v1/users/me").contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("{\"displayName\":\"Name\"}").exchange().expectStatus().isUnauthorized();
         Mockito.verifyNoInteractions(grpcClient);
         mockAuthenticatedUser();
+        Mockito.when(userService.getMyInfo(Mockito.any())).thenReturn(Mono.just(
+                new ru.taska.domain.dto.ValidateAccessTokenResponseDto().id(USER_ID)));
         Mockito.when(grpcClient.updateMyProfile(Mockito.any(), Mockito.any())).thenReturn(Mono.defer(() -> {
             ru.taska.util.DisplayNames.normalize(" "); return Mono.empty();
         }));
@@ -118,7 +148,7 @@ class UserProfileControllerTest {
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"displayName\":\" \"}")
                 .exchange().expectStatus().isBadRequest().expectBody()
                 .jsonPath("$.details.reason").isEqualTo("DISPLAY_NAME_INVALID");
-        Mockito.verifyNoInteractions(userService);
+        Mockito.verify(userService).getMyInfo(Mockito.any());
     }
 
     // ==================== ТЕСТЫ createAvatarUploadUrl ====================

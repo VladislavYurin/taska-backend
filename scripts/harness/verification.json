@@ -840,7 +840,7 @@
         "auth-service",
         "-am",
         "test",
-        "-Dtest=InvitedUnblockIT",
+        "-Dtest=InvitedUnblockIT,PersonalAccessTokenIT",
         "-Dsurefire.failIfNoSpecifiedTests=false"
       ],
       "workdir": ".",
@@ -853,7 +853,8 @@
       "reports": {
         "directory": "auth-service/target/surefire-reports",
         "selectors": [
-          "InvitedUnblockIT"
+          "InvitedUnblockIT",
+          "PersonalAccessTokenIT"
         ]
       },
       "requires": [
