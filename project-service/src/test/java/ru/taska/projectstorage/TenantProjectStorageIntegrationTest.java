@@ -108,6 +108,71 @@ class TenantProjectStorageIntegrationTest {
             .then(s.types().seedDefaults(p.getId())).thenReturn(p)))).block(WAIT);
   }
 
+  @Test void nativeCreationCannotExceedTheRegistryReaderSafetyBound() {
+    var own=create(A,"TYPELIMIT");
+    operator.sql("INSERT INTO taska.project_issue_types(tenant_id,project_id,code,name,color,shape,sort_order) SELECT :t,:p,'CUSTOM_'||n,'Custom','blue','square',n FROM generate_series(1,4997) n")
+        .bind("t",A).bind("p",own.getId()).then().block(WAIT);
+    var lifecycle=new TenantProjectTypeLifecycle(lifecycleApi(true,true),store,
+        org.mockito.Mockito.mock(ru.taska.capability.TenantDecisionFacts.class),new ru.taska.mapper.ProjectMapperImpl(),new ObjectMapper(),
+        org.mockito.Mockito.mock(ru.taska.capability.ManagedDomainReads.class),org.mockito.Mockito.mock(ru.taska.security.tenant.RpcContextSecurity.class));
+    var command=ru.taska.api.project.v1.ChangeProjectIssueTypeRequest.newBuilder().setProjectId(own.getId().toString())
+        .setActorUserId(ACTOR.toString()).setCode("TOO_MANY").setName("Extra").setColor("blue").build();
+    var error=assertThrows(ru.taska.exception.DomainException.class,()->as(A,ACTOR,lifecycle.create(command)).block(WAIT));
+    assertEquals("ISSUE_TYPE_REGISTRY_LIMIT",error.getDetails().get("reason"));
+    assertEquals(5000L,as(A,ACTOR,store.execute(s->s.types().list(own.getId()).count())).block(WAIT));
+    assertEquals(0L,as(A,ACTOR,store.execute(s->s.creations().recoverable().count())).block(WAIT));
+    assertNull(as(A,ACTOR,store.execute(s->s.operations().active(own.getId()))).block(WAIT));
+  }
+
+  @Test void nativeTypeMetadataAndOrderKeepGenerationAndTenantBoundary() {
+    var own=create(A,"TYPES");
+    var foreign=create(B,"TYPES");
+    var api=lifecycleApi(true,true);
+    var types=new TenantProjectTypes(api,store,new ru.taska.mapper.ProjectMapperImpl());
+    var before=as(A,ACTOR,store.execute(s->s.types().find(own.getId(),"TASK"))).block(WAIT);
+    var request=ru.taska.api.project.v1.ChangeProjectIssueTypeRequest.newBuilder()
+        .setProjectId(own.getId().toString()).setActorUserId(ACTOR.toString()).setCode("TASK")
+        .setName("Новое имя").setIcon("bug").build();
+    var updated=as(A,ACTOR,types.update(request)).block(WAIT);
+    assertEquals("Новое имя",updated.getName());
+    assertEquals(before.generation().toString(),updated.getGeneration());
+    var cleared=as(A,ACTOR,types.update(request.toBuilder().clearIcon().setClearIcon(true).build())).block(WAIT);
+    assertFalse(cleared.hasIcon());
+    var order=ru.taska.api.project.v1.ReorderProjectIssueTypesRequest.newBuilder()
+        .setProjectId(own.getId().toString()).setActorUserId(ACTOR.toString())
+        .addAllCodes(List.of("BUG","TASK","STORY")).build();
+    assertEquals(List.of("BUG","TASK","STORY"),as(A,ACTOR,types.reorder(order)).block(WAIT)
+        .getItemsList().stream().map(ru.taska.api.project.v1.ProjectIssueTypeResponse::getCode).toList());
+    assertEquals(before.generation(),as(A,ACTOR,store.execute(s->s.types().find(own.getId(),"TASK"))).block(WAIT).generation());
+    assertThrows(Exception.class,()->as(A,ACTOR,types.update(request.toBuilder()
+        .setProjectId(foreign.getId().toString()).build())).block(WAIT));
+    assertEquals("Task",as(B,ACTOR,store.execute(s->s.types().find(foreign.getId(),"TASK"))).block(WAIT).name());
+    assertThrows(Exception.class,()->as(A,ACTOR,types.reorder(order.toBuilder().clearCodes()
+        .addAllCodes(List.of("TASK","BUG")).build())).block(WAIT));
+    assertEquals(List.of("BUG","TASK","STORY"),as(A,ACTOR,store.execute(s->s.types()
+        .list(own.getId()).map(ProjectIssueType::code).collectList())).block(WAIT));
+  }
+
+  @Test void nativeTypeFailureAndOperationGateRollBackMetadataSettingsAndAudit() {
+    var own=create(A,"TYPEFAIL");
+    var types=new TenantProjectTypes(lifecycleApi(true,true),store,new ru.taska.mapper.ProjectMapperImpl());
+    var before=as(A,ACTOR,store.execute(s->s.types().find(own.getId(),"TASK"))).block(WAIT);
+    var request=ru.taska.api.project.v1.ChangeProjectIssueTypeRequest.newBuilder()
+        .setProjectId(own.getId().toString()).setActorUserId(ACTOR.toString()).setCode("TASK").setName("Не сохранено").build();
+    sql("ALTER TABLE taska.project_settings ADD CONSTRAINT owned_type_settings_failure CHECK(false) NOT VALID");
+    try { assertThrows(Exception.class,()->as(A,ACTOR,types.update(request)).block(WAIT)); }
+    finally { sql("ALTER TABLE taska.project_settings DROP CONSTRAINT owned_type_settings_failure"); }
+    assertEquals(before,as(A,ACTOR,store.execute(s->s.types().find(own.getId(),"TASK"))).block(WAIT));
+    assertEquals(0L,operator.sql("SELECT count(*) AS n FROM taska.project_authorization_audit")
+        .map((r,m)->r.get("n",Long.class)).one().block(WAIT));
+    as(A,ACTOR,store.execute(s->s.lock(own.getId())
+        .then(s.operations().reserve(own.getId(),UUID.randomUUID(),"CREATE_TYPE")))).block(WAIT);
+    assertThrows(Exception.class,()->as(A,ACTOR,types.update(request)).block(WAIT));
+    assertEquals(before,as(A,ACTOR,store.execute(s->s.types().find(own.getId(),"TASK"))).block(WAIT));
+    assertEquals(0L,operator.sql("SELECT count(*) AS n FROM taska.project_authorization_audit")
+        .map((r,m)->r.get("n",Long.class)).one().block(WAIT));
+  }
+
   @Test void sameKeyIsIndependentAndConcurrentDuplicateRollsBack() {
     var a=create(A,"SAME"); var b=create(B,"SAME");
     assertNotEquals(a.getId(),b.getId());
@@ -304,6 +369,35 @@ class TenantProjectStorageIntegrationTest {
         .then(s.operations().close(a.getId(),operation,"CREATE_TYPE"))
         .then(s.creations().recoverable().count()).doOnNext(n->assertEquals(0L,n)))).block(WAIT);
     assertThrows(Exception.class,()->as(A,ACTOR,store.execute(s->s.operations().reserve(a.getId(),operation,"CREATE_TYPE"))).block(WAIT));
+  }
+
+  @Test void creationCommandTerminalResultAndClosedGateCannotBeRewritten() {
+    var project=create(A,"IMMUTABLE");
+    UUID operation=UUID.randomUUID(), workflow=UUID.randomUUID();
+    var type=new ProjectIssueType(project.getId(),"CUSTOM","Custom","blue",null,"square",40,null,null,UUID.randomUUID());
+    var intent=new IssueTypeCreation(operation,project.getId(),ACTOR,"immutable-request","node","digest",type,workflow,
+        null,null,null,"PENDING",new ActionMetadata(null,null),null,null,Map.of());
+    as(A,ACTOR,store.execute(s->s.lock(project.getId())
+        .then(s.operations().reserve(project.getId(),operation,"CREATE_TYPE"))
+        .then(s.creations().insert(intent)))).block(WAIT);
+    for(String assignment:List.of("name='replaced'","generation=gen_random_uuid()","binding_released=true")) {
+      assertThrows(Exception.class,()->operator.sql("UPDATE taska.issue_type_creations SET "+assignment+" WHERE id=:id")
+          .bind("id",operation).then().block(WAIT));
+    }
+    as(A,ACTOR,store.execute(s->s.lock(project.getId())
+        .then(s.creations().completed(intent,workflow))
+        .then(s.operations().closeExisting(project.getId(),operation,"CREATE_TYPE"))
+        .then(s.creations().bindingReleased(intent)))).block(WAIT);
+    for(String assignment:List.of("state='PENDING'","resolved_workflow_id=gen_random_uuid()","binding_released=false")) {
+      assertThrows(Exception.class,()->operator.sql("UPDATE taska.issue_type_creations SET "+assignment+" WHERE id=:id")
+          .bind("id",operation).then().block(WAIT));
+    }
+    for(String assignment:List.of("active=true","kind='DELETE_TYPE'","project_id=gen_random_uuid()")) {
+      assertThrows(Exception.class,()->operator.sql("UPDATE taska.project_type_operations SET "+assignment+" WHERE id=:id")
+          .bind("id",operation).then().block(WAIT));
+    }
+    assertEquals("COMPLETED",as(A,ACTOR,store.execute(s->s.creations().find(project.getId(),operation))).block(WAIT).state());
+    assertFalse(as(A,ACTOR,store.execute(s->s.operations().find(project.getId(),operation))).block(WAIT).getActive());
   }
 
   @Test void selectiveQueryPlansUseTenantLeadingIndexesWithoutPlannerOverrides() {

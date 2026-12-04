@@ -89,6 +89,14 @@ Issue consumer учитывает actor-specific watched_by_me в чтении T
 
 Run-state и evidence находятся в ignored target; cleanup после прерывания: `python3 scripts/harness/attachment_lifecycle_e2e.py --cleanup /absolute/path/to/state.json`. Это не весь E2E-22 и не проверка общего стенда. Контракты/метрики/повторный запуск — [runbook](../../issue-service/ATTACHMENT-LIFECYCLE.md).
 
+## Project/workflow capabilities (TAS-493)
+
+`python3 scripts/harness/project_workflow_capabilities_e2e.py` проверяет финансовый
+READ_ONLY, direct RPC guards, FREE/global flags, применимость прежнего графа,
+текущую административную MFA и честный учёт bypass, archive и project delete/replay.
+Используются собственные native сервисы и fixtures; общий стенд не меняется.
+[Матрица сценария и границы](../testing/project-workflow-capabilities.md).
+
 ## Opt-in stage
 
 Stage не запускается без `--tier stage --config FILE`. До запуска владелец среды выделяет пять разных ACTIVE actors A/M/V/O/G, разрешает создание и архивирование собственных проектов и принимает остаточные archived projects (публичного удаления проекта нет). Обычный JWT нужен для G; GLOBAL_ADMIN не заменяет project ADMIN. Runner не создаёт/блокирует пользователей на stage, не читает secrets из DB и не выполняет fault injection.

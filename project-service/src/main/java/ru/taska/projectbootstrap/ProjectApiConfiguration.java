@@ -39,9 +39,49 @@ import tools.jackson.databind.ObjectMapper;
   TenantProjectGrpc.class,
   ru.taska.projectstorage.ProjectDeletionGrpc.class,
   ProjectInitializationGrpc.class,
+  ru.taska.projectstorage.TenantTypeCreationJournalGrpc.class,
+  ru.taska.projectstorage.TenantTypeDeletionJournalGrpc.class,
+  ru.taska.projectstorage.TenantTypeOperationsGrpc.class,
   ProjectQuotaOwnerGrpcService.class
 })
 public class ProjectApiConfiguration {
+  @Bean
+  ru.taska.projectstorage.TenantTypeDeletion tenantTypeDeletion(
+      TenantProjectApi api,
+      TenantProjectStore store,
+      TenantDecisionFacts facts,
+      ManagedDomainReads reads,
+      RpcContextSecurity security) {
+    return new ru.taska.projectstorage.TenantTypeDeletion(api, store, facts, reads, security);
+  }
+
+  @Bean
+  ru.taska.projectstorage.ProjectTypeRecoveryService projectTypeRecoveryService(
+      TenantProjectStore store,
+      ru.taska.projectstorage.TenantProjectTypeLifecycle creation,
+      ru.taska.projectstorage.TenantTypeDeletion deletion) {
+    return new ru.taska.projectstorage.ProjectTypeRecoveryService(store, creation, deletion);
+  }
+
+  @Bean
+  ru.taska.projectstorage.TenantProjectTypeLifecycle tenantProjectTypeLifecycle(
+      TenantProjectApi api,
+      TenantProjectStore store,
+      TenantDecisionFacts facts,
+      ProjectMapper mapper,
+      ObjectMapper json,
+      ManagedDomainReads reads,
+      RpcContextSecurity security) {
+    return new ru.taska.projectstorage.TenantProjectTypeLifecycle(
+        api, store, facts, mapper, json, reads, security);
+  }
+
+  @Bean
+  ru.taska.projectstorage.TenantProjectTypes tenantProjectTypes(
+      TenantProjectApi api, TenantProjectStore store, ProjectMapper mapper) {
+    return new ru.taska.projectstorage.TenantProjectTypes(api, store, mapper);
+  }
+
   public static Map<String, TenantDecisionFacts.Binding> bindings() {
     var b = new HashMap<String, TenantDecisionFacts.Binding>();
     b.put(

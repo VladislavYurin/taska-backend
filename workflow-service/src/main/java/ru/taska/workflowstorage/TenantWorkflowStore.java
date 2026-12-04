@@ -369,11 +369,28 @@ public final class TenantWorkflowStore {
                               """
                               INSERT INTO taska.issue_type_move_workflow_pins(tenant_id,operation_id,project_id,workflow_id,valid_status_keys,grant_id,actor_auth_version,membership_version)
                               SELECT :tenant,:operation,:project,:workflow,array_agg(status_key ORDER BY sort_order,status_key),:grant,:authVersion,:memberVersion
-                              FROM taska.statuses WHERE tenant_id=:tenant AND workflow_id=:workflow HAVING count(*)>0
+                              FROM taska.statuses WHERE tenant_id=:tenant AND workflow_id=:workflow
+                                AND NOT EXISTS(SELECT 1 FROM taska.type_deletion_workflow_closures c WHERE c.tenant_id=:tenant AND c.operation_id=:operation)
+                              HAVING count(*)>0
                               ON CONFLICT(tenant_id,operation_id) DO NOTHING
                               """)).bind("operation",operation).bind("project",project).bind("workflow",workflow).then())
           .then(pin(project,operation)).filter(p->p.workflow().equals(workflow)&&!p.released())
           .switchIfEmpty(Mono.error(new DomainException(DomainStatus.ABORTED,"Workflow pin identity changed or closed")));
+    }
+    public Mono<String> typeDeletionClosure(UUID project,UUID operation,String hash) {
+      return sql("SELECT project_id,command_hash,state FROM taska.type_deletion_workflow_closures WHERE tenant_id=:tenant AND operation_id=:o")
+          .bind("o",operation).map((r,m) -> {
+            if(!project.equals(r.get("project_id",UUID.class)) || !hash.equals(r.get("command_hash",String.class)))
+              throw ru.taska.capability.TypeDeletionIntentProof.corrupt();
+            return r.get("state",String.class);
+          }).one();
+    }
+    public Mono<Void> closeTypeDeletion(UUID project,UUID operation,String hash,String state) {
+      if(!Set.of("COMPLETED","CANCELLED").contains(state)) return Mono.error(ru.taska.capability.TypeDeletionIntentProof.corrupt());
+      return sql("INSERT INTO taska.type_deletion_workflow_closures(tenant_id,operation_id,project_id,command_hash,state) VALUES(:tenant,:o,:p,:h,:s) ON CONFLICT(tenant_id,operation_id) DO NOTHING")
+          .bind("o",operation).bind("p",project).bind("h",hash).bind("s",state).then()
+          .then(typeDeletionClosure(project,operation,hash)).filter(state::equals)
+          .switchIfEmpty(Mono.error(ru.taska.capability.TypeDeletionIntentProof.corrupt())).then();
     }
     public Mono<Pin> pin(UUID project,UUID operation) {
       return sql("SELECT * FROM taska.issue_type_move_workflow_pins WHERE tenant_id=:tenant AND"
@@ -402,7 +419,18 @@ public final class TenantWorkflowStore {
       })).filter(value::equals).switchIfEmpty(Mono.error(new DomainException(DomainStatus.ABORTED,"Workflow receipt identity mismatch")));
     }
     private Mono<Receipt> insertReceipt(Receipt value) {
-      var query=RecoveryStamp.from(context).bind(sql(
+      return insertReceipt(value, RecoveryStamp.from(context));
+    }
+    /** Сохранённое доказательство разрешено только для tombstone, закрывающего гонку с Apply. */
+    public Mono<Receipt> cancelReceipt(Receipt value, ru.taska.api.registry.v1.SavedTypeOperationAuthority proof) {
+      if (!value.state().equals("CANCELLED") || value.workflow()!=null) return Mono.error(new DomainException(DomainStatus.INVALID_ARGUMENT,"Invalid cancellation receipt"));
+      requireProject(value.project());
+      var stamp=RecoveryStamp.cancelled(context,proof);
+      return receipt(value.project(),value.operation()).switchIfEmpty(Mono.defer(() -> insertReceipt(value,stamp)))
+          .filter(value::equals).switchIfEmpty(Mono.error(new DomainException(DomainStatus.DATA_LOSS,"Cancellation receipt identity mismatch")));
+    }
+    private Mono<Receipt> insertReceipt(Receipt value, RecoveryStamp stamp) {
+      var query=stamp.bind(sql(
                       """
                       INSERT INTO taska.issue_type_creation_workflow_receipts(tenant_id,operation_id,project_id,state,workflow_id,code,generation,grant_id,actor_auth_version,membership_version)
                       VALUES(:tenant,:operation,:project,:state,:workflow,:code,:generation,:grant,:authVersion,:memberVersion)

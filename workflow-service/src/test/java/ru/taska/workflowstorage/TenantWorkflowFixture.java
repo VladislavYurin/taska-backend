@@ -53,6 +53,7 @@ abstract class TenantWorkflowFixture {
           "project_initializations",
           "workflow_authorization_audit",
           "workflow_creation_receipts",
+          "type_deletion_workflow_closures",
           "project_cleanup_receipts",
           "workflow_resource_identities");
   static ConnectionPool pool;

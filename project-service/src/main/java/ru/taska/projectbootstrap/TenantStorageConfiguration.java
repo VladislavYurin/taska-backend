@@ -212,13 +212,27 @@ public class TenantStorageConfiguration {
             "GetProjectInfoBatchInternal",
             "GetProjectMemberStatsBatch",
             "HasProjectMembershipInternal",
-            "ListProjectIssueTypes");
+            "ListProjectIssueTypes",
+            "CreateProjectIssueType",
+            "CreateProjectIssueTypeWithWorkflow",
+            "DeleteProjectIssueType",
+            "DeleteProjectIssueTypeWithMigration",
+            "UpdateProjectIssueType",
+            "ReorderProjectIssueTypes");
     ru.taska.security.tenant.RpcRoutePolicies.policies("project-service")
         .forEach(
             (rpc, policy) -> {
               if (apiRpc.contains(rpc.substring(rpc.lastIndexOf('/') + 1)))
                 policies.put(rpc, policy);
             });
+    policies.put(ru.taska.api.registry.v1.ProjectIssueTypeCreationJournalGrpc.getGetMethod().getFullMethodName(),
+        new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
+    policies.put(ru.taska.api.registry.v1.ProjectTypeOperationsGrpc.getGetGateMethod().getFullMethodName(),
+        new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
+    policies.put(ru.taska.api.registry.v1.ProjectTypeOperationsGrpc.getRecoverMethod().getFullMethodName(),
+        new ru.taska.security.tenant.RpcContextSecurity.Policy(true, true));
+    policies.put(ru.taska.api.registry.v1.IssueTypeDeletionJournalGrpc.getGetIntentMethod().getFullMethodName(),
+        new ru.taska.security.tenant.RpcContextSecurity.Policy(true,false));
     policies.put(
         ru.taska.api.b2b.v1.ProjectInitializationServiceGrpc.getDescribeMethod()
             .getFullMethodName(),

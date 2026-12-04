@@ -7,7 +7,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import ru.taska.domain.*;
+import ru.taska.domain.ActionChannel;
+import ru.taska.domain.ActionMetadata;
+import ru.taska.domain.IssueTypeCreation;
+import ru.taska.domain.ProjectIssueType;
 import ru.taska.exception.DomainException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -61,6 +64,15 @@ public class IssueTypeCreationRepository {
     }
     public Flux<IssueTypeCreation> recoverable() {
         return sql(SELECT+"WHERE tenant_id=:tenant AND state IN ('PENDING','CANCELLING') ORDER BY updated_at,id LIMIT 20").map((r,m)->read(r)).all();
+    }
+    public Mono<Void> bindingReleased(IssueTypeCreation item) {
+        return sql("UPDATE taska.issue_type_creations SET binding_released=true WHERE tenant_id=:tenant AND id=:id AND state IN ('COMPLETED','CANCELLED')")
+                .bind("id",item.id()).then();
+    }
+    public Mono<Boolean> cancelledAndReleased(UUID project, UUID operation) {
+        return sql("SELECT state='CANCELLED' AND binding_released AS finished FROM taska.issue_type_creations WHERE tenant_id=:tenant AND project_id=:p AND id=:id")
+                .bind("p",project).bind("id",operation).map((r,m)->Boolean.TRUE.equals(r.get("finished",Boolean.class)))
+                .one().defaultIfEmpty(false);
     }
     public Mono<Void> touched(IssueTypeCreation item) {
         return sql("UPDATE taska.issue_type_creations SET updated_at=now() WHERE tenant_id=:tenant AND id=:id").bind("id",item.id()).then();

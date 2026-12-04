@@ -20,7 +20,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** SQL-only unit of work. No caller-supplied tenant, ambient/global fallback or remote waits. */
 public final class TenantProjectStore {
-  public record OperationAuthority(UUID grantId, long actorVersion, long membershipVersion, long fence) {}
+  public record OperationAuthority(UUID grantId, long actorVersion, long membershipVersion, long fence, Long grantVersion) {}
   private final TenantTransactionExecutor transactions;
   private final ObjectMapper json;
 
@@ -54,10 +54,10 @@ public final class TenantProjectStore {
 
     public Mono<OperationAuthority> operationAuthority(UUID project, UUID id) {
       return sql("""
-      SELECT grant_id,actor_auth_version,membership_version,operation_fence
+      SELECT grant_id,actor_auth_version,membership_version,operation_fence,grant_generation
       FROM taska.project_type_operations WHERE tenant_id=:tenant AND project_id=:project AND id=:id
       """).bind("project",project).bind("id",id).map((r,m)->new OperationAuthority(r.get("grant_id",UUID.class),
-              r.get("actor_auth_version",Long.class),r.get("membership_version",Long.class),r.get("operation_fence",Long.class))).one();
+              r.get("actor_auth_version",Long.class),r.get("membership_version",Long.class),r.get("operation_fence",Long.class),r.get("grant_generation",Long.class))).one();
     }
 
     public Mono<Project> insertProject(UUID id, String key, String name, UUID creator) {

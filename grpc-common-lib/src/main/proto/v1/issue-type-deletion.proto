@@ -2,6 +2,7 @@ syntax = "proto3";
 import "v1/tenant-context.proto";
 package ru.taska.registry.v1;
 import "v1/common.proto";
+import "v1/workflow-binding-operations.proto";
 import "google/protobuf/empty.proto";
 option java_multiple_files = true;
 option java_package = "ru.taska.api.registry.v1";
@@ -26,6 +27,7 @@ message IssueTypeDeletionIntent {
   map<string,string> status_mappings = 8;
   string state = 9;
   ru.taska.common.v1.Header original_header = 10;
+  SavedTypeOperationAuthority saved_authority = 11;
 }
 enum IssueTypeMoveState {
   ISSUE_TYPE_MOVE_STATE_UNSPECIFIED = 0;

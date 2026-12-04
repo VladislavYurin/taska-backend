@@ -89,13 +89,15 @@ public class ProjectIssueTypeService {
                 new DomainException(DomainStatus.NOT_FOUND, "Issue type not found in this project")));
     }
 
-    static void validateCode(String code) {
+    /** Общая валидация ключа для classic и native handlers. */
+    public static void validateCode(String code) {
         if (code == null || !code.matches("^[A-Z][A-Z0-9_]{1,31}$")) {
             throw new DomainException(DomainStatus.INVALID_ARGUMENT, "Invalid issue type code");
         }
     }
 
-    static ProjectIssueType validate(ProjectIssueType type) {
+    /** Общая нормализация метаданных без изменения поколения типа. */
+    public static ProjectIssueType validate(ProjectIssueType type) {
         if (type.name() == null || type.name().isBlank() || type.name().length() > 50
                 || !COLORS.contains(type.color() == null ? "" : type.color())
                 || type.icon() != null && !ICONS.contains(type.icon())

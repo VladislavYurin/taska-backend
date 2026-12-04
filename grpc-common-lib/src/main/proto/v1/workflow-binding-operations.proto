@@ -68,6 +68,19 @@ message IssueTypeCreationIntent {
   optional string workflow_id = 8;
   string first_type_code = 9;
   string first_type_generation = 10;
+  // Доказательство из журнала владельца, не полномочие текущего вызывающего.
+  SavedTypeOperationAuthority saved_authority = 11;
+}
+message SavedTypeOperationAuthority {
+  string actor_user_id = 1;
+  optional string grant_id = 2;
+  string actor_auth_version = 3;
+  string membership_version = 4;
+  int64 operation_fence = 5;
+  optional string grant_generation = 6;
+  string tenant_id = 7;
+  string project_id = 8;
+  string operation_id = 9;
 }
 message CreatedTypeBindingOutcome {
   TypeOperationOutcome outcome = 1;
@@ -89,6 +102,8 @@ service ProjectTypeOperations {
   rpc GetGate(TypeOperationProjectRequest) returns (ProjectTypeOperationGate);
   rpc ReserveWorkflowBindings(TypeOperationKey) returns (google.protobuf.Empty);
   rpc ReleaseWorkflowBindings(TypeOperationKey) returns (google.protobuf.Empty);
+  // Ограниченное завершение сохранённого operation; новые admissions не создаёт.
+  rpc Recover(TypeOperationKey) returns (google.protobuf.Empty);
 }
 service ProjectIssueTypeCreationJournal {
   rpc Get(TypeOperationKey) returns (IssueTypeCreationIntent);
