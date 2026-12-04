@@ -178,6 +178,7 @@ class IssueAttachmentControllerTest {
         var response = new CreateAttachmentUploadUrlResponseDto();
         response.setUploadUrl(URI.create("https://s3.example.com/bucket/some-object-key?X-Amz-Signature=secret"));
         response.setObjectKey("issues/" + ISSUE_ID + "/generated-key");
+        response.setExpiresInSeconds(900L);
 
         Mockito.when(attachmentClient.createAttachmentUploadUrl(
                         Mockito.eq(PROJECT_ID.toString()), Mockito.eq(ISSUE_ID.toString()),
