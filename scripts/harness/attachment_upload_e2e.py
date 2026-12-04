@@ -118,6 +118,8 @@ class AttachmentUploadLocal(IssueAclLocal):
         self.before_upload(owner, path, payload, key, tenant)
         uploaded = positive(owner, path + 'upload-url', 200, payload, {'Idempotency-Key': key})
         repeated = positive(owner, path + 'upload-url', 200, payload, {'Idempotency-Key': key})
+        e.require(0 < uploaded['expiresInSeconds'] <= 300, 'Срок native upload-url отсутствует или превышает окно intent')
+        e.require(0 < repeated['expiresInSeconds'] <= 300, 'Повтор потерял срок native upload-url')
         e.require(uploaded['objectKey'] == repeated['objectKey'], 'Upload retry allocated another resource')
         # URL не попадает в report/state/log; это только собственная capability.
         request = urllib.request.Request(uploaded['uploadUrl'], data=b'0123456789', method='PUT',

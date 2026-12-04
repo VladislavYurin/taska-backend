@@ -64,6 +64,7 @@ public class IssueAttachmentMapper {
         var restDto = new CreateAttachmentUploadUrlResponseDto();
         restDto.setObjectKey(response.getObjectKey());
         restDto.setUploadUrl(URI.create(response.getUploadUrl()));
+        restDto.setExpiresInSeconds(response.getExpiresIn());
         return restDto;
     }
 
