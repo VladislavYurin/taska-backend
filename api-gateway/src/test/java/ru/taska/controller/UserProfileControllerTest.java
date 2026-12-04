@@ -139,16 +139,26 @@ class UserProfileControllerTest {
                 .bodyValue("{\"displayName\":\"Name\"}").exchange().expectStatus().isUnauthorized();
         Mockito.verifyNoInteractions(grpcClient);
         mockAuthenticatedUser();
-        Mockito.when(userService.getMyInfo(Mockito.any())).thenReturn(Mono.just(
-                new ru.taska.domain.dto.ValidateAccessTokenResponseDto().id(USER_ID)));
-        Mockito.when(grpcClient.updateMyProfile(Mockito.any(), Mockito.any())).thenReturn(Mono.defer(() -> {
-            ru.taska.util.DisplayNames.normalize(" "); return Mono.empty();
-        }));
+
         webTestClient.patch().uri("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, TOKEN)
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"displayName\":\" \"}")
                 .exchange().expectStatus().isBadRequest().expectBody()
                 .jsonPath("$.details.reason").isEqualTo("DISPLAY_NAME_INVALID");
-        Mockito.verify(userService).getMyInfo(Mockito.any());
+        Mockito.verifyNoInteractions(userService, grpcClient);
+    }
+
+    @Test
+    void failedUpdateAfterReadDoesNotReturnOrMutateSuccessfulProfile() {
+        mockAuthenticatedUser();
+        var profile = new ru.taska.domain.dto.ValidateAccessTokenResponseDto().id(USER_ID).displayName("Original");
+        Mockito.when(userService.getMyInfo(Mockito.any())).thenReturn(Mono.just(profile));
+        Mockito.when(grpcClient.updateMyProfile(Mockito.any(), Mockito.any()))
+                .thenReturn(Mono.error(Status.UNAVAILABLE.asRuntimeException()));
+        webTestClient.patch().uri("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"displayName\":\"Changed\"}")
+                .exchange().expectStatus().isEqualTo(503);
+        org.junit.jupiter.api.Assertions.assertEquals("Original", profile.getDisplayName());
+        Mockito.verify(grpcClient).updateMyProfile(Mockito.any(), Mockito.any());
     }
 
     // ==================== ТЕСТЫ createAvatarUploadUrl ====================

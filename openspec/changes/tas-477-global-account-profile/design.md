@@ -8,7 +8,7 @@ ProfileServiceImpl.updateMyProfile вызывает один UPDATE users; UserR
 - Сохранить существующий диапазон 128: совместимое расширение схем, без преобразования данных. Вопрос A166 решается выравниванием с работающим owner-контрактом.
 - PATCH требует JWT_SESSION_REQUIRED и x-pat-scope=session. Native guard ограничивает mutation, возвращает структурированный SESSION_REQUIRED; own profile binds user_id к verified actor, чтение чужого avatar URL требует текущего tenant directory. Управление credentials остаётся web-only. WEB_GLOBAL получает отдельный account:write при выпуске/обновлении сессии, без добавления tenant write; старые JWT сохраняют прежние scopes до refresh.
 - В users добавить profile_version default 1, positive bigint. Trigger одного UPDATE атомарно сравнивает имя и повышает версию только при изменении; read-only ORM property и trigger не позволяют другому account save сбросить версию. Не повышать auth_version и не инвалидировать рабочие сессии. Чтения уже идут в current primary, профиль не кэшируется.
-- Gateway читает необходимые поля ответа до UPDATE, затем подставляет подтверждённое имя без дополнительной сети после commit. Сетевых вызовов в SQL transaction не добавляется.
+- Gateway валидирует имя до сетевого чтения, читает необходимые поля ответа до UPDATE, затем подставляет подтверждённое имя без дополнительной сети после commit. Сетевых вызовов в SQL transaction не добавляется.
 - Миграция auth добавочная. Общий guard проверяется у всех потребителей CI; public DTO не получает новое поле версии. Аватар не включается в этот PR.
 
 - Classic PAT projection tenantId читается явным JOIN: это не физическая колонка personal_access_tokens. Обязательные PersonalAccessTokenIT покрывают выдачу, отзыв и lookup.

@@ -360,6 +360,36 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
     }
 
     @Test
+    void nativeForeignAvatarRequiresCurrentDirectoryMembership() {
+        String key = uploadFileToS3(FILE_CONTENT);
+        profileService.confirmAvatarUpload(userId, key, FILE_NAME, CONTENT_TYPE).block();
+        UUID actor = createOtherUser();
+        String tenant = UUID.randomUUID().toString();
+        VerifiedTenantContext context = mock(VerifiedTenantContext.class);
+        when(context.actorId()).thenReturn(actor.toString());
+        when(context.tenantId()).thenReturn(tenant);
+        when(context.scopes()).thenReturn(Set.of("read"));
+        when(membershipAccess.check(argThat(user -> user != null && actor.equals(user.getId())), eq(tenant)))
+                .thenReturn(Mono.empty());
+        var target = MembershipValidation.newBuilder().setUserId(userId.toString()).setFound(true)
+                .setMembership(MembershipSnapshot.newBuilder().setTenantId(tenant).setUserId(userId.toString())
+                        .setState(Membership.StateValue.STATE_ACTIVE));
+        when(tenantClient.batchValidateMemberships(tenant, List.of(userId)))
+                .thenReturn(Mono.just(MembershipValidationBatch.newBuilder().setTenantId(tenant).addItems(target).build()));
+        assertThat(profileService.getAvatarDownloadUrl(userId)
+                .contextWrite(c -> c.put(VerifiedTenantContext.class, context)).block()).isNotBlank();
+        when(tenantClient.batchValidateMemberships(tenant, List.of(userId)))
+                .thenReturn(Mono.just(MembershipValidationBatch.newBuilder().setTenantId(tenant)
+                        .addItems(target.setFound(false)).build()));
+        StepVerifier.create(profileService.getAvatarDownloadUrl(userId)
+                        .contextWrite(c -> c.put(VerifiedTenantContext.class, context)))
+                .expectErrorSatisfies(error -> assertThat(((DomainException) error).getStatus())
+                        .isEqualTo(DomainStatus.NOT_FOUND)).verify();
+        assertThat(storageClient.objectExists(key).block()).isTrue();
+        assertThat(userAvatarRepository.findByUserId(userId).block().getObjectKey()).isEqualTo(key);
+    }
+
+    @Test
     void foreignAvatarCannotBeConfirmedOrDeleted() {
         String key = uploadFileToS3(FILE_CONTENT);
         profileService.confirmAvatarUpload(userId, key, FILE_NAME, CONTENT_TYPE).block();
