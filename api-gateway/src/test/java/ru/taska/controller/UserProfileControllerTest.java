@@ -90,6 +90,28 @@ class UserProfileControllerTest {
     }
 
     @Test
+    void avatarMutationsRejectPatAndDelegatedOauthBeforeCallingProfileService() {
+        for (var kind : java.util.List.of(ru.taska.domain.GatewayTokenKind.PAT,
+                ru.taska.domain.GatewayTokenKind.DELEGATION)) {
+            mockAuthenticatedUser();
+            Mockito.when(contextMapper.mapToGatewayUserContext(Mockito.any(UserContext.class)))
+                    .thenReturn(GatewayUserContext.builder().userId(USER_ID).email("test@example.com")
+                            .displayName("Name").status(GatewayUserStatus.ACTIVE).globalRole(GlobalRole.USER)
+                            .tokenKind(kind).scopes(java.util.List.of("read", "write")).build());
+            for (String operation : java.util.List.of("upload-url", "confirm")) {
+                webTestClient.post().uri("/api/v1/users/me/avatar/" + operation)
+                        .header(HttpHeaders.AUTHORIZATION, TOKEN).contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue("{}").exchange().expectStatus().isForbidden().expectBody()
+                        .jsonPath("$.details.reason").isEqualTo("SESSION_REQUIRED");
+            }
+            webTestClient.delete().uri("/api/v1/users/me/avatar").header(HttpHeaders.AUTHORIZATION, TOKEN)
+                    .exchange().expectStatus().isForbidden().expectBody()
+                    .jsonPath("$.details.reason").isEqualTo("SESSION_REQUIRED");
+            Mockito.verifyNoInteractions(grpcClient, userService);
+        }
+    }
+
+    @Test
     void patchNameReturnsCompleteProfileWithNewNameWithoutClientRefresh() {
         mockAuthenticatedUser();
         Mockito.when(grpcClient.updateMyProfile(Mockito.any(), Mockito.any())).thenReturn(Mono.just("New Name"));

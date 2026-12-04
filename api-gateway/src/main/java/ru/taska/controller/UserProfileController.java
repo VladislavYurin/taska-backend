@@ -38,7 +38,7 @@ public class UserProfileController implements UserProfileApi {
             Mono<ConfirmAvatarUploadRequestDto> requestDto,
             ServerWebExchange exchange
     ) {
-        return executor.execute(exchange, EndpointSecurity.PROTECTED,context ->
+        return executor.execute(exchange, EndpointSecurity.JWT_SESSION_REQUIRED,context ->
                 grpcClient.confirmAvatarUpload(requestDto,context)
                         .map(ResponseEntity::ok)
         );
@@ -49,7 +49,7 @@ public class UserProfileController implements UserProfileApi {
             Mono<CreateAvatarUploadUrlRequestDto> requestDto,
             ServerWebExchange exchange
     ) {
-        return executor.execute(exchange,EndpointSecurity.PROTECTED,context->
+        return executor.execute(exchange,EndpointSecurity.JWT_SESSION_REQUIRED,context->
                 grpcClient.createAvatarUploadUrl(requestDto,context)
                         .map(ResponseEntity::ok)
         );
@@ -59,7 +59,7 @@ public class UserProfileController implements UserProfileApi {
     public Mono<ResponseEntity<Void>> deleteMyAvatar(
             ServerWebExchange exchange
     ) {
-        return executor.execute(exchange,EndpointSecurity.PROTECTED,context ->
+        return executor.execute(exchange,EndpointSecurity.JWT_SESSION_REQUIRED,context ->
                 grpcClient.deleteMyAvatar(context)
                         .thenReturn(ResponseEntity.noContent().build())
         );

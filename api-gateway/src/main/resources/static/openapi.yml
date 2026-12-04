@@ -4706,7 +4706,7 @@ paths:
 
   /api/v1/users/me/avatar/upload-url:
     post:
-      x-pat-scope: write
+      x-pat-scope: session
       summary: Запрос presigned URL для загрузки аватара текущего пользователя
       operationId: createAvatarUploadUrl
       tags:
@@ -4733,12 +4733,18 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          description: Только web-сессия; PAT/OAuth получают PERMISSION_DENIED с details.reason SESSION_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
 
   /api/v1/users/me/avatar/confirm:
     post:
-      x-pat-scope: write
+      x-pat-scope: session
       summary: Подтверждение загрузки аватара текущего пользователя
       description: |
         Вызывается после успешной загрузки файла в хранилище по presigned URL.
@@ -4770,12 +4776,18 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          description: Только web-сессия; PAT/OAuth получают PERMISSION_DENIED с details.reason SESSION_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
 
   /api/v1/users/me/avatar:
     delete:
-      x-pat-scope: write
+      x-pat-scope: session
       summary: Удаление аватара текущего пользователя
       description: |
         Идемпотентная операция. Если аватар отсутствует, завершается успешно.
@@ -4793,6 +4805,12 @@ paths:
               $ref: '#/components/headers/X-RequestId-Header'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          description: Только web-сессия; PAT/OAuth получают PERMISSION_DENIED с details.reason SESSION_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
 
@@ -8891,7 +8909,7 @@ components:
           format: int64
           description: Размер файла в байтах (макс. 2 MB)
           minimum: 1
-          maximum: 2097152
+          maximum: 2000000
           example: 120000
 
     CreateAvatarUploadUrlResponseDto:

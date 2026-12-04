@@ -182,12 +182,30 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
                 .expectErrorSatisfies(error -> {
                     assertThat(error).isInstanceOf(DomainException.class);
                     DomainException ex = (DomainException) error;
-                    assertThat(ex.getStatus()).isEqualTo(DomainStatus.OUT_OF_RANGE);
+                    assertThat(ex.getStatus()).isEqualTo(DomainStatus.INVALID_ARGUMENT);
+                    assertThat(ex.getDetails()).containsEntry("reason", "AVATAR_SIZE_INVALID")
+                            .containsEntry("maxSizeBytes", "2000000");
                 })
                 .verify();
 
         assertThat(storageClient.objectExists(objectKey).block()).isFalse();
         assertThat(userAvatarRepository.findByUserId(userId).block()).isNull();
+    }
+
+    @Test
+    void actualDecimalBoundaryIsCheckedBeforeReplacingExistingAvatar() {
+        String originalKey = uploadFileToS3(FILE_CONTENT);
+        var original = profileService.confirmAvatarUpload(userId, originalKey, FILE_NAME, CONTENT_TYPE).block();
+        String oversizedKey = uploadFileToS3(new byte[2_000_001]);
+        StepVerifier.create(profileService.confirmAvatarUpload(userId, oversizedKey, FILE_NAME, CONTENT_TYPE))
+                .expectErrorSatisfies(error -> assertThat(((DomainException) error).getDetails())
+                        .containsEntry("reason", "AVATAR_SIZE_INVALID").containsEntry("maxSizeBytes", "2000000"))
+                .verify();
+        assertThat(userAvatarRepository.findByUserId(userId).block().getId()).isEqualTo(original.getId());
+        assertThat(storageClient.objectExists(originalKey).block()).isTrue();
+        String boundaryKey = uploadFileToS3(new byte[2_000_000]);
+        assertThat(profileService.confirmAvatarUpload(userId, boundaryKey, FILE_NAME, CONTENT_TYPE)
+                .block().getSizeBytes()).isEqualTo(2_000_000);
     }
 
     @Test

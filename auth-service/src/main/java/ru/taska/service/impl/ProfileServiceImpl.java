@@ -39,6 +39,7 @@ public class ProfileServiceImpl implements ProfileService {
     private final UserRepository userRepository;
     private final UserAvatarRepository userAvatarRepository;
     private final StorageClient storageClient;
+    private final ru.taska.avatar.AvatarLimits avatarLimits;
     private final ProfileMapper profileMapper;
     private final TransactionalOperator transactionalOperator;
     private final DirectoryMembershipAccess membership;
@@ -62,6 +63,7 @@ public class ProfileServiceImpl implements ProfileService {
     @Override
     public Mono<PresignedUploadResult> createAvatarUploadUrl(UUID actorUserId, String contentType, long sizeBytes) {
         return verifyUserExists(actorUserId)
+                .then(Mono.fromRunnable(() -> avatarLimits.validate(contentType, sizeBytes)))
                 .then(Mono.defer(() -> storageClient.createPresignedUploadUrl(contentType, sizeBytes,
                         "avatars/" + actorUserId + "/" + UUID.randomUUID())));
     }
@@ -90,6 +92,7 @@ public class ProfileServiceImpl implements ProfileService {
             String fileName,
             String contentType) {
         return verifyUserExists(actorUserId)
+                .then(Mono.fromRunnable(() -> avatarLimits.validateType(contentType)))
                 .then(Mono.defer(() -> verifyAvatarKeyOwner(actorUserId, objectKey)))
                 .then(Mono.defer(() -> storageClient.objectExists(objectKey)))
                 .flatMap(exists -> {
@@ -99,8 +102,13 @@ public class ProfileServiceImpl implements ProfileService {
                     }
                     return Mono.empty();
                 })
-                .then(Mono.defer(() -> storageClient.validateAndGetUploadedObjectMetadata(objectKey)))
-                .flatMap(metadata -> replaceAvatarInDb(actorUserId, objectKey, fileName, contentType, metadata.sizeBytes()))
+                .then(Mono.defer(() -> storageClient.validateAndGetUploadedObjectMetadata(objectKey))
+                        .onErrorMap(DomainException.class, error -> error.getStatus() == DomainStatus.OUT_OF_RANGE
+                                ? avatarLimits.invalidSize() : error))
+                .flatMap(metadata -> {
+                    avatarLimits.validateSize(metadata.sizeBytes());
+                    return replaceAvatarInDb(actorUserId, objectKey, fileName, contentType, metadata.sizeBytes());
+                })
                 .flatMap(savedAvatar -> {
                     String oldKey = savedAvatar.oldObjectKey();
                     Mono<Void> deleteOldFile = oldKey != null

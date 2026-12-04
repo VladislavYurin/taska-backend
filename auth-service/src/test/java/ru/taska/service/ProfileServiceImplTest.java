@@ -92,6 +92,7 @@ class ProfileServiceImplTest {
                 userRepository,
                 userAvatarRepository,
                 storageClient,
+                new ru.taska.avatar.AvatarLimits(2_000_000),
                 profileMapper,
                 transactionalOperator,
                 membership,
@@ -419,7 +420,8 @@ class ProfileServiceImplTest {
             StepVerifier.create(profileServiceImpl.confirmAvatarUpload(testUserId, NEW_OBJECT_KEY, FILE_NAME, CONTENT_TYPE))
                     .expectErrorMatches(error ->
                             error instanceof DomainException &&
-                                    ((DomainException) error).getStatus() == DomainStatus.OUT_OF_RANGE
+                                    ((DomainException) error).getStatus() == DomainStatus.INVALID_ARGUMENT
+                                            && "AVATAR_SIZE_INVALID".equals(((DomainException) error).getDetails().get("reason"))
                     )
                     .verify();
 
