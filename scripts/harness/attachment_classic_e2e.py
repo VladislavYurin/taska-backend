@@ -18,7 +18,14 @@ def main():
         actors = local.provision()
         actor = actors['A']['id']
         client = e.Http(state['origin'], actors['A']['token'])
-        project = e.create_project(store, state, client, actor, 'A')['id']
+        project = str(uuid.uuid4())
+        # Готовые данные собственного classic проекта: его создание через outbox v2
+        # требует native контекста и проверяется отдельным project_outbox_e2e.py.
+        local.compose('exec', '-T', 'database', 'psql', '-U', 'taska', '-d', 'project_db',
+                      '-v', 'ON_ERROR_STOP=1', input_text=(
+                          "INSERT INTO taska.projects(id,project_key,name,created_by) VALUES('%s','OWNED','Owned upload','%s');"
+                          "INSERT INTO taska.project_members(project_id,user_id,role,added_by) VALUES('%s','%s','ADMIN','%s');"
+                          % (project, actor, project, actor, actor)))
         issue = str(uuid.uuid4())
         # Только собственная БД из изолированного Compose; shared stage не используется.
         # В classic tenant_id nullable (0016-trusted-rpc-scope.sql); tenant ACL не включён.
