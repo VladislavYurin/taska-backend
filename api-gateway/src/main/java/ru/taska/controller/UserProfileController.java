@@ -28,8 +28,14 @@ public class UserProfileController implements UserProfileApi {
     @Override
     public Mono<ResponseEntity<ru.taska.domain.dto.ValidateAccessTokenResponseDto>> updateMyProfile(
             Mono<ru.taska.domain.dto.UpdateDisplayNameRequestDto> request, ServerWebExchange exchange) {
-        return executor.execute(exchange, EndpointSecurity.PROTECTED, context -> grpcClient.updateMyProfile(request, context)
-                .flatMap(name -> userService.getMyInfo(context).map(info -> { info.setDisplayName(name); return info; }))
+        return executor.execute(exchange, EndpointSecurity.JWT_SESSION_REQUIRED, context -> request
+                .map(body -> {
+                    body.setDisplayName(ru.taska.util.DisplayNames.normalize(body.getDisplayName()));
+                    return body;
+                })
+                .flatMap(body -> userService.getMyInfo(context)
+                        .flatMap(info -> grpcClient.updateMyProfile(Mono.just(body), context)
+                                .map(name -> { info.setDisplayName(name); return info; })))
                 .map(ResponseEntity::ok));
     }
 

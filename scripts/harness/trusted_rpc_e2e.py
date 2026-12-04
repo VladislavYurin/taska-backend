@@ -136,7 +136,7 @@ class TrustedLocal(e.Local):
         self.state['dockerDaemon'] = self.command('docker', 'info', '--format', '{{.ID}}').strip()
         self.state['composeProject'] = self.project
         self.store.save(self.state)
-        with e.mutex(self.store.directory / '.build-lock', wait=True):
+        with e.mutex(self.store.build_lock, wait=True):
             e.run_command(['./mvnw', '-B', '-ntp', '-pl', ','.join(self.modules), '-am',
                            'package', '-DskipTests'], self.root, 1800, diagnostic_path=self.dir / 'build-diagnostic.json')
             jars = self.dir / 'jars'
@@ -392,12 +392,12 @@ class TrustedLocal(e.Local):
                 'protectedReadinessAttempts': readiness}
 
 
-def main(*, description=None, scenario='trusted-rpc', local_cls=None):
+def main(*, description=None, scenario='trusted-rpc', local_cls=None, store_factory=None):
     parser = argparse.ArgumentParser(description=description or __doc__)
     parser.add_argument('--cleanup', help='Signed state.json from an interrupted owned run')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
-    store = e.StateStore(root)
+    store = (store_factory or e.StateStore)(root)
     if args.cleanup:
         state = store.load(Path(args.cleanup))
         with e.mutex(store.path(state['runId']).parent / '.run-lock'):

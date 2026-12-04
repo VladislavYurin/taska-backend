@@ -59,6 +59,12 @@ public class User {
     @Column("display_name")
     private String displayName;
 
+    /** Внутренняя версия профиля; не является поколением полномочий или публичным CAS. */
+    @Column("profile_version")
+    @org.springframework.data.annotation.ReadOnlyProperty
+    @Builder.Default
+    private long profileVersion = 1;
+
     @Column("created_via")
     @Builder.Default
     private UserCreatedVia createdVia = UserCreatedVia.INVITATION;

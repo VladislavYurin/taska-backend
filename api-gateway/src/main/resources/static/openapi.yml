@@ -998,9 +998,12 @@ paths:
 
   /api/v1/users/me:
     patch:
-      summary: Change the current user's display name
-      description: Only displayName changes. Invalid names return 400 with details.reason DISPLAY_NAME_INVALID.
-      x-pat-scope: write
+      summary: Изменить имя текущего глобального аккаунта
+      description: |
+        Только web-сессия аккаунта или компании. PAT/OAuth получают 403 PERMISSION_DENIED
+        с details.reason SESSION_REQUIRED. Меняется только displayName, общее для всех компаний;
+        неверное имя — 400 с details.reason DISPLAY_NAME_INVALID. Допустимы 1–128 Unicode code points.
+      x-pat-scope: session
       operationId: updateMyProfile
       tags: [user-profile]
       security:
@@ -1013,11 +1016,17 @@ paths:
               $ref: '#/components/schemas/UpdateDisplayNameRequestDto'
       responses:
         '200':
-          description: Updated profile including the normalized displayName
+          description: Профиль с нормализованным displayName
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ValidateAccessTokenResponseDto'
+        '403':
+          description: PAT/OAuth не меняют глобальный профиль; PERMISSION_DENIED с details.reason SESSION_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
     get:
@@ -9348,7 +9357,7 @@ components:
         displayName:
           type: string
           minLength: 1
-          maxLength: 120
+          maxLength: 128
         email:
           type: string
           format: email

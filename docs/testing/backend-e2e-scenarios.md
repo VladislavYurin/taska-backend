@@ -894,3 +894,11 @@ state и не затрагивает общий стенд. Invoice/coverage/man
 source head/tree, revisions JAR и cleanup. Результат отдельного запуска хранится
 в ignored target; описание сценария не является отчётом PASS. Протокол и
 активация: [PROJECT-DELETION.md](../../project-service/PROJECT-DELETION.md).
+
+## Именованный local-сценарий: account-profile (TAS-477)
+
+`python3 scripts/harness/account_profile_classic_e2e.py` проверяет web/PAT, Unicode и
+независимые аккаунты на classic. `python3 scripts/harness/account_profile_e2e.py`
+проверяет единое имя A/B/global, directory, версии, отказы и signed RPC на native.
+Фикстуры собственные, cleanup проверяется отдельно; наличие runner не означает PASS.
+[Точная область, проверки и ограничения](../../auth-service/GLOBAL-PROFILE.md).
