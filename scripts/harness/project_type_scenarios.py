@@ -173,6 +173,9 @@ class ProjectTypeScenarios:
                                {'tenantId': tenant, 'name': 'Owned type lifecycle', 'scopes': ['write'], 'expiresInDays': 30},
                                {'Idempotency-Key': str(uuid.uuid4())}).json()
         e.require(set(created['metadata']['scopes']) == {'read', 'write'}, 'PAT write не включает нужные read/write')
+        # ID credential и integration grant различаются; сравниваем с primary владельца.
+        grant = self.sql('auth_db', "SELECT g.id||'/'||g.version FROM taska.personal_access_tokens p JOIN taska.integration_grants g ON g.id=p.integration_grant_id AND g.user_id=p.user_id WHERE p.id='%s' AND p.user_id='%s' AND g.tenant_id='%s';" % (created['metadata']['id'], actor, tenant)).strip()
+        e.require(bool(grant), 'PAT не связан с собственным tenant grant')
         pat = e.Http(self.state['origin'], created['secret'])
         pat.timeout = 60
         t.wait_protected_read(pat, path + '/issue-types', 200)
@@ -188,7 +191,7 @@ class ProjectTypeScenarios:
             self.sql('project_db', 'ALTER TABLE taska.project_settings DROP CONSTRAINT owned_pat_commit_failure;')
         operation = error.get('details', {}).get('operationId')
         e.require(bool(operation), 'PAT pending не вернул operationId')
-        e.require(self.sql('project_db', "SELECT count(*) FROM taska.project_type_operations WHERE tenant_id='%s' AND id='%s' AND grant_id='%s' AND grant_generation>0;" % (tenant, operation, created['metadata']['id'])).strip() == '1',
+        e.require(self.sql('project_db', "SELECT grant_id||'/'||grant_generation FROM taska.project_type_operations WHERE tenant_id='%s' AND id='%s';" % (tenant, operation)).strip() == grant,
                   'Журнал потерял исходный PAT grant/generation')
         owner.expect('DELETE', '/api/v1/users/me/access-tokens/' + created['metadata']['id'], 204)
         e.require(pat.request('GET', path).status in (401, 403), 'Отозванный PAT сохранил доступ')

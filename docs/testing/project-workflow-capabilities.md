@@ -76,6 +76,13 @@ SQL acceptance дополнительно проверяет лимит 5000 ж�
 изменений при отказе history/outbox, tenant-bound proof/receipt и immutable closure
 против позднего резервирования. Это не подмена сквозной проверки unit-тестами.
 
+Cancel сначала возвращает существующий receipt, поэтому PENDING + APPLIED (включая
+пустое удаление) сохраняет APPLIED. Fences намеренно действуют до terminal source:
+раннее снятие допустило бы запись исходного типа до удаления registry. Worker сначала
+переводит неизвестный source в CANCELLING, читает тот же APPLIED, завершает project commit
+и повторяет cleanup. Без receipt техническая отмена PENDING запрещена; новый Apply от
+технического actor также запрещён. Эти варианты проверяются в PostgreSQL acceptance.
+
 ## Границы
 
 Это предметная приёмка capabilities, а не весь набор публичных E2E и не проверка

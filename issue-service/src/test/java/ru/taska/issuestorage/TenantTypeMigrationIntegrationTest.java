@@ -114,6 +114,39 @@ class TenantTypeMigrationIntegrationTest {
   }
 
   @Test
+  void emptyAppliedReceiptSurvivesPendingCancelAndReleasesOnlyAfterOwnerTerminal() {
+    var q = intent(null, Map.of());
+    assertEquals(IssueTypeMoveState.ISSUE_TYPE_MOVE_STATE_APPLIED, apply(q, List.of()).getState());
+    assertEquals(IssueTypeMoveState.ISSUE_TYPE_MOVE_STATE_APPLIED,
+        ru.taska.security.tenant.IssueStorageTestContext.recovering(A, store.cancel(q)).block(WAIT).getState());
+    assertEquals(1, count("type_migration_fences", "active"));
+    assertThrows(DomainException.class, () -> fixtures.create(A, "during-cleanup"));
+    ru.taska.security.tenant.IssueStorageTestContext.recovering(A,
+        store.cancel(q.toBuilder().setState("COMPLETED").build())).block(WAIT);
+    assertEquals(0, count("type_migration_fences", "active"));
+    assertEquals(1, count("type_migration_receipts", "state='APPLIED' AND moved_count=0"));
+    assertEquals(0, count("issue_history", "true"));
+    assertEquals(0, count("outbox_events", "true"));
+  }
+
+  @Test
+  void technicalCancellationCannotInventIntentOrAdmitNewApply() {
+    var q = intent(null, Map.of());
+    var error = assertThrows(DomainException.class, () ->
+        ru.taska.security.tenant.IssueStorageTestContext.recovering(A, store.cancel(q)).block(WAIT));
+    assertEquals(DomainStatus.ABORTED, error.getStatus());
+    assertEquals(0, count("type_migration_receipts", "true"));
+    assertThrows(DomainException.class, () ->
+        ru.taska.security.tenant.IssueStorageTestContext.recovering(A,
+            store.apply(q, List.of(), Instant.now().plusSeconds(60), allowed)).block(WAIT));
+    assertEquals(0, count("type_migration_receipts", "true"));
+    assertEquals(IssueTypeMoveState.ISSUE_TYPE_MOVE_STATE_CANCELLED,
+        ru.taska.security.tenant.IssueStorageTestContext.recovering(A,
+            store.cancel(q.toBuilder().setState("CANCELLING").build())).block(WAIT).getState());
+    assertEquals(IssueTypeMoveState.ISSUE_TYPE_MOVE_STATE_CANCELLED, apply(q, List.of()).getState());
+  }
+
+  @Test
   void moveAndReplayKeepVersionsHistoryOutboxAndForeignRows() {
     var first = fixtures.create(A, "first");
     var second = fixtures.create(A, "second");
