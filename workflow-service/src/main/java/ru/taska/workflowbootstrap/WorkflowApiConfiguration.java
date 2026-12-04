@@ -26,8 +26,34 @@ import tools.jackson.databind.ObjectMapper;
 @Profile("tenant-storage")
 @ConditionalOnExpression(
     "${taska.rpc.context.enabled:false} && '${taska.rpc.trust.snapshot:}' != ''")
-@Import({TenantWorkflowGrpc.class, ru.taska.workflowstorage.WorkflowProjectCleanup.class})
+@Import({
+  TenantWorkflowGrpc.class,
+  ru.taska.workflowstorage.WorkflowProjectCleanup.class,
+  ru.taska.workflowstorage.TenantCreatedTypeBindingGrpc.class,
+  ru.taska.workflowstorage.TenantTypeDeletionPinsGrpc.class
+})
 public class WorkflowApiConfiguration {
+  @Bean
+  ru.taska.workflowstorage.TenantTypeDeletionPins tenantTypeDeletionPins(
+      TenantWorkflowStore store,
+      TenantWorkflowApi api,
+      TenantDecisionFacts facts,
+      ManagedDomainReads reads,
+      RpcContextSecurity security) {
+    return new ru.taska.workflowstorage.TenantTypeDeletionPins(store, api, facts, reads, security);
+  }
+
+  @Bean
+  ru.taska.workflowstorage.TenantCreatedTypeBinding tenantCreatedTypeBinding(
+      TenantWorkflowStore store,
+      TenantWorkflowApi api,
+      TenantDecisionFacts facts,
+      ManagedDomainReads reads,
+      RpcContextSecurity security) {
+    return new ru.taska.workflowstorage.TenantCreatedTypeBinding(
+        store, api, facts, reads, security);
+  }
+
   @Bean
   TenantDecisionFacts workflowFacts(
       ConnectionFactory factory, ManagedDomainReads reads, RpcTrustBackend identity) {

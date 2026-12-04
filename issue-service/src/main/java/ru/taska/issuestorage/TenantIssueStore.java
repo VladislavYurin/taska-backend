@@ -490,7 +490,8 @@ WHERE tenant_id=:t AND user_id=:a AND operation_code=:op AND key=:k AND state='S
                                     return Mono.error(
                                         failure(
                                             DomainStatus.ABORTED, "Incomplete idempotency claim"));
-                                  return stored(id, true)
+                                  return TypeMigrationFence.lockProject(db,tenant,permit.project())
+                                      .then(stored(id, true))
                                       .switchIfEmpty(
                                           Mono.error(
                                               failure(DomainStatus.NOT_FOUND, "ISSUE_NOT_FOUND")))
@@ -560,7 +561,9 @@ WHERE tenant_id=:t AND user_id=:a AND operation_code=:op AND key=:k AND state='S
                                                               c.remainingEstimateMinutes(),
                                                               before.timeSpentMinutes(),
                                                               delete ? now : null);
-                                                      return writeMutation(result, event)
+                                                      return TypeMigrationFence.requireFree(db,tenant,c.projectId(),
+                                                              List.of(before.issueType(),c.issueType()))
+                                                          .then(writeMutation(result, event))
                                                           .then(audit(permit, id))
                                                           .then(finishMutation(key, result))
                                                           .thenReturn(result);
@@ -858,6 +861,7 @@ WHERE tenant_id=:tenant AND user_id=:actor AND operation_code=:op AND key=:key F
                                                                   number ->
                                                                       validation
                                                                           .apply(command)
+                                                                          .then(TypeMigrationFence.requireFree(db,tenant,command.projectId(),List.of(command.issueType())))
                                                                           .then(
                                                                               persist(
                                                                                   key, command,

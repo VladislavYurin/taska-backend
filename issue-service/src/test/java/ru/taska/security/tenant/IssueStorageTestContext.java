@@ -5,9 +5,25 @@ import java.util.UUID;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.TrustedTenantContext;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.capability.TypeOperationAuthority;
 
 /** Only the test artifact can mint this authority; production must verify TAS-306 assertions. */
 public final class IssueStorageTestContext {
+  /** Только тестовая authority: рабочий transport обязан проверить managed mTLS/JWS. */
+  public static <T> Mono<T> recovering(UUID tenant, Mono<T> work) {
+    var claims = TrustedTenantContext.newBuilder()
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_SERVICE)
+        .setServiceIdentity("project-service")
+        .setServicePurpose(TypeOperationAuthority.PURPOSE)
+        .setIssuerService("project-service")
+        .addAllScopes(TypeOperationAuthority.SCOPES).build();
+    var context = new VerifiedTenantContext(null, tenant.toString(), UUID.randomUUID().toString(),
+        "cancel", TypeOperationAuthority.SCOPES,
+        RequestContext.newBuilder().setContext(claims).build().toByteArray());
+    return work.contextWrite(context::install);
+  }
+
   public static <T> Mono<T> as(UUID tenant, UUID actor, Mono<T> work) {
     return as(tenant, actor, "createIssue", work);
   }

@@ -6,9 +6,19 @@ import ru.taska.security.tenant.RpcContextBridge;
 import ru.taska.security.tenant.VerifiedTenantContext;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
+import ru.taska.api.registry.v1.SavedTypeOperationAuthority;
+import ru.taska.capability.TypeOperationAuthority;
 
 /** Original verified generations are stored for future reauthorization, never treated as a grant. */
 record RecoveryStamp(UUID actor, UUID grant, long actorVersion, long membershipVersion) {
+  /** Только для CANCELLED receipt: технический контекст не допускает новую бизнес-операцию. */
+  static RecoveryStamp cancelled(VerifiedTenantContext verified, SavedTypeOperationAuthority proof) {
+    TypeOperationAuthority.requireRecovery(verified);
+    TypeOperationAuthority.requireTenant(verified,proof);
+    return new RecoveryStamp(UUID.fromString(proof.getActorUserId()),
+        proof.hasGrantId() ? UUID.fromString(proof.getGrantId()) : null,
+        Long.parseLong(proof.getActorAuthVersion()), Long.parseLong(proof.getMembershipVersion()));
+  }
   static RecoveryStamp from(VerifiedTenantContext verified) {
     if (verified.actorId()==null) throw denied();
     var claims=RpcContextBridge.details(verified).getContext();
