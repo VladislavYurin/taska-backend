@@ -106,6 +106,8 @@ class AttachmentUploadLocal(IssueAclLocal):
                 time.sleep(1)
             else:
                 raise e.Blocked('Attachment issue readiness deadline exceeded')
+            # Root quota-путь использует собственные primary facts; прогреваем только чтение.
+            t.wait_protected_read(client, '/api/v1/tenants/' + tenant + '/capabilities', 200)
             fixtures.append((tenant, client, project, issue))
         tenant, owner, project, issue = fixtures[0]
         _, foreign, foreign_project, foreign_issue = fixtures[1]
@@ -166,6 +168,8 @@ class AttachmentUploadLocal(IssueAclLocal):
                   and quota_problem['details']['quota.kind'] == 'STORAGE_BYTES', 'Storage quota problem lost its machine code')
         e.require(self.sql('tenant_db', "SELECT used||'/'||reserved||'/'||(SELECT count(*) FROM taska.quota_reservations WHERE tenant_id='%s' AND resource='STORAGE_BYTES') FROM taska.quota_counters WHERE tenant_id='%s' AND resource='STORAGE_BYTES';" % (tenant, tenant)).strip() == quota_state, 'Quota refusal changed accounting or allocated a reservation')
         self.sql('auth_db', "UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='%s';UPDATE taska.web_sessions SET assurance='ADMIN_EMAIL_MFA' WHERE user_id='%s';" % (actor, actor))
+        # После смены роли проверяем готовность новой административной ветки до записи.
+        t.wait_protected_read(owner, '/api/v1/tenants/' + tenant + '/capabilities', 200)
         administrative = positive(owner, path + 'upload-url', 200, payload,
                                   {'Idempotency-Key': str(uuid.uuid4())})
         with urllib.request.urlopen(urllib.request.Request(administrative['uploadUrl'], data=b'abcdefghij',
