@@ -9,7 +9,7 @@ import ru.taska.api.issue.attachment.v1.CreateAttachmentUploadUrlResponse;
 
 class IssueAttachmentMapperExpiryTest {
     @ParameterizedTest
-    @ValueSource(longs = {137L, 300L, 900L})
+    @ValueSource(longs = {0L, 137L, 300L, 900L})
     @DisplayName("Срок producer передаётся без подмены; ключ и ссылка сохраняются")
     void preservesProducerExpiry(long seconds) {
         var source = CreateAttachmentUploadUrlResponse.newBuilder()

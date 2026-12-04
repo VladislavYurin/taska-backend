@@ -9,7 +9,7 @@ import ru.taska.storage.dto.PresignedUploadResult;
 
 class AttachmentMapperExpiryTest {
     @ParameterizedTest
-    @ValueSource(longs = {137L, 300L, 900L})
+    @ValueSource(longs = {0L, 137L, 300L, 900L})
     @DisplayName("Срок producer передаётся без подмены; ключ и ссылка сохраняются")
     void preservesProducerExpiry(long seconds) {
         var source = new PresignedUploadResult("owned-key", "https://example.invalid/upload", seconds);

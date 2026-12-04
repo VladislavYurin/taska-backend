@@ -21,6 +21,7 @@ def main():
         project = e.create_project(store, state, client, actor, 'A')['id']
         issue = str(uuid.uuid4())
         # Только собственная БД из изолированного Compose; shared stage не используется.
+        # В classic tenant_id nullable (0016-trusted-rpc-scope.sql); tenant ACL не включён.
         sql = ("INSERT INTO taska.issues(id,project_id,issue_number,issue_key,issue_type,summary,status_key,priority,reporter_id) "
                "VALUES('%s','%s',1,'OWNED-1','TASK','Owned upload','OPEN','MEDIUM','%s');" % (issue, project, actor))
         local.compose('exec', '-T', 'database', 'psql', '-U', 'taska', '-d', 'issue_db',
