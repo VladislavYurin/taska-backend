@@ -113,6 +113,13 @@ class TenantManagementLocal(ProjectDeletionLocal):
         return client
 
     @staticmethod
+    def same_session_receipt(replay, original):
+        # expiresIn is remaining time, so an idempotent retry may cross a second boundary.
+        return ({k: v for k, v in replay.items() if k != 'expiresIn'}
+                == {k: v for k, v in original.items() if k != 'expiresIn'}
+                and 0 < replay['expiresIn'] <= original['expiresIn'])
+
+    @staticmethod
     def headers(version=None):
         headers = {'Idempotency-Key': str(uuid.uuid4())}
         if version is not None:
@@ -143,14 +150,14 @@ class TenantManagementLocal(ProjectDeletionLocal):
         selection_key = self.headers()
         selected = global_owner.expect('POST', '/api/v1/auth/tenant-sessions', 201, {'tenantId': tenant}, selection_key).json()
         replay = global_owner.expect('POST', '/api/v1/auth/tenant-sessions', 201, {'tenantId': tenant}, selection_key).json()
-        e.require(replay == selected and selected['tenantId'] == tenant, 'Selection replay changed credentials')
+        e.require(self.same_session_receipt(replay, selected) and selected['tenantId'] == tenant, 'Selection replay changed credentials')
         selected_client = e.Http(self.state['origin'], selected['accessToken'])
         selected_client.expect('GET', root + '/members', 200)
         refresh_key = self.headers()
         refreshed = public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
                                   {'refreshToken': selected['refreshToken']}, refresh_key).json()
-        e.require(public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
-                               {'refreshToken': selected['refreshToken']}, refresh_key).json() == refreshed,
+        e.require(self.same_session_receipt(public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
+                               {'refreshToken': selected['refreshToken']}, refresh_key).json(), refreshed),
                   'Refresh retry changed rotation receipt')
         e.Http(self.state['origin'], refreshed['accessToken']).expect('GET', root + '/members', 200)
         global_owner.expect('DELETE', '/api/v1/auth/tenant-sessions/' + selected['sessionId'], 204, headers=self.headers())

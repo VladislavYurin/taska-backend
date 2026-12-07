@@ -61,7 +61,9 @@ host/port задаются настройками существующих кл�
 | tenant-service → issue-service | ProjectQuotaReadService/GetTenantTaskQuotaSummary | billing / read |
 
 SERVICE identity совпадает с issuer; последние четыре связи tenant-bound.
-Пользовательские связи, первичное membership и обогащение списка профилями также
+`TENANT_MEMBERSHIP_READERS`, если переопределён, должен включать billing-service
+для первичной проверки участников на public entitlement. Пользовательские связи,
+первичное membership и обогащение списка профилями также
 обязательны. Полный пример конфигурации для собственных фикстур —
 [runner](../scripts/harness/tenant_management_e2e.py), это не deployment-конфигурация.
 
