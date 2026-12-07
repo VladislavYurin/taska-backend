@@ -171,6 +171,40 @@ class AttachmentUploadIntegrationTest {
     return as(A, ACTOR, "createAttachmentUploadUrl", uploads.initiate(request(key))).block(WAIT);
   }
 
+  @Test
+  void deniedNewAdmissionRollsBackIntentAndReplayDoesNotReadmit() {
+    Mono<Void> denied =
+        Mono.error(new DomainException(DomainStatus.PERMISSION_DENIED, "READ_ONLY"));
+    assertThrows(
+        DomainException.class,
+        () ->
+            as(
+                    A,
+                    ACTOR,
+                    "createAttachmentUploadUrl",
+                    store.begin(
+                        PROJECT, ISSUE, "text/plain", 10, "owned.txt", "quota-denied", denied))
+                .block(WAIT));
+    assertEquals(0, rows("attachment_uploads"));
+    var first =
+        as(
+                A,
+                ACTOR,
+                "createAttachmentUploadUrl",
+                store.begin(PROJECT, ISSUE, "text/plain", 10, "owned.txt", "accepted-replay"))
+            .block(WAIT);
+    var replay =
+        as(
+                A,
+                ACTOR,
+                "createAttachmentUploadUrl",
+                store.begin(
+                    PROJECT, ISSUE, "text/plain", 10, "owned.txt", "accepted-replay", denied))
+            .block(WAIT);
+    assertEquals(first, replay);
+    assertEquals(1, rows("attachment_uploads"));
+  }
+
   ConfirmAttachmentUploadRequestBody confirmation(CreateAttachmentUploadUrlResponse u) {
     return ConfirmAttachmentUploadRequestBody.newBuilder()
         .setObjectKey(u.getObjectKey())

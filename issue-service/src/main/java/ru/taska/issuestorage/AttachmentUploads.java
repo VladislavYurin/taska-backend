@@ -64,7 +64,8 @@ public final class AttachmentUploads {
                           q.getContentType(),
                           q.getSizeBytes(),
                           q.getFileName(),
-                          q.getIdempotencyKey()))
+                          q.getIdempotencyKey(),
+                          policy.check(project, issue, null, "NEW").then()))
                   .flatMap(
                       u ->
                           authority

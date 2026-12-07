@@ -25,8 +25,9 @@ Configure the exact managed trust edge:
 - action: `getContentStorageQuota`; credential kind: `SERVICE`;
 - purpose: `billing`; scopes: `read`; tenant mode: `BOUND`.
 
-The returned entitlement version and storage limit must equal current issue decision
-terms. Missing primary, invalid counts, overflow, unknown limit or inconsistent
+Entitlement.version is a canonical positive int64 decimal string, validated by
+EntitlementProjection (no leading zeros or UUID). The returned entitlement version
+and storage limit must equal current issue decision terms. Missing primary, invalid counts, overflow, unknown limit or inconsistent
 versions fail closed; no cached allow, fake zero or default plan is used. Reads have
 a five-second deadline. Online reconciliation is the selected TAS-460 integration;
 quota outbox delivery is not required for admission correctness and is not activated.
@@ -37,7 +38,8 @@ Accepted attachment lookup/replay/confirm follows its existing durable lifecycle
 ATTACHMENT_UPLOAD=false denies new uploads, while an accepted upload can finish
 according to its saved conditions and current authority. Direct attachment deletion
 remains a content write in READ_ONLY. Project cleanup has a separate bound purpose.
-Global avatars have a separate TAS-550/TAS-366 policy and do not consume tenant bytes.
+A new upload intent and its admission are transactional: refusal rolls back the
+intent; an existing key is looked up without a new admission. Global avatars have a separate TAS-550/TAS-366 policy and do not consume tenant bytes.
 
 Administrative business exceptions come from the current verified primary decision,
 retain audit and count actual usage. A GLOBAL_ADMIN string in a payload, USER_PAT or
