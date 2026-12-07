@@ -900,3 +900,19 @@ state и не затрагивает общий стенд. Invoice/coverage/man
 source head/tree, revisions JAR и cleanup. Результат отдельного запуска хранится
 в ignored target; описание сценария не является отчётом PASS. Протокол и
 активация: [PROJECT-DELETION.md](../../project-service/PROJECT-DELETION.md).
+
+## E2E-50. Нативные поиск и доска с ACL компаний (TAS-344)
+
+**Среда:** собственный локальный стек `python3 scripts/harness/issue_queries_e2e.py`,
+реальные auth/tenant/project/workflow/issue/billing/gateway, PostgreSQL/Kafka/S3 и mTLS/JWS.
+
+1. Создать A/B с одинаковым projectKey и совпадающими текстами задач.
+2. Глобальный поиск возвращает только разрешённый scope, страницы не пересекаются,
+   последняя и пустая страницы сохраняют total исходного фильтра.
+3. Чужой projectId даёт отказ; direct RPC не обходит тот же ACL.
+4. Доска применяет лимит на колонку после фильтров, сохраняет filtered total/hasMore.
+5. Проверить те же search/board операции прямым подписанным RPC.
+   Глобальный поиск сохраняет задачи доступного архивного проекта; устаревший статус
+   собственной фикстуры остаётся в unplaced с правильным total.
+6. Cleanup удаляет только ресурсы собственного запуска. Отчёт и private material
+   не сохраняются в Git; результат отдельного запуска не является активацией stage.

@@ -37,15 +37,30 @@ public interface TenantIssueAccess {
     }
   }
 
-  record ReadBatch(java.util.List<Permit> permits, Long limit, boolean unlimited) {
+  record ReadBatch(java.util.List<Permit> permits, Long limit, boolean unlimited, java.util.Map<UUID, ru.taska.api.project.v1.ProjectShortInfo> projects) {
+    public ReadBatch(java.util.List<Permit> permits, Long limit, boolean unlimited) { this(permits, limit, unlimited, java.util.Map.of()); }
     public ReadBatch {
       permits = java.util.List.copyOf(permits);
+      projects = java.util.Map.copyOf(projects);
     }
+  }
+
+  default Mono<Set<UUID>> directoryMembers(java.util.List<UUID> ids) {
+    return ids.isEmpty() ? Mono.just(Set.of()) : Mono.error(new DomainException(DomainStatus.UNAVAILABLE, "DIRECTORY_AUTHORITY_UNAVAILABLE"));
+  }
+
+  default Mono<java.util.List<UUID>> visibleProjects() {
+    return Mono.error(new DomainException(DomainStatus.UNAVAILABLE, "PROJECT_SCOPE_UNAVAILABLE"));
   }
 
   default Mono<ReadBatch> readMany(java.util.List<UUID> projects) {
     return Mono.error(
         new DomainException(DomainStatus.UNAVAILABLE, "BULK_QUOTA_AUTHORITY_UNAVAILABLE"));
+  }
+
+  default Mono<TenantIssueQueries.Workflow> boardWorkflow(UUID project, String type) {
+    return Mono.error(
+        new DomainException(DomainStatus.UNAVAILABLE, "WORKFLOW_QUERY_AUTHORITY_UNAVAILABLE"));
   }
 
   Mono<Permit> authorize(Action action, UUID project, UUID issue);

@@ -55,10 +55,22 @@ import ru.taska.security.tenant.RpcContextBridge;
 public final class TenantIssueGrpc extends ReactorIssueServiceGrpc.IssueServiceImplBase {
   private final TenantIssueApi api;
   private final TenantIssueMetadataApi metadata;
+  private final TenantIssueQueryApi queries;
 
-  public TenantIssueGrpc(TenantIssueApi api, TenantIssueMetadataApi metadata) {
+  public TenantIssueGrpc(TenantIssueApi api, TenantIssueMetadataApi metadata, TenantIssueQueryApi queries) {
     this.api = api;
     this.metadata = metadata;
+    this.queries = queries;
+  }
+
+  @Override
+  public Mono<ru.taska.api.issue.v1.SearchIssuesResponse> searchIssues(Mono<ru.taska.api.issue.v1.SearchIssuesRequest> q) {
+    return errors(q.flatMap(r -> queries.search(r.getBody())));
+  }
+
+  @Override
+  public Mono<ru.taska.api.issue.v1.ListIssuesForBoardResponse> listIssuesForBoard(Mono<ru.taska.api.issue.v1.ListIssuesForBoardRequest> q) {
+    return errors(q.flatMap(r -> queries.board(r.getBody())));
   }
 
   @Override
