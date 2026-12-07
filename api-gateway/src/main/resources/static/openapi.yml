@@ -69,7 +69,7 @@ paths:
       x-pat-scope: session
       operationId: listConnectedApps
       summary: Подключённые OAuth-приложения
-      description: Только JWT-сессия. Одна строка на приложение по активным grants; scopes объединены и отсортированы. Порядок connectedAt desc, appId desc, tenantId nulls first. OAuth выключен — available false и пустой items. lastUsedAt — последняя выдача access token (код или refresh), точность 10 минут. Ответ не кэшируется.
+      description: Только JWT-сессия. Одна строка на пару (приложение, компания) по активным grants; scopes объединены и отсортированы. Порядок connectedAt desc, appId desc, tenantId nulls first. OAuth выключен — available false и пустой items. lastUsedAt — последняя выдача access token (код или refresh), точность 10 минут. Ответ не кэшируется.
       tags: [connected-apps]
       security: [{bearerAuth: []}]
       responses:
@@ -110,7 +110,7 @@ paths:
           schema: {type: string, format: uuid}
       responses:
         '204':
-          description: Все подключения приложения отозваны либо отсутствуют.
+          description: Подключения приложения в указанной tenantId компании отозваны либо отсутствуют; без tenantId — во всех компаниях.
         '403':
           description: PAT и делегированный MCP запрещены; PERMISSION_DENIED с details.reason SESSION_REQUIRED.
           content:
@@ -2763,7 +2763,7 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          description: Ключ повтора нативной загрузки. Повтор использует тот же ключ и неизменное тело; иначе конфликт. Без заголовка используется X-Request-Id, который клиент обязан сохранить и передать при повторе. Новый X-Request-Id означает новую загрузку.
+          description: Только для нативного профиля. В классическом профиле заголовок игнорируется, каждый вызов создаёт новую загрузку. Повтор нативной загрузки использует тот же ключ и неизменное тело; иначе конфликт. Без заголовка используется X-Request-Id, который клиент обязан сохранить и передать при повторе. Новый X-Request-Id означает новую загрузку.
           schema:
             type: string
             maxLength: 128
@@ -4815,7 +4815,7 @@ paths:
           description: Идентификатор пользователя, чей аватар запрашивается
       responses:
         '200':
-          description: Native authenticated gateway path или legacy presigned URL успешно сгенерирован
+          description: Presigned URL успешно сгенерирован
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-RequestId-Header'
@@ -8625,12 +8625,16 @@ components:
           type: integer
           format: int64
           minimum: 1
-          description: Размер файла в байтах; допустимый размер проверяется по актуальной версии тарифа.
+          description: Размер файла в байтах. В классическом профиле максимум 2097152 байта, превышение возвращает 400. В нативном профиле допустимый размер проверяется по актуальной версии тарифа и конфигурации.
 
     CreateAttachmentUploadUrlResponseDto:
       type: object
-      required: [ uploadUrl, objectKey ]
+      required: [ uploadUrl, objectKey, expiresInSeconds ]
       properties:
+        expiresInSeconds:
+          type: integer
+          format: int64
+          description: Фактический срок действия выданной ссылки в секундах, переданный producer в классическом и нативном профилях.
         uploadUrl:
           type: string
           format: uri
@@ -8967,14 +8971,14 @@ components:
 
         downloadUrl:
           type: string
-          description: Native authenticated gateway path или legacy presigned URL аватара
+          description: Presigned URL аватара
 
     GetAvatarDownloadUrlResponseDto:
       type: object
       properties:
         url:
           type: string
-          description: Native authenticated gateway path или legacy presigned URL аватара (отсутствует, если у пользователя нет аватара)
+          description: Presigned URL аватара (отсутствует, если у пользователя нет аватара)
           example: "https://s3.example.com/bucket/path?X-Amz-Algorithm=..."
           nullable: true
 

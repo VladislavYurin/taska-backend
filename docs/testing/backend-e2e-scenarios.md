@@ -366,6 +366,12 @@ presigned download и legacy ownership относятся к legacy профил
 
 **Условия:** выделенная активная учётная запись без чужого аватара, задача P, небольшой валидный PNG и доступный клиенту S3.
 
+Автоматическая проверка classic upload-url: `python3 scripts/harness/attachment_classic_e2e.py`.
+Она поднимает собственный Compose, сверяет `expiresInSeconds` с подписанным сроком S3,
+проверяет независимость повторов с тем же `Idempotency-Key` и отказ при размере выше
+2097152 байт без создания attachment. Native runner дополнительно проверяет срок
+`expiresInSeconds` исходного и повторного upload-url в пределах окна intent.
+
 1. `POST /api/v1/projects/{P}/issues/{id}/attachments/upload-url` с `{"fileName":"e2e.png","contentType":"image/png","sizeBytes":${SIZE}}`: 200, objectKey/presigned upload URL. До PUT вложение не считается подтверждённым.
 2. Загрузить **точные байты** отдельным PUT на выданный URL с указанным contentType, без JWT Taska. 2xx от storage. `POST /api/v1/projects/{P}/issues/{id}/attachments/confirm` с objectKey/fileName/contentType: 201, attachmentId.
 3. `GET /api/v1/projects/{P}/issues/{id}/attachments`: 200; `GET /api/v1/projects/{P}/issues/{id}/attachments/{attachmentId}/download-url`: 200. Скачать и сравнить хеш/размер/тип с исходным файлом. VIEWER может читать; посторонний не получает URL.
