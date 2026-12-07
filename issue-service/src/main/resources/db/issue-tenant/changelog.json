@@ -657,6 +657,21 @@
     },
     {
       "changeSet": {
+        "id": "issue-query-indexes-0030",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "issue-query-indexes.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
         "id": "issue-comments-worklogs-0031",
         "author": "taska",
         "changes": [

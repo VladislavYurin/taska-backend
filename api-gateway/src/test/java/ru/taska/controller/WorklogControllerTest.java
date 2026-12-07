@@ -86,7 +86,6 @@ class WorklogControllerTest {
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(contextFactory, "nodeId", "gateway-test-node");
-        webTestClient = webTestClient.mutate().defaultHeader("Idempotency-Key", "owned-test-request").build();
     }
 
     // ============ GET /worklogs ============

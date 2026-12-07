@@ -51,7 +51,7 @@ public class CommentController {
             log.info("[{}] List comments: projectId={}, issueId={}, userId={}, page={}, pageSize={}",
                     requestId, projectId, issueId, userId, page, pageSize);
 
-            return commentClient.listComments(issueId, UUID.fromString(userId), page, pageSize, context, IssueSubresourceScope.from(projectId, exchange, context.requestId()))
+            return commentClient.listComments(issueId, UUID.fromString(userId), page, pageSize, context, IssueSubresourceScope.from(projectId, exchange, context.requestId(), context.verified() != null))
                     .doOnSuccess(response ->
                             log.info("[{}] Successfully retrieved {} comments for issue {}",
                                     requestId, response.getTotalCount(), issueId)
@@ -74,7 +74,7 @@ public class CommentController {
             log.info("[{}] Add comment: projectId={}, issueId={}, userId={}",
                     requestId, projectId, issueId, userId);
 
-            return commentClient.addComment(issueId, UUID.fromString(userId), request.getBody(), context, IssueSubresourceScope.from(projectId, exchange, context.requestId()))
+            return commentClient.addComment(issueId, UUID.fromString(userId), request.getBody(), context, IssueSubresourceScope.from(projectId, exchange, context.requestId(), context.verified() != null))
                     .doOnSuccess(response ->
                             log.info("[{}] Successfully added comment with id {} to issue {}",
                                     requestId, response.getId(), issueId)
@@ -98,7 +98,7 @@ public class CommentController {
             log.info("[{}] Update comment: projectId={}, issueId={}, commentId={}, userId={}",
                     requestId, projectId, issueId, commentId, userId);
 
-            return commentClient.updateComment(issueId, commentId, UUID.fromString(userId), request.getBody(), context, IssueSubresourceScope.from(projectId, exchange, context.requestId()))
+            return commentClient.updateComment(issueId, commentId, UUID.fromString(userId), request.getBody(), context, IssueSubresourceScope.from(projectId, exchange, context.requestId(), context.verified() != null))
                     .doOnSuccess(response ->
                             log.info("[{}] Successfully updated comment with id {}",
                                     requestId, commentId)
@@ -121,7 +121,7 @@ public class CommentController {
             log.info("[{}] Delete comment: projectId={}, issueId={}, commentId={}, userId={}",
                     requestId, projectId, issueId, commentId, userId);
 
-            return commentClient.deleteComment(issueId, commentId, UUID.fromString(userId), context, IssueSubresourceScope.from(projectId, exchange, context.requestId()))
+            return commentClient.deleteComment(issueId, commentId, UUID.fromString(userId), context, IssueSubresourceScope.from(projectId, exchange, context.requestId(), context.verified() != null))
                     .thenReturn(ResponseEntity.noContent().<Void>build())
                     .doOnSuccess(response ->
                             log.info("[{}] Successfully deleted comment with id {}",

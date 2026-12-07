@@ -9,7 +9,7 @@ import org.springframework.web.server.ServerWebExchange;
 /** Вложенный путь и условия изменения входят в подписанное protobuf-тело запроса. */
 public record IssueSubresourceScope(String projectId, Integer version, String key) {
   public static IssueSubresourceScope from(
-      UUID project, ServerWebExchange exchange, String requestId) {
+      UUID project, ServerWebExchange exchange, String requestId, boolean requireStableKey) {
     String match = exchange.getRequest().getHeaders().getFirst("If-Match");
     Integer version = null;
     if (match != null) {
@@ -22,7 +22,7 @@ public record IssueSubresourceScope(String projectId, Integer version, String ke
       }
     }
     String key = exchange.getRequest().getHeaders().getFirst("Idempotency-Key");
-    if (key == null
+    if (requireStableKey && key == null
         && !org.springframework.http.HttpMethod.GET.equals(exchange.getRequest().getMethod()))
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED");
     if (key == null) key = requestId;

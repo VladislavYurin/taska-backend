@@ -36,10 +36,10 @@ public class WorklogController implements WorklogsApi {
      */
     @Override
     public Mono<ResponseEntity<IssueWorklogResponseDto>> addIssueWorklog(
-            String idempotencyKey,
             UUID projectId,
             UUID issueId,
             Mono<AddIssueWorklogRequestDto> requestDto,
+            String idempotencyKey,
             ServerWebExchange exchange
     ) {
         return executor.execute(exchange, EndpointSecurity.PROTECTED, context ->
@@ -47,7 +47,7 @@ public class WorklogController implements WorklogsApi {
                         issueId.toString(),
                         requestDto,
                         context,
-                        IssueSubresourceScope.from(projectId, exchange, context.requestId())
+                        IssueSubresourceScope.from(projectId, exchange, context.requestId(), context.verified() != null)
                 ).map(responseBody ->
                         ResponseEntity.status(HttpStatus.CREATED).body(responseBody)
                 ));
@@ -58,10 +58,10 @@ public class WorklogController implements WorklogsApi {
      */
     @Override
     public Mono<ResponseEntity<Void>> deleteIssueWorklog(
-            String idempotencyKey,
             UUID projectId,
             UUID issueId,
             UUID worklogId,
+            String idempotencyKey,
             String ifMatch,
             ServerWebExchange exchange
     ) {
@@ -70,7 +70,7 @@ public class WorklogController implements WorklogsApi {
                         issueId.toString(),
                         worklogId.toString(),
                         context,
-                        IssueSubresourceScope.from(projectId, exchange, context.requestId())
+                        IssueSubresourceScope.from(projectId, exchange, context.requestId(), context.verified() != null)
                 ).thenReturn(ResponseEntity.noContent().build()));
     }
 
@@ -91,7 +91,7 @@ public class WorklogController implements WorklogsApi {
                         page,
                         pageSize,
                         context,
-                        IssueSubresourceScope.from(projectId, exchange, context.requestId())
+                        IssueSubresourceScope.from(projectId, exchange, context.requestId(), context.verified() != null)
                 ).map(ResponseEntity::ok));
     }
 
@@ -100,11 +100,11 @@ public class WorklogController implements WorklogsApi {
      */
     @Override
     public Mono<ResponseEntity<IssueWorklogResponseDto>> updateIssueWorklog(
-            String idempotencyKey,
             UUID projectId,
             UUID issueId,
             UUID worklogId,
             Mono<UpdateIssueWorklogRequestDto> request,
+            String idempotencyKey,
             String ifMatch,
             ServerWebExchange exchange
     ) {
@@ -114,7 +114,7 @@ public class WorklogController implements WorklogsApi {
                         worklogId.toString(),
                         request,
                         context,
-                        IssueSubresourceScope.from(projectId, exchange, context.requestId())
+                        IssueSubresourceScope.from(projectId, exchange, context.requestId(), context.verified() != null)
                 ).map(ResponseEntity::ok));
     }
 

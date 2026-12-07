@@ -71,18 +71,18 @@ class IssueSubresourceScopeTest {
                 .header("Idempotency-Key", "repeat"));
     assertEquals(
         new IssueSubresourceScope(project.toString(), 2, "repeat"),
-        IssueSubresourceScope.from(project, exchange, "fallback"));
+        IssueSubresourceScope.from(project, exchange, "fallback", true));
     assertEquals(
         "fallback",
         IssueSubresourceScope.from(
-                project, MockServerWebExchange.from(MockServerHttpRequest.get("/")), "fallback")
+                project, MockServerWebExchange.from(MockServerHttpRequest.get("/")), "fallback", true)
             .key());
     for (String match : List.of("0", "-1", "W/\"2\"", "2147483648", "*")) {
       var invalid =
           MockServerWebExchange.from(MockServerHttpRequest.put("/").header("If-Match", match));
       assertThrows(
           ResponseStatusException.class,
-          () -> IssueSubresourceScope.from(project, invalid, "fallback"));
+          () -> IssueSubresourceScope.from(project, invalid, "fallback", true));
     }
   }
 
@@ -97,8 +97,23 @@ class IssueSubresourceScopeTest {
       var error =
           assertThrows(
               ResponseStatusException.class,
-              () -> IssueSubresourceScope.from(project, exchange, "random-request-id"));
+              () -> IssueSubresourceScope.from(project, exchange, "random-request-id", true));
       assertEquals("IDEMPOTENCY_KEY_REQUIRED", error.getReason());
     }
   }
+  @Test
+  void classicMutationsPreserveClientsWithoutAKey() {
+    UUID project = UUID.randomUUID();
+    for (String method : List.of("POST", "PUT", "DELETE")) {
+      var exchange = MockServerWebExchange.from(MockServerHttpRequest.method(
+          org.springframework.http.HttpMethod.valueOf(method), "/"));
+      assertEquals("classic-request-id",
+          IssueSubresourceScope.from(project, exchange, "classic-request-id", false).key());
+      var keyed = MockServerWebExchange.from(MockServerHttpRequest.method(
+          org.springframework.http.HttpMethod.valueOf(method), "/").header("Idempotency-Key", "explicit-key"));
+      assertEquals("explicit-key",
+          IssueSubresourceScope.from(project, keyed, "classic-request-id", false).key());
+    }
+  }
+
 }

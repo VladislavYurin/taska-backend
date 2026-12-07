@@ -1,0 +1,49 @@
+# Нативные поиск и доска — TAS-344
+
+`TenantIssueGrpc` обслуживает SearchIssues и ListIssuesForBoard в профиле tenant-storage.
+Арендатор, actor, scopes и action берутся из проверенного message-bound RPC-контекста.
+Tenant/project predicates применяются до count, window, cursor и LIMIT. Пустая страница
+сохраняет total исходной отфильтрованной области. Сетевой отказ authority не подменяется
+нулевым результатом. Перед возвратом результата срок всех permits проверяется повторно.
+
+Поиск без projectId получает полный текущий ListMyProjects из project-service и проверяет
+права пакетами по 100, без усечения первой страницей. Внутренний запрос включает
+include_archived=true; producer подтверждает includes_archived=true. Старый producer без
+подтверждения даёт UNAVAILABLE вместо скрытого усечения доступных архивных проектов. Публичный размер страницы и минимальная
+длина query берутся из IssueProperties; сортировка created_at/id убывающая. Метаданные типов
+и ключ проекта поступают тем же scoped batch от владельца, без глобального enrichment.
+Фильтры tenant/project, типа, статуса, исполнителя, автора, приоритета и текста применяются
+в SQL; %, _ и ! в тексте ищутся буквально.
+
+Доска использует текущие категории workflow; done_status_keys клиента не задают права
+или категорию DONE. includeDone и doneSince применяются до window. column_ordering задаёт
+порядок объединённых колонок, не меняя категорию и фильтрацию DONE. Курсор created_at/id
+возрастающий либо updated_at/id убывающий в соответствии с порядком выбранной колонки.
+Labels фильтруются до агрегатов с исключением удалённых меток. Native responses содержат
+status_total_count, total_count/has_more для выбранного статуса и board_read_version=1.
+
+Возвращаемые метки и watchers ограничены выбранными задачами и актуальными полномочиями.
+Подтверждённые вложения считаются одним scoped SQL-запросом для выбранных задач. Репортёр
+не обогащается прежними данными профиля. Перед запросом профилей исполнителей в gateway
+проверяется текущее membership этих UUID одним ограниченным batch; удалённое членство
+не приводит к запросу глобального профиля. Native comments пока не активированы (TAS-362),
+поэтому в этом профиле нет созданных через поддерживаемый API комментариев; счётчик равен нулю.
+Это не реализация CRUD комментариев и не перенос legacy данных.
+
+Дополнительная миграция индексов не меняет ранее применённые changesets.
+До операторской активации нужны managed trust edges issue-service → project-service
+ListMyProjects/GetProjectInfoBatchInternal, workflow GetWorkflowForProject и membership
+batch tenant-service; gateway → issue SearchIssues/ListIssuesForBoard. Обычный профиль
+не переключается автоматически, общий стенд не изменяется.
+
+## Проверки
+
+```sh
+python3 scripts/harness.py check --module issue-service
+python3 scripts/harness.py check --module api-gateway
+python3 scripts/harness/issue_queries_e2e.py
+```
+
+PostgreSQL-тесты проверяют LOGIN/RLS, scoped totals/window/cursors, фильтры, отзыв/expiry,
+аудит и планы индексов. Native E2E использует собственные PostgreSQL/Kafka/S3, реальные
+REST/mTLS/JWS и прямой RPC; подписанная очистка затрагивает только ресурсы прогона.
