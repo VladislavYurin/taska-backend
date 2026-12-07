@@ -7372,6 +7372,38 @@
               "type" : "boolean",
               "default" : false,
               "description" : "true, если профиль с аватаром не удалось прочитать и avatar=null означает ошибку, а не отсутствие фото. false, если аватар прочитан или у пользователя его нет."
+            },
+            "avatarUpload" : {
+              "$ref" : "#/$defs/AvatarUploadAvailabilityDto"
+            }
+          }
+        },
+        "AvatarUploadAvailabilityDto" : {
+          "type" : "object",
+          "required" : [ "allowed", "disabledFlags", "maxSizeBytes", "contentTypes", "unavailable" ],
+          "properties" : {
+            "allowed" : {
+              "type" : "boolean",
+              "description" : "Текущая сессия может начать загрузку аватара."
+            },
+            "disabledFlags" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            },
+            "maxSizeBytes" : {
+              "type" : "integer"
+            },
+            "contentTypes" : {
+              "type" : "array",
+              "items" : {
+                "type" : "string"
+              }
+            },
+            "unavailable" : {
+              "type" : "boolean",
+              "description" : "Источник текущей конфигурации временно недоступен."
             }
           }
         }
