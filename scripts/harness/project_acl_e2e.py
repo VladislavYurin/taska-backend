@@ -70,6 +70,9 @@ class ProjectAclLocal(CapabilitiesLocal):
             self.edge(issuer, 'billing-service', 'ru.taska.b2b.v1.BillingService/ReadReferencedPlanVersion',
                       'readReferencedPlanVersion', ['SERVICE'], ['read', 'catalog:read'], 'billing', 'NONE')
         kinds, scopes = ['WEB_TENANT', 'USER_PAT'], ['read', 'write']
+        self.edge('issue-service', 'tenant-service',
+                  'ru.taska.b2b.v1.ContentQuotaService/GetContentStorageQuota',
+                  'getContentStorageQuota', ['SERVICE'], ['read'], 'billing')
         for issuer in ('project-service', 'workflow-service'):
             for method, action in (('ReserveQuota', 'reserveQuota'), ('GetQuotaReservation', 'getQuotaReservation'),
                                    ('CommitQuota', 'commitQuota'), ('ReleaseQuota', 'releaseQuota')):

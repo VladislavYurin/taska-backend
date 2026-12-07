@@ -1,0 +1,20 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+import "v1/quota-admission.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+
+// Internal, online admission observation. No actor, project or file data.
+message GetContentStorageQuotaRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+}
+message ContentStorageQuota {
+  string tenant_id = 1;
+  string entitlement_version = 2;
+  QuotaUsage storage = 3;
+}
+service ContentQuotaService {
+  rpc GetContentStorageQuota(GetContentStorageQuotaRequest) returns (ContentStorageQuota);
+}
