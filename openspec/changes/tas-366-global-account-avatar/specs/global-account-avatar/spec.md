@@ -19,6 +19,10 @@ Upload-url, confirm и delete SHALL принимать только собств
 ### Requirement: Доступность читается из current source
 Upload-url, confirm и повтор confirm SHALL проверять текущий AVATAR_UPLOAD через PlatformConfigurationSnapshotCache. GET профиля SHALL показывать allowed, disabledFlags, maxSizeBytes, contentTypes и unavailable; неизвестное значение SHALL не превращаться в разрешение. Flag-off SHALL не закрывать чтение существующего аватара.
 
+#### Scenario: Общий флаг в classic и native
+- **WHEN** classic подключён к Root по служебному mTLS/JWS-маршруту чтения снимка конфигурации
+- **THEN** classic и native читают одно актуальное значение AVATAR_UPLOAD; чтение не требует включения native-контекста в classic Gateway или auth-service
+
 #### Scenario: Новая загрузка при flag-off или потере источника
 - **WHEN** AVATAR_UPLOAD выключен либо его current source недоступен
 - **THEN** новый upload-url не выдаётся, profile read сохраняет существующий аватар и различает disabled от unavailable

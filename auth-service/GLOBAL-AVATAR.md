@@ -15,12 +15,38 @@
 
 ## Условия включения
 
-Auth-service читает `AVATAR_UPLOAD` из текущей конфигурации Root. Ему нужен разрешённый managed
-маршрут `GetPlatformConfigurationSnapshot` с его служебной идентичностью и соответствующим scope.
-Для новых загрузок bucket аватаров должен поддерживать versioning. В режиме classic без подключения
-к Root запросы upload-url и confirm завершаются 503. Чтение сохранённых аватаров остаётся доступным
-по прежним правилам. Для совместимой выкладки нужно обеспечить авторитетный источник флага прежде,
-чем переключать текущий classic-контур на эту версию механизма загрузки.
+Auth-service читает `AVATAR_UPLOAD` онлайн из Root перед выдачей upload-url и подтверждением.
+В native используется существующий managed RPC. В classic отдельный исходящий клиент подключается
+к тому же Root. Для новых загрузок bucket аватаров должен поддерживать versioning.
+
+Для classic заранее подготовить доступный tenant-service с работающим `RpcTrustControlService` в его
+доверенном контуре. В общую [актуальную конфигурацию доверия](../docs/security/rpc-service-identity.md)
+добавить `classic-avatar-reader` с отдельными сертификатом `spiffe://taska/<environment>/classic-avatar-reader`
+и Ed25519-ключом подписи. Выдать одно разрешение от `classic-avatar-reader` к `tenant-service` на
+`ru.taska.b2b.v1.PlatformService/GetPlatformConfigurationSnapshot` с action `getPlatformConfigurationSnapshot`,
+kind `SERVICE`, scope `read`, purpose `admin`, serviceIdentities `classic-avatar-reader`, tenantMode `NONE`.
+Это назначение служебного чтения снимка, без доступа к RPC управления флагами.
+
+В classic auth-service задать свойства с путями к выпущенным для него материалам:
+
+```properties
+taska.avatar.classic-root.enabled=true
+taska.avatar.classic-root.host=tenant-service
+taska.avatar.classic-root.port=9099
+taska.avatar.classic-root.authority-host=auth-trust.internal
+taska.avatar.classic-root.authority-port=9091
+taska.avatar.classic-root.trust-snapshot=/run/classic-root/trust.json
+taska.avatar.classic-root.signing-key=/run/classic-root/active.signing.json
+taska.avatar.classic-root.ca-certificate=/run/classic-root/ca.crt
+taska.avatar.classic-root.certificate=/run/classic-root/tls.crt
+taska.avatar.classic-root.private-key=/run/classic-root/tls.key
+```
+
+`authority-host` и `authority-port` указывают на действующий mTLS endpoint `RpcTrustControlService`.
+Classic сохраняет `taska.rpc.context.enabled=false` в Gateway и auth-service. Если Root или разрешение
+недоступны, upload-url и confirm возвращают 503. Чтение сохранённых аватаров и удаление доступны
+по прежним правилам. Перед переключением classic на эту версию проверить состояние Root и scoped RPC,
+версионирование bucket и доступ к опубликованному адресу S3 из клиента.
 
 Выключенный флаг отклоняет выдачу URL, confirm и его повтор. Сохраняются действующий аватар и исходный
 срок временной загрузки. Удаление активного аватара из собственной web-сессии не зависит от флага.
@@ -37,7 +63,7 @@ Auth-service сохраняет upload intent до выдачи PUT URL, сро�
 готовится до commit. Фоновые задачи очищают временные и устаревшие ключи по сохранённому заданию,
 в том числе после перезапуска. Физическая очистка начинается после завершения PUT-окна.
 
-Локальная приёмка с Root, PostgreSQL и S3:
+Локальная приёмка classic и native с общим Root, PostgreSQL и S3:
 
 ```sh
 python3 scripts/harness/account_avatar_e2e.py

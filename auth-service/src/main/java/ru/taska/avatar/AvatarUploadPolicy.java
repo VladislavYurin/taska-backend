@@ -21,9 +21,14 @@ public final class AvatarUploadPolicy {
     private static final String FLAG = "AVATAR_UPLOAD";
     private final PlatformConfigurationSnapshotCache cache;
 
-    public AvatarUploadPolicy(ObjectProvider<ManagedDomainReads> reads) {
+    public AvatarUploadPolicy(ObjectProvider<ManagedDomainReads> reads,
+                              ObjectProvider<ClassicAvatarConfigurationSource> classicReads) {
         this.cache = new PlatformConfigurationSnapshotCache(
                 () -> Mono.defer(() -> {
+                    var classic = classicReads.getIfAvailable();
+                    if (classic != null) {
+                        return classic.current();
+                    }
                     var source = reads.getIfAvailable();
                     return source == null ? Mono.error(unavailable()) : source.configuration();
                 }), (context, change) -> Mono.just(false), Clock.systemUTC(), Duration.ofSeconds(30));

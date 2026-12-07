@@ -1,6 +1,8 @@
-"""TAS-366: собственный native-контур для аватара с реальным Root и versioned S3."""
+"""TAS-366: classic и native с общим Root и собственным версионируемым S3."""
 import base64
+import copy
 import json
+import secrets
 import time
 import urllib.error
 import urllib.parse
@@ -18,6 +20,35 @@ class AccountAvatarLocal(AccountProfileLocal):
     avatar = profile + '/avatar'
     bucket = 'e2e-avatars'
     png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uUAAAAASUVORK5CYII=')
+    classic_identity = 'classic-avatar-reader'
+    identities = AccountProfileLocal.identities + (classic_identity,)
+
+    def applications(self):
+        return self.modules + ('classic-auth', 'classic-gateway')
+
+    def add_classic(self, compose):
+        services = compose['services']
+        jwt_secret = base64.b64encode(secrets.token_bytes(48)).decode()
+        for classic, module in (('classic-auth', 'auth-service'), ('classic-gateway', 'api-gateway')):
+            service = copy.deepcopy(services[module])
+            service['environment'].update(JWT_SECRET=jwt_secret, AUTH_GRPC_HOST='classic-auth')
+            service['ports'] = ['127.0.0.1::8080']
+            identity = self.material / classic
+            identity.mkdir(mode=0o700)
+            service['volumes'][1] = str(identity) + ':/run/identity:ro'
+            props = 'taska.rpc.context.enabled=false\n'
+            if classic == 'classic-auth':
+                # Схему общей БД auth мигрирует экземпляр auth-service из native-контура.
+                props += 'spring.liquibase.enabled=false\n'
+                service['volumes'].append(str(self.material / self.classic_identity) + ':/run/classic-root:ro')
+                props += '\n'.join('taska.avatar.classic-root.' + key + '=' + value for key, value in {
+                    'enabled': 'true', 'port': '9090', 'authority-host': 'auth-service', 'authority-port': '9090',
+                    'trust-snapshot': '/run/trust/trust.json',
+                    'ca-certificate': '/run/classic-root/ca.crt', 'certificate': '/run/classic-root/tls.crt',
+                    'private-key': '/run/classic-root/tls.key', 'signing-key': '/run/classic-root/active.signing.json',
+                }.items()) + '\n'
+            (identity / 'application.properties').write_text(props)
+            services[classic] = service
 
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
@@ -28,6 +59,9 @@ class AccountAvatarLocal(AccountProfileLocal):
             self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_TENANT', 'USER_PAT'], ['read', 'write'])
             self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_GLOBAL'],
                       ['account:read', 'account:write'], mode='NONE')
+        self.edge(self.classic_identity, 'tenant-service',
+                  'ru.taska.b2b.v1.PlatformService/GetPlatformConfigurationSnapshot',
+                  'getPlatformConfigurationSnapshot', ['SERVICE'], ['read'], 'admin', 'NONE')
         self.refresh()
         compose = json.loads(self.compose_file.read_text())
         compose['services']['storage']['ports'] = ['127.0.0.1::9000']
@@ -37,6 +71,7 @@ class AccountAvatarLocal(AccountProfileLocal):
         env = compose['services']['auth-service']['environment']
         env['STORAGE_PUBLIC_URL'] = self.storage
         env['STORAGE_BUCKET_AVATARS'] = self.bucket
+        self.add_classic(compose)
         e.private_json(self.compose_file, compose)
         auth_props = self.material / 'auth-service/application.properties'
         auth_props.write_text(auth_props.read_text() + 'storage.public-url=' + self.storage
@@ -98,6 +133,68 @@ class AccountAvatarLocal(AccountProfileLocal):
                     return capability
             time.sleep(0.5)
         raise e.Blocked('Источник политики аватара не стал доступен')
+
+    def classic_scenarios(self, native_client):
+        endpoint = 'http://' + self.compose('port', 'classic-gateway', '8080').strip()
+        actor = uuid.uuid4()
+        password = secrets.token_hex(20)
+        email = 'classic-avatar@harness.invalid'
+        self.sql('auth_db', """
+            INSERT INTO taska.users(id,email,display_name,status,global_role)
+            VALUES('%s','%s','Classic avatar','ACTIVE','USER');
+            INSERT INTO taska.credentials(user_id,credential_type,secret_hash,algo)
+            VALUES('%s','PASSWORD',crypt('%s',gen_salt('bf')),'BCRYPT');
+            """ % (actor, email, actor, password))
+        token = e.Http(endpoint).expect('POST', '/api/v1/auth/login', 200,
+                                       {'email': email, 'password': password}).json()['accessToken']
+        client = e.Http(endpoint, token)
+        e.require(self.wait_upload_policy(client)['allowed'], 'Classic не получил разрешение из Root')
+        first = self.upload(client, self.png)
+        published = client.expect('POST', self.avatar + '/confirm', 200, first).json()
+        e.require(self.s3('GET', published['downloadUrl'], (200,)) == self.png, 'Classic не читает аватар из S3')
+        pending = self.upload(client, self.png)
+        intent = uuid.UUID(pending['objectKey'].split('/')[-2])
+        state_query = "SELECT expires_at FROM taska.avatar_object_manifest WHERE id='%s'" % intent
+        expires = self.sql('auth_db', state_query)
+        profile_before = self.profile_state(actor)
+        request = {'fileName': 'owned.png', 'contentType': 'image/png', 'sizeBytes': len(self.png)}
+
+        self.set_upload_flag(actor, False, 4)
+        for client_to_check in (client, native_client):
+            upload = client_to_check.expect('POST', self.avatar + '/upload-url', 403, request).json()
+            e.require(upload['details']['disabledFlags'] == 'AVATAR_UPLOAD', 'Off не запретил выдачу URL')
+        for payload in (first, pending):
+            denied = client.expect('POST', self.avatar + '/confirm', 403, payload).json()
+            e.require(denied['details']['code'] == 'CAPABILITY_DISABLED', 'Off не запретил confirm')
+        current = client.expect('GET', self.profile, 200).json()
+        e.require(current['avatar']['id'] == published['id'] and not current['avatarUpload']['allowed'],
+                  'Off изменил опубликованный аватар')
+        e.require(self.sql('auth_db', state_query) == expires and self.profile_state(actor) == profile_before,
+                  'Off изменил профиль или срок intent')
+
+        self.set_upload_flag(actor, True, 5)
+        self.compose('stop', 'tenant-service', timeout=60)
+        try:
+            current = client.expect('GET', self.profile, 200).json()
+            e.require(current['avatarUpload']['unavailable'] and current['avatar']['id'] == published['id'],
+                      'Потеря Root скрыла аватар или оставила флаг доступным')
+            e.require(self.s3('GET', current['avatar']['downloadUrl'], (200,)) == self.png,
+                      'Ссылка из профиля недоступна без Root')
+            for path, body in (('/upload-url', request), ('/confirm', pending)):
+                unavailable = client.expect('POST', self.avatar + path, 503, body).json()
+                e.require(unavailable['details']['code'] == 'DEPENDENCY_UNAVAILABLE', 'Ожидался отказ Root')
+            e.require(self.sql('auth_db', state_query) == expires and self.profile_state(actor) == profile_before,
+                      'Отказ Root изменил профиль или срок intent')
+        finally:
+            self.compose('start', 'tenant-service', timeout=60)
+
+        e.require(self.wait_upload_policy(client)['allowed'], 'Classic не восстановил доступ к Root')
+        confirmed = client.expect('POST', self.avatar + '/confirm', 200, pending).json()
+        e.require(confirmed['id'] != published['id'] and self.s3('GET', confirmed['downloadUrl'], (200,)) == self.png,
+                  'Действующий intent не подтвердился после восстановления Root')
+        client.expect('DELETE', self.avatar, 204)
+        e.require(client.expect('GET', self.profile, 200).json()['avatar'] is None, 'Classic не удалил аватар')
+        return {'classicUploadAndRead': 'PASS', 'sharedLiveFlag': 'PASS', 'classicRootOutageAndRecovery': 'PASS'}
 
     def scenarios(self):
         actor, clients = self.seed()
@@ -184,7 +281,8 @@ class AccountAvatarLocal(AccountProfileLocal):
                   'Аватар использовал tenant reservation')
         return {'browserUpload': 'PASS', 'crossTenantProfile': 'PASS', 'flagOffAndReplay': 'PASS',
                 'validationAndCopyRecovery': 'PASS',
-                'sessionAndIntentBoundary': 'PASS', 'deleteAndCleanup': 'PASS', 'noTenantQuota': 'PASS'}
+                'sessionAndIntentBoundary': 'PASS', 'deleteAndCleanup': 'PASS', 'noTenantQuota': 'PASS',
+                **self.classic_scenarios(global_web)}
 
 
 if __name__ == '__main__':
