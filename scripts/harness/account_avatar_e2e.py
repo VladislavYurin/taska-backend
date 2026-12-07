@@ -26,6 +26,12 @@ class AccountAvatarLocal(AccountProfileLocal):
     def applications(self):
         return self.modules + ('classic-auth', 'classic-gateway')
 
+    def start_applications(self):
+        self.compose('up', '-d', *self.modules, timeout=180)
+        auth = 'http://' + self.compose('port', 'auth-service', '8080').strip()
+        self.wait_ready(auth)
+        self.compose('up', '-d', '--no-deps', 'classic-auth', 'classic-gateway', timeout=180)
+
     def add_classic(self, compose):
         services = compose['services']
         jwt_secret = base64.b64encode(secrets.token_bytes(48)).decode()
