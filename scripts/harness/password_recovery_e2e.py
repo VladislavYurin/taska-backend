@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import secrets
+import time
 import uuid
 from urllib.parse import urlsplit, parse_qs
 import e2e as e
@@ -20,6 +21,21 @@ class PasswordRecoveryLocal(NotificationDeliveryLocal):
         super().__init__(*args)
         self.mailbox_key = secrets.token_urlsafe(32)
         self.recovery_key = base64.b64encode(secrets.token_bytes(32)).decode()
+
+    def start_applications(self):
+        # Compose health checks run inside the DB container. Confirm its service name is
+        # visible from the application network before Java can cache a negative DNS result.
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                self.compose('run', '--rm', '--no-deps', '--entrypoint', 'getent',
+                             'auth-service', 'hosts', 'database', timeout=10)
+                break
+            except (e.Failure, e.Blocked):
+                if time.monotonic() >= deadline:
+                    raise e.Blocked('Owned application-network database DNS is unavailable')
+                time.sleep(1)
+        super().start_applications()
 
     def compose(self, *args, timeout=600, input_text=None):
         if self.compose_file.exists() and args and args[0] in ('create', 'up'):
