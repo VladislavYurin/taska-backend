@@ -1,6 +1,7 @@
 package ru.taska.controller;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.support.WebExchangeBindException;
@@ -29,6 +30,22 @@ public class UserProfileController implements UserProfileApi {
     private final GatewayRequestExecutor executor;
     private final GrpcUserProfileServiceClient grpcClient;
     private final ru.taska.service.UserService userService;
+
+    @Override
+    public Mono<ResponseEntity<CreateAvatarUploadUrlResponseDto>> createAdminAvatarUploadUrl(
+            UUID userId, Mono<CreateAvatarUploadUrlRequestDto> request, ServerWebExchange exchange) {
+        return executor.execute(exchange, EndpointSecurity.GLOBAL_ADMIN_REQUIRED, context ->
+                grpcClient.createAdminAvatarUploadUrl(userId, request, context)
+                        .map(body -> ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate()).body(body)));
+    }
+
+    @Override
+    public Mono<ResponseEntity<Void>> confirmAdminAvatarUpload(
+            UUID userId, Mono<ConfirmAvatarUploadRequestDto> request, ServerWebExchange exchange) {
+        return executor.execute(exchange, EndpointSecurity.GLOBAL_ADMIN_REQUIRED, context ->
+                grpcClient.confirmAdminAvatarUpload(userId, request, context)
+                        .thenReturn(ResponseEntity.noContent().build()));
+    }
 
     @Override
     public Mono<ResponseEntity<ru.taska.domain.dto.ValidateAccessTokenResponseDto>> updateMyProfile(

@@ -9,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
+import ru.taska.avatar.AvatarAdminAccess.Operator;
 import ru.taska.dto.AvatarDto;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
@@ -27,47 +28,73 @@ public final class AvatarLifecycle {
     private final AvatarLimits limits;
     private final ProfileMapper mapper;
     private final UserAvatarRepository avatars;
+    private final AvatarAdminAccess adminAccess;
     private final Clock clock = Clock.systemUTC();
     private final AtomicBoolean cleaning = new AtomicBoolean();
 
     public AvatarLifecycle(AvatarManifestStore store, AvatarObjects objects, AvatarUploadPolicy policy,
-                           AvatarLimits limits, ProfileMapper mapper, UserAvatarRepository avatars) {
+                           AvatarLimits limits, ProfileMapper mapper, UserAvatarRepository avatars,
+                           AvatarAdminAccess adminAccess) {
         this.store = store;
         this.objects = objects;
         this.policy = policy;
         this.limits = limits;
         this.mapper = mapper;
         this.avatars = avatars;
+        this.adminAccess = adminAccess;
     }
 
     public Mono<PresignedUploadResult> initiate(UUID user, String mime, long bytes) {
+        return initiate(user, mime, bytes, null);
+    }
+
+    public Mono<PresignedUploadResult> initiateAsAdmin(UUID target, String mime, long bytes) {
+        return adminAccess.current("createAdminAvatarUploadUrl")
+                .flatMap(operator -> initiate(target, mime, bytes, operator));
+    }
+
+    private Mono<PresignedUploadResult> initiate(UUID user, String mime, long bytes, Operator operator) {
         return Mono.defer(() -> {
             limits.validate(mime, bytes);
-            return policy.requireEnabled().then(Mono.defer(() -> {
+            return checkUploadPolicy(operator).then(Mono.defer(() -> {
                 var now = clock.instant();
-                return store.reserve(user, mime, bytes, now.plus(PUT_WINDOW), now.plus(INTENT_TTL));
+                return store.reserve(user, mime, bytes, now.plus(PUT_WINDOW), now.plus(INTENT_TTL), operator);
             })).flatMap(objects::presign);
         });
     }
 
     public Mono<AvatarDto> confirm(UUID user, String key, String filename, String mime) {
-        return policy.requireEnabled().then(Mono.defer(() -> {
+        return confirm(user, key, filename, mime, null);
+    }
+
+    public Mono<AvatarDto> confirmAsAdmin(UUID target, String key, String filename, String mime) {
+        return adminAccess.current("confirmAdminAvatarUpload")
+                .flatMap(operator -> confirm(target, key, filename, mime, operator));
+    }
+
+    private Mono<AvatarDto> confirm(UUID user, String key, String filename, String mime, Operator operator) {
+        return checkUploadPolicy(operator).then(Mono.defer(() -> {
             limits.validateType(mime);
             if (filename == null || filename.isBlank() || filename.length() > 255)
                 return Mono.error(new DomainException(DomainStatus.INVALID_ARGUMENT, "Некорректное имя файла",
                         Map.of("reason", "AVATAR_FILE_NAME_INVALID")));
             if (key == null || key.isBlank() || key.length() > 512) return Mono.error(AvatarManifestStore.missing());
-            return store.find(user, key)
-                    .flatMap(upload -> finish(upload, filename, mime))
-                    .switchIfEmpty(Mono.defer(() -> replayLegacy(user, key)));
+            return store.find(user, key, operator)
+                    .flatMap(upload -> finish(upload, filename, mime, operator))
+                    .switchIfEmpty(Mono.defer(() -> operator == null ? replayLegacy(user, key)
+                            : Mono.error(AvatarManifestStore.missing())));
         }));
+    }
+
+    private Mono<Void> checkUploadPolicy(Operator operator) {
+        return operator == null ? policy.requireEnabled() : policy.requireSource();
     }
 
     public Mono<Void> delete(UUID user) {
         return store.delete(user);
     }
 
-    private Mono<AvatarDto> finish(AvatarManifestStore.Intent upload, String filename, String mime) {
+    private Mono<AvatarDto> finish(AvatarManifestStore.Intent upload, String filename, String mime, Operator operator) {
         if (!upload.contentType().equals(mime))
             return Mono.error(new DomainException(DomainStatus.INVALID_ARGUMENT, "Тип не совпадает с заявленным",
                     Map.of("reason", "AVATAR_CONTENT_TYPE_INVALID")));
@@ -78,7 +105,7 @@ public final class AvatarLifecycle {
         if (!clock.instant().isBefore(upload.expiresAt())) return Mono.error(AvatarManifestStore.missing());
         return objects.inspect(upload, upload.stagingVersion())
                 .flatMap(measured -> pin(upload, measured.version())
-                        .flatMap(won -> store.find(upload.userId(), upload.stagingKey())
+                        .flatMap(won -> store.find(upload.userId(), upload.stagingKey(), operator)
                                 .switchIfEmpty(Mono.error(AvatarManifestStore.missing()))
                                 .flatMap(current -> {
                                     if (!measured.version().equals(current.stagingVersion()))
@@ -86,8 +113,8 @@ public final class AvatarLifecycle {
                                                 "Загрузка уже подтверждается"));
                                     return objects.finalVersion(current, measured.version(), won)
                                             .flatMap(version -> objects.prepareDownload(current, version, measured)
-                                                    .flatMap(url -> policy.requireEnabled()
-                                                            .then(store.publish(current, version, filename, measured.bytes()))
+                                                    .flatMap(url -> checkUploadPolicy(operator)
+                                                            .then(store.publish(current, version, filename, measured.bytes(), operator))
                                                             .map(avatar -> mapper.toAvatarDto(avatar, url))));
                                 })));
     }

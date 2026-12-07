@@ -4,8 +4,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
+import ru.taska.api.auth.profile.v1.ConfirmAdminAvatarUploadRequest;
 import ru.taska.api.auth.profile.v1.ConfirmAvatarUploadRequest;
 import ru.taska.api.auth.profile.v1.ConfirmAvatarUploadRequestBody;
+import ru.taska.api.auth.profile.v1.CreateAdminAvatarUploadUrlRequest;
 import ru.taska.api.auth.profile.v1.CreateAvatarUploadUrlRequest;
 import ru.taska.api.auth.profile.v1.CreateAvatarUploadUrlRequestBody;
 import ru.taska.api.auth.profile.v1.DeleteMyAvatarRequest;
@@ -29,6 +31,9 @@ import ru.taska.domain.dto.CreateAvatarUploadUrlRequestDto;
 import ru.taska.domain.dto.CreateAvatarUploadUrlResponseDto;
 import ru.taska.domain.dto.GetAvatarDownloadUrlResponseDto;
 import ru.taska.mapper.UserProfileMapper;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
+import ru.taska.security.tenant.RpcContextBridge;
 
 import java.util.List;
 import java.util.UUID;
@@ -50,6 +55,43 @@ public class GrpcUserProfileServiceClient {
     private final ReactorProfileServiceGrpc.ReactorProfileServiceStub profileServiceStub;
     private final UserProfileMapper profileMapper;
     private final GrpcClientProperties properties;
+
+    public Mono<CreateAvatarUploadUrlResponseDto> createAdminAvatarUploadUrl(
+            UUID target, Mono<CreateAvatarUploadUrlRequestDto> request, GatewayContext context) {
+        return request.flatMap(body -> {
+            requireVerifiedAdminChannel(context);
+            return RpcContextBridge.outbound(() -> dynamicStub().createAdminAvatarUploadUrl(
+                    CreateAdminAvatarUploadUrlRequest.newBuilder()
+                            .setHeader(buildGrpcHeader(context))
+                            .setActorUserId(context.userContext().userId())
+                            .setTargetAccountId(target.toString())
+                            .setContentType(body.getContentType())
+                            .setSizeBytes(body.getSizeBytes())
+                            .build()));
+        }).map(profileMapper::toRestCreateAvatarUploadUrlResponse);
+    }
+
+    public Mono<Void> confirmAdminAvatarUpload(
+            UUID target, Mono<ConfirmAvatarUploadRequestDto> request, GatewayContext context) {
+        return request.flatMap(body -> {
+            requireVerifiedAdminChannel(context);
+            return RpcContextBridge.outbound(() -> dynamicStub().confirmAdminAvatarUpload(
+                    ConfirmAdminAvatarUploadRequest.newBuilder()
+                            .setHeader(buildGrpcHeader(context))
+                            .setActorUserId(context.userContext().userId())
+                            .setTargetAccountId(target.toString())
+                            .setObjectKey(body.getObjectKey())
+                            .setFileName(body.getFileName())
+                            .setContentType(body.getContentType())
+                            .build()));
+        }).then();
+    }
+
+    private static void requireVerifiedAdminChannel(GatewayContext context) {
+        if (context.verified() == null) {
+            throw new DomainException(DomainStatus.UNAVAILABLE, "Доверенный административный канал недоступен");
+        }
+    }
 
 
     public Mono<String> updateMyProfile(Mono<ru.taska.domain.dto.UpdateDisplayNameRequestDto> request, GatewayContext context) {

@@ -4847,6 +4847,90 @@ paths:
 
   ########################## API userProfile ########################
 
+  /api/v1/admin/users/{userId}/avatar/upload-url:
+    post:
+      x-pat-scope: session
+      summary: Получение ссылки для загрузки аватара целевого аккаунта
+      description: Требуется активная глобальная веб-сессия администратора с MFA. Загрузка доступна и при выключенном AVATAR_UPLOAD, если источник флага доступен.
+      operationId: createAdminAvatarUploadUrl
+      tags:
+        - user-profile
+      security:
+        - bearerAuth: [ ]
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAvatarUploadUrlRequestDto'
+      responses:
+        '200':
+          description: Временная PUT-ссылка для целевого аккаунта
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-RequestId-Header'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateAvatarUploadUrlResponseDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/admin/users/{userId}/avatar/confirm:
+    post:
+      x-pat-scope: session
+      summary: Подтверждение замены аватара целевого аккаунта
+      description: Подтверждает загрузку из той же глобальной веб-сессии администратора с MFA и записывает замену в аудит.
+      operationId: confirmAdminAvatarUpload
+      tags:
+        - user-profile
+      security:
+        - bearerAuth: [ ]
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmAvatarUploadRequestDto'
+      responses:
+        '204':
+          description: Аватар целевого аккаунта опубликован
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-RequestId-Header'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
   /api/v1/users/me/avatar/upload-url:
     post:
       x-pat-scope: session

@@ -632,6 +632,24 @@
       "requestClass": "ru.taska.api.oauth.v1.RevokeConnectedAppRequest"
     },
     {
+      "rpc": "ru.taska.profile.v1.ProfileService/ConfirmAdminAvatarUpload",
+      "audience": "auth-service",
+      "scope": "GLOBAL_ADMIN_AVATAR_WEB",
+      "tenantRequired": false,
+      "mutation": true,
+      "action": "confirmAdminAvatarUpload",
+      "requestClass": "ru.taska.api.auth.profile.v1.ConfirmAdminAvatarUploadRequest"
+    },
+    {
+      "rpc": "ru.taska.profile.v1.ProfileService/CreateAdminAvatarUploadUrl",
+      "audience": "auth-service",
+      "scope": "GLOBAL_ADMIN_AVATAR_WEB",
+      "tenantRequired": false,
+      "mutation": true,
+      "action": "createAdminAvatarUploadUrl",
+      "requestClass": "ru.taska.api.auth.profile.v1.CreateAdminAvatarUploadUrlRequest"
+    },
+    {
       "rpc": "ru.taska.profile.v1.ProfileService/ConfirmAvatarUpload",
       "audience": "auth-service",
       "scope": "GLOBAL_SELF_SESSION_FOR_MUTATION",

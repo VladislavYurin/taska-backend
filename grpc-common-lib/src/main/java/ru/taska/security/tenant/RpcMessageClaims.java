@@ -23,7 +23,8 @@ final class RpcMessageClaims {
     var c = context.getContext();
     if (!route.action().equals(c.getAction()) || !route.audience().equals(c.getAudienceService()))
       throw Status.PERMISSION_DENIED.asRuntimeException();
-    if (route.scope().equals("GLOBAL_TENANT_LIST")
+    boolean globalAdminAvatar = route.scope().equals(RpcRoutePolicies.GLOBAL_ADMIN_AVATAR_WEB);
+    if ((route.scope().equals("GLOBAL_TENANT_LIST") || globalAdminAvatar)
         && (c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
             || c.hasTenantId()
             || c.hasGrantId()
@@ -88,7 +89,7 @@ final class RpcMessageClaims {
             ? storageAdmissionScope(request)
             : route.scope().equals("GLOBAL_TENANT_LIST")
                 ? "tenants:select"
-                : route.mutation() ? "write" : "read";
+                : globalAdminAvatar ? "account:write" : route.mutation() ? "write" : "read";
     if (!c.getScopesList().contains(scope)
         && !(route.scope().equals("GLOBAL_SELF_SESSION_FOR_MUTATION")
             && c.getScopesList().contains(route.mutation() ? "account:write" : "account:read")))
