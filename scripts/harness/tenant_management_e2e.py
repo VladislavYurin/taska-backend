@@ -22,6 +22,27 @@ class TenantManagementLocal(ProjectDeletionLocal):
     user = TenantRenameLocal.user
     web_client = TenantRenameLocal.web_client
 
+    def start_applications(self):
+        self.startup_dns_retries = []
+        for name in ('auth-service', 'tenant-service', 'billing-service', 'project-service',
+                     'workflow-service', 'issue-service', 'api-gateway'):
+            for attempt in range(2):
+                self.refresh()
+                self.compose('cp', str(self.public / 'trust.json'), name + ':/run/trust/trust.json')
+                self.compose('up', '-d', '--no-deps', name, timeout=180)
+                try:
+                    self.wait_ready('http://' + self.compose('port', name, '8080').strip())
+                    break
+                except e.Blocked:
+                    # Docker Desktop can briefly fail its own service DNS after network creation.
+                    # Retry only this observed infrastructure failure, once, on owned containers.
+                    log = self.compose('logs', '--no-color', '--tail', '120', name)
+                    if attempt or 'java.net.UnknownHostException: database' not in log:
+                        raise
+                    self.startup_dns_retries.append(name)
+                    print(json.dumps({'ownedStartupRetry': name, 'reason': 'database DNS'}), flush=True)
+                    time.sleep(3)
+
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
         if name == 'api-gateway':
@@ -164,7 +185,11 @@ class TenantManagementLocal(ProjectDeletionLocal):
             raise e.Failure('Native PAID provisioning did not succeed')
         row = self.sql('tenant_db', "SELECT lifecycle||':'||version FROM taska.tenants WHERE id='%s';" % company).strip()
         e.require(row.startswith('AWAITING_PAYMENT:'), 'PAID creation activated without payment')
-        cancel_key = self.headers(row.split(':')[1])
+        listed_creation = next(item for item in global_owner.expect('GET', '/api/v1/tenants', 200).json()['items'] if item['id'] == company)
+        e.require(listed_creation['creationOperationId'] == operation
+                  and listed_creation['planVersionId'] == body['planVersionId']
+                  and listed_creation['creationKind'] == 'PAID', 'Company list lost creation fields')
+        cancel_key = self.headers(listed_creation['version'])
         cancelled = global_owner.expect('POST', '/api/v1/tenants/' + company + '/cancel-creation', 200,
                                         {'confirmed': True}, cancel_key).json()
         e.require(cancelled['lifecycle'] == 'OWNER_CANCELLED', 'Cancellation did not close creation')
@@ -219,6 +244,7 @@ class TenantManagementLocal(ProjectDeletionLocal):
         observed = owner.expect('GET', root + '/operations/' + deletion['id'], 200).json()
         e.require(observed['type'] == 'PROJECT_DELETE' and observed['resourceId'] == project['id'], 'Shared operation route broke project deletion')
         return {'scenario': 'tenant-management', 'ready15RestOperations': 'PASS', 'sessionsAndRefresh': 'PASS',
+                'ownedStartupDnsRetries': self.startup_dns_retries,
                 'paidCreationAndCancellation': 'PASS', 'freeUnavailableStatePreserved': 'PASS',
                 'membershipAndVersionGuards': 'PASS', 'quotaCatalogEntitlement': 'PASS',
                 'projectDeleteCompatibility': 'PASS', 'testCount': e.ASSERTIONS - initial}

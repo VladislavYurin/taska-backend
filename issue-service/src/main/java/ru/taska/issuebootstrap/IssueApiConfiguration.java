@@ -56,6 +56,11 @@ public class IssueApiConfiguration {
         identity,
         Map.ofEntries(
             Map.entry(
+                "getProjectTaskQuota",
+                storageBinding(
+                    ru.taska.api.b2b.v1.ProjectQuotaReadServiceGrpc.getGetProjectTaskQuotaMethod()
+                        .getFullMethodName())),
+            Map.entry(
                 "storageQuotaInspect",
                 storageBinding(
                     ru.taska.api.b2b.v1.StorageQuotaOwnerServiceGrpc.getInspectMethod()
