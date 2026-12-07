@@ -152,6 +152,8 @@ message ListMyProjectsRequest {
 
 message ListMyProjectsRequestBody {
   string user_id = 1;
+  // TAS-344: полный разрешённый scope поиска, включая архивные проекты.
+  optional bool include_archived = 2;
 }
 
 /**
@@ -289,6 +291,8 @@ message WorkflowDataResponse {
 
 message ListMyProjectsResponse {
   repeated ProjectResponse project_response = 1;
+  // Подтверждение поддержки include_archived; старый producer не подтверждает полный scope.
+  optional bool includes_archived = 2;
 }
 
 message AddProjectMemberRequest {
