@@ -1,0 +1,51 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+
+// Dedicated private PII boundary; RpcActorFacts deliberately remains PII-free.
+message NotificationContactRequest {
+  RequestContext context = 100;
+  string user_id = 1;
+}
+message NotificationContact {
+  string user_id = 1;
+  bool found = 2;
+  bool active = 3;
+  string email = 4;
+  string contact_version = 5;
+}
+service NotificationContactService {
+  rpc Read(NotificationContactRequest) returns (NotificationContact);
+}
+
+message NotificationEventRequest {
+  RequestContext context = 100;
+  // Canonical TaskaEvent envelope. Source identity is verified separately from these bytes.
+  string event_json = 1;
+}
+message NotificationAdmission {
+  string event_id = 1;
+  int32 inbox_created = 2;
+  int32 delivery_requests_created = 3;
+  string accepted_at = 4;
+}
+message CreateOwnerNoticeRequest {
+  RequestContext context = 100;
+  string tenant_id = 1;
+  string notice_id = 2;
+  string owner_user_id = 3;
+  enum PurposeValue {
+    PURPOSE_UNSPECIFIED = 0;
+    PURPOSE_PLAN_TERMS = 1;
+    PURPOSE_BANK_RENEWAL = 2;
+    PURPOSE_PAYMENT_STATUS = 3;
+  }
+  PurposeValue purpose = 4;
+}
+service NotificationIngressService {
+  rpc PublishTenantEvent(NotificationEventRequest) returns (NotificationAdmission);
+  rpc PublishAccountEvent(NotificationEventRequest) returns (NotificationAdmission);
+  rpc CreateOwnerNotice(CreateOwnerNoticeRequest) returns (NotificationAdmission);
+}

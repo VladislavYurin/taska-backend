@@ -1,5 +1,5 @@
 --liquibase formatted sql
--- changeset taska:0018-avatar-manifest
+-- changeset taska:0019-avatar-manifest
 -- comment: Независимое поколение аватара и сохранённые операции загрузки и очистки.
 ALTER TABLE taska.users ADD COLUMN avatar_generation bigint NOT NULL DEFAULT 0 CHECK (avatar_generation >= 0);
 ALTER TABLE taska.user_avatars ADD COLUMN object_version text;

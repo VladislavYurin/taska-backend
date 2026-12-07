@@ -63,8 +63,9 @@ public final class ProjectRecipientRpc
             c -> {
               var claim = RpcContextBridge.details(c).getContext();
               if (claim.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_SERVICE
-                  || !claim.getIssuerService().equals("issue-service")
-                  || !claim.getServiceIdentity().equals("issue-service")
+                  || !Set.of("issue-service", "notification-service")
+                      .contains(claim.getIssuerService())
+                  || !claim.getServiceIdentity().equals(claim.getIssuerService())
                   || !claim.getServicePurpose().equals("membership")
                   || !c.scopes().containsAll(Set.of("memberships:read", "profiles:read")))
                 return Mono.error(
@@ -199,6 +200,102 @@ public final class ProjectRecipientRpc
   }
 
   private record ProjectGrant(UUID user, Long generation) {}
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.ProjectNotificationScopes> scope(
+      Mono<ru.taska.api.b2b.v1.ProjectNotificationScopesRequest> input) {
+    return RpcContextBridge.inbound(
+            input.flatMap(
+                q ->
+                    VerifiedTenantContext.current()
+                        .flatMap(
+                            c -> {
+                              var claim = RpcContextBridge.details(c).getContext();
+                              if (c.tenantId() == null
+                                  || c.actorId() != null
+                                  || !c.action().equals("notificationProjectScopes")
+                                  || claim.getCredentialKind()
+                                      != CredentialKind.CREDENTIAL_KIND_SERVICE
+                                  || !claim.getIssuerService().equals("notification-service")
+                                  || !claim.getServiceIdentity().equals("notification-service")
+                                  || !claim.getServicePurpose().equals("membership")
+                                  || !c.scopes()
+                                      .equals(Set.of("memberships:read", "profiles:read")))
+                                return Mono.error(
+                                    new DomainException(
+                                        DomainStatus.PERMISSION_DENIED,
+                                        "RECIPIENT_AUTHORITY_REQUIRED"));
+                              if (q.getProjectIdsCount() < 1 || q.getProjectIdsCount() > 100)
+                                return Mono.error(invalid());
+                              UUID tenant = UUID.fromString(c.tenantId()), user = id(q.getUserId());
+                              var ids =
+                                  q.getProjectIdsList().stream()
+                                      .map(ProjectRecipientRpc::id)
+                                      .distinct()
+                                      .toList();
+                              return Mono.zip(
+                                      reads.memberships(tenant, List.of(user)),
+                                      flags.resolve(
+                                          PlatformConfigurationSnapshotCache.Use.ADMISSION),
+                                      reads.entitlement(tenant, 0))
+                                  .flatMap(
+                                      current -> {
+                                        var members = current.getT1();
+                                        var row = members.getItems(0);
+                                        if (members.getTenantLifecycle()
+                                                != Tenant.LifecycleValue.LIFECYCLE_ACTIVE
+                                            || !row.getFound()
+                                            || !row.hasMembership()
+                                            || row.getMembership().getState()
+                                                != Membership.StateValue.STATE_ACTIVE
+                                            || !contentAllowed(
+                                                tenant,
+                                                members,
+                                                current.getT3(),
+                                                current.getT2(),
+                                                Instant.now()))
+                                          return Mono.just(
+                                              ru.taska.api.b2b.v1.ProjectNotificationScopes
+                                                  .getDefaultInstance());
+                                        var member = row.getMembership();
+                                        // Validate the same canonical membership generation as the
+                                        // single-project primary.
+                                        boolean implicit = membershipAllowed(member, null);
+                                        long generation = Long.parseLong(member.getVersion());
+                                        return store
+                                            .execute(
+                                                s ->
+                                                    s.database()
+                                                        .sql(
+                                                            """
+                                                            SELECT p.id FROM taska.projects p
+                                                            LEFT JOIN taska.project_members m ON m.tenant_id=p.tenant_id AND m.project_id=p.id AND m.user_id=:u
+                                                            WHERE p.tenant_id=:t AND p.id IN (:ids) AND p.admission_state='OPEN'
+                                                              AND NOT EXISTS(SELECT 1 FROM taska.project_deletion_operations d WHERE d.tenant_id=p.tenant_id AND d.project_id=p.id)
+                                                              AND (:implicit OR m.root_membership_version=:generation)
+                                                            ORDER BY p.id
+                                                            """)
+                                                        .bind("t", tenant)
+                                                        .bind("u", user)
+                                                        .bind("ids", ids)
+                                                        .bind("implicit", implicit)
+                                                        .bind("generation", generation)
+                                                        .map(
+                                                            (r, m) ->
+                                                                r.get("id", UUID.class).toString())
+                                                        .all()
+                                                        .collectList())
+                                            .map(
+                                                allowed ->
+                                                    ru.taska.api.b2b.v1.ProjectNotificationScopes
+                                                        .newBuilder()
+                                                        .addAllProjectIds(allowed)
+                                                        .build());
+                                      });
+                            })))
+        .onErrorMap(DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
+        .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
+  }
 
   static boolean membershipAllowed(MembershipSnapshot member, Long projectGeneration) {
     if (member.getState() != Membership.StateValue.STATE_ACTIVE) return false;

@@ -1,5 +1,9 @@
 package ru.taska.mapper;
 
+import com.google.protobuf.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import ru.taska.api.notification.v1.ListNotificationsResponse;
@@ -12,12 +16,6 @@ import ru.taska.domain.NotificationListResult;
 import ru.taska.domain.NotificationType;
 import ru.taska.event.IssueInfo;
 import ru.taska.event.TaskaEvent;
-import com.google.protobuf.Timestamp;
-
-
-import java.time.Instant;
-import java.util.List;
-import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
@@ -123,17 +121,22 @@ public class NotificationMapper {
             String linkType,
             UUID linkId
     ) {
-        return Notification.builder()
-                .userId(userId)
-                .notificationType(NotificationType.ISSUE_LINK_CREATED)
-                .title("Link added")
-                .body(displayKey(issueInfo) + ": \"" + linkType + "\" link added to " + displayIssueKey(targetIssueKey))
-                .issueId(issueInfo.issueId())
-                .issueKey(issueInfo.issueKey())
-                .projectId(issueInfo.projectId())
-                .createdAt(Instant.now())
-                .sourceEventId(event.id())
-                .build();
+    return Notification.builder()
+        .userId(userId)
+        .notificationType(NotificationType.ISSUE_LINK_CREATED)
+        .title("Link added")
+        .body(
+            displayKey(issueInfo)
+                + ": \""
+                + linkType
+                + "\" link added to "
+                + displayIssueKey(targetIssueKey))
+        .issueId(issueInfo.issueId())
+        .issueKey(issueInfo.issueKey())
+        .projectId(issueInfo.projectId())
+        .createdAt(Instant.now())
+        .sourceEventId(event.id())
+        .build();
     }
 
     public Notification toIssueLinkDeleted(
@@ -144,28 +147,33 @@ public class NotificationMapper {
             String linkType,
             UUID linkId
     ) {
-        return Notification.builder()
-                .userId(userId)
-                .notificationType(NotificationType.ISSUE_LINK_DELETED)
-                .title("Link removed")
-                .body(displayKey(issueInfo) + ": \"" + linkType + "\" link removed from " + displayIssueKey(targetIssueKey))
-                .issueId(issueInfo.issueId())
-                .issueKey(issueInfo.issueKey())
-                .projectId(issueInfo.projectId())
-                .createdAt(Instant.now())
-                .sourceEventId(event.id())
-                .build();
+    return Notification.builder()
+        .userId(userId)
+        .notificationType(NotificationType.ISSUE_LINK_DELETED)
+        .title("Link removed")
+        .body(
+            displayKey(issueInfo)
+                + ": \""
+                + linkType
+                + "\" link removed from "
+                + displayIssueKey(targetIssueKey))
+        .issueId(issueInfo.issueId())
+        .issueKey(issueInfo.issueKey())
+        .projectId(issueInfo.projectId())
+        .createdAt(Instant.now())
+        .sourceEventId(event.id())
+        .build();
     }
 
     public Notification toUserInvited(TaskaEvent event) {
-        return Notification.builder()
-                .userId(event.aggregateId())
-                .notificationType(NotificationType.USER_INVITED)
-                .title("Welcome to Taska")
-                .body("Finish signing up: set your password with the link in your invitation email.")
-                .createdAt(Instant.now())
-                .sourceEventId(event.id())
-                .build();
+    return Notification.builder()
+        .userId(event.aggregateId())
+        .notificationType(NotificationType.USER_INVITED)
+        .title("Welcome to Taska")
+        .body("Finish signing up: set your password with the link in your invitation email.")
+        .createdAt(Instant.now())
+        .sourceEventId(event.id())
+        .build();
     }
 
     public Notification toProjectCreated(TaskaEvent event, UUID userId) {
@@ -249,6 +257,8 @@ public class NotificationMapper {
                 .setIssueKey(toStringOrEmpty(notification.getIssueKey()))
                 .setProjectId(toStringOrEmpty(notification.getProjectId()));
 
+    if (notification.getTenantId() != null)
+      builder.setTenantId(notification.getTenantId().toString());
         if (notification.getCreatedAt() != null) {
             builder.setCreatedAt(toTimestamp(notification.getCreatedAt()));
         }
@@ -308,15 +318,17 @@ public class NotificationMapper {
     }
 
     public Notification toPersonalToken(TaskaEvent event, UUID owner, String prefix, boolean created) {
-        return Notification.builder()
-                .userId(owner)
-                .notificationType(created ? NotificationType.PERSONAL_ACCESS_TOKEN_CREATED
-                        : NotificationType.PERSONAL_ACCESS_TOKEN_REVOKED)
-                .title(created ? "Personal access token created" : "Personal access token revoked")
-                .body("Personal access token " + prefix + "... was " + (created ? "created." : "revoked."))
-                .createdAt(Instant.now())
-                .sourceEventId(event.id())
-                .build();
+    return Notification.builder()
+        .userId(owner)
+        .notificationType(
+            created
+                ? NotificationType.PERSONAL_ACCESS_TOKEN_CREATED
+                : NotificationType.PERSONAL_ACCESS_TOKEN_REVOKED)
+        .title(created ? "Personal access token created" : "Personal access token revoked")
+        .body("Personal access token " + prefix + "... was " + (created ? "created." : "revoked."))
+        .createdAt(Instant.now())
+        .sourceEventId(event.id())
+        .build();
     }
 
     public Notification toUserBlocked(
@@ -453,33 +465,36 @@ public class NotificationMapper {
             return NotificationKind.NOTIFICATION_KIND_UNSPECIFIED;
         }
 
-        return switch (domain) {
-            case ISSUE_ASSIGNED -> NotificationKind.NOTIFICATION_KIND_ISSUE_ASSIGNED;
-            case ISSUE_TRANSITIONED -> NotificationKind.NOTIFICATION_KIND_ISSUE_TRANSITIONED;
-            case ISSUE_CREATED -> NotificationKind.NOTIFICATION_KIND_ISSUE_CREATED;
-            case ISSUE_UPDATED -> NotificationKind.NOTIFICATION_KIND_ISSUE_UPDATED;
-            case ISSUE_DELETED -> NotificationKind.NOTIFICATION_KIND_ISSUE_DELETED;
-            case USER_INVITED -> NotificationKind.NOTIFICATION_KIND_USER_INVITED;
-            case PROJECT_CREATED -> NotificationKind.NOTIFICATION_KIND_PROJECT_CREATED;
-            case PROJECT_ARCHIVED -> NotificationKind.NOTIFICATION_KIND_PROJECT_ARCHIVED;
-            case MEMBER_ADDED -> NotificationKind.NOTIFICATION_KIND_MEMBER_ADDED;
-            case MEMBER_UPDATED -> NotificationKind.NOTIFICATION_KIND_MEMBER_UPDATED;
-            case MEMBER_REMOVED -> NotificationKind.NOTIFICATION_KIND_MEMBER_REMOVED;
-            case USER_ACTIVATED -> NotificationKind.NOTIFICATION_KIND_USER_ACTIVATED;
-            case ISSUE_LINK_CREATED -> NotificationKind.NOTIFICATION_KIND_ISSUE_LINK_CREATED;
-            case ISSUE_LINK_DELETED -> NotificationKind.NOTIFICATION_KIND_ISSUE_LINK_DELETED;
-            case LABEL_ADDED -> NotificationKind.NOTIFICATION_KIND_LABEL_ADDED;
-            case LABEL_REMOVED -> NotificationKind.NOTIFICATION_KIND_LABEL_REMOVED;
-            case USER_BLOCKED-> NotificationKind.NOTIFICATION_KIND_USER_BLOCKED;
-            case USER_UNBLOCKED -> NotificationKind.NOTIFICATION_KIND_USER_UNBLOCKED;
-            case PERSONAL_ACCESS_TOKEN_CREATED -> NotificationKind.NOTIFICATION_KIND_PERSONAL_ACCESS_TOKEN_CREATED;
-            case PERSONAL_ACCESS_TOKEN_REVOKED -> NotificationKind.NOTIFICATION_KIND_PERSONAL_ACCESS_TOKEN_REVOKED;
-            case ISSUE_COMMENT_CREATED -> NotificationKind.NOTIFICATION_KIND_ISSUE_COMMENT_CREATED;
-            case ISSUE_COMMENT_UPDATED -> NotificationKind.NOTIFICATION_KIND_ISSUE_COMMENT_UPDATED;
-            case ISSUE_COMMENT_DELETED -> NotificationKind.NOTIFICATION_KIND_ISSUE_COMMENT_DELETED;
-            case ISSUE_ATTACHMENT_ADDED -> NotificationKind.NOTIFICATION_KIND_ISSUE_ATTACHMENT_ADDED;
-            case ISSUE_ATTACHMENT_DELETED -> NotificationKind.NOTIFICATION_KIND_ISSUE_ATTACHMENT_DELETED;
-        };
+    return switch (domain) {
+      case ISSUE_ASSIGNED -> NotificationKind.NOTIFICATION_KIND_ISSUE_ASSIGNED;
+      case ISSUE_TRANSITIONED -> NotificationKind.NOTIFICATION_KIND_ISSUE_TRANSITIONED;
+      case ISSUE_CREATED -> NotificationKind.NOTIFICATION_KIND_ISSUE_CREATED;
+      case ISSUE_UPDATED -> NotificationKind.NOTIFICATION_KIND_ISSUE_UPDATED;
+      case ISSUE_DELETED -> NotificationKind.NOTIFICATION_KIND_ISSUE_DELETED;
+      case USER_INVITED -> NotificationKind.NOTIFICATION_KIND_USER_INVITED;
+      case PROJECT_CREATED -> NotificationKind.NOTIFICATION_KIND_PROJECT_CREATED;
+      case PROJECT_ARCHIVED -> NotificationKind.NOTIFICATION_KIND_PROJECT_ARCHIVED;
+      case MEMBER_ADDED -> NotificationKind.NOTIFICATION_KIND_MEMBER_ADDED;
+      case MEMBER_UPDATED -> NotificationKind.NOTIFICATION_KIND_MEMBER_UPDATED;
+      case MEMBER_REMOVED -> NotificationKind.NOTIFICATION_KIND_MEMBER_REMOVED;
+      case USER_ACTIVATED -> NotificationKind.NOTIFICATION_KIND_USER_ACTIVATED;
+      case ISSUE_LINK_CREATED -> NotificationKind.NOTIFICATION_KIND_ISSUE_LINK_CREATED;
+      case ISSUE_LINK_DELETED -> NotificationKind.NOTIFICATION_KIND_ISSUE_LINK_DELETED;
+      case LABEL_ADDED -> NotificationKind.NOTIFICATION_KIND_LABEL_ADDED;
+      case LABEL_REMOVED -> NotificationKind.NOTIFICATION_KIND_LABEL_REMOVED;
+      case USER_BLOCKED -> NotificationKind.NOTIFICATION_KIND_USER_BLOCKED;
+      case USER_UNBLOCKED -> NotificationKind.NOTIFICATION_KIND_USER_UNBLOCKED;
+      case PERSONAL_ACCESS_TOKEN_CREATED ->
+          NotificationKind.NOTIFICATION_KIND_PERSONAL_ACCESS_TOKEN_CREATED;
+      case PERSONAL_ACCESS_TOKEN_REVOKED ->
+          NotificationKind.NOTIFICATION_KIND_PERSONAL_ACCESS_TOKEN_REVOKED;
+      case BILLING_NOTICE -> NotificationKind.NOTIFICATION_KIND_BILLING_NOTICE;
+      case ISSUE_COMMENT_CREATED -> NotificationKind.NOTIFICATION_KIND_ISSUE_COMMENT_CREATED;
+      case ISSUE_COMMENT_UPDATED -> NotificationKind.NOTIFICATION_KIND_ISSUE_COMMENT_UPDATED;
+      case ISSUE_COMMENT_DELETED -> NotificationKind.NOTIFICATION_KIND_ISSUE_COMMENT_DELETED;
+      case ISSUE_ATTACHMENT_ADDED -> NotificationKind.NOTIFICATION_KIND_ISSUE_ATTACHMENT_ADDED;
+      case ISSUE_ATTACHMENT_DELETED -> NotificationKind.NOTIFICATION_KIND_ISSUE_ATTACHMENT_DELETED;
+    };
     }
 
     private Timestamp toTimestamp(Instant instant) {

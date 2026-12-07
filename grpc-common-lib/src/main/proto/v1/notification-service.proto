@@ -165,6 +165,7 @@ enum NotificationKind {
   NOTIFICATION_KIND_PROJECT_ARCHIVED = 23;
   NOTIFICATION_KIND_PERSONAL_ACCESS_TOKEN_CREATED = 24;
   NOTIFICATION_KIND_PERSONAL_ACCESS_TOKEN_REVOKED = 25;
+  NOTIFICATION_KIND_BILLING_NOTICE = 26;
 
 }
 
@@ -369,6 +370,8 @@ message NotificationResponse {
    * Пустая строка для не-issue уведомлений.
    */
   string project_id = 12;
+  // Explicit company scope; absent for classic/account messages.
+  optional string tenant_id = 13;
 }
 
 /**

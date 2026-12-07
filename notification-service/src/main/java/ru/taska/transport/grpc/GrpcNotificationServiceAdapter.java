@@ -20,19 +20,22 @@ public class GrpcNotificationServiceAdapter extends ReactorNotificationServiceGr
 
     @Override
     public Mono<ListNotificationsResponse> listNotifications(Mono<ListNotificationsRequest> request) {
-        return grpcNotificationService.listNotifications(request)
-                .transform(GrpcExceptionHandler.withErrorHandling("listNotifications"));
+    return ru.taska.security.tenant.RpcContextBridge.inboundIfPresent(
+            grpcNotificationService.listNotifications(request))
+        .transform(GrpcExceptionHandler.withErrorHandling("listNotifications"));
     }
 
     @Override
     public Mono<MarkAsReadResponse> markAsRead(Mono<MarkAsReadRequest> request) {
-        return grpcNotificationService.markAsRead(request)
-                .transform(GrpcExceptionHandler.withErrorHandling("markAsRead"));
+    return ru.taska.security.tenant.RpcContextBridge.inboundIfPresent(
+            grpcNotificationService.markAsRead(request))
+        .transform(GrpcExceptionHandler.withErrorHandling("markAsRead"));
     }
 
     @Override
     public Mono<MarkAllAsReadResponse> markAllAsRead(Mono<MarkAllAsReadRequest> request) {
-        return grpcNotificationService.markAllAsRead(request)
-                .transform(GrpcExceptionHandler.withErrorHandling("markAllAsRead"));
+    return ru.taska.security.tenant.RpcContextBridge.inboundIfPresent(
+            grpcNotificationService.markAllAsRead(request))
+        .transform(GrpcExceptionHandler.withErrorHandling("markAllAsRead"));
     }
 }

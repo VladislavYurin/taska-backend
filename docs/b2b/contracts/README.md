@@ -4,6 +4,12 @@
 
 OpenAPI содержит 86 операций на 75 paths, 122 именованные schemas; основные DTO закрыты `additionalProperties: false`. Proto содержит 94 RPC: REST orchestration + 3 quota authority + access decision + entitlement lookup + verified payment ingress + project-quota read с project ACL + append-only payment evidence refinement + 3 unmatched wire intake/list/assignment RPC. Названия, поля и номера определены; coding tasks реализуют этот контракт, а не повторяют аналитическое «согласовать API». Политика действия обязательна вместе со схемой: формат сам не доказывает права или финансовый факт.
 
+## Native inbox TAS-325
+
+Реализованный opt-in notification scope описан в [notification-service/TENANT-INBOX.md](../../../notification-service/TENANT-INBOX.md).
+Он включает tenant inbox/preferences, signed admission, отдельные account security и
+mandatory owner receipts. Это не включает delivery worker TAS-326 или shared rollout TAS-553.
+
 ## Реализованный REST scope TAS-536
 
 Из этого blueprint опубликованы только 15 готовых операций, перечисленных в

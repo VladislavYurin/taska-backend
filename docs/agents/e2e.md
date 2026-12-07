@@ -235,3 +235,13 @@ Unicode и PAT-отказ в стандартном профиле. `python3 scr
 AVATAR_UPLOAD на confirm и его повторе, исходный срок intent, откат при отказе БД после copy,
 PAT-отказ, удаление и tenant quota. `--cleanup` использует подписанное состояние этого RUN.
 [Контракт и условия включения](../../auth-service/GLOBAL-AVATAR.md).
+
+## Native notification inbox (TAS-325)
+
+```sh
+python3 scripts/harness/notification_inbox_e2e.py
+```
+
+Собственные восемь сервисов, REST/mTLS/PostgreSQL и signed cleanup. Scope и ограничения:
+[notification inbox](../../notification-service/TENANT-INBOX.md#повторяемая-проверка).
+Admission/PENDING не доказывают SMTP, Telegram send или Kafka bridge TAS-326.
