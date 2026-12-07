@@ -7,15 +7,19 @@
 ## Requirements
 
 ### Requirement: Current avatar flag gates both admission and confirmation
-Для обычного авторизованного web actor система SHALL проверять текущий AVATAR_UPLOAD на upload-url и confirm, включая повторы и ранее выданные URL. При off система SHALL возвращать403 CAPABILITY_DISABLED с указанием AVATAR_UPLOAD до публикации/замены. Система SHALL сохранять текущий аватар, profile version и tenant quotas. Существующее исключение GLOBAL_ADMIN SHALL применяться только по проверенному административному каналу TAS-366, не по одной строке роли.
+Для обычного авторизованного web actor система SHALL проверять текущий AVATAR_UPLOAD на upload-url и confirm, включая повторы и ранее выданные URL. При off система SHALL возвращать 403 CAPABILITY_DISABLED с указанием AVATAR_UPLOAD до публикации/замены. Система SHALL сохранять текущий аватар, profile version и tenant quotas. Существующее исключение GLOBAL_ADMIN SHALL применяться только по проверенному административному каналу TAS-366, не по одной строке роли.
 
 #### Scenario: Flag turns off after URL issuance
 - **WHEN** обычный actor получил URL при on, загрузил временный файл, а до confirm флаг стал off
-- **THEN** confirm и его повтор получают403 CAPABILITY_DISABLED, новый avatar generation не публикуется, прежнее изображение доступно по прежней авторизации
+- **THEN** confirm и его повтор получают 403 CAPABILITY_DISABLED, новый avatar generation не публикуется, прежнее изображение доступно по прежней авторизации
 
 #### Scenario: Already completed confirmation is retried while off
 - **WHEN** confirm успешно завершился до off и затем повторён при off
 - **THEN** повтор отклонён, но уже опубликованный аватар не откатывается, не дублируется и не удаляется
+
+#### Scenario: Retry is checked against the current flag
+- **WHEN** повтор confirm проверяется при on либо повторный запрос проверяется уже при off
+- **THEN** при on сохраняется обычный идемпотентный успех без второй публикации, а при off применяется отказ; переключение флага не меняет задним числом уже отправленный ответ
 
 #### Scenario: Role does not replace administrative authority
 - **WHEN** TENANT_ADMIN либо неподтверждённая строка GLOBAL_ADMIN пытается обойти off или изменить чужой аватар

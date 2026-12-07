@@ -390,7 +390,7 @@ presigned download и legacy ownership относятся к legacy профил
 **Целевая приёмка переключения AVATAR_UPLOAD (решение TAS-550; реализовать/исполнить в TAS-366).**
 Только в собственной изолированной среде с собственным аккаунтом, аватаром и platform flags:
 получить intent при on, загрузить staging bytes, затем переключить off. Новый upload-url,
-confirm старого intent и его повтор должны вернуть403 `CAPABILITY_DISABLED`/`AVATAR_UPLOAD`;
+confirm старого intent и его повтор должны вернуть 403 `CAPABILITY_DISABLED`/`AVATAR_UPLOAD`;
 проверить неизменность active generation, profile version, чтения прежнего аватара и tenant quota.
 Проверить также повтор уже успешно завершённого confirm после off: отказ без отката/дубликата.
 До TTL включить on и подтвердить тот же intent с актуальными identity/ownership/content/version
