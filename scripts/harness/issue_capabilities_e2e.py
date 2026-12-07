@@ -35,7 +35,7 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
             project = client.expect('POST', '/api/v1/projects', 201,
                 {'projectKey': 'CAP', 'name': 'Owned quota guard'}, {'Idempotency-Key': str(uuid.uuid4())}).json()['id']
             workflow = self.ready_workflow(client, project)['items'][0]['workflow']
-            body = {'issueType': 'TASK', 'summary': 'Owned quota issue', 'priority': 'MEDIUM'}
+            body = {'issueType': 'TASK', 'summary': 'Owned quota issue', 'priority': 'MEDIUM', 'description': 'Owned acceptance fixture'}
             issue = client.expect('POST', '/api/v1/projects/' + project + '/issues', 201, body,
                                   {'Idempotency-Key': str(uuid.uuid4())}).json()['id']
             target = client.expect('POST', '/api/v1/projects/' + project + '/issues', 201, body,
@@ -43,10 +43,30 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
             fixtures.append((tenant, KeyedHttp(client), project, issue, target, workflow))
         tenant, owner, project, issue, target, workflow = fixtures[0]
         other_tenant, other, other_project, other_issue, _, _ = fixtures[1]
+        # Revoke only our fixture's internal quota edge, retaining the actual user's ACL.
+        original_edges = self.snapshot['edges']
+        before_source_failure = self.state(other_tenant)
+        try:
+            with self.lock:
+                self.snapshot['edges'] = [edge for edge in original_edges
+                    if edge['rpc'] != 'ru.taska.b2b.v1.ContentQuotaService/GetContentStorageQuota']
+            self.refresh()
+            failure = other.expect('PATCH', '/api/v1/issues/' + other_issue, 503,
+                                   {'summary': 'Missing current quota source'}).json()
+            e.require(failure.get('details', {}).get('code') in ('DEPENDENCY_UNAVAILABLE', 'CONTENT_QUOTA_UNAVAILABLE')
+                      or failure.get('message') == 'CONTENT_QUOTA_UNAVAILABLE',
+                      'Missing quota source lost its dependency failure')
+            e.require(self.state(other_tenant) == before_source_failure, 'Missing source changed state')
+        finally:
+            with self.lock:
+                self.snapshot['edges'] = original_edges
+            self.refresh()
+        other.expect('PATCH', '/api/v1/issues/' + other_issue, 200, {'summary': 'Quota source restored'})
         path = '/api/v1/projects/' + project + '/issues/' + issue
         upload_path = path + '/attachments/'
         upload_body = {'fileName': 'owned.txt', 'contentType': 'text/plain', 'sizeBytes': 10}
-        accepted = owner.expect('POST', upload_path + 'upload-url', 200, upload_body).json()
+        upload_key = {'Idempotency-Key': str(uuid.uuid4())}
+        accepted = owner.expect('POST', upload_path + 'upload-url', 200, upload_body, upload_key).json()
         request = urllib.request.Request(accepted['uploadUrl'], data=b'0123456789', method='PUT', headers={'Content-Type': 'text/plain'})
         with urllib.request.urlopen(request, timeout=30) as response:
             e.require(response.status // 100 == 2, 'Owned signed PUT failed')
@@ -58,7 +78,7 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
         owner.expect('PUT', '/api/v1/issues/' + issue + '/transition/' + transition, 200, {})
         before = self.state(tenant)
         denied = owner.expect('POST', '/api/v1/projects/' + project + '/issues', 400,
-            {'issueType': 'TASK', 'summary': 'Denied at fifty', 'priority': 'MEDIUM'}).json()
+            {'issueType': 'TASK', 'summary': 'Denied at fifty', 'priority': 'MEDIUM', 'description': 'Owned acceptance fixture'}).json()
         e.require(denied['details']['code'] == 'QUOTA_EXCEEDED', 'Exact fifty lost create quota refusal')
         e.require(self.state(tenant) == before, 'Denied create changed domain state')
         label = owner.expect('POST', '/api/v1/projects/' + project + '/labels', 201,
@@ -86,7 +106,8 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
         e.require(self.state(tenant) == before, 'Quota refusals changed issue/history/outbox/metadata/upload state')
         other.expect('PATCH', '/api/v1/issues/' + other_issue, 200, {'summary': 'Independent company allowed'})
         # Existing accepted upload can finish when only the new-upload flag changes.
-        self.sql('tenant_db', "INSERT INTO taska.platform_configuration_versions(key,version,value_type,value,effective_at,changed_by,created_at) VALUES('ATTACHMENT_UPLOAD',2,'boolean','false',now(),'%s',now());" % actor)
+        self.sql('tenant_db', "INSERT INTO taska.platform_configuration_versions(key,version,value_type,value,effective_at,changed_by,created_at) VALUES('ATTACHMENT_UPLOAD',2,'BOOLEAN','false',now(),'%s',now());" % actor)
+        owner.expect('POST', upload_path + 'upload-url', 403, upload_body, upload_key)
         confirm = {'objectKey': accepted['objectKey'], 'fileName': 'owned.txt', 'contentType': 'text/plain'}
         attachment = owner.expect('POST', upload_path + 'confirm', 201, confirm).json()
         e.require(owner.expect('POST', upload_path + 'confirm', 201, confirm).json() == attachment, 'Accepted confirm duplicated')
@@ -103,9 +124,9 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
         self.sql('auth_db', "UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='%s';UPDATE taska.web_sessions SET assurance='ADMIN_EMAIL_MFA' WHERE user_id='%s';" % (actor, actor))
         self.probe(owner.client, actor, tenant, project, mode='adminWrite', issue=issue)
         e.require(int(self.sql('issue_db', "SELECT count(*) FROM taska.issue_authorization_audit WHERE tenant_id='%s';" % tenant).strip()) > 0, 'Admin quota bypass lost audit')
-        owner.expect('POST', '/api/v1/projects/' + project + '/issues', 201, {'issueType': 'TASK', 'summary': 'Verified admin excess create', 'priority': 'MEDIUM'})
+        owner.expect('POST', '/api/v1/projects/' + project + '/issues', 201, {'issueType': 'TASK', 'summary': 'Verified admin excess create', 'priority': 'MEDIUM', 'description': 'Owned acceptance fixture'})
         e.require(self.sql('issue_db', "SELECT lifetime_created FROM taska.project_counters WHERE tenant_id='%s' AND project_id='%s';" % (tenant, project)).strip() == '52', 'Admin bypass lost actual usage')
-        return {'exactFifty': 'PASS', 'storageExcessRestRpc': 'PASS', 'refusalStatePreserved': 'PASS',
+        return {'missingCurrentSource': 'PASS', 'exactFifty': 'PASS', 'storageExcessRestRpc': 'PASS', 'refusalStatePreserved': 'PASS',
                 'companyIsolation': 'PASS', 'acceptedConfirmAndDirectDelete': 'PASS',
                 'independentCauses': 'PASS', 'taskExcess': 'PASS', 'verifiedAdminAuditAndUsage': 'PASS'}
 

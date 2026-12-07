@@ -58,7 +58,9 @@ public final class IssueQuotaGuard {
                     restrictions(frame.entitlement(), values.getT1(), values.getT2())))
         .switchIfEmpty(Mono.error(unavailable()))
         .timeout(Duration.ofSeconds(5))
-        .onErrorMap(java.util.concurrent.TimeoutException.class, e -> unavailable());
+        // Principal/project authorization already succeeded. An internal source credential,
+        // transport or SQL failure is a dependency outage, never a new actor permission denial.
+        .onErrorMap(error -> unavailable());
   }
 
   static Set<RestrictionCode> restrictions(
@@ -103,6 +105,9 @@ public final class IssueQuotaGuard {
   }
 
   private static DomainException unavailable() {
-    return new DomainException(DomainStatus.UNAVAILABLE, "CONTENT_QUOTA_UNAVAILABLE");
+    return new DomainException(
+        DomainStatus.UNAVAILABLE,
+        "CONTENT_QUOTA_UNAVAILABLE",
+        java.util.Map.of("code", "DEPENDENCY_UNAVAILABLE"));
   }
 }

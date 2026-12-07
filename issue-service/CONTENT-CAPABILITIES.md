@@ -28,7 +28,7 @@ Configure the exact managed trust edge:
 Entitlement.version is a canonical positive int64 decimal string, validated by
 EntitlementProjection (no leading zeros or UUID). The returned entitlement version
 and storage limit must equal current issue decision terms. Missing primary, invalid counts, overflow, unknown limit or inconsistent
-versions fail closed; no cached allow, fake zero or default plan is used. Reads have
+versions fail closed as a dependency outage (503); no cached allow, fake zero or default plan is used. Reads have
 a five-second deadline. Online reconciliation is the selected TAS-460 integration;
 quota outbox delivery is not required for admission correctness and is not activated.
 Independent root/financial restrictions remain unioned. Resolving storage excess does
