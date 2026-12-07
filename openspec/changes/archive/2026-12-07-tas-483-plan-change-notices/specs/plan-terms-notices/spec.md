@@ -7,7 +7,7 @@
 ## ADDED Requirements
 
 ### Requirement: Durable mandatory owner notice anchors warning
-Система SHALL создавать обязательный inbox текущему owner (тип PLAN_TERMS_NOTICE) и email delivery при обнаружении новой версии выбранного тарифа. Единственный warning clock SHALL начинаться от durable inboxCreatedAt; default30 полных суток, общая настройка1..365 дней. Сбой email SHALL сохранять inbox и дату, оставляя повторяемую доставку.
+Система SHALL создавать обязательный inbox текущему owner (тип PLAN_TERMS_NOTICE) и email delivery при обнаружении новой версии выбранного тарифа. Additive receipt NotificationAdmission SHALL содержать mandatory_inbox_id и inbox_created_at. Единственный warning clock SHALL начинаться от durable inboxCreatedAt; default30 полных суток, общая настройка1..365 дней. Сбой email SHALL сохранять inbox и дату, оставляя повторяемую доставку.
 
 #### Scenario: Потерянный receipt и повтор worker
 - **WHEN** обязательный inbox создан, ответ потерян и worker повторяет notice после restart
@@ -39,19 +39,19 @@ Worker SHALL однократно применять опубликованны�
 - **WHEN** наступила дата новых лимитов и usage превышает новый предел
 - **THEN** существующий evaluator возвращает READ_ONLY для ограниченных операций, данные и lifetime count сохраняются; разрешённые recovery actions остаются по общей policy
 
-#### Scenario: An already granted scheduled period has started
-- **WHEN** a voluntary paid period becomes current while an older catalog notice is due
-- **THEN** the confirmed scheduled selection takes precedence; the obsolete notice is superseded, frozen financial history and independent intents stay unchanged, and no second voluntary operation is created
+#### Scenario: Уже оплаченный будущий период стал текущим
+- **WHEN** добровольный оплаченный период стал текущим одновременно со сроком старого уведомления каталога
+- **THEN** подтверждённый выбор имеет приоритет; старое notice становится SUPERSEDED, финансовая история и независимые намерения сохраняются, повторная добровольная операция не создаётся
 
 ### Requirement: Announced conditions are visible separately
-Subscription API SHALL отдельно показывать объявленную версию с source=CATALOG_NOTICE, её цену/лимиты/capabilities и effectiveAt, не смешивая её с добровольной сменой плана. Текущие effective entitlement и frozen paid history SHALL оставаться различимыми.
+Subscription API (billing-catalog.proto и защищённый GET /api/v1/tenants/{tenantId}/billing/subscription) SHALL отдельно показывать currentTerms и объявленную версию announcedTerms с source=CATALOG_NOTICE, её цену/лимиты/capabilities и effectiveAt, не смешивая её с добровольной сменой плана. Текущие effective entitlement и frozen paid history SHALL оставаться различимыми.
 
 #### Scenario: Read before and after effectiveAt
 - **WHEN** авторизованный owner/scoped administrator читает subscription до и после effectiveAt
 - **THEN** API показывает текущие и объявленные условия/дату, затем applied state; чужой tenant не получает этих данных
 
 ### Requirement: Worker authority and complete coverage
-Автоматическая обработка SHALL охватывать зарегистрированные billing subscriptions ограниченными проходами с retry. Каждый tenant effect SHALL требовать свежую exact-purpose SERVICE authority и RLS scope. Глобальный dispatch index SHALL раскрывать только routing UUID, без financial/profile payload; обычный web/PAT/OAuth не запускает worker.
+Автоматическая обработка SHALL охватывать зарегистрированные billing subscriptions ограниченными проходами с retry. PlanTermsService.Run/RunTenant и PlanTermsOwnerService.GetOwner SHALL использовать существующие registry guards сервисов. Каждый tenant effect SHALL требовать свежую exact-purpose SERVICE authority и RLS scope. Глобальный dispatch index SHALL раскрывать только routing UUID, без financial/profile payload; обычный web/PAT/OAuth не запускает worker.
 
 #### Scenario: Wrong purpose and tenant binding
 - **WHEN** вызывающий подменяет purpose, issuer, tenant или scopes worker RPC

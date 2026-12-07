@@ -17,9 +17,9 @@
 
 ## 4. Интеграция и ревью
 
-- [ ] 4.1 Выполнить применимые harness module/явные PG IT и docs/strict checks, проверить реальные testcase/results; сохранить evidence вне Git.
-- [ ] 4.2 Добавить и выполнить owned signed REST/PG/private SMTP E2E с собственными companies/owner, retry/clock/apply/state preservation и cleanup; повторить после финальных исправлений/ревью.
-- [ ] 4.3 Провести актуальные ручное/AI review и required CI PR, устранить подтверждённые дефекты; проверить отсутствие незакрытых blockers и повторить затронутые проверки.
+- [x] 4.1 Выполнить применимые harness module/явные PG IT и docs/strict checks, проверить реальные testcase/results; сохранить evidence вне Git.
+- [x] 4.2 Добавить и выполнить owned signed REST/PG/private SMTP E2E с собственными companies/owner, retry/clock/apply/state preservation и cleanup; повторить после финальных исправлений/ревью.
+- [x] 4.3 Провести актуальные ручное/AI review и required CI PR, устранить подтверждённые дефекты; проверить отсутствие незакрытых blockers и повторить затронутые проверки.
 
 ## Workflow follow-up
 
