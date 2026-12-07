@@ -9,14 +9,14 @@
 ## 2. Защищённые контракты и доставка
 
 - [x] 2.1 Добавить signed anonymous recovery RPC и own password state, SERVICE purpose/route policies; consumer tests проверяют чужой actor, service, tenant и scope.
-- [ ] 2.2 Подключить source-bound private Prepare/outbox и security notice к delivery TAS-326; integration tests проверяют retry/revocation/contact fence/flags и отсутствие секретов в queues. Документировать keys/TTL/rollout без активации TAS-553.
+- [x] 2.2 Подключить source-bound private Prepare/outbox и security notice к delivery TAS-326; integration tests проверяют retry/revocation/contact fence/flags и отсутствие секретов в queues. Документировать keys/TTL/rollout без активации TAS-553.
 - [x] 2.3 Добавить public REST endpoints и optional own passwordSet, синхронизировать authoritative OpenAPI и blueprint; gateway tests проверяют strict input, generic ack, 422/409/429, owner-only marker и общий password policy.
 
 ## 3. Сквозная проверка и ревью
 
 - [x] 3.1 Выполнить применимые harness checks и явные PostgreSQL IT, проверить свежие testcases и контракты потребителей.
-- [ ] 3.2 Добавить и выполнить owned local E2E через private mailbox: request/mail/complete/old sessions/new password/idempotency/другая identity; проверить cleanup и сохранить санитизированный отчёт вне Git.
-- [ ] 3.3 Провести ручное и актуальное AI review PR, устранить подтверждённые дефекты, повторить затронутые проверки и E2E на финальном runtime head; required CI и блокирующие threads должны быть закрыты.
+- [x] 3.2 Добавить и выполнить owned local E2E через private mailbox: request/mail/complete/old sessions/new password/idempotency/другая identity; проверить cleanup и сохранить санитизированный отчёт вне Git.
+- [x] 3.3 Провести ручное и актуальное AI review PR, устранить подтверждённые дефекты, повторить затронутые проверки и E2E на финальном runtime head; required CI и блокирующие threads должны быть закрыты.
 
 ## Workflow follow-up
 
