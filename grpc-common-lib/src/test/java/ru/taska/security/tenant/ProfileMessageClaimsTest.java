@@ -82,6 +82,10 @@ class ProfileMessageClaimsTest {
     assertDoesNotThrow(() -> RpcMessageClaims.validate(confirm, confirmRpc, confirmContext.build()));
     assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(
         confirm.toBuilder().setActorUserId(target).build(), confirmRpc, confirmContext.build()));
+    var integrationClaims = confirmContext.clone();
+    integrationClaims.getContextBuilder().setManageGlobalAccounts(true);
+    assertThrows(StatusRuntimeException.class,
+        () -> RpcMessageClaims.validate(confirm, confirmRpc, integrationClaims.build()));
 
     for (var kind : List.of(CredentialKind.CREDENTIAL_KIND_WEB_TENANT, CredentialKind.CREDENTIAL_KIND_USER_PAT,
         CredentialKind.CREDENTIAL_KIND_USER_OAUTH, CredentialKind.CREDENTIAL_KIND_ADMIN_PAT,

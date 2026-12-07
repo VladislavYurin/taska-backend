@@ -24,6 +24,7 @@ final class RpcMessageClaims {
     if (!route.action().equals(c.getAction()) || !route.audience().equals(c.getAudienceService()))
       throw Status.PERMISSION_DENIED.asRuntimeException();
     boolean globalAdminAvatar = route.scope().equals(RpcRoutePolicies.GLOBAL_ADMIN_AVATAR_WEB);
+    // Глобальная сессия для аватара приходит без tenant и grant. Право проверяет auth-service.
     if ((route.scope().equals("GLOBAL_TENANT_LIST") || globalAdminAvatar)
         && (c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
             || c.hasTenantId()

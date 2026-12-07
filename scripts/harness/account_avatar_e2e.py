@@ -202,9 +202,18 @@ class AccountAvatarLocal(AccountProfileLocal):
         confirmed = client.expect('POST', self.avatar + '/confirm', 200, pending).json()
         e.require(confirmed['id'] != published['id'] and self.s3('GET', confirmed['downloadUrl'], (200,)) == self.png,
                   'Действующий intent не подтвердился после восстановления Root')
+        self.sql('auth_db', "UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='%s'" % actor)
+        client.expect('POST', '/api/v1/admin/users/' + str(actor) + '/avatar/upload-url', 503, request)
+        e.require(client.expect('GET', self.profile, 200).json()['avatar']['id'] == confirmed['id'],
+                  'Legacy роль дала доступ к административной записи')
+        self.sql('auth_db', """
+            UPDATE taska.users SET status='LOCKED',locked_until=now()+interval '10 minutes' WHERE id='%s'
+            """ % actor)
+        client.expect('DELETE', self.avatar, 204)
         client.expect('DELETE', self.avatar, 204)
         e.require(client.expect('GET', self.profile, 200).json()['avatar'] is None, 'Classic не удалил аватар')
-        return {'classicUploadAndRead': 'PASS', 'sharedLiveFlag': 'PASS', 'classicRootOutageAndRecovery': 'PASS'}
+        return {'classicUploadAndRead': 'PASS', 'sharedLiveFlag': 'PASS', 'classicRootOutageAndRecovery': 'PASS',
+                'legacyAdminDeniedAndLockedSelfDelete': 'PASS'}
 
     def admin_scenarios(self, target, target_client, pat):
         admin, another_target = str(uuid.uuid4()), str(uuid.uuid4())

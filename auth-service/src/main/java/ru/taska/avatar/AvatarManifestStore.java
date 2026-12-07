@@ -79,7 +79,7 @@ public final class AvatarManifestStore {
     }
 
     Mono<UserAvatar> publish(Intent upload, String version, String filename, long bytes, Operator operator) {
-        return lock(upload.userId())
+        return lock(upload.userId(), false)
                 .flatMap(generation -> (operator == null ? Mono.<Void>empty() : adminAccess.requireCurrent(operator))
                         .then(Mono.defer(() -> find(upload.userId(), upload.stagingKey(), operator)))
                         .switchIfEmpty(Mono.error(missing()))
@@ -112,7 +112,8 @@ public final class AvatarManifestStore {
     }
 
     public Mono<Void> delete(UUID user) {
-        return lock(user).then(retire(user)).then(advance(user)).as(transactions::transactional);
+        // Classic оставляет ранее открытую сессию действительной во время блокировки входа.
+        return lock(user, true).then(retire(user)).then(advance(user)).as(transactions::transactional);
     }
 
     /** Истёкшие записи больше не подтверждаются. Очистка регистрируется в той же транзакции. */
@@ -165,9 +166,12 @@ public final class AvatarManifestStore {
                 .bind("key", task.key()).bind("lease", task.leaseId()).fetch().rowsUpdated().then();
     }
 
-    private Mono<Long> lock(UUID user) {
-        return db.sql("SELECT avatar_generation FROM taska.users WHERE id=:user AND status='ACTIVE' FOR UPDATE")
-                .bind("user", user).map((r, m) -> r.get("avatar_generation", Long.class)).one()
+    private Mono<Long> lock(UUID user, boolean allowLoginLock) {
+        return db.sql("""
+                SELECT avatar_generation FROM taska.users
+                WHERE id=:user AND (status='ACTIVE' OR (:allowLoginLock AND status='LOCKED')) FOR UPDATE
+                """).bind("user", user).bind("allowLoginLock", allowLoginLock)
+                .map((r, m) -> r.get("avatar_generation", Long.class)).one()
                 .switchIfEmpty(Mono.error(missing()));
     }
 
