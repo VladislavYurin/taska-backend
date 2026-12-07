@@ -936,7 +936,7 @@ credential `SERVICE`, purpose `membership`, scopes `memberships:read` и `profil
 Без доступного каталога enrichment возвращает отказ, а не старый snapshot.
 Артефакты и состояние cleanup остаются в ignored `target/harness-e2e/`.
 
-Classic-клиенты сохраняют прежние команды без заголовка; собственный REST CRUD проверяется `python3 scripts/harness/issue_subresources_classic_e2e.py`.
+Classic-клиенты сохраняют прежние команды без заголовка; это проверяют HTTP-тесты CommentControllerTest и WorklogControllerTest. Полный classic CRUD в legacy Compose не подтверждён: существующий issue outbox требует VerifiedTenantContext. Нативный сквозной сценарий выше проверяется отдельно; успешные controller-тесты не заменяют его.
 
 ## Именованный local-сценарий: account-profile (TAS-477)
 
