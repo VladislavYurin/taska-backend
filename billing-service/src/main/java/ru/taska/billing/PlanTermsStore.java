@@ -201,6 +201,8 @@ ON CONFLICT(tenant_id,new_plan_version_id) DO NOTHING
               var out =
                   ru.taska.api.b2b.v1.PlanTermsNotice.newBuilder()
                       .setId(row.get("notice_id").toString())
+                      .setSource(
+                          ru.taska.api.b2b.v1.PlanTermsNotice.SourceValue.SOURCE_CATALOG_NOTICE)
                       .setPlan(CatalogPlanViews.map(row))
                       .setWarningSeconds(((Number) row.get("warning_seconds")).longValue())
                       .setState(

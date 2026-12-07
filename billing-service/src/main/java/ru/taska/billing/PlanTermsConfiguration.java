@@ -1,13 +1,11 @@
 package ru.taska.billing;
 
 import java.time.Clock;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.*;
-import org.springframework.grpc.server.GlobalServerInterceptor;
 import org.springframework.scheduling.annotation.*;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.*;
@@ -54,20 +52,6 @@ public class PlanTermsConfiguration {
   @Bean
   Rpc planTermsRpc(PlanTermsWorker worker) {
     return new Rpc(worker);
-  }
-
-  @Bean
-  @GlobalServerInterceptor
-  io.grpc.ServerInterceptor planTermsSecurity(
-      RpcContextSecurity security, @Value("${DEPLOY_ENVIRONMENT:local}") String environment) {
-    return new TenantServerInterceptor(
-        security,
-        Map.of(
-            PlanTermsServiceGrpc.getRunMethod().getFullMethodName(),
-                new RpcContextSecurity.Policy(false, true),
-            PlanTermsServiceGrpc.getRunTenantMethod().getFullMethodName(),
-                new RpcContextSecurity.Policy(true, true)),
-        environment);
   }
 
   static final class Scheduler {

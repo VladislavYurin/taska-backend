@@ -302,7 +302,12 @@ public class NativeNotificationEvents implements NotificationEventHandler {
                                 .userId(owner)
                                 .tenantId(tenant)
                                 .sourceEventId(event)
-                                .notificationType(NotificationType.BILLING_NOTICE)
+                                .notificationType(
+                                    request.getPurpose()
+                                            == CreateOwnerNoticeRequest.PurposeValue
+                                                .PURPOSE_PLAN_TERMS
+                                        ? NotificationType.PLAN_TERMS_NOTICE
+                                        : NotificationType.BILLING_NOTICE)
                                 .title(title)
                                 .body("Откройте настройки оплаты выбранной компании.")
                                 .build();

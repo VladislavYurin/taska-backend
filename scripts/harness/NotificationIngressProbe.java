@@ -374,7 +374,9 @@ public final class NotificationIngressProbe implements AutoCloseable {
         if (probe.input.hasNonNull("expectedStatus"))
           throw new IllegalStateException("Unexpected admission");
       } catch (StatusRuntimeException error) {
-        if (!error.getStatus().getCode().name().equals(probe.value("expectedStatus"))) throw error;
+        if (!probe.input.hasNonNull("expectedStatus")
+            || !error.getStatus().getCode().name().equals(probe.value("expectedStatus")))
+          throw error;
         result = Map.of("denial", "PASS", "status", error.getStatus().getCode().name());
       }
       System.out.println(JsonMapper.builder().build().writeValueAsString(result));

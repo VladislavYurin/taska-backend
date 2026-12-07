@@ -37,7 +37,8 @@ public final class TenantRestViews {
                   + " renewal_cancelled scheduled_plan_version_id scheduled_effective_at"
                   + " autopay_state announced_terms current_terms"),
           Map.entry(
-              "PlanTermsNotice", "id plan inbox_created_at effective_at state warning_seconds"),
+              "PlanTermsNotice",
+              "id plan inbox_created_at effective_at state warning_seconds source"),
           Map.entry("Money", "amount_minor currency exponent"),
           Map.entry("QuotaLimit", "kind limit unlimited"),
           Map.entry(

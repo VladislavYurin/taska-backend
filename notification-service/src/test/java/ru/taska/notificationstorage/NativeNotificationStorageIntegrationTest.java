@@ -428,7 +428,7 @@ class NativeNotificationStorageIntegrationTest {
     Notification n = notification(tenant);
     if (mandatory) {
       n.setProjectId(null);
-      n.setNotificationType(NotificationType.BILLING_NOTICE);
+      n.setNotificationType(NotificationType.PLAN_TERMS_NOTICE);
     }
     var channels =
         new NativeNotificationStore.Channels(true, true, !mandatory, "v1", 1, mandatory ? 0 : 9);

@@ -17,7 +17,7 @@ and retry through the existing native delivery worker.
 
 `GET /api/v1/tenants/{tenantId}/billing/subscription` requires the current owner or
 an independently verified scoped financial administrator. It exposes `currentTerms`
-and `announcedTerms` (version, price, limits, capabilities, inbox time, effective time,
+and `announcedTerms` (source CATALOG_NOTICE, version, price, limits, capabilities, inbox time, effective time,
 state), separately from voluntary `scheduledPlanVersionId`/`scheduledEffectiveAt`.
 Only this financial read adapter is enabled here; other financial adapters keep their
 own readiness gates. Public nested plan views omit internal attachment metadata.
@@ -85,3 +85,8 @@ failure. A separate consistent historical catalog/subscription/receipt fixture v
 due application and READ_ONLY with unchanged lifetime/usage state; it does not claim
 thirty real days elapsed. Cleanup uses the signed run state; reports and keys stay in
 ignored local output. This proves neither shared deployment nor a real payment provider.
+
+The dedicated `PLAN_TERMS_NOTICE` inbox kind identifies catalog announcements.
+Its tenantId/sourceEventId identify the company/notice; the subscription read is the
+authoritative source of plan/effectiveAt, because the warning clock is committed only
+after inbox creation. Company-admin role alone does not grant financial-owner reads.

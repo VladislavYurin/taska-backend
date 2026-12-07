@@ -97,6 +97,7 @@ message Subscription {
 }
 
 message PlanTermsNotice {
+  enum SourceValue { SOURCE_UNSPECIFIED = 0; SOURCE_CATALOG_NOTICE = 1; }
   enum StateValue { STATE_UNSPECIFIED = 0; STATE_PENDING_INBOX = 1; STATE_NOTICE_CREATED = 2; }
   string id = 1;
   PlanVersion plan = 2;
@@ -104,6 +105,7 @@ message PlanTermsNotice {
   optional string effective_at = 4;
   StateValue state = 5;
   int64 warning_seconds = 6;
+  SourceValue source = 7;
 }
 
 message SubscriptionPeriod {

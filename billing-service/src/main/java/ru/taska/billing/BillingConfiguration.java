@@ -492,6 +492,12 @@ public class BillingConfiguration {
       return new TenantServerInterceptor(
           security,
           Map.ofEntries(
+              Map.entry(
+                  ru.taska.api.b2b.v1.PlanTermsServiceGrpc.getRunMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.PlanTermsServiceGrpc.getRunTenantMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
               java.util.Map.entry(
                   ru.taska.api.b2b.v1.BillingOwnershipTransferServiceGrpc.getPrepareMethod()
                       .getFullMethodName(),

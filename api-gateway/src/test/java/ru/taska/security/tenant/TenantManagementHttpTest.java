@@ -125,6 +125,7 @@ class TenantManagementHttpTest {
             .setScheduledEffectiveAt("2027-03-01T00:00:00Z")
             .setAnnouncedTerms(
                 PlanTermsNotice.newBuilder()
+                    .setSource(PlanTermsNotice.SourceValue.SOURCE_CATALOG_NOTICE)
                     .setId(UUID.randomUUID().toString())
                     .setPlan(plan.toBuilder().setId(next.toString()).setVersion("2"))
                     .setState(PlanTermsNotice.StateValue.STATE_NOTICE_CREATED)
@@ -145,6 +146,8 @@ class TenantManagementHttpTest {
         .isEqualTo(current.toString())
         .jsonPath("$.announcedTerms.plan.id")
         .isEqualTo(next.toString())
+        .jsonPath("$.announcedTerms.source")
+        .isEqualTo("CATALOG_NOTICE")
         .jsonPath("$.announcedTerms.effectiveAt")
         .isEqualTo("2027-01-06T00:00:00Z")
         .jsonPath("$.scheduledEffectiveAt")

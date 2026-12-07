@@ -6993,6 +6993,7 @@ components:
       additionalProperties: false
       description: Next mandatory catalog change. A missing effectiveAt means durable inbox or paid anchor is still pending.
       properties:
+        source: {type: string, enum: [CATALOG_NOTICE], description: Catalog warning; voluntary changes use scheduled fields.}
         id:
           type: string
           format: uuid
@@ -8885,6 +8886,7 @@ components:
         - PERSONAL_ACCESS_TOKEN_CREATED
         - PERSONAL_ACCESS_TOKEN_REVOKED
         - BILLING_NOTICE
+        - PLAN_TERMS_NOTICE
         - USER_PASSWORD_CHANGED
         - ISSUE_COMMENT_CREATED
         - ISSUE_COMMENT_UPDATED

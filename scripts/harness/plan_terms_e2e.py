@@ -57,6 +57,8 @@ class PlanTermsLocal(PasswordRecoveryLocal):
         self.terms(tenant)
         announced = client.expect('GET', path, 200).json()
         notice = announced['announcedTerms']
+        e.require(notice['source'] == 'CATALOG_NOTICE', 'Catalog notice source missing')
+        e.require(self.sql('notification_db', "SELECT notification_type FROM taska.notifications WHERE tenant_id='%s' AND source_event_id='%s';" % (tenant,notice['id'])).strip() == 'PLAN_TERMS_NOTICE', 'Dedicated inbox kind missing')
         e.require(notice['plan']['id'] == next_plan and announced['planVersionId'] == current['planVersionId'], 'Announcement applied early')
         clock = datetime.fromisoformat(notice['inboxCreatedAt'].replace('Z', '+00:00'))
         effective = datetime.fromisoformat(notice['effectiveAt'].replace('Z', '+00:00'))

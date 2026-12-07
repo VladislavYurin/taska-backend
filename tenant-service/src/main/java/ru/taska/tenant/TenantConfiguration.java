@@ -566,6 +566,10 @@ public class TenantConfiguration {
       return new TenantServerInterceptor(
           security,
           Map.ofEntries(
+              Map.entry(
+                  ru.taska.api.b2b.v1.PlanTermsOwnerServiceGrpc.getGetOwnerMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
               java.util.Map.entry(
                   ru.taska.api.b2b.v1.ContentQuotaServiceGrpc.getGetContentStorageQuotaMethod()
                       .getFullMethodName(),
