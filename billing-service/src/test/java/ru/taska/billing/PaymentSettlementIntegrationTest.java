@@ -207,6 +207,103 @@ class PaymentSettlementIntegrationTest {
     assertEquals("OPEN", column("invoices", "state"));
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+  void validOldRenewalPaymentAfterNoticeApplicationKeepsNewTermsAndFrozenHistory(
+      boolean changedSelection) {
+    paid();
+    root.set(root.get().toBuilder().setLifecycle(Tenant.LifecycleValue.LIFECYCLE_ACTIVE).build());
+    UUID period = UUID.fromString(f.f.get(OWNER_A, A).getCurrentPeriodId());
+    sql(
+        "UPDATE taska.subscriptions SET created_at='2026-01-01T00:00:00Z',renewal_enabled=true"
+            + " WHERE tenant_id='"
+            + A
+            + "'");
+    f.f.time.set(Instant.parse("2026-02-25T12:34:56Z"));
+    var renewals =
+        new InvoiceStore(
+            f.f.transactions,
+            f.f.readers,
+            new RenewalCalendar(),
+            (db, plan, request, now) -> Mono.just(f.quote.get()),
+            f.catalog,
+            f.f.clock,
+            new PeriodCursor(Base64.getEncoder().encodeToString(new byte[32]), f.f.clock),
+            (db, ctx, source, payload) -> Mono.just(true));
+    var oldInvoice =
+        f.f
+            .asWorker(
+                A,
+                "issueRenewalInvoice",
+                "billing-service",
+                renewals.issueScheduledRenewal(
+                    A,
+                    period,
+                    f.payload().toBuilder()
+                        .setPurpose(CreateInvoiceRequest.PurposeValue.PURPOSE_RENEWAL)
+                        .build()))
+            .block(WAIT);
+    invoice = UUID.fromString(oldInvoice.getId());
+    var helper = new PlanTermsStoreIntegrationTest();
+    UUID next = helper.publish(PAID, 2);
+    var terms = new PlanTermsStore(f.f.store, f.f.clock, 1);
+    var pending = helper.run(A, terms.prepare(A)).getFirst();
+    helper.run(A, terms.receipt(pending, helper.receipt(pending)));
+    f.f.time.set(Instant.parse("2026-02-28T12:34:56Z"));
+    helper.run(A, terms.refresh(A));
+    assertEquals(next.toString(), f.f.get(OWNER_A, A).getPlanVersionId());
+    UUID operation =
+        operator
+            .sql("SELECT operation_id FROM taska.invoices WHERE id=:id")
+            .bind("id", invoice)
+            .map((r, m) -> r.get(0, UUID.class))
+            .one()
+            .block(WAIT);
+    UUID evidence = UUID.randomUUID();
+    facts.put(
+        evidence,
+        new VerifiedPaymentFact(
+            A,
+            invoice,
+            operation,
+            "v1",
+            movement(2000, "old-renewal", Method.PSP, f.f.clock.instant(), f.f.clock.instant())));
+    if (changedSelection)
+      sql(
+          "UPDATE taska.subscriptions SET selection_generation=selection_generation+1 WHERE"
+              + " tenant_id='"
+              + A
+              + "'");
+    var result = apply(evidence).block(WAIT);
+    if (changedSelection) {
+      assertEquals(PaymentSettlementResult.Outcome.OUTCOME_REVIEW_REQUIRED, result.getOutcome());
+      assertEquals("PLAN_SELECTION_CHANGED", result.getReasonCode());
+      assertEquals(1, count("subscription_periods"));
+      return;
+    }
+    assertEquals(PaymentSettlementResult.Outcome.OUTCOME_APPLIED, result.getOutcome());
+    assertEquals(result, apply(evidence).block(WAIT));
+    assertEquals(next.toString(), f.f.get(OWNER_A, A).getPlanVersionId());
+    assertEquals("2026-03-31T12:34:56Z", f.f.get(OWNER_A, A).getPaidThrough());
+    assertEquals(2, count("subscription_periods"));
+    assertEquals(
+        2L,
+        operator
+            .sql("SELECT count(*) FROM taska.subscription_periods WHERE plan_version_id=:id")
+            .bind("id", PAID)
+            .map((r, m) -> r.get(0, Long.class))
+            .one()
+            .block(WAIT));
+    assertEquals(
+        PAID,
+        operator
+            .sql("SELECT plan_version_id FROM taska.invoices WHERE id=:id")
+            .bind("id", invoice)
+            .map((r, m) -> r.get(0, UUID.class))
+            .one()
+            .block(WAIT));
+  }
+
   @Test
   void fullPaymentAtomicallyPublishesRightsAndCurrentInvoiceWithoutRewritingTheSealedDocument() {
     String snapshot = column("invoices", "snapshot");

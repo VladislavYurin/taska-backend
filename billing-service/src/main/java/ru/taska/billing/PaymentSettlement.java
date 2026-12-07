@@ -196,8 +196,22 @@ public final class PaymentSettlement {
         || f.movement().kind() != Kind.PAYMENT
         || !tenant.equals(f.movement().tenantId())) return Mono.error(invalid());
     return db.sql(
-            "SELECT *,pricing_snapshot::text pricing_document FROM taska.invoices WHERE"
-                + " tenant_id=:t AND id=:id AND state<>'DRAFT' FOR UPDATE")
+"""
+SELECT i.*,i.pricing_snapshot::text pricing_document,billed.plan_code AS invoice_plan_code,
+ EXISTS(SELECT 1 FROM taska.change_notices n
+   JOIN taska.catalog_plan_versions announced ON announced.id=n.new_plan_version_id
+   WHERE n.tenant_id=i.tenant_id AND announced.plan_code=billed.plan_code
+     AND selected.plan_code=billed.plan_code AND (
+       (n.state='APPLIED' AND announced.id=selected.id AND billed.version<selected.version
+          AND i.issued_at<=n.effective_at)
+       OR (i.purpose='RENEWAL' AND n.state IN ('NOTICE_CREATED','APPLIED')
+          AND announced.id=billed.id AND billed.version>selected.version
+          AND n.effective_at<=i.period_starts_at))) AS catalog_terms_compatible
+FROM taska.invoices i JOIN taska.catalog_plan_versions billed ON billed.id=i.plan_version_id
+JOIN taska.subscriptions s ON s.tenant_id=i.tenant_id
+JOIN taska.catalog_plan_versions selected ON selected.id=s.selected_plan_version_id
+WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
+""")
         .bind("t", tenant)
         .bind("id", f.invoiceId())
         .fetch()
@@ -332,8 +346,8 @@ public final class PaymentSettlement {
     if (!Objects.equals(s.get("selection_generation"), i.get("selection_generation")))
       return "PLAN_SELECTION_CHANGED";
     if (!"PLAN_CHANGE".equals(i.get("purpose"))
-        && !s.get("selected_plan_version_id").equals(i.get("plan_version_id")))
-      return "PLAN_SELECTION_CHANGED";
+        && !s.get("selected_plan_version_id").equals(i.get("plan_version_id"))
+        && !Boolean.TRUE.equals(i.get("catalog_terms_compatible"))) return "PLAN_SELECTION_CHANGED";
     return null;
   }
 
@@ -362,8 +376,9 @@ public final class PaymentSettlement {
               confirmed),
           clock.instant());
     return db.sql(
-            "SELECT * FROM taska.subscription_periods WHERE tenant_id=:t AND status='GRANTED' ORDER"
-                + " BY ends_at DESC,id DESC LIMIT 1")
+            "SELECT p.*,c.plan_code AS period_plan_code FROM taska.subscription_periods p JOIN"
+                + " taska.catalog_plan_versions c ON c.id=p.plan_version_id WHERE p.tenant_id=:t"
+                + " AND p.status='GRANTED' ORDER BY p.ends_at DESC,p.id DESC LIMIT 1")
         .bind("t", tenant)
         .fetch()
         .one()
@@ -372,7 +387,10 @@ public final class PaymentSettlement {
         .map(
             previous -> {
               var p = previous.orElse(Map.of());
-              boolean same = plan.equals(p.get("plan_version_id"));
+              boolean same =
+                  plan.equals(p.get("plan_version_id"))
+                      || invoice.get("invoice_plan_code") != null
+                          && invoice.get("invoice_plan_code").equals(p.get("period_plan_code"));
               var period =
                   SubscriptionCalendar.settled(
                       source,

@@ -450,6 +450,31 @@ public class TenantManagementClient implements AutoCloseable {
         });
   }
 
+  public Mono<Subscription> subscription(UUID id, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "getSubscription",
+              BillingServiceGrpc.getGetSubscriptionMethod().getFullMethodName(),
+              Set.of("read"),
+              true,
+              false,
+              ctx ->
+                  GetSubscriptionRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .getSubscription(q));
+        });
+  }
+
   public Mono<Entitlement> entitlement(UUID id, GatewayContext c) {
     return Mono.defer(
         () -> {

@@ -1,0 +1,28 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+import "v1/tenant-registry.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+
+// Dedicated SERVICE boundaries; ordinary users and integrations never invoke these jobs.
+message RunPlanTermsRequest { RequestContext context = 1; }
+message RunTenantPlanTermsRequest { RequestContext context = 1; string tenant_id = 2; }
+message PlanTermsRunResult { int32 processed = 1; }
+service PlanTermsService {
+  rpc Run(RunPlanTermsRequest) returns (PlanTermsRunResult);
+  rpc RunTenant(RunTenantPlanTermsRequest) returns (PlanTermsRunResult);
+}
+
+// Notification sender resolves the current owner without exposing contacts or financial data.
+message PlanTermsOwnerRequest { RequestContext context = 1; string tenant_id = 2; }
+message PlanTermsOwner {
+  string tenant_id = 1;
+  string owner_id = 2;
+  string owner_version = 3;
+  Tenant.LifecycleValue lifecycle = 4;
+  string valid_until = 5;
+}
+service PlanTermsOwnerService {
+  rpc GetOwner(PlanTermsOwnerRequest) returns (PlanTermsOwner);
+}

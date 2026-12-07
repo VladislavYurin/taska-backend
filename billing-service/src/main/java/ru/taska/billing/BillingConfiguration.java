@@ -111,9 +111,54 @@ public class BillingConfiguration {
 
   @Bean
   @ConditionalOnMissingBean
-  FinancialReadAuthority subscriptionReadAuthority() {
-    return context ->
-        Mono.error(CatalogErrors.fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
+  FinancialReadAuthority subscriptionReadAuthority(
+      ObjectProvider<RpcContextSecurity> securities,
+      ObjectProvider<ru.taska.security.tenant.ManagedRpcTrust> managed,
+      ObjectProvider<ru.taska.capability.ManagedDomainReads> sources) {
+    return context -> {
+      var guard = securities.getIfAvailable();
+      var reads = sources.getIfAvailable();
+      // This adapter enables the announced-terms read only; other financial adapters keep their
+      // independent readiness and business authorization.
+      if (!"getSubscription".equals(context.action())
+          || guard == null
+          || reads == null
+          || managed.getIfAvailable() == null)
+        return Mono.error(CatalogErrors.fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
+      return ru.taska.security.tenant.VerifiedTenantContext.current()
+          .flatMap(
+              actual -> {
+                if (actual != context) return Mono.just(false);
+                var request = ru.taska.security.tenant.RpcContextBridge.details(context);
+                return guard
+                    .authorize(
+                        request,
+                        BillingServiceGrpc.getGetSubscriptionMethod().getFullMethodName(),
+                        new RpcContextSecurity.Policy(true, false))
+                    .flatMap(
+                        verified -> {
+                          var kind = request.getContext().getCredentialKind();
+                          if (kind == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_WEB_TENANT
+                              || kind == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_USER_PAT
+                              || kind
+                                  == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_USER_OAUTH)
+                            return reads
+                                .actorMembership(actual)
+                                .map(batch -> batch.getItems(0).getMembership().getIsOwner());
+                          // FinancialAccess checks exact administrative scope/level, and online
+                          // authority above
+                          // verifies the current actor, MFA/grant and tenant binding.
+                          return Mono.just(
+                              kind == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+                                  || kind
+                                      == ru.taska.api.b2b.v1.CredentialKind
+                                          .CREDENTIAL_KIND_ADMIN_PAT
+                                  || kind
+                                      == ru.taska.api.b2b.v1.CredentialKind
+                                          .CREDENTIAL_KIND_ADMIN_OAUTH);
+                        });
+              });
+    };
   }
 
   @Bean

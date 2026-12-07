@@ -91,6 +91,62 @@ class RenewalCalendarIntegrationTest {
     assertEquals(status, assertThrows(DomainException.class, () -> work.block(WAIT)).getStatus());
   }
 
+  UUID announce() {
+    var helper = new PlanTermsStoreIntegrationTest();
+    UUID next = helper.publish(PAID, 2, 2500L);
+    sql(
+        "UPDATE taska.subscriptions SET created_at='2026-01-01T00:00:00Z' WHERE tenant_id='"
+            + A
+            + "'");
+    var terms = new PlanTermsStore(f.f.store, f.f.clock, 1);
+    var pending = helper.run(A, terms.prepare(A)).getFirst();
+    helper.run(A, terms.receipt(pending, helper.receipt(pending)));
+    return next;
+  }
+
+  @Test
+  void futureRenewalUsesConfirmedTermsButAnExistingInvoiceStaysFrozen() {
+    UUID next = announce();
+    f.quote.set(InvoiceIntegrationTest.commercial("v2", 2500, Money.CurrencyValue.CURRENCY_EUR));
+    var request = payload().toBuilder().setPlanVersionId(next.toString()).build();
+    var created =
+        f.f
+            .asWorker(
+                A,
+                "issueRenewalInvoice",
+                "billing-service",
+                invoices.issueScheduledRenewal(A, period, request))
+            .block(WAIT);
+    assertEquals(next.toString(), created.getPlanVersionId());
+    assertEquals("2500", created.getTotal().getAmountMinor());
+    assertEquals(
+        next,
+        operator
+            .sql("SELECT plan_version_id FROM taska.renewal_calendar_assignments")
+            .map((r, m) -> r.get(0, UUID.class))
+            .one()
+            .block(WAIT));
+    assertEquals(PAID.toString(), f.f.get(OWNER_A, A).getPlanVersionId());
+    assertEquals(
+        created,
+        f.f
+            .asWorker(
+                A,
+                "issueRenewalInvoice",
+                "billing-service",
+                invoices.issueScheduledRenewal(A, period, request))
+            .block(WAIT));
+  }
+
+  @Test
+  void announcementCannotRewriteAnAlreadyIssuedRenewal() {
+    var first = issue(A, period).block(WAIT);
+    announce();
+    assertEquals(first, issue(A, period).block(WAIT));
+    assertEquals(PAID.toString(), first.getPlanVersionId());
+    assertEquals(1, count("renewal_calendar_assignments"));
+  }
+
   @Test
   void concurrentSchedulerStepsAndRetriesIssueOneInvoiceForTheSameCalendarTarget() {
     long before = count("invoices");

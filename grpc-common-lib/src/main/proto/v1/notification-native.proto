@@ -30,6 +30,8 @@ message NotificationAdmission {
   int32 inbox_created = 2;
   int32 delivery_requests_created = 3;
   string accepted_at = 4;
+  optional string mandatory_inbox_id = 5;
+  optional string inbox_created_at = 6;
 }
 message CreateOwnerNoticeRequest {
   RequestContext context = 100;
@@ -43,6 +45,8 @@ message CreateOwnerNoticeRequest {
     PURPOSE_PAYMENT_STATUS = 3;
   }
   PurposeValue purpose = 4;
+  // Billing terms use a stable current-owner command. owner_user_id must be empty.
+  bool resolve_current_owner = 5;
 }
 service NotificationIngressService {
   rpc PublishTenantEvent(NotificationEventRequest) returns (NotificationAdmission);

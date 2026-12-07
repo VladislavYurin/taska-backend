@@ -42,6 +42,7 @@ Harness объединяет инструкции, доступные инстр
 | Социальный вход | `oauth-server`, `auth-service`, `api-gateway` | [provider flow](../tas-424-oauth.md), [сценарии](../tas-447-social-sign-in-scenarios.md) |
 | Создание компании | `tenant-service`, `billing-service`, `workflow-service` | [Durable provisioning TAS-337](../../tenant-service/PROVISIONING.md), [отмена и deadline TAS-478](../../tenant-service/CREATION-CLOSURE.md), lease/fence, remote receipts, атомарность activation/operation/outbox |
 | Каталог тарифов | `billing-service` | [Каталог и границы TAS-313](../../billing-service/README.md), неизменяемость, global receipts/outbox, реальная PostgreSQL/RLS и mTLS |
+| Изменение условий тарифа | [Plan notices TAS-483](../../billing-service/PLAN-TERMS.md) | Durable inbox clock, FREE/paid boundary, immutable invoices, lifetime preservation, exact-purpose worker |
 | Автопродление | `billing-service` | [Согласие и dispatch TAS-355](../../billing-service/AUTOPAY.md), subscription version, owner/consent fence, UNKNOWN и self-mTLS |
 | Метрики и эксплуатация | `metrics-starter`, `infra/`, Compose, `.github/workflows/` | конфигурационные тесты, секреты, health и revision каждого сервиса |
 

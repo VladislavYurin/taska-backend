@@ -2,6 +2,8 @@
 
 Implemented backend subset of the [B2B contracts](../docs/b2b/contracts/README.md): a separate service/database, global versioned plan catalog, draft creation, explicit publication and internal resolution of current published offers. [Tenant-scoped subscriptions and coverage TAS-314](SUBSCRIPTIONS.md) extend this catalog. [Immutable invoice issuance TAS-475](INVOICES.md) adds tenant-scoped documents and protected RPCs. [Financial ledger foundation TAS-476](LEDGER.md) adds immutable money facts/matches/allocations. [UTC subscription calendar and renewal scheduler TAS-331](CALENDAR.md) add stable renewal assignments and guarded invoice issuance. Commercial provisioning, settlement policy and PSP calls remain separate. [Versioned entitlement snapshots TAS-319](ENTITLEMENTS.md) derive financial rights from confirmed coverage. This module does not charge money or bypass settlement authority.
 
+[Published terms notices TAS-483](PLAN-TERMS.md) add mandatory owner warning, deferred application and a protected subscription read. Shared native activation remains separate.
+
 ## Catalog and contracts
 
 The source of truth is [billing-catalog.proto](../grpc-common-lib/src/main/proto/v1/billing-catalog.proto). Existing blueprint field numbers are preserved. `PlanVersion.kind` (field 11) and `CreatePlanVersionRequest.kind` (field 7) explicitly identify FREE/PAID; kind is stable for a plan code. This closes the TAS-501 A16 ambiguity without deriving business eligibility from a zero price.

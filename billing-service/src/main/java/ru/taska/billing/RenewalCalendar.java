@@ -79,22 +79,26 @@ public final class RenewalCalendar implements ObligationAuthority {
                                     new SubscriptionCalendar.Anchor(
                                         ((Number) source.get("anchor_day")).intValue(),
                                         (LocalTime) source.get("anchor_time_utc")));
-                            return db.sql(
-                                    "INSERT INTO"
-                                        + " taska.renewal_calendar_assignments(tenant_id,id,source_period_id,plan_version_id,purpose,period_starts_at,period_ends_at,anchor_day,anchor_time_utc,created_at)"
-                                        + " VALUES(:tenant,:id,:period,:plan,'RENEWAL',:start,:end,:day,:time,:now)"
-                                        + " RETURNING *")
-                                .bind("tenant", tenant)
-                                .bind("id", UUID.randomUUID())
-                                .bind("period", period)
-                                .bind("plan", source.get("plan_version_id"))
-                                .bind("start", start.atOffset(ZoneOffset.UTC))
-                                .bind("end", next.endsAt().atOffset(ZoneOffset.UTC))
-                                .bind("day", next.anchor().day())
-                                .bind("time", next.anchor().timeUtc())
-                                .bind("now", now.atOffset(ZoneOffset.UTC))
-                                .fetch()
-                                .one();
+                            return PlanTermsStore.renewalPlan(
+                                    db, tenant, (UUID) source.get("plan_version_id"), start)
+                                .flatMap(
+                                    plan ->
+                                        db.sql(
+                                                "INSERT INTO"
+                                                    + " taska.renewal_calendar_assignments(tenant_id,id,source_period_id,plan_version_id,purpose,period_starts_at,period_ends_at,anchor_day,anchor_time_utc,created_at)"
+                                                    + " VALUES(:tenant,:id,:period,:plan,'RENEWAL',:start,:end,:day,:time,:now)"
+                                                    + " RETURNING *")
+                                            .bind("tenant", tenant)
+                                            .bind("id", UUID.randomUUID())
+                                            .bind("period", period)
+                                            .bind("plan", plan)
+                                            .bind("start", start.atOffset(ZoneOffset.UTC))
+                                            .bind("end", next.endsAt().atOffset(ZoneOffset.UTC))
+                                            .bind("day", next.anchor().day())
+                                            .bind("time", next.anchor().timeUtc())
+                                            .bind("now", now.atOffset(ZoneOffset.UTC))
+                                            .fetch()
+                                            .one());
                           }))
                   .map(
                       row -> {

@@ -225,12 +225,17 @@ public class NativeNotificationEvents implements NotificationEventHandler {
   public Mono<NotificationAdmission> owner(CreateOwnerNoticeRequest request) {
     return Mono.defer(
             () -> {
-              UUID tenant = uuid(request.getTenantId()),
-                  event = uuid(request.getNoticeId()),
-                  owner = uuid(request.getOwnerUserId());
+              UUID tenant = uuid(request.getTenantId()), event = uuid(request.getNoticeId());
+              boolean automatic = request.getResolveCurrentOwner();
+              if (automatic
+                  && (!request.getOwnerUserId().isEmpty()
+                      || request.getPurpose()
+                          != CreateOwnerNoticeRequest.PurposeValue.PURPOSE_PLAN_TERMS))
+                throw invalid("INVALID_NOTICE_OWNER_MODE");
+              UUID owner = automatic ? null : uuid(request.getOwnerUserId());
               String title =
                   switch (request.getPurpose()) {
-                    case PURPOSE_PLAN_TERMS -> "Изменены условия тарифа";
+                    case PURPOSE_PLAN_TERMS -> "Скоро изменятся условия тарифа";
                     case PURPOSE_BANK_RENEWAL -> "Требуется продление тарифа";
                     case PURPOSE_PAYMENT_STATUS -> "Обновлён статус оплаты";
                     default -> throw invalid("INVALID_NOTICE_PURPOSE");
@@ -240,7 +245,7 @@ public class NativeNotificationEvents implements NotificationEventHandler {
                       List.of(
                           tenant.toString(),
                           event.toString(),
-                          owner.toString(),
+                          automatic ? "CURRENT_OWNER" : owner.toString(),
                           request.getPurpose().name()));
               return source("billing-service", tenant, "createOwnerNotificationNotice")
                   .flatMap(
@@ -249,9 +254,26 @@ public class NativeNotificationEvents implements NotificationEventHandler {
                               .receipt(tenant, "billing-service", event, hash)
                               .switchIfEmpty(
                                   Mono.defer(
-                                      () ->
-                                          admitOwner(
-                                              request, tenant, event, owner, title, hash, until))));
+                                      () -> {
+                                        Mono<NativeNotificationPolicy.CurrentOwner> current =
+                                            automatic
+                                                ? policy.currentTermsOwner(tenant)
+                                                : Mono.just(
+                                                    new NativeNotificationPolicy.CurrentOwner(
+                                                        owner, until));
+                                        return current.flatMap(
+                                            recipient ->
+                                                admitOwner(
+                                                    request,
+                                                    tenant,
+                                                    event,
+                                                    recipient.user(),
+                                                    title,
+                                                    hash,
+                                                    recipient.until().isBefore(until)
+                                                        ? recipient.until()
+                                                        : until));
+                                      })));
             })
         .onErrorMap(NativeNotificationErrors::safe);
   }

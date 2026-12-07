@@ -1021,3 +1021,11 @@ Owned local: `python3 scripts/harness/password_recovery_e2e.py` (парамет�
 Общий стенд не переключается; native login/email MFA и MFA recovery остаются
 отдельными задачами. После финального review повторить affected E2E на final head,
 проверить cleanup и сохранить санитизированный отчёт вне Git.
+
+### TAS-483 owned plan terms
+
+`python3 scripts/harness/plan_terms_e2e.py` runs
+`signedPlanTermsOwnerWorkerAndRestBoundary`, `mandatoryInboxClockAndEmailRetry` and
+`historicalReceiptApplyReadOnlyAndLifetimePreservation`, plus inherited owned recovery
+and notification regressions. The final group uses a historical receipt fixture; it
+does not simulate thirty elapsed wall-clock days. See [runtime scope](../../billing-service/PLAN-TERMS.md).

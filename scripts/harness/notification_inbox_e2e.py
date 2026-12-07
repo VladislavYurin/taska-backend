@@ -110,7 +110,8 @@ class NotificationInboxLocal(ProjectAclLocal):
                         (libraries / Path(item.filename).name).write_bytes(archive.read(item))
         parameters = self.material / ('notification-probe-' + str(uuid.uuid4()) + '.json')
         auth_port = int(self.compose('port', 'auth-service', '9090').strip().rsplit(':', 1)[1])
-        target_port = auth_port if mode in ('contact', 'recoveryOutbox', 'classicValidate') else int(self.compose('port', 'notification-service', '9090').strip().rsplit(':', 1)[1])
+        target_service = params.get('targetService', 'auth-service' if mode in ('contact', 'recoveryOutbox', 'classicValidate') else 'notification-service')
+        target_port = int(self.compose('port', target_service, '9090').strip().rsplit(':', 1)[1])
         e.private_json(parameters, {'material': str(self.material), 'mode': mode, 'issuer': issuer,
                                   'authPort': auth_port, 'targetPort': target_port, **params})
         result = e.run_command(['java', '--class-path', str(libraries / '*'),

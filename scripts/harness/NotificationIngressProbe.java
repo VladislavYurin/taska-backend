@@ -35,7 +35,11 @@ public final class NotificationIngressProbe implements AutoCloseable {
         Set.of("contact", "recoveryOutbox", "classicValidate").contains(value("mode"))
             ? "auth-service"
             : "notification-service";
-    target = channels.create("localhost", input.path("targetPort").asInt(), audience);
+    target =
+        channels.create(
+            "localhost",
+            input.path("targetPort").asInt(),
+            input.hasNonNull("targetService") ? value("targetService") : audience);
     var auth = new RpcControlClient(authChannel);
     var trust =
         new ManagedRpcTrust(
@@ -113,6 +117,65 @@ public final class NotificationIngressProbe implements AutoCloseable {
       if (!result.getUserContext().getUserId().equals(value("user")))
         throw new IllegalStateException("Incorrect own token subject");
       return Map.of("validated", true);
+    }
+    if (mode.equals("termsRun") || mode.equals("termsRunTenant")) {
+      boolean tenant = mode.equals("termsRunTenant");
+      String rpc =
+          tenant
+              ? PlanTermsServiceGrpc.getRunTenantMethod().getFullMethodName()
+              : PlanTermsServiceGrpc.getRunMethod().getFullMethodName();
+      var c =
+          context(
+              "billing-service",
+              rpc,
+              tenant ? "runTenantPlanTerms" : "runPlanTerms",
+              tenant,
+              "billing:terms",
+              purpose);
+      var stub =
+          PlanTermsServiceGrpc.newBlockingStub(target).withDeadlineAfter(30, TimeUnit.SECONDS);
+      if (tenant) {
+        var q =
+            RunTenantPlanTermsRequest.newBuilder()
+                .setContext(RpcContextBridge.details(c))
+                .setTenantId(value("tenant"))
+                .build();
+        return Map.of(
+            "processed",
+            stub.withInterceptors(
+                    MetadataUtils.newAttachHeadersInterceptor(
+                        headers(c, q, rpc, new RpcContextSecurity.Policy(true, true))))
+                .runTenant(q)
+                .getProcessed());
+      }
+      var q = RunPlanTermsRequest.newBuilder().setContext(RpcContextBridge.details(c)).build();
+      return Map.of(
+          "processed",
+          stub.withInterceptors(
+                  MetadataUtils.newAttachHeadersInterceptor(
+                      headers(c, q, rpc, new RpcContextSecurity.Policy(false, true))))
+              .run(q)
+              .getProcessed());
+    }
+    if (mode.equals("termsOwner")) {
+      String rpc = PlanTermsOwnerServiceGrpc.getGetOwnerMethod().getFullMethodName();
+      var c =
+          context("tenant-service", rpc, "getPlanTermsOwner", true, "notifications:owner", purpose);
+      var q =
+          PlanTermsOwnerRequest.newBuilder()
+              .setContext(RpcContextBridge.details(c))
+              .setTenantId(value("tenant"))
+              .build();
+      var owner =
+          PlanTermsOwnerServiceGrpc.newBlockingStub(target)
+              .withDeadlineAfter(10, TimeUnit.SECONDS)
+              .withInterceptors(
+                  MetadataUtils.newAttachHeadersInterceptor(
+                      headers(c, q, rpc, new RpcContextSecurity.Policy(true, false))))
+              .getOwner(q);
+      if (!owner.getOwnerId().equals(value("user")))
+        throw new IllegalStateException("Owner mismatch");
+      return Map.of("verified", true);
     }
     if (mode.equals("recoveryOutbox")) {
       String rpc = PasswordRecoveryServiceGrpc.getRunOutboxMethod().getFullMethodName();

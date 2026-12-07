@@ -1141,7 +1141,13 @@
           "PaymentReconciliationRpcIntegrationTest",
           "AutopayIntegrationTest",
           "AutopayRpcIntegrationTest",
-          "AutopayConfigurationTest"
+          "AutopayConfigurationTest",
+          "PlanTermsMigrationIntegrationTest",
+          "PlanTermsStoreIntegrationTest",
+          "PlanTermsScanIntegrationTest",
+          "PlanTermsCalendarTest",
+          "PlanTermsSubscriptionReadAuthorityTest",
+          "PlanTermsAuthorityTest"
         ],
         "noTestsReason": null
       },

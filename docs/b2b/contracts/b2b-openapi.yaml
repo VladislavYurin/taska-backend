@@ -5785,12 +5785,48 @@ components:
           - DISABLED
           - CONSENTED
           - SUSPENDED
+        announcedTerms:
+          $ref: '#/components/schemas/PlanTermsNotice'
+        currentTerms:
+          $ref: '#/components/schemas/PlanVersion'
       required:
       - tenantId
       - planVersionId
       - version
       - renewalCancelled
       - autopayState
+    PlanTermsNotice:
+      type: object
+      additionalProperties: false
+      description: Next mandatory catalog change. A missing effectiveAt means durable inbox or paid anchor is still pending.
+      properties:
+        id:
+          type: string
+          format: uuid
+        plan:
+          $ref: '#/components/schemas/PlanVersion'
+        state:
+          type: string
+          enum:
+          - PENDING_INBOX
+          - NOTICE_CREATED
+        warningSeconds:
+          type: integer
+          format: int64
+          minimum: 86400
+          maximum: 31536000
+        inboxCreatedAt:
+          type: string
+          format: date-time
+        effectiveAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - plan
+      - state
+      - warningSeconds
+
     SubscriptionPeriod:
       type: object
       additionalProperties: false
