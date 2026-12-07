@@ -86,4 +86,13 @@ public class NotificationStorageConfiguration {
         tx,
         Clock.systemUTC());
   }
+
+  @Bean
+  @DependsOn("safeNotificationRuntime")
+  NativeDeliveryStore nativeDeliveryStore(
+      ConnectionFactory factory,
+      org.springframework.transaction.reactive.TransactionalOperator tx) {
+    return new NativeDeliveryStore(
+        new TenantTransactionExecutor(factory), DatabaseClient.create(factory), tx);
+  }
 }

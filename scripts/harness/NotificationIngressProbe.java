@@ -125,6 +125,33 @@ public final class NotificationIngressProbe implements AutoCloseable {
           "version",
           result.getContactVersion());
     }
+    if (mode.equals("runTenant") || mode.equals("runAccount")) {
+      boolean tenant = mode.equals("runTenant");
+      String rpc =
+          tenant
+              ? NotificationDeliveryServiceGrpc.getRunTenantMethod().getFullMethodName()
+              : NotificationDeliveryServiceGrpc.getRunAccountMethod().getFullMethodName();
+      var c =
+          context(
+              "notification-service",
+              rpc,
+              tenant ? "runTenantNotificationDelivery" : "runAccountNotificationDelivery",
+              tenant,
+              "notifications:deliver",
+              purpose);
+      var q =
+          RunNotificationDeliveryRequest.newBuilder()
+              .setContext(RpcContextBridge.details(c))
+              .build();
+      var stub =
+          NotificationDeliveryServiceGrpc.newBlockingStub(target)
+              .withDeadlineAfter(25, TimeUnit.SECONDS)
+              .withInterceptors(
+                  MetadataUtils.newAttachHeadersInterceptor(
+                      headers(c, q, rpc, new RpcContextSecurity.Policy(tenant, false))));
+      var result = tenant ? stub.runTenant(q) : stub.runAccount(q);
+      return Map.of("claimed", result.getClaimed());
+    }
     if (mode.equals("forgedPreferences")) return preferences();
     boolean account = mode.equals("account"), owner = mode.equals("owner");
     String rpc =

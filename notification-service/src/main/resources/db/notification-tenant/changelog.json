@@ -58,6 +58,44 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "notification-tenant-0002",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0002-delivery.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_notification_migrator; SELECT set_config('taska.guard_service','notification',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','invitation_email_deliveries',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/v2/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_notification_migrator; SELECT set_config('taska.guard_service','notification',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','email_delivery_attempts',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/v2/protect-table.sql",
+              "splitStatements": false
+            }
+          }
+        ],
+        "runInTransaction": true
+      }
     }
   ]
 }
