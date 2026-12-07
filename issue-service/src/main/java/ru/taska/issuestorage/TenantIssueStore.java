@@ -382,11 +382,19 @@ VALUES(:t,:a,:p,:i,:op,:r,CAST(:b AS jsonb))
               .thenMany(
                   db.sql(
                           """
-SELECT id,actor_user_id,event_type,occurred_at,payload::text payload FROM taska.issue_history
-WHERE tenant_id=:t AND issue_id=:id ORDER BY occurred_at,id
+SELECT h.id,h.actor_user_id,h.event_type,h.occurred_at,h.payload::text payload FROM taska.issue_history h
+WHERE h.tenant_id=:t AND h.issue_id=:id
+ AND (h.event_type NOT IN ('LINK_CREATED','LINK_DELETED') OR EXISTS (
+   SELECT 1 FROM taska.issue_links l
+   JOIN taska.issues a ON a.tenant_id=l.tenant_id AND a.project_id=l.project_id AND a.id=l.source_issue_id AND a.deleted_at IS NULL
+   JOIN taska.issues b ON b.tenant_id=l.tenant_id AND b.project_id=l.project_id AND b.id=l.target_issue_id AND b.deleted_at IS NULL
+   WHERE l.tenant_id=h.tenant_id AND l.project_id=:p AND l.id::text=h.payload->>'linkId'
+     AND (l.source_issue_id=h.issue_id OR l.target_issue_id=h.issue_id)))
+ORDER BY h.occurred_at,h.id
 """)
                       .bind("t", tenant)
                       .bind("id", id)
+                      .bind("p", permit.project())
                       .map(
                           (r, m) ->
                               ru.taska.api.issue.v1.IssueHistoryResponse.newBuilder()

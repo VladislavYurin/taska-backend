@@ -751,7 +751,7 @@ class TenantIssueStorageIntegrationTest {
                     "issue_resource_identities",
                     "issue_comments",
                     "issue_worklogs",
-                    "issue_subresource_receipts"))
+                    "issue_subresource_receipts", "issue_links"))
             .toList()) {
       assertTrue(
           operator
@@ -774,7 +774,7 @@ class TenantIssueStorageIntegrationTest {
                 .safeIssueRuntime(factory(pg.getUsername(), pg.getPassword()))
                 .afterPropertiesSet());
     assertEquals(
-        13L,
+        14L,
         operator
             .sql("SELECT count(*) n FROM issue_liquibase.databasechangelog")
             .map((r, m) -> r.get("n", Long.class))

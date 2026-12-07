@@ -339,6 +339,8 @@ comments/history/watchers/outbox и доступность чтения; это 
 
 1. `POST /api/v1/issues/{I1}/links` с `{"targetIssueId":"${I2}","linkType":"BLOCKS"}`: 201; `GET /api/v1/issues/{I1}/links` и `GET /api/v1/issues/{I2}/links` 200, противоположные направления/viewLinkType и targetIssue согласованы. Самоссылка, дубликат, неизвестный linkType и связь в чужой проект отклоняются по правилам доступа.
 2. `DELETE /api/v1/issues/{I1}/links/{linkId}`: 204; связь отсутствует с обеих сторон.
+Native TAS-364: `python3 scripts/harness/issue_links_e2e.py` проверяет links REST на собственном Compose: оба конца tenant/project ACL, directed/undirected дубли, конкурентные команды, сохранность отказов, list/details/history после удаления цели и административные полномочия. Для штатного удаления связи с мягко удалённой целью проверка проекта сохраняется; preview цели не возвращается. Интеграционный `TenantIssueLinkIntegrationTest` отдельно проверяет FORCE RLS/FK и rollback effects. Счётчик/пагинация не добавляются в существующий links DTO.
+
 Native TAS-363: `python3 scripts/harness/issue_metadata_e2e.py` автоматизирует поднабор E2E-21 на собственных семи приложениях: labels/watchers REST, роли, current target/account, mTLS purpose-bound resolver, однократные эффекты и privacy. Это не email/Telegram delivery E2E и не позитивная проверка search/board TAS-344.
 
 3. A `POST /api/v1/projects/{P}/labels` с `{"name":"E2E ${RUN}","color":"#0052CC"}`: 201; `GET /api/v1/projects/{P}/labels`: 200. `PATCH /api/v1/projects/{P}/labels/{labelId}` с name/color: 200; повторное имя/неправильный HEX/слишком длинное имя — отказ без порчи прежней метки. MEMBER не создаёт/редактирует/удаляет проектную метку.

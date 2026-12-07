@@ -73,13 +73,30 @@ public final class TenantIssueGrpc extends ReactorIssueServiceGrpc.IssueServiceI
   private final TenantIssueMetadataApi metadata;
   private final TenantIssueSubresourceApi subresources;
   private final TenantIssueQueryApi queries;
+  private final TenantIssueLinkApi links;
 
   public TenantIssueGrpc(
-      TenantIssueApi api, TenantIssueMetadataApi metadata, TenantIssueSubresourceApi subresources, TenantIssueQueryApi queries) {
+      TenantIssueApi api, TenantIssueMetadataApi metadata, TenantIssueSubresourceApi subresources, TenantIssueQueryApi queries, TenantIssueLinkApi links) {
     this.api = api;
     this.metadata = metadata;
     this.subresources = subresources;
     this.queries = queries;
+    this.links = links;
+  }
+
+  @Override
+  public Mono<ru.taska.api.issue.v1.IssueLinkResponse> createIssueLink(Mono<ru.taska.api.issue.v1.CreateIssueLinkRequest> q) {
+    return errors(q.flatMap(r -> links.create(r.getBody())));
+  }
+
+  @Override
+  public Mono<ru.taska.api.issue.v1.DeleteIssueLinkResponse> deleteIssueLink(Mono<ru.taska.api.issue.v1.DeleteIssueLinkRequest> q) {
+    return errors(q.flatMap(r -> links.delete(r.getBody())));
+  }
+
+  @Override
+  public Mono<ru.taska.api.issue.v1.ListIssueLinksResponse> listIssueLinks(Mono<ru.taska.api.issue.v1.ListIssueLinksRequest> q) {
+    return errors(q.flatMap(r -> links.list(r.getBody())));
   }
 
   @Override
@@ -125,7 +142,8 @@ public final class TenantIssueGrpc extends ReactorIssueServiceGrpc.IssueServiceI
             r ->
                 api.details(r.getBody())
                     .flatMap(value -> metadata.enrich(value, r.getBody().getActorUserId()))
-                    .flatMap(value -> subresources.enrich(value, r.getBody().getActorUserId()))));
+                    .flatMap(value -> subresources.enrich(value, r.getBody().getActorUserId()))
+                    .flatMap(value -> links.enrich(value, r.getBody().getActorUserId()))));
   }
 
   @Override

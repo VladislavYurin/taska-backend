@@ -2018,7 +2018,9 @@ paths:
     get:
       x-pat-scope: read
       summary: Возвращает список связей для задачи
-      description: Порядок элементов — createdAt asc, id asc.
+      description: >-
+        Порядок элементов — createdAt asc, id asc. В tenant-storage проверяется доступ
+        к обоим концам связи; удалённые и недоступные цели исключаются вместе с preview.
       operationId: listIssueLinks
       tags:
         - issue
@@ -2048,6 +2050,11 @@ paths:
     post:
       x-pat-scope: write
       summary: Устанавливает новую связь для задачи
+      description: >-
+        В tenant-storage обе задачи должны быть доступны в одном tenant и проекте.
+        Чужой tenant/project — 404 без записи. Повтор активной связи — 409;
+        RELATES_TO уникальна независимо от направления, BLOCKS/DUPLICATES — по направлению.
+        Связь, версии обеих задач, history и outbox сохраняются атомарно.
       operationId: createIssueLink
       tags:
         - issue
@@ -2085,6 +2092,10 @@ paths:
     delete:
       x-pat-scope: write
       summary: Выполняет мягкое удаление связи между задачами
+      description: >-
+        В tenant-storage проверяются полномочия на обе задачи и проект. Связь с мягко
+        удалённой целью можно очистить без возврата её preview. Чужой issueId/linkId
+        и повторное удаление — 404 без записи; версии, history и outbox атомарны.
       operationId: deleteIssueLink
       tags:
         - issue
