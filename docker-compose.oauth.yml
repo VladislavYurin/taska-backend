@@ -35,6 +35,9 @@ services:
       OAUTH_INTROSPECTION_CLIENT_ID: ${OAUTH_INTROSPECTION_CLIENT_ID:-auth-service}
       OAUTH_INTROSPECTION_SECRET: ${OAUTH_INTROSPECTION_SECRET:?Set separate introspection secret}
       OAUTH_IDENTITY_SERVICE_CREDENTIAL: ${OAUTH_IDENTITY_SERVICE_CREDENTIAL:?Set separate identity secret}
+      # Enable together with auth tenant OAuth only after the native mTLS rollout is configured.
+      OAUTH_TENANT_GRANTS_ENABLED: ${OAUTH_TENANT_GRANTS_ENABLED:-false}
+      OAUTH_APPLICATION_CONNECT_URI: ${OAUTH_APPLICATION_CONNECT_URI:-}
       AUTH_GRPC_HOST: auth-service
       AUTH_GRPC_PORT: 9090
     depends_on:
@@ -43,6 +46,7 @@ services:
   auth-service:
     environment:
       AUTH_OAUTH_ENABLED: 'true'
+      TASKA_B2B_TENANT_OAUTH_ENABLED: ${TASKA_B2B_TENANT_OAUTH_ENABLED:-false}
       OAUTH_ISSUER: ${OAUTH_ISSUER}
       MCP_OAUTH_RESOURCE: ${MCP_OAUTH_RESOURCE}
       OAUTH_INTROSPECTION_URL: ${OAUTH_INTROSPECTION_URL:?Set HTTPS introspection endpoint}

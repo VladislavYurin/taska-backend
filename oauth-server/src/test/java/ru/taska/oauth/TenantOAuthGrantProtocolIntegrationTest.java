@@ -81,10 +81,12 @@ class TenantOAuthGrantProtocolIntegrationTest {
     p.add("taska.oauth.introspection-secret", () -> SECRET);
     p.add("taska.oauth.auth.service-credential", () -> "fixture-identity-service-credential-32");
     p.add("taska.oauth.tenant-grants", () -> "true");
+    p.add("taska.oauth.application-connect-uri", () -> "https://app.example.test/connect");
   }
 
   @MockitoBean TaskaIdentityClient identity;
   @MockitoBean CimdDocumentFetcher fetcher;
+  @MockitoBean io.grpc.ManagedChannel identityChannel;
   @Autowired MockMvc mvc;
   @Autowired OAuthClients clients;
   @Autowired OAuthGrantStore grants;
@@ -132,6 +134,7 @@ class TenantOAuthGrantProtocolIntegrationTest {
     String grant = UUID.randomUUID().toString();
     var result = binding(grant, tenant, scopes);
     when(identity.claimTenantGrant(grant, ACTOR, CLIENT, pending.state)).thenReturn(result);
+    when(identity.inspectTenantGrant(grant, ACTOR, CLIENT, pending.state)).thenReturn(result);
     when(identity.validateTenantGrant(grant, ACTOR, CLIENT, 1)).thenReturn(result);
     return grant;
   }
@@ -141,10 +144,87 @@ class TenantOAuthGrantProtocolIntegrationTest {
     var pending = pending("read write offline_access");
     assertThat(pending.json.path("tenant_required").asBoolean()).isTrue();
     assertThat(pending.json.path("granted_scopes").size()).isZero();
-    for (String grant : new String[] {null, "not-a-grant", UUID.randomUUID().toString().toUpperCase()})
+    for (String grant :
+        new String[] {null, "not-a-grant", UUID.randomUUID().toString().toUpperCase()})
       assertThat(allow(pending, grant, "read", "write").getStatus()).isBetween(400, 499);
     verify(identity, never()).claimTenantGrant(anyString(), anyString(), anyString(), anyString());
     assertNoCode();
+  }
+
+  @Test
+  void pendingLookupRequiresServiceCredentialAndNeverConsumesTheRequest() throws Exception {
+    var pending = pending("read write offline_access");
+    String body =
+        mapper.writeValueAsString(Map.of("state_sha256", OAuthGrantStore.hash(pending.state)));
+    mvc.perform(
+            post("/internal/authorizations/resolve").contentType("application/json").content(body))
+        .andExpect(status().isUnauthorized());
+    for (int attempt = 0; attempt < 2; attempt++) {
+      var response =
+          mvc.perform(
+                  post("/internal/authorizations/resolve")
+                      .with(httpBasic("auth-service", SECRET))
+                      .contentType("application/json")
+                      .content(body))
+              .andExpect(status().isOk())
+              .andReturn()
+              .getResponse();
+      var data = mapper.readTree(response.getContentAsString());
+      assertThat(data.path("active").asBoolean()).isTrue();
+      assertThat(data.path("user_id").asText()).isEqualTo(ACTOR);
+      assertThat(data.path("client_id").asText()).isEqualTo(CLIENT);
+      assertThat(data.path("scopes").toString()).isEqualTo("[\"read\",\"write\"]");
+      assertThat(response.getContentAsString()).doesNotContain(pending.state);
+    }
+    assertNoCode();
+    var stored =
+        grants.findByToken(
+            pending.state,
+            new org.springframework.security.oauth2.server.authorization.OAuth2TokenType("state"));
+    grants.save(
+        OAuth2Authorization.from(stored).attribute(OAuthGrantStore.CONSENT_EXPIRES, "1").build());
+    var expired =
+        mvc.perform(
+                post("/internal/authorizations/resolve")
+                    .with(httpBasic("auth-service", SECRET))
+                    .contentType("application/json")
+                    .content(body))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse();
+    assertThat(mapper.readTree(expired.getContentAsString()).path("active").asBoolean()).isFalse();
+    assertNoCode();
+  }
+
+  @Test
+  void previewDoesNotClaimGrantAndUsedPendingRequestCannotBeApprovedAgain() throws Exception {
+    var pending = pending("read write");
+    assertThat(pending.json.path("connect_uri").asText())
+        .isEqualTo("https://app.example.test/connect");
+    String grant = approved(pending, A, "read", "write");
+    mvc.perform(
+            get("/oauth/consent")
+                .session(pending.session)
+                .with(authentication(actor()))
+                .param("state", pending.state)
+                .param("tenant_grant", grant))
+        .andExpect(status().isOk());
+    verify(identity).inspectTenantGrant(grant, ACTOR, CLIENT, pending.state);
+    verify(identity, never()).claimTenantGrant(any(), any(), any(), any());
+    assertNoCode();
+    allow(pending, grant, "read");
+    var response =
+        mvc.perform(
+                post("/internal/authorizations/resolve")
+                    .with(httpBasic("auth-service", SECRET))
+                    .contentType("application/json")
+                    .content(
+                        mapper.writeValueAsString(
+                            Map.of("state_sha256", OAuthGrantStore.hash(pending.state)))))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse();
+    assertThat(mapper.readTree(response.getContentAsString()).path("active").asBoolean()).isFalse();
   }
 
   @Test
@@ -159,7 +239,8 @@ class TenantOAuthGrantProtocolIntegrationTest {
     assertThat(row.get("grant")).isEqualTo(grant);
     assertThat(row.get("tenant")).isEqualTo(A);
     assertThat(((Number) row.get("grant_version")).longValue()).isEqualTo(1);
-    assertThat(jdbc.queryForObject("SELECT count(*) FROM oauth2_authorization_consent", Integer.class))
+    assertThat(
+            jdbc.queryForObject("SELECT count(*) FROM oauth2_authorization_consent", Integer.class))
         .isZero();
 
     var access = introspect(issued.path("access_token").asText());
@@ -239,7 +320,8 @@ class TenantOAuthGrantProtocolIntegrationTest {
     // The pending request is gone, so the refused state can't be completed later either.
     assertThat(jdbc.queryForObject("SELECT count(*) FROM oauth2_authorization", Integer.class))
         .isZero();
-    assertThat(jdbc.queryForObject("SELECT count(*) FROM oauth2_authorization_consent", Integer.class))
+    assertThat(
+            jdbc.queryForObject("SELECT count(*) FROM oauth2_authorization_consent", Integer.class))
         .isZero();
   }
 
@@ -280,12 +362,14 @@ class TenantOAuthGrantProtocolIntegrationTest {
     var pending = pending("read write");
     String grant = approved(pending, A, "read");
     assertThat(allow(pending, grant, "read", "write").getStatus()).isBetween(400, 499);
+    verify(identity, never()).claimTenantGrant(any(), any(), any(), any());
     assertNoCode();
 
     // The claim is bound to the request it was approved for; a second request is refused.
     var other = pending("read");
     when(identity.claimTenantGrant(grant, ACTOR, CLIENT, other.state))
         .thenThrow(newRejected());
+    when(identity.inspectTenantGrant(grant, ACTOR, CLIENT, other.state)).thenThrow(newRejected());
     assertThat(allow(other, grant, "read").getStatus()).isBetween(400, 499);
     assertNoCode();
   }
@@ -295,6 +379,8 @@ class TenantOAuthGrantProtocolIntegrationTest {
     var pending = pending("read");
     String grant = UUID.randomUUID().toString();
     when(identity.claimTenantGrant(grant, ACTOR, CLIENT, pending.state))
+        .thenThrow(new AuthenticationServiceException("down"));
+    when(identity.inspectTenantGrant(grant, ACTOR, CLIENT, pending.state))
         .thenThrow(new AuthenticationServiceException("down"));
     assertThat(allow(pending, grant, "read").getStatus()).isBetween(400, 599);
     assertNoCode();
@@ -321,7 +407,8 @@ class TenantOAuthGrantProtocolIntegrationTest {
     when(identity.validateTenantGrant(grant, ACTOR, CLIENT, 1))
         .thenThrow(new AuthenticationServiceException("down"));
     refresh(refresh, 400);
-    assertThat(introspect(issued.path("access_token").asText()).path("active").asBoolean()).isTrue();
+    assertThat(introspect(issued.path("access_token").asText()).path("active").asBoolean())
+        .isTrue();
 
     doThrow(newRejected()).when(identity).validateTenantGrant(grant, ACTOR, CLIENT, 1);
     refresh(refresh, 400);
@@ -377,7 +464,8 @@ class TenantOAuthGrantProtocolIntegrationTest {
                 .getResponse()
                 .getContentAsString());
     assertThat(apps.size()).isEqualTo(2);
-    assertThat(List.of(apps.get(0).path("tenantId").asText(), apps.get(1).path("tenantId").asText()))
+    assertThat(
+            List.of(apps.get(0).path("tenantId").asText(), apps.get(1).path("tenantId").asText()))
         .containsExactlyInAnyOrder(A, B);
     String appId = apps.get(0).path("appId").asText();
     assertThat(apps.get(1).path("appId").asText()).isEqualTo(appId);
@@ -512,7 +600,9 @@ class TenantOAuthGrantProtocolIntegrationTest {
   private JsonNode introspect(String token) throws Exception {
     return mapper.readTree(
         mvc.perform(
-                post("/oauth2/introspect").with(httpBasic("auth-service", SECRET)).param("token", token))
+                post("/oauth2/introspect")
+                    .with(httpBasic("auth-service", SECRET))
+                    .param("token", token))
             .andExpect(status().isOk())
             .andReturn()
             .getResponse()

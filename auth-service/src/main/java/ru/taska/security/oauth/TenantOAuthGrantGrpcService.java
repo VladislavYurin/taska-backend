@@ -136,29 +136,50 @@ public class TenantOAuthGrantGrpcService
                   if (!req.hasPayload() || !req.hasMutation())
                     return Mono.error(invalid("Missing consent fields"));
                   var payload = req.getPayload();
-                  // A refusal creates no grant; the browser posts it to the authorization server.
-                  if (!payload.getApproved()) return Mono.error(invalid("Consent not approved"));
+                  // New REST callers provide only tenant/state. Legacy fields may repeat the
+                  // pending facts but cannot supply authority or silently narrow/widen them.
+                  boolean legacy =
+                      !payload.getClientId().isEmpty()
+                          || payload.getScopesCount() != 0
+                          || payload.getApproved();
+                  if (legacy && !payload.getApproved())
+                    return Mono.error(invalid("Consent not approved"));
                   UUID key = id(req.getMutation().getIdempotencyKey());
                   UUID tenant = id(payload.getTenantId());
-                  List<String> scopes = scopes(payload.getScopesList());
+                  List<String> suppliedScopes = scopes(payload.getScopesList());
                   return tenantSession(tenant)
                       .flatMap(
                           verified -> {
                             var context = RpcContextBridge.details(verified).getContext();
                             UUID actor = id(context.getActorUserId());
-                            return admission.admitOAuth(tenant, actor)
-                                .then(membership(tenant, actor, context.getMembershipGeneration()))
+                            return introspection
+                                .resolveConsent(payload.getAuthorizationRequestId(), actor)
                                 .flatMap(
-                                    version ->
-                                        grants.approve(
-                                            actor,
-                                            id(context.getSessionId()),
-                                            version,
-                                            tenant,
-                                            payload.getClientId(),
-                                            scopes,
-                                            payload.getAuthorizationRequestId(),
-                                            key));
+                                    pending -> {
+                                      if (legacy
+                                          && (!payload.getClientId().equals(pending.clientId())
+                                              || !java.util.Set.copyOf(suppliedScopes)
+                                                  .equals(java.util.Set.copyOf(pending.scopes()))
+                                              || suppliedScopes.size() != pending.scopes().size()))
+                                        return Mono.error(
+                                            invalid("Consent does not match pending request"));
+                                      return admission
+                                          .admitOAuth(tenant, actor)
+                                          .then(
+                                              membership(
+                                                  tenant, actor, context.getMembershipGeneration()))
+                                          .flatMap(
+                                              version ->
+                                                  grants.approve(
+                                                      actor,
+                                                      id(context.getSessionId()),
+                                                      version,
+                                                      tenant,
+                                                      pending.clientId(),
+                                                      pending.scopes(),
+                                                      payload.getAuthorizationRequestId(),
+                                                      key));
+                                    });
                           })
                       .map(
                           approved ->
@@ -167,8 +188,7 @@ public class TenantOAuthGrantGrpcService
                                   .setTenantId(approved.tenantId().toString())
                                   .setRedirectPath(
                                       resume(
-                                          payload.getAuthorizationRequestId(),
-                                          approved.grantId()))
+                                          payload.getAuthorizationRequestId(), approved.grantId()))
                                   .build());
                 })));
   }

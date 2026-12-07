@@ -76,6 +76,12 @@ CIMD — основной механизм; DCR оставляется огра�
 [Авторизация MCP и статус DCR](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization).
 
 Consent отдаёт **oauth-server на своём origin**, с CSRF, HttpOnly/Secure/SameSite cookie, `frame-ancestors 'none'` и `X-Frame-Options: DENY`. GitHub Pages не используется как consent origin: там нельзя гарантировать нужные заголовки. TAS-414 предоставляет содержимое/макет и управление подключёнными приложениями, но AS проверяет все решения сам.
+
+TAS-543 добавляет передачу на фиксированный HTTPS `/connect` приложения только для выбора
+одной компании. Приложение получает approval через текущую tenant web session; auth
+сверяет pending request и аккаунт до записи. Финальное Allow, CSRF и выдача authorization
+code остаются на AS origin. Возврат с `tenant_grant` не означает автоматическое согласие.
+Контракт отмены, настройки и границы доверия: [tenant consent](../oauth-server/TENANT-CONSENT.md).
 Отзыв consent/grant блокирует access/refresh со следующего запроса. JWT-сессия, PAT и OAuth остаются разными видами полномочий; паттерн PAT не изменяется.
 Реальная совместимость claude.ai/ChatGPT и публичные адреса проверяются в TAS-413 после backend, consent и HTTPS-маршрутов. До этого не обещаем OAuth-подключение.
 
