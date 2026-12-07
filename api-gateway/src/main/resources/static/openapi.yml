@@ -5925,6 +5925,7 @@ paths:
     post:
       operationId: startWebSession
       summary: Начать глобальную веб-сессию
+      description: Повторный вход администратора с любым Idempotency-Key возвращает действующий запрос подтверждения для тех же версий аккаунта и адреса. Повторный вход не сбрасывает лимит проверок кода.
       tags:
       - Tenant Management
       x-policy: PUBLIC_AUTH
@@ -5972,6 +5973,7 @@ paths:
     post:
       operationId: verifyAdminMfa
       summary: Подтвердить код входа администратора
+      description: После успешной проверки код погашается. Повтор запроса, включая тот же Idempotency-Key, возвращает 401.
       tags:
       - Tenant Management
       x-policy: MFA_CHALLENGE

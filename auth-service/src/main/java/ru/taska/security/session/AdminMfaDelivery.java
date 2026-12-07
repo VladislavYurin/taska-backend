@@ -1,8 +1,12 @@
 package ru.taska.security.session;
 
+import io.grpc.Status;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -20,6 +24,7 @@ import ru.taska.exception.DomainStatus;
 @Component
 @ConditionalOnProperty(name = "taska.b2b.sessions.enabled", havingValue = "true")
 final class AdminMfaDelivery {
+  private static final Logger log = LoggerFactory.getLogger(AdminMfaDelivery.class);
   private final AdminMfaStore store;
   private final ObjectProvider<ManagedDomainReads> providers;
   private final AtomicBoolean running = new AtomicBoolean();
@@ -35,13 +40,14 @@ final class AdminMfaDelivery {
     if (reads == null || !running.compareAndSet(false, true)) return;
     store.claimDelivery().flatMap(message -> enqueue(reads, message)
         .onErrorResume(error -> {
-          // Следующая попытка уже сохранена в БД. Причина может включать данные транспорта.
+          var status = error instanceof TimeoutException
+              ? Status.Code.DEADLINE_EXCEEDED : Status.fromThrowable(error).getCode();
+          log.warn("Доставка кода MFA будет повторена после паузы, статус RPC {}", status);
           return Mono.empty();
         }), 4)
         .then(store.prune())
         .doFinally(signal -> running.set(false))
-        .subscribe(ignored -> {}, error -> System.getLogger(getClass().getName())
-            .log(System.Logger.Level.WARNING, "Обработка очереди MFA будет повторена"));
+        .subscribe(ignored -> {}, error -> log.warn("Обработка очереди MFA будет повторена"));
   }
 
   private Mono<Void> enqueue(ManagedDomainReads reads, AdminMfaStore.Delivery message) {

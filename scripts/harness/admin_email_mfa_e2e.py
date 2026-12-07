@@ -75,6 +75,31 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
     def sessions(self, actor):
         return int(self.sql('auth_db', "SELECT count(*) FROM taska.web_sessions WHERE user_id='%s'" % actor).strip())
 
+    def start_during_delivery_outage(self, client, credentials, headers):
+        with self.lock:
+            edge = next(x for x in self.snapshot['edges']
+                        if x['issuer'] == 'auth-service'
+                        and x['rpc'].endswith('/EnqueueAccountPrivate'))
+            self.snapshot['edges'].remove(edge)
+        try:
+            self.refresh()
+            challenge = client.expect('POST', self.start, 200, credentials, headers).json()
+            challenge_id = str(uuid.UUID(challenge['challengeId']))
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                event = self.sql('auth_db', """
+                    SELECT event_id FROM taska.confirmation_challenges
+                    WHERE id='%s' AND enqueue_after>clock_timestamp()
+                    """ % challenge_id).strip()
+                if event:
+                    return challenge, event
+                time.sleep(0.5)
+            raise e.Failure('Отказ доверенного канала не оставил доставку на повтор')
+        finally:
+            with self.lock:
+                self.snapshot['edges'].append(edge)
+            self.refresh()
+
     def scenarios(self):
         client = e.Http(self.state['origin'], timeout=20)
         mailbox = e.Http('http://' + self.compose('port', 'fake-smtp', '8025').strip())
@@ -95,7 +120,7 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
                            admin).strip() == '0', 'Неверный первый фактор создал challenge')
         client.expect('POST', '/api/v1/auth/login', 403, admin_pass)
         start_key = self.mutation_headers()
-        challenge = client.expect('POST', self.start, 200, admin_pass, start_key).json()
+        challenge, event = self.start_during_delivery_outage(client, admin_pass, start_key)
         challenge_id = str(uuid.UUID(challenge['challengeId']))
         path = self.mfa + challenge_id
         e.require('accessToken' not in challenge and 'refreshToken' not in challenge
@@ -103,7 +128,12 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
                   'Первый фактор выдал полномочия или показал адрес')
         repeat = client.expect('POST', self.start, 200, admin_pass, start_key).json()
         e.require(repeat['challengeId'] == challenge_id, 'Повтор входа создал другой challenge')
+        new_start = client.expect('POST', self.start, 200, admin_pass, self.mutation_headers()).json()
+        e.require(new_start['challengeId'] == challenge_id, 'Новый ключ сбросил действующий challenge')
         first_code = self.wait_mail(mailbox, admin_pass['email'], 1)
+        actual_event = self.sql('auth_db', "SELECT event_id FROM taska.confirmation_challenges WHERE id='%s'" %
+                                 challenge_id).strip()
+        e.require(actual_event == event, 'Повтор доставки после отказа сменил идентификатор события')
         client.expect('POST', path + '/resend', 429, headers=self.mutation_headers())
         self.sql('auth_db', """
             UPDATE taska.confirmation_challenges SET last_sent_at=now()-interval '61 seconds' WHERE id='%s';
@@ -122,15 +152,19 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
         e.require(used == 1 and self.sessions(admin) == 0, 'Повтор ошибки сжёг ещё одну попытку или выдал сессию')
 
         def verify(_):
-            return e.Http(self.state['origin'], timeout=20).request('POST', path + '/verify',
-                                                                  {'code': next_code}, self.mutation_headers())
+            key = self.mutation_headers()
+            outcome = e.Http(self.state['origin'], timeout=20).request('POST', path + '/verify',
+                                                                       {'code': next_code}, key)
+            return key, outcome
         with ThreadPoolExecutor(max_workers=2) as pool:
             outcomes = list(pool.map(verify, range(2)))
-        e.require(sorted(r.status for r in outcomes) == [200, 401] and self.sessions(admin) == 1,
+        e.require(sorted(r.status for _, r in outcomes) == [200, 401] and self.sessions(admin) == 1,
                   'Одноразовый код подтвердил больше одной сессии')
-        issued = next(r.json() for r in outcomes if r.status == 200)
+        success_key, success = next((key, result) for key, result in outcomes if result.status == 200)
+        issued = success.json()
         e.require(issued['mfaVerified'], 'Сессия не помечена подтверждённой MFA')
         e.Http(self.state['origin'], issued['accessToken']).expect('GET', '/api/v1/users/me', 200)
+        client.expect('POST', path + '/verify', 401, {'code': next_code}, success_key)
         client.expect('POST', path + '/verify', 401, {'code': next_code}, self.mutation_headers())
         refreshed = client.expect('POST', self.start + '/refresh', 200,
                                   {'refreshToken': issued['refreshToken']}, self.mutation_headers()).json()
@@ -155,6 +189,11 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
         self.sql('auth_db', "UPDATE taska.users SET auth_version=auth_version+1 WHERE id='%s'" % invalidated)
         client.expect('POST', self.mfa + i_id + '/verify', 401, {'code': i_code}, self.mutation_headers())
         e.require(self.sessions(invalidated) == 0, 'После смены версии аккаунта сработал старый код')
+        changed_email = 'owned-mfa-changed@harness.invalid'
+        self.sql('auth_db', "UPDATE taska.users SET email='%s' WHERE id='%s'" % (changed_email, invalidated))
+        client.expect('POST', self.start, 403, dict(invalidated_pass, email=changed_email), self.mutation_headers())
+        e.require(self.sql('auth_db', "SELECT email_verified_at IS NULL FROM taska.users WHERE id='%s'" %
+                           invalidated).strip() == 't', 'Смена адреса сохранила подтверждение старой почты')
 
         expired, expired_pass = self.user('owned-mfa-expired')
         x_challenge = client.expect('POST', self.start, 200, expired_pass, self.mutation_headers()).json()
@@ -167,6 +206,7 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
         client.expect('POST', self.mfa + x_id + '/verify', 401, {'code': x_code}, self.mutation_headers())
         e.require(self.sessions(expired) == 0, 'Просроченный код создал сессию')
         return {'normalSession': 'PASS', 'verifiedEmailOnlyAndLegacyDenied': 'PASS',
+                'mailRetryWithStableIdentity': 'PASS',
                 'privateEmailWhileRegularFlagOff': 'PASS', 'boundedResendAndFixedExpiry': 'PASS',
                 'wrongCodeAndConcurrentSingleUse': 'PASS', 'refreshPreservesAssurance': 'PASS',
                 'attemptLimit': 'PASS', 'authGenerationRevocation': 'PASS', 'expiredCode': 'PASS'}
