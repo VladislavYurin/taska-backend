@@ -10,6 +10,7 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 import ru.taska.AbstractIT;
 import ru.taska.avatar.AvatarLifecycle;
+import ru.taska.avatar.AvatarManifestStore;
 import ru.taska.avatar.AvatarUploadPolicy;
 import ru.taska.api.b2b.v1.Membership;
 import ru.taska.api.b2b.v1.MembershipSnapshot;
@@ -62,6 +63,8 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
     private static final String FILE_NAME = "avatar.png";
     private static final byte[] FILE_CONTENT = Base64.getDecoder().decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uUAAAAASUVORK5CYII=");
+    private static final byte[] WEBP = Base64.getDecoder().decode(
+            "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA");
     public static final String TEST_USER_DISPLAY_NAME = "Test User";
     public static final String TEST_USER_EMAIL = "test@example.com";
 
@@ -85,6 +88,9 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
 
     @Autowired
     private AvatarLifecycle lifecycle;
+
+    @Autowired
+    private AvatarManifestStore manifestStore;
 
     @MockitoBean
     private AvatarUploadPolicy uploadPolicy;
@@ -477,6 +483,67 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
     }
 
     @Test
+    void confirmReturnsNotFoundForRetiredAvatarEvenWhileItsObjectExists() {
+        String oldKey = uploadFileToS3(FILE_CONTENT);
+        var old = profileService.confirmAvatarUpload(userId, oldKey, FILE_NAME, CONTENT_TYPE).block();
+        String nextKey = uploadFileToS3(FILE_CONTENT);
+        var next = profileService.confirmAvatarUpload(userId, nextKey, FILE_NAME, CONTENT_TYPE).block();
+        assertRetiredConfirmationDenied(oldKey, old);
+        assertThat(profileService.getUserProfile(userId).block().getAvatar().getId()).isEqualTo(next.getId());
+
+        profileService.deleteMyAvatar(userId).block();
+        assertRetiredConfirmationDenied(nextKey, next);
+        assertThat(profileService.getUserProfile(userId).block().getAvatar()).isNull();
+    }
+
+    @Test
+    void acceptsWebpButRejectsRiffWithAnotherFormat() {
+        String mime = "image/webp";
+        String filename = "avatar.webp";
+        String key = profileService.createAvatarUploadUrl(userId, mime, WEBP.length).block().objectKey();
+        putObjectDirect(key, WEBP, mime);
+        var saved = profileService.confirmAvatarUpload(userId, key, filename, mime).block();
+        assertThat(saved.getContentType()).isEqualTo(mime);
+
+        byte[] otherRiff = WEBP.clone();
+        otherRiff[8] = 'W';
+        otherRiff[9] = 'A';
+        otherRiff[10] = 'V';
+        otherRiff[11] = 'E';
+        String otherKey = profileService.createAvatarUploadUrl(userId, mime, otherRiff.length).block().objectKey();
+        putObjectDirect(otherKey, otherRiff, mime);
+        StepVerifier.create(profileService.confirmAvatarUpload(userId, otherKey, filename, mime))
+                .expectErrorSatisfies(error -> assertThat(((DomainException) error).getDetails())
+                        .containsEntry("reason", "AVATAR_CONTENT_TYPE_INVALID"))
+                .verify();
+        assertThat(profileService.getUserProfile(userId).block().getAvatar().getId()).isEqualTo(saved.getId());
+    }
+
+    @Test
+    void completedStagingCleanupIsNotEnqueuedAgainAfterAvatarRetirement() {
+        String key = uploadFileToS3(FILE_CONTENT);
+        var avatar = profileService.confirmAvatarUpload(userId, key, FILE_NAME, CONTENT_TYPE).block();
+        putObjectDirect(key, FILE_CONTENT);
+        expire(key);
+
+        manifestStore.expire().block();
+        manifestStore.expire().block();
+        assertThat(cleanupEntries(key)).isEqualTo(1);
+        lifecycle.cleanupBatch().block();
+        assertThat(cleanupEntries(key)).isZero();
+        assertThat(s3AsyncClient.listObjectVersions(r -> r.bucket(BUCKET_NAME).prefix(key)).join().versions())
+                .isEmpty();
+        assertThat(storageClient.objectExists(avatar.getObjectKey()).block()).isTrue();
+
+        profileService.deleteMyAvatar(userId).block();
+        manifestStore.expire().block();
+        assertThat(cleanupEntries(key)).isZero();
+        assertThat(cleanupEntries(avatar.getObjectKey())).isEqualTo(1);
+        lifecycle.cleanupBatch().block();
+        assertThat(storageClient.objectExists(avatar.getObjectKey()).block()).isFalse();
+    }
+
+    @Test
     void onlyOneConcurrentIntentReplacesAnAvatarGeneration() {
         String first = uploadFileToS3(FILE_CONTENT);
         String second = uploadFileToS3(FILE_CONTENT);
@@ -544,6 +611,19 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
                 """).bind("key", key).then().block();
     }
 
+    private void assertRetiredConfirmationDenied(String stagingKey, AvatarDto avatar) {
+        assertThat(storageClient.objectExists(avatar.getObjectKey()).block()).isTrue();
+        StepVerifier.create(profileService.confirmAvatarUpload(userId, stagingKey, FILE_NAME, CONTENT_TYPE))
+                .expectErrorMatches(error -> error instanceof DomainException domain
+                        && domain.getStatus() == DomainStatus.NOT_FOUND)
+                .verify();
+    }
+
+    private long cleanupEntries(String key) {
+        return database.sql("SELECT count(*) AS entries FROM taska.avatar_object_cleanup WHERE object_key=:key")
+                .bind("key", key).map((row, metadata) -> row.get("entries", Long.class)).one().block();
+    }
+
     private UUID createOtherUser() {
         return userRepository.save(User.builder().email("other@example.com")
                 .displayName("Other").status(UserStatus.ACTIVE).globalRole(GlobalRole.USER).build()).block().getId();
@@ -557,11 +637,15 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
     }
 
     private void putObjectDirect(String objectKey, byte[] content) {
+        putObjectDirect(objectKey, content, CONTENT_TYPE);
+    }
+
+    private void putObjectDirect(String objectKey, byte[] content, String contentType) {
         s3AsyncClient.putObject(
                 PutObjectRequest.builder()
                         .bucket(BUCKET_NAME)
                         .key(objectKey)
-                        .contentType(CONTENT_TYPE)
+                        .contentType(contentType)
                         .contentLength((long) content.length)
                         .build(),
                 AsyncRequestBody.fromBytes(content)

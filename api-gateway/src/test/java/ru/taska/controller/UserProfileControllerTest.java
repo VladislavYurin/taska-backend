@@ -308,6 +308,34 @@ class UserProfileControllerTest {
     }
 
     @Test
+    @DisplayName("createAvatarUploadUrl: отсутствующий размер и ошибка чтения JSON различаются")
+    void createAvatarUploadUrlDistinguishesMissingSizeAndUnreadableValue() {
+        mockAuthenticatedUser();
+        Mockito.when(grpcClient.createAvatarUploadUrl(Mockito.any(), Mockito.any(GatewayContext.class)))
+                .thenAnswer(invocation -> {
+                    Mono<CreateAvatarUploadUrlRequestDto> body = invocation.getArgument(0);
+                    return body.map(dto -> new CreateAvatarUploadUrlResponseDto());
+                });
+
+        webTestClient.post().uri("/api/v1/users/me/avatar/upload-url")
+                .header(HttpHeaders.AUTHORIZATION, TOKEN).contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {"fileName":"avatar.png","contentType":"image/png"}
+                        """)
+                .exchange().expectStatus().isBadRequest().expectBody()
+                .jsonPath("$.details.reason").isEqualTo("AVATAR_SIZE_INVALID");
+
+        webTestClient.post().uri("/api/v1/users/me/avatar/upload-url")
+                .header(HttpHeaders.AUTHORIZATION, TOKEN).contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {"fileName":"avatar.png","contentType":"image/png","sizeBytes":"unknown"}
+                        """)
+                .exchange().expectStatus().isBadRequest().expectBody()
+                .jsonPath("$.code").isEqualTo("INVALID_ARGUMENT")
+                .jsonPath("$.details.reason").doesNotExist();
+    }
+
+    @Test
     @DisplayName("createAvatarUploadUrl: должен вернуть 503 при недоступном storage")
     void createAvatarUploadUrl_shouldReturn503_whenStorageUnavailable() {
         mockAuthenticatedUser();

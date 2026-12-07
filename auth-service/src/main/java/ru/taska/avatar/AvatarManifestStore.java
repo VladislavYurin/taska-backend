@@ -101,14 +101,14 @@ public final class AvatarManifestStore {
                 ), expired AS (
                     DELETE FROM taska.avatar_object_manifest m USING due WHERE m.id=due.id
                     AND NOT EXISTS (SELECT FROM taska.user_avatars a WHERE a.id=m.id)
-                    RETURNING m.staging_key,m.object_key,m.confirmed_at
+                    RETURNING m.staging_key,m.object_key,m.confirmed_at,m.staging_cleanup_queued
                 ), active AS (
                     UPDATE taska.avatar_object_manifest m SET staging_cleanup_queued=true FROM due
                     WHERE m.id=due.id AND EXISTS (SELECT FROM taska.user_avatars a WHERE a.id=m.id)
                     RETURNING m.staging_key
                 )
                 INSERT INTO taska.avatar_object_cleanup (object_key,ready_at)
-                SELECT staging_key,now() FROM expired
+                SELECT staging_key,now() FROM expired WHERE NOT staging_cleanup_queued
                 UNION ALL
                 SELECT staging_key,now() FROM active
                 UNION ALL

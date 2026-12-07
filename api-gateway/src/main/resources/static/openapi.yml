@@ -4874,7 +4874,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/CreateAvatarUploadUrlResponseDto'
         '400':
-          description: Недопустимый размер или тип файла. Для превышения лимита details.reason AVATAR_SIZE_INVALID и details.maxSizeBytes.
+          description: >-
+            Недопустимый размер или тип файла. При отсутствии sizeBytes или выходе числа за допустимые границы
+            возвращаются details.reason AVATAR_SIZE_INVALID и details.maxSizeBytes. Если JSON не удалось прочитать
+            в ожидаемый тип, возвращается общая ошибка INVALID_ARGUMENT.
           content:
             application/json:
               schema:
