@@ -70,6 +70,8 @@ class NotificationInboxLocal(ProjectAclLocal):
                 else:
                     self.edge('api-gateway', route['audience'], route['rpc'], route['action'], ['WEB_GLOBAL'],
                               ['account:read', 'account:write'], mode='NONE')
+                    self.edge('api-gateway', route['audience'], route['rpc'], route['action'], ['WEB_TENANT'],
+                              ['read', 'write'], mode='BOUND')
         self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest', ['WEB_GLOBAL'],
                   ['account:read', 'account:write'], mode='NONE')
         for purpose in ('NOTIFICATION_CONTACT', 'outbox'):
@@ -251,7 +253,7 @@ class NotificationInboxLocal(ProjectAclLocal):
         # Global Telegram challenge/binding never changes either company's saved choices.
         global_client = AccountProfileLocal.global_client(self, member)
         saved_b = second.expect('GET', prefs, 200).json()
-        link = global_client.expect('POST', '/api/v1/users/me/telegram/link', 200).json()
+        link = second.expect('POST', '/api/v1/users/me/telegram/link', 200).json()
         token = link['url'].split('start=', 1)[1]
         update = {'update_id': 1, 'message': {'message_id': 1, 'chat': {'id': 1234567, 'type': 'private'},
                   'from': {'id': 1234567, 'is_bot': False, 'username': 'owned_fixture'}, 'text': '/start ' + token}}
@@ -263,10 +265,12 @@ class NotificationInboxLocal(ProjectAclLocal):
         e.require(after_b['inAppEnabled'] == saved_b['inAppEnabled'] and after_b['emailEnabled'] == saved_b['emailEnabled']
                   and after_b['telegramEnabled'] == saved_b['telegramEnabled'], 'Global confirmation changed tenant choices')
         global_client.expect('DELETE', '/api/v1/users/me/telegram', 200)
+        global_client.expect('POST', '/api/v1/users/me/telegram/link', 200)
+        second.expect('DELETE', '/api/v1/users/me/telegram', 200)
         e.require(self.sql('notification_db', "SELECT count(*) FROM taska.account_message_deliveries WHERE status='DELIVERED';").strip() == '0', 'Admission was reported as network delivery')
         return {'tenantInboxAndReadAll': 'PASS', 'tenantPreferencesAndNoBackfill': 'PASS', 'concurrentDedupAndConflict': 'PASS',
                 'currentProjectRevocation': 'PASS', 'signedSourcePurposeAndContact': 'PASS', 'currentContactAndVersion': 'PASS', 'primaryOutagePreservesState': 'PASS',
-                'mandatoryOwnerAndEmailFailure': 'PASS', 'separateAccountSecurity': 'PASS', 'globalTelegramBinding': 'PASS', 'firstRecipientWithoutTelegram': 'PASS'}
+                'mandatoryOwnerAndEmailFailure': 'PASS', 'separateAccountSecurity': 'PASS', 'globalTelegramBinding': 'PASS', 'bothWebSessionKinds': 'PASS', 'firstRecipientWithoutTelegram': 'PASS'}
 
 
 if __name__ == '__main__':

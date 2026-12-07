@@ -51,7 +51,18 @@ public class NativeNotificationPolicy {
               if (tenantRequired && c.tenantId() == null)
                 return Mono.error(
                     new DomainException(DomainStatus.PERMISSION_DENIED, "TENANT_SCOPE_REQUIRED"));
-              if (!c.scopes().contains(tenantRequired ? scope : "account:" + scope))
+              var kind = RpcContextBridge.details(c).getContext().getCredentialKind();
+              if (!tenantRequired
+                  && kind != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+                  && kind != CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+                return Mono.error(
+                    new DomainException(
+                        DomainStatus.PERMISSION_DENIED, "WEB_ACCOUNT_SESSION_REQUIRED"));
+              String expectedScope =
+                  tenantRequired || kind == CredentialKind.CREDENTIAL_KIND_WEB_TENANT
+                      ? scope
+                      : "account:" + scope;
+              if (!c.scopes().contains(expectedScope))
                 return Mono.error(
                     new DomainException(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED"));
               return facts

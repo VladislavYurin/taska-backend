@@ -49,4 +49,39 @@ public final class NotificationTestContext {
       Mono<T> work) {
     return work.contextWrite(context(tenant, null, producer, action, scopes, purpose)::install);
   }
+
+  public static <T> Mono<T> web(
+      UUID tenant, UUID user, CredentialKind kind, Set<String> scopes, Mono<T> work) {
+    String request = UUID.randomUUID().toString(), session = UUID.randomUUID().toString();
+    var claims =
+        TrustedTenantContext.newBuilder()
+            .setContextVersion(1)
+            .setCredentialKind(kind)
+            .setActorUserId(user.toString())
+            .setActorGeneration("1")
+            .setCredentialId(session)
+            .setSessionId(session)
+            .setIssuerService("api-gateway")
+            .setAudienceService("notification-service")
+            .setAction("createTelegramLink")
+            .addAllScopes(scopes)
+            .setIssuedAt(Instant.now().toString())
+            .setExpiresAt(Instant.now().plusSeconds(30).toString())
+            .setAssertionId(UUID.randomUUID().toString());
+    if (tenant != null) claims.setTenantId(tenant.toString()).setMembershipGeneration("1");
+    var raw =
+        RequestContext.newBuilder()
+            .setHeader(ru.taska.api.common.v1.Header.newBuilder().setRequestId(request))
+            .setContext(claims)
+            .build();
+    var verified =
+        new VerifiedTenantContext(
+            user.toString(),
+            tenant == null ? null : tenant.toString(),
+            request,
+            "createTelegramLink",
+            scopes,
+            raw.toByteArray());
+    return work.contextWrite(verified::install);
+  }
 }

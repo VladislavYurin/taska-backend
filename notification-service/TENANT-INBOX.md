@@ -28,7 +28,7 @@ Classic профиль сохраняет прежнюю схему и обра�
 `inAppEnabled=true` для прежнего inbox поведения.
 
 Telegram create-link/confirm/disconnect — глобальные account operations с полным
-WEB_GLOBAL session scope. Подтверждение одной binding не включает ordinary Telegram
+WEB_GLOBAL либо WEB_TENANT session scope. Подтверждение одной binding не включает ordinary Telegram
 ни в одной компании. В ответе глобальной операции ordinary preference bits равны false,
 поскольку компания не выбрана; сохранённые значения читаются через tenant GET.
 Webhook сохраняет проверку secret, private chat, одноразового token hash и update dedup.
