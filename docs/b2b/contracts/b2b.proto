@@ -71,6 +71,7 @@ enum ErrorCode {
   ERROR_CODE_DEPENDENCY_UNAVAILABLE = 29;
   ERROR_CODE_POLICY_NOT_CONFIGURED = 30;
   ERROR_CODE_VALIDATION_FAILED = 31;
+  ERROR_CODE_ACCOUNT_MISMATCH = 32;
 }
 
 enum RestrictionCode {
@@ -538,11 +539,12 @@ message AdminGrantCreated {
 
 message OAuthConsentRequest {
   enum ScopesValue { SCOPES_UNSPECIFIED = 0; SCOPES_read = 1; SCOPES_write = 2; }
-  string client_id = 1;
+  // TAS-543: legacy assertions only; authority comes from the pending AS request.
+  string client_id = 1 [deprecated = true];
   string tenant_id = 2;
-  repeated ScopesValue scopes = 3;
+  repeated ScopesValue scopes = 3 [deprecated = true];
   string authorization_request_id = 4;
-  bool approved = 5;
+  bool approved = 5 [deprecated = true];
 }
 
 message OAuthConsentResult {

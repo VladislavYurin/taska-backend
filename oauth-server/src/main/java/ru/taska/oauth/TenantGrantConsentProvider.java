@@ -58,8 +58,21 @@ final class TenantGrantConsentProvider implements AuthenticationProvider {
     if (client == null || !client.getClientId().equals(posted.getClientId())) throw denied();
     var requested = new HashSet<>(posted.getScopes());
     requested.remove("offline_access");
+    org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest original =
+        pending.getAttribute(
+            org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest.class
+                .getName());
+    if (original == null
+        || !original.getScopes().containsAll(posted.getScopes())
+        || !requested.contains("read"))
+      throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_SCOPE);
     final ru.taska.api.auth.oauth.v1.TenantOAuthGrantBinding binding;
     try {
+      var preview =
+          identity.inspectTenantGrant(
+              grant, pending.getPrincipalName(), client.getClientId(), posted.getState());
+      if (!preview.getScopesList().containsAll(requested))
+        throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_SCOPE);
       binding =
           identity.claimTenantGrant(
               grant, pending.getPrincipalName(), client.getClientId(), posted.getState());
@@ -75,7 +88,8 @@ final class TenantGrantConsentProvider implements AuthenticationProvider {
             .attribute(TenantOAuthGrants.GRANT, binding.getGrantId())
             .attribute(TenantOAuthGrants.TENANT, binding.getTenantId())
             .attribute(TenantOAuthGrants.VERSION, binding.getGrantGeneration())
-            .attribute(TenantOAuthGrants.SCOPES, String.join(" ", List.copyOf(binding.getScopesList())))
+            .attribute(
+                TenantOAuthGrants.SCOPES, String.join(" ", List.copyOf(binding.getScopesList())))
             .build());
     return delegate.authenticate(authentication);
   }

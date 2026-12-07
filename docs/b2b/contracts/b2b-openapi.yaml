@@ -1940,11 +1940,16 @@ paths:
     post:
       operationId: approveTenantOAuthGrant
       summary: approveTenantOAuthGrant
+      description: >-
+        TAS-543: accepts only tenantId and authorizationRequestId. Account/client/scopes are checked
+        against the pending OAuth request before approval. ACCOUNT_MISMATCH is403 without consuming
+        the request; an expired/used request is409 INVALID_STATE; authority outage is503.
       tags:
       - Account
       x-policy: WEB_TENANT
       x-implementation-tas:
       - TAS-498
+      - TAS-543
       responses:
         '201':
           description: Success
@@ -4053,6 +4058,7 @@ components:
       - DEPENDENCY_UNAVAILABLE
       - POLICY_NOT_CONFIGURED
       - VALIDATION_FAILED
+      - ACCOUNT_MISMATCH
     RestrictionCode:
       type: string
       enum:
@@ -5578,36 +5584,17 @@ components:
       type: object
       additionalProperties: false
       properties:
-        clientId:
-          type: string
-          minLength: 1
-          maxLength: 2048
         tenantId:
           type: string
           format: uuid
-        scopes:
-          description: Обязателен read; write без read запрещён.
-          type: array
-          items:
-            type: string
-            enum:
-            - read
-            - write
-          maxItems: 2
-          minItems: 1
-          uniqueItems: true
         authorizationRequestId:
           type: string
           minLength: 1
           maxLength: 256
-        approved:
-          type: boolean
+          pattern: '^[A-Za-z0-9_.~=-]{1,256}$'
       required:
-      - clientId
       - tenantId
-      - scopes
       - authorizationRequestId
-      - approved
     OAuthConsentResult:
       type: object
       additionalProperties: false

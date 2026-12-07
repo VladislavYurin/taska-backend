@@ -26,6 +26,45 @@ servers:
     description: Current host
 
 paths:
+  /api/v1/auth/tenant-oauth-consents:
+    post:
+      operationId: approveTenantOAuthGrant
+      tags: [TenantOAuthConsent]
+      x-pat-scope: session
+      summary: Approve one company for a pending OAuth authorization
+      description: >-
+        Requires a current WEB_TENANT session and write scope. The server derives client and scopes
+        from the pending authorization before persisting approval. ACCOUNT_MISMATCH returns403 without
+        consuming it. Login and final Allow remain on oauth-server; this call never issues an OAuth token.
+        Repeating approval for another company returns409 INVALID_STATE. Native OAuth flags must be enabled together.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TenantOAuthConsentRequestDto'}
+      responses:
+        '201':
+          description: Approval saved; explicit Allow is still required on the authorization server.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TenantOAuthConsentResultDto'}
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
   /api/v1/auth/signup:
     post:
       operationId: signup
@@ -6264,6 +6303,29 @@ components:
             $ref: '#/components/schemas/RestErrorResponse'
 
   schemas:
+    TenantOAuthConsentRequestDto:
+      type: object
+      additionalProperties: false
+      required: [tenantId, authorizationRequestId]
+      properties:
+        tenantId: {type: string, format: uuid}
+        authorizationRequestId:
+          type: string
+          minLength: 1
+          maxLength: 256
+          pattern: '^[A-Za-z0-9_.~=-]{1,256}$'
+    TenantOAuthConsentResultDto:
+      type: object
+      additionalProperties: false
+      required: [grantId, tenantId, redirectPath]
+      properties:
+        grantId: {type: string, format: uuid}
+        tenantId: {type: string, format: uuid}
+        redirectPath:
+          type: string
+          maxLength: 2000
+          description: Relative /consent URL with exactly state and tenant_grant. The UI uses its configured OAuth origin.
+          pattern: '^/consent\?state=[^&]+&tenant_grant=[0-9a-f-]{36}$'
     QuotaLimitBoundedDto:
       type: object
       additionalProperties: false

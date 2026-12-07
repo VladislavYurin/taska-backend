@@ -81,6 +81,16 @@
     // the server refuses those before consent. Nothing describable at all is
     // a request this page cannot show.
     if (!requested.has("read") && !requested.has("write")) return null;
+    if (body.tenant_required !== undefined && typeof body.tenant_required !== "boolean") return null;
+    let connectUri = null;
+    if (body.tenant_required) {
+      try {
+        const target = new URL(body.connect_uri);
+        if (target.protocol !== "https:" || target.username || target.password || target.search || target.hash || target.pathname !== "/connect") return null;
+        if (!requested.has("read") || scopes.some((s) => !["read", "write", "offline_access"].includes(s))) return null;
+        connectUri = target.href;
+      } catch { return null; }
+    }
     const account = body.account && typeof body.account === "object" && isText(body.account.email) ? body.account.email : null;
     return {
       clientId: client_id,
@@ -97,7 +107,15 @@
       writeGranted: granted.has("write"),
       offline: requested.has("offline_access"),
       account,
+      tenantRequired: body.tenant_required === true,
+      tenantName: cleanName(body.tenant_name),
+      connectUri,
+      requestedScopes: [...requested],
     };
+  }
+
+  function chooseCompany(request) {
+    return `${request.connectUri}?state=${encodeURIComponent(request.state)}&client_id=${encodeURIComponent(request.clientId)}&scope=${encodeURIComponent(request.requestedScopes.join(" "))}`;
   }
 
   const slot = (root, name) => root.querySelector(`[data-slot="${name}"]`);
@@ -192,7 +210,7 @@
 
     // What: (c) a choice when write is asked for and not yet granted; (a) or
     // (b) a fixed level otherwise.
-    const choice = request.read && request.write && !request.writeGranted;
+    const choice = request.read && request.write && (request.tenantRequired || !request.writeGranted);
     if (choice) {
       slot(fresh, "access-fixed").remove();
     } else {
@@ -201,12 +219,25 @@
       slot(fresh, "access-description").textContent = request.write ? `${READ} ${WRITE}` : READ;
     }
     if (!request.offline) slot(fresh, "offline").remove();
+    const company = slot(fresh, "company");
+    if (!request.tenantRequired) company.remove();
+    else if (request.cancelled) company.textContent = "Choose a company to continue, or deny this connection.";
+    else if (request.tenantName) company.append("It will work only in ", nameBdi(request.tenantName), ".");
+    else company.textContent = "It will work only in the company you chose.";
 
     // The decision.
     const form = fresh.querySelector("#consent-form");
     form.setAttribute("action", request.submitUri);
     slot(fresh, "client-id").value = request.clientId;
     slot(fresh, "state").value = request.state;
+    const grant = slot(fresh, "tenant-grant");
+    grant.value = request.tenantGrant || "";
+    const choose = slot(fresh, "choose-company");
+    if (request.cancelled) {
+      allow.remove();
+      choose.hidden = false;
+      choose.addEventListener("click", () => window.location.replace(chooseCompany(request)));
+    } else choose.remove();
     const csrf = slot(fresh, "csrf");
     csrf.name = request.csrfParameter;
     csrf.value = request.csrfToken;
@@ -225,6 +256,11 @@
         return;
       }
       const allowing = event.submitter.value === "allow";
+      if (allowing && request.tenantRequired && (!request.tenantGrant || request.cancelled)) {
+        event.preventDefault();
+        return;
+      }
+      grant.disabled = !(allowing && request.tenantRequired);
       // Deny posts no scope at all; Allow posts what was chosen.
       const write = request.write && (!choice || fresh.querySelector('input[name="access"][value="read-write"]').checked);
       slot(fresh, "scope-read").disabled = !(allowing && request.read);
@@ -271,15 +307,19 @@
   }
 
   async function load() {
-    const state = new URLSearchParams(window.location.search).get("state");
-    if (!state) {
+    const params = new URLSearchParams(window.location.search);
+    const state = params.get("state"), tenantGrant = params.get("tenant_grant");
+    const cancelled = params.get("tenant_choice") === "cancelled";
+    if (!state || params.getAll("state").length !== 1 || params.getAll("tenant_grant").length > 1
+        || params.getAll("tenant_choice").length > 1
+        || (tenantGrant !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(tenantGrant))) {
       showTerminal("expired");
       return;
     }
     let response;
     try {
       // The timeout covers the body too: a read that stalls ends as T3.
-      response = await fetch(`/oauth/consent?state=${encodeURIComponent(state)}`, {
+      response = await fetch(`/oauth/consent?state=${encodeURIComponent(state)}${tenantGrant ? `&tenant_grant=${encodeURIComponent(tenantGrant)}` : ""}`, {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
         cache: "no-store",
@@ -308,8 +348,9 @@
     } catch {
       request = null;
     }
-    if (request === null) showTerminal("unavailable", { requestId });
-    else showRequest(request);
+    if (request === null || request.state !== state) showTerminal("unavailable", { requestId });
+    else if (request.tenantRequired && !tenantGrant && !cancelled) window.location.replace(chooseCompany(request));
+    else showRequest({ ...request, tenantGrant, cancelled: request.tenantRequired && cancelled });
   }
 
   // Back to this page from the app or from /login: the state was used or may

@@ -252,9 +252,31 @@ public class TenantOAuthGrantStore {
   }
 
   /**
-   * Bind an approval to the pending authorization it was made for. Succeeds once, inside the
-   * claim window, for the same account, client and authorization request only.
+   * Bind an approval to the pending authorization it was made for. Succeeds once, inside the claim
+   * window, for the same account, client and authorization request only.
    */
+  public Mono<Binding> inspect(
+      UUID grantId, UUID userId, String clientId, String authorizationRequestId) {
+    return Mono.defer(
+        () -> {
+          String client = clientId(clientId);
+          byte[] request = authorizationRequest(authorizationRequestId);
+          Instant now = now();
+          return grant(grantId, userId, false)
+              .flatMap(
+                  row -> {
+                    if (!client.equals(row.get("client_id"))
+                        || !MessageDigest.isEqual(
+                            request, bytes(row.get("authorization_request_sha256"))))
+                      return Mono.error(concealed());
+                    if (row.get("claimed_at") != null
+                        || !instant(row.get("claim_expires_at")).isAfter(now))
+                      return Mono.error(failure(DomainStatus.ABORTED, "INVALID_STATE"));
+                    return live(row, now);
+                  });
+        });
+  }
+
   public Mono<Binding> claim(
       UUID grantId, UUID userId, String clientId, String authorizationRequestId) {
     return Mono.defer(

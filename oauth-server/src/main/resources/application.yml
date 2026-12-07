@@ -35,6 +35,7 @@ taska:
     introspection-secret: ${OAUTH_INTROSPECTION_SECRET:}
     # TAS-498: bind each consent to a tenant grant approved through auth-service; refuses legacy grants.
     tenant-grants: ${OAUTH_TENANT_GRANTS_ENABLED:false}
+    application-connect-uri: ${OAUTH_APPLICATION_CONNECT_URI:}
     auth:
       host: ${AUTH_GRPC_HOST:auth-service}
       port: ${AUTH_GRPC_PORT:9090}
