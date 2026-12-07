@@ -88,7 +88,11 @@ Managed trust должен явно разрешать следующие exact 
 Source audience port: `taska.domain.notification-service.port` (default9095),
 с соответствующими managed mTLS certificates и подписанным body. Добавление
 purpose в enum не создаёт trust edge. Own state использует registry interceptor;
-второй custom interceptor не проверяет ту же assertion повторно.
+второй custom interceptor не проверяет ту же assertion повторно. Legacy client
+делегирует полный набор scopes проверенной web-сессии: для own state/profile
+read edges разрешите session scopes `account:read,account:write` (WEB_GLOBAL)
+и `read,write` (WEB_TENANT), сохраняя exact RPC/action/kind и tenant mode.
+Чтение требует соответствующего read scope; write scope не даёт выбора чужой identity.
 
 Receipts удаляются после24h. Tokens/private outbox удаляются не раньше чем через
 сутки после token expiry; это позднее последнего complete receipt. Expired
@@ -108,7 +112,13 @@ memory-only и требует nonce; статистика SMTP не раскры
 
 Миграции append-only: auth0019, classic notification0013; native notification
 schema TAS-326 не переписывается. Раскатка требует согласованного native окружения,
-keys/trust/mail и предварительной миграции. Rollback не восстанавливает отозванные
+keys/trust/mail и предварительной миграции. До включения recovery обновите все
+auth-service validators до проверки `password_version`: старый binary не умеет
+отзывать classic access JWT по этой generation. Откат после первого reset должен
+сохранять эту проверку; откат на более ранний binary допустим только после
+истечения максимального TTL ранее выданных classic JWT либо по отдельному
+операционному плану смены их signing key. Иначе ещё не истёкший старый JWT может
+снова пройти проверку. Rollback не восстанавливает отозванные native/refresh
 сессии или consumed proofs; сохраняйте receipts/key ring до TTL. Shared rollout
 TAS-553 остаётся отдельным решением, TAS-328 обеспечивает native login/MFA,
 TAS-479 — email change, TAS-481 — MFA recovery.

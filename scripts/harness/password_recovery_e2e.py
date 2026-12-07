@@ -51,8 +51,8 @@ class PasswordRecoveryLocal(NotificationDeliveryLocal):
                   'preparePrivateNotificationDelivery', ['SERVICE'], ['notifications:prepare'], 'NOTIFICATION_DELIVERY', 'NONE')
         for rpc, action in ((base + 'GetMyPasswordState', 'getMyPasswordState'),
                              ('ru.taska.profile.v1.ProfileService/GetUserProfile', 'getUserProfile')):
-            self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_GLOBAL'], ['account:read'], mode='NONE')
-            self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_TENANT'], ['read'])
+            self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_GLOBAL'], ['account:read', 'account:write'], mode='NONE')
+            self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_TENANT'], ['read', 'write'])
         self.refresh()
 
     def dispatch(self):
