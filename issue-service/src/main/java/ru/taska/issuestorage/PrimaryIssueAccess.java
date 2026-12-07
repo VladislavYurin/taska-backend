@@ -79,12 +79,14 @@ public final class PrimaryIssueAccess implements TenantIssueAccess {
             && action != Action.ISSUE_SEARCH
             && action != Action.LABEL_READ
             && action != Action.WATCHER_READ
+            && action != Action.LINK_READ
             && action != Action.ATTACHMENT_READ
             && action != Action.COMMENT_READ
             && action != Action.WORKLOG_READ;
     boolean metadata =
         action.name().startsWith("LABEL_")
             || action.name().startsWith("WATCHER_")
+            || action.name().startsWith("LINK_")
             || action.name().startsWith("ATTACHMENT_")
             || action.name().startsWith("COMMENT_")
             || action.name().startsWith("WORKLOG_");

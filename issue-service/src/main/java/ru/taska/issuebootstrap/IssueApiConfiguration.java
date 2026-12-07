@@ -192,4 +192,16 @@ public class IssueApiConfiguration {
   TenantIssueApi tenantIssueApi(TenantIssueStore store, TenantIssueAccess access) {
     return new TenantIssueApi(store, access);
   }
+
+  @Bean
+  ru.taska.issuestorage.TenantIssueLinkStore tenantIssueLinkStore(
+      ConnectionFactory factory, tools.jackson.databind.ObjectMapper json) {
+    return new ru.taska.issuestorage.TenantIssueLinkStore(new TenantTransactionExecutor(factory), json, Clock.systemUTC());
+  }
+
+  @Bean
+  ru.taska.issuestorage.TenantIssueLinkApi tenantIssueLinkApi(
+      ru.taska.issuestorage.TenantIssueLinkStore store, TenantIssueAccess access) {
+    return new ru.taska.issuestorage.TenantIssueLinkApi(store, access);
+  }
 }
