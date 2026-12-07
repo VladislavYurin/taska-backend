@@ -497,6 +497,27 @@ class TenantIssueLinkIntegrationTest {
   }
 
   @Test
+  void eachIssueEventUsesItsOwnAggregateVersion() {
+    TenantIssueStorageIntegrationTest.sql(
+        "UPDATE taska.issues SET version=7 WHERE id='"
+            + source
+            + "'; UPDATE taska.issues SET version=3 WHERE id='"
+            + target
+            + "'");
+    create(IssueLinkType.ISSUE_LINK_TYPE_BLOCKS);
+    assertEquals(8, version(source));
+    assertEquals(4, version(target));
+    assertEquals(
+        2,
+        number(
+            "SELECT count(*) FROM taska.outbox_events e JOIN taska.issues i ON"
+                + " i.tenant_id=e.tenant_id AND i.id=e.aggregate_id WHERE"
+                + " e.event_type='ISSUE_LINK_CREATED' AND e.aggregate_type='ISSUE' AND"
+                + " e.aggregate_version=i.version AND (e.payload->>'version')::bigint=i.version AND"
+                + " e.payload->>'issueId'=i.id::text"));
+  }
+
+  @Test
   void auditIsCommittedWithAuthorizedMutation() {
     audit = true;
     create(IssueLinkType.ISSUE_LINK_TYPE_BLOCKS);

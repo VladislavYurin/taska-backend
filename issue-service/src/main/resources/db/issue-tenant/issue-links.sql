@@ -12,6 +12,7 @@ CREATE TABLE taska.issue_links (
 );
 CREATE UNIQUE INDEX issue_links_directed_active ON taska.issue_links(tenant_id,source_issue_id,target_issue_id,link_type)
  WHERE deleted_at IS NULL AND link_type IN ('BLOCKS','DUPLICATES');
+-- Оба composite FK задают единственный project пары; project_id в unique избыточен.
 CREATE UNIQUE INDEX issue_links_related_active ON taska.issue_links(tenant_id,least(source_issue_id,target_issue_id),greatest(source_issue_id,target_issue_id))
  WHERE deleted_at IS NULL AND link_type='RELATES_TO';
 CREATE INDEX issue_links_source_active ON taska.issue_links(tenant_id,source_issue_id) WHERE deleted_at IS NULL;
