@@ -1,8 +1,10 @@
+# tenant-notification-inbox Specification
+
 ## Purpose
 
 Изолировать сообщения и ordinary preferences компаний, проверять текущего получателя и отдельно хранить обязательные tenant/account уведомления и состояния каналов.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Inbox and preferences are tenant scoped
 Система SHALL ограничивать inbox/list/read-one/read-all/unread count и ordinary opt-ins фактическими tenant и actor; текущие membership/project ACL SHALL проверяться до выдачи данных и подсчётов.
@@ -50,3 +52,17 @@ REST SHALL аддитивно поддерживать inAppEnabled/effective av
 #### Scenario: Missing authority or unsafe database
 - **WHEN** primary/trust edge недоступен либо включён native профиль на непроверенной существующей БД/небезопасной роли
 - **THEN** операция или startup закрываются без permissive provider, присвоения старым данным tenant или отправки сообщения
+
+### Requirement: Published schemas remain compatible
+Static OpenAPI gateway, v1 proto, gateway и MCP read/catalog snapshots SHALL согласованно поддерживать optional tenantId и BILLING_NOTICE. Classic Liquibase type constraint SHALL принимать опубликованный enum без переписывания применённых changesets.
+
+#### Scenario: Notification contract additions reach consumers
+- **WHEN** native response содержит tenantId/BILLING_NOTICE либо classic response не содержит новых optional полей
+- **THEN** gateway и MCP обрабатывают ответ по согласованному контракту; classic БД принимает опубликованный тип, а прежний inbox получает inAppEnabled=true
+
+### Requirement: Global binding accepts full web sessions
+Глобальное управление Telegram SHALL принимать текущие полные WEB_GLOBAL и WEB_TENANT с соответствующими семействами scopes и сохранять независимые tenant preferences.
+
+#### Scenario: Binding across full web session kinds
+- **WHEN** один пользователь создаёт link через WEB_TENANT и подтверждает его через WEB_GLOBAL
+- **THEN** меняется одна глобальная binding; saved ordinary choices компаний не меняются

@@ -18,8 +18,8 @@
 
 ## 4. Сквозная проверка
 
-- [ ] 4.1 Пройти применимые module/IT checks с actual counts и собственный REST/mTLS/PostgreSQL E2E с cleanup; stage/SMTP/Telegram dispatch не заявлять выполненными.
-- [ ] 4.2 Провести current-head manual/AI review, исправить подтверждённое и повторить затронутый E2E.
+- [x] 4.1 Пройти применимые module/IT checks с actual counts и собственный REST/mTLS/PostgreSQL E2E с cleanup; stage/SMTP/Telegram dispatch не заявлять выполненными.
+- [x] 4.2 Провести current-head manual/AI review, исправить подтверждённое и повторить затронутый E2E.
 
 ## Workflow follow-up
 
