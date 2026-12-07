@@ -43,6 +43,25 @@ class TenantRestViewsTest {
   }
 
   @Test
+  void aggregateOmitsInternalLifetimeMaximumAndRejectsProjectIdentifiers() {
+    var seat = QuotaUsage.newBuilder().setKind(QuotaUsage.KindValue.KIND_SEAT).setUsed("1").build();
+    var lifetime =
+        QuotaUsage.newBuilder()
+            .setKind(QuotaUsage.KindValue.KIND_TASK_LIFETIME)
+            .setUsed("49")
+            .build();
+    var snapshot = QuotaSnapshot.newBuilder().addQuotas(seat).addQuotas(lifetime).build();
+    assertThat(view(snapshot).get("quotas")).isEqualTo(java.util.List.of(view(seat)));
+    assertThatThrownBy(
+            () ->
+                view(snapshot.toBuilder()
+                        .setQuotas(0, seat.toBuilder().setProjectId("private-project"))
+                        .build())
+                    .get("quotas"))
+        .isInstanceOf(io.grpc.StatusRuntimeException.class);
+  }
+
+  @Test
   void sessionContractUsesBearerAndNumericExpiry() {
     var session =
         view(

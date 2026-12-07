@@ -40,6 +40,18 @@ public final class TenantRestViews {
 
   public static Object rest(Message value) {
     if (value instanceof Tenant tenant) return TenantRegistryClient.toRestTenant(tenant);
+    if (value instanceof ru.taska.api.b2b.v1.QuotaSnapshot snapshot) {
+      var aggregate = snapshot.toBuilder().clearQuotas();
+      for (var usage : snapshot.getQuotasList()) {
+        // The root also supplies an internal lifetime maximum. Public lifetime quota needs ACL
+        // on the separate project route, so the aggregate projection omits that internal value.
+        if (usage.getKind() == ru.taska.api.b2b.v1.QuotaUsage.KindValue.KIND_TASK_LIFETIME)
+          continue;
+        if (usage.hasProjectId()) throw invalid();
+        aggregate.addQuotas(usage);
+      }
+      value = aggregate.build();
+    }
     var descriptor = value.getDescriptorForType();
     String fields = FIELDS.get(descriptor.getName());
     if (fields == null || !descriptor.getFullName().startsWith("ru.taska.b2b.v1.")) throw invalid();
