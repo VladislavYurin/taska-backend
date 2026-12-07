@@ -212,7 +212,7 @@ public class TenantConfiguration {
       TenantTransactionExecutor transactions,
       MembershipCursor cursor,
       @Value(
-              "${taska.tenant.membership-readers:auth-service,api-gateway,project-service,workflow-service,issue-service,tenant-service,billing-service}")
+              "${taska.tenant.membership-readers:auth-service,api-gateway,project-service,workflow-service,issue-service,tenant-service,billing-service,notification-service}")
           java.util.Set<String> readers) {
     return new TenantMembershipService(transactions, cursor, readers);
   }

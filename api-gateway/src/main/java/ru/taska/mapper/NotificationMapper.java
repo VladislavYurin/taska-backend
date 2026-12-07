@@ -1,6 +1,10 @@
 package ru.taska.mapper;
 
 import com.google.protobuf.Timestamp;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -13,11 +17,6 @@ import ru.taska.domain.dto.NotificationListResponseDto;
 import ru.taska.domain.dto.NotificationResponseDto;
 import ru.taska.domain.dto.NotificationTypeDto;
 import ru.taska.domain.dto.ReadAllNotificationsResponseDto;
-
-import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.util.UUID;
 
 /**
  * Маппер моделей уведомлений между gRPC и REST слоями API Gateway.
@@ -59,6 +58,7 @@ public class NotificationMapper {
         NotificationResponseDto dto = new NotificationResponseDto();
 
         dto.setId(parseUuid(source.getId(), "id"));
+    dto.setTenantId(parseNullableUuid(source.getTenantId(), "tenantId"));
         dto.setNotificationType(NotificationTypeDto.fromValue(toRestNotificationType(source.getNotificationType())));
         dto.setTitle(source.getTitle());
         dto.setBody(source.getBody());
@@ -105,38 +105,39 @@ public class NotificationMapper {
      * к 502 на весь список для пользователя.
      */
     public String toRestNotificationType(NotificationKind source) {
-        return switch (source) {
-            case NOTIFICATION_KIND_ISSUE_ASSIGNED -> "ISSUE_ASSIGNED";
-            case NOTIFICATION_KIND_ISSUE_TRANSITIONED -> "ISSUE_TRANSITIONED";
-            case NOTIFICATION_KIND_ISSUE_CREATED -> "ISSUE_CREATED";
-            case NOTIFICATION_KIND_ISSUE_UPDATED -> "ISSUE_UPDATED";
-            case NOTIFICATION_KIND_ISSUE_DELETED -> "ISSUE_DELETED";
-            case NOTIFICATION_KIND_USER_INVITED -> "USER_INVITED";
-            case NOTIFICATION_KIND_USER_ACTIVATED -> "USER_ACTIVATED";
-            case NOTIFICATION_KIND_PROJECT_CREATED -> "PROJECT_CREATED";
-            case NOTIFICATION_KIND_PROJECT_ARCHIVED -> "PROJECT_ARCHIVED";
-            case NOTIFICATION_KIND_MEMBER_ADDED -> "MEMBER_ADDED";
-            case NOTIFICATION_KIND_MEMBER_UPDATED -> "MEMBER_UPDATED";
-            case NOTIFICATION_KIND_MEMBER_REMOVED -> "MEMBER_REMOVED";
-            case NOTIFICATION_KIND_ISSUE_LINK_CREATED -> "ISSUE_LINK_CREATED";
-            case NOTIFICATION_KIND_ISSUE_LINK_DELETED -> "ISSUE_LINK_DELETED";
-            case NOTIFICATION_KIND_LABEL_ADDED -> "LABEL_ADDED";
-            case NOTIFICATION_KIND_LABEL_REMOVED -> "LABEL_REMOVED";
-            case NOTIFICATION_KIND_USER_BLOCKED -> "USER_BLOCKED";
-            case NOTIFICATION_KIND_USER_UNBLOCKED -> "USER_UNBLOCKED";
-            case NOTIFICATION_KIND_PERSONAL_ACCESS_TOKEN_CREATED -> "PERSONAL_ACCESS_TOKEN_CREATED";
-            case NOTIFICATION_KIND_PERSONAL_ACCESS_TOKEN_REVOKED -> "PERSONAL_ACCESS_TOKEN_REVOKED";
-            case NOTIFICATION_KIND_ISSUE_COMMENT_CREATED -> "ISSUE_COMMENT_CREATED";
-            case NOTIFICATION_KIND_ISSUE_COMMENT_UPDATED -> "ISSUE_COMMENT_UPDATED";
-            case NOTIFICATION_KIND_ISSUE_COMMENT_DELETED -> "ISSUE_COMMENT_DELETED";
-            case NOTIFICATION_KIND_ISSUE_ATTACHMENT_ADDED -> "ISSUE_ATTACHMENT_ADDED";
-            case NOTIFICATION_KIND_ISSUE_ATTACHMENT_DELETED -> "ISSUE_ATTACHMENT_DELETED";
-            case NOTIFICATION_KIND_UNSPECIFIED -> UNKNOWN_NOTIFICATION_TYPE;
-            case UNRECOGNIZED -> {
-                log.warn("Received UNRECOGNIZED NotificationKind from notification-service");
-                yield UNKNOWN_NOTIFICATION_TYPE;
-            }
-        };
+    return switch (source) {
+      case NOTIFICATION_KIND_ISSUE_ASSIGNED -> "ISSUE_ASSIGNED";
+      case NOTIFICATION_KIND_ISSUE_TRANSITIONED -> "ISSUE_TRANSITIONED";
+      case NOTIFICATION_KIND_ISSUE_CREATED -> "ISSUE_CREATED";
+      case NOTIFICATION_KIND_ISSUE_UPDATED -> "ISSUE_UPDATED";
+      case NOTIFICATION_KIND_ISSUE_DELETED -> "ISSUE_DELETED";
+      case NOTIFICATION_KIND_USER_INVITED -> "USER_INVITED";
+      case NOTIFICATION_KIND_USER_ACTIVATED -> "USER_ACTIVATED";
+      case NOTIFICATION_KIND_PROJECT_CREATED -> "PROJECT_CREATED";
+      case NOTIFICATION_KIND_PROJECT_ARCHIVED -> "PROJECT_ARCHIVED";
+      case NOTIFICATION_KIND_MEMBER_ADDED -> "MEMBER_ADDED";
+      case NOTIFICATION_KIND_MEMBER_UPDATED -> "MEMBER_UPDATED";
+      case NOTIFICATION_KIND_MEMBER_REMOVED -> "MEMBER_REMOVED";
+      case NOTIFICATION_KIND_ISSUE_LINK_CREATED -> "ISSUE_LINK_CREATED";
+      case NOTIFICATION_KIND_ISSUE_LINK_DELETED -> "ISSUE_LINK_DELETED";
+      case NOTIFICATION_KIND_LABEL_ADDED -> "LABEL_ADDED";
+      case NOTIFICATION_KIND_LABEL_REMOVED -> "LABEL_REMOVED";
+      case NOTIFICATION_KIND_USER_BLOCKED -> "USER_BLOCKED";
+      case NOTIFICATION_KIND_USER_UNBLOCKED -> "USER_UNBLOCKED";
+      case NOTIFICATION_KIND_PERSONAL_ACCESS_TOKEN_CREATED -> "PERSONAL_ACCESS_TOKEN_CREATED";
+      case NOTIFICATION_KIND_PERSONAL_ACCESS_TOKEN_REVOKED -> "PERSONAL_ACCESS_TOKEN_REVOKED";
+      case NOTIFICATION_KIND_ISSUE_COMMENT_CREATED -> "ISSUE_COMMENT_CREATED";
+      case NOTIFICATION_KIND_ISSUE_COMMENT_UPDATED -> "ISSUE_COMMENT_UPDATED";
+      case NOTIFICATION_KIND_ISSUE_COMMENT_DELETED -> "ISSUE_COMMENT_DELETED";
+      case NOTIFICATION_KIND_ISSUE_ATTACHMENT_ADDED -> "ISSUE_ATTACHMENT_ADDED";
+      case NOTIFICATION_KIND_ISSUE_ATTACHMENT_DELETED -> "ISSUE_ATTACHMENT_DELETED";
+      case NOTIFICATION_KIND_BILLING_NOTICE -> "BILLING_NOTICE";
+      case NOTIFICATION_KIND_UNSPECIFIED -> UNKNOWN_NOTIFICATION_TYPE;
+      case UNRECOGNIZED -> {
+        log.warn("Received UNRECOGNIZED NotificationKind from notification-service");
+        yield UNKNOWN_NOTIFICATION_TYPE;
+      }
+    };
     }
 
     private OffsetDateTime toOffsetDateTime(Timestamp source) {

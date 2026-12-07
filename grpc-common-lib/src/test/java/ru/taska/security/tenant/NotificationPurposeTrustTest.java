@@ -8,8 +8,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.TrustedTenantContext;
@@ -17,8 +18,10 @@ import ru.taska.api.b2b.v1.TrustedTenantContext;
 class NotificationPurposeTrustTest {
   @TempDir Path directory;
 
-  @Test
-  void recognizedPurposeDoesNotAuthorizeAnotherEdgeIdentityTenantOrExtraScope() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"NOTIFICATION_DELIVERY", "NOTIFICATION_CONTACT", "NOTIFICATION_INGEST"})
+  void recognizedPurposeDoesNotAuthorizeAnotherEdgeIdentityTenantOrExtraScope(String purpose)
+      throws Exception {
     String rpc = "ru.taska.b2b.v1.IssueRecipientService/Resolve",
         tenant = UUID.randomUUID().toString();
     var fixture =
@@ -31,7 +34,7 @@ class NotificationPurposeTrustTest {
             "resolveIssueRecipients",
             Set.of("SERVICE"),
             Set.of("read", "notifications:recipients"),
-            "NOTIFICATION_DELIVERY",
+            purpose,
             Set.of("notification-service"),
             "SET",
             Set.of(tenant)));
@@ -46,7 +49,7 @@ class NotificationPurposeTrustTest {
             .setActorGeneration("1")
             .setTenantId(tenant)
             .setServiceIdentity("notification-service")
-            .setServicePurpose("NOTIFICATION_DELIVERY")
+            .setServicePurpose(purpose)
             .setAction("resolveIssueRecipients")
             .addScopes("read")
             .addScopes("notifications:recipients")

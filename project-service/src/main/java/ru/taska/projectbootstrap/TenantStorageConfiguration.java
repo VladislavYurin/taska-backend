@@ -243,6 +243,9 @@ public class TenantStorageConfiguration {
     policies.put(
         ru.taska.api.b2b.v1.ProjectRecipientServiceGrpc.getCheckMethod().getFullMethodName(),
         new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
+    policies.put(
+        ru.taska.api.b2b.v1.ProjectRecipientServiceGrpc.getScopeMethod().getFullMethodName(),
+        new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
     ServerInterceptor quota =
         security == null
             ? null

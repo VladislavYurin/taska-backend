@@ -1,5 +1,10 @@
 # Асинхронные операции, SQL, кэши и файлы — TAS-469
 
+Реализованный opt-in notification scope TAS-325: [native inbox contract](../../notification-service/TENANT-INBOX.md).
+Таблица ниже и async-paths inventory фиксируют аналитический baseline, а не факт включения native workers.
+Native ingress/inbox/preferences отделены от authenticated broker/dequeue/dispatch TAS-326.
+
+
 Срез кода: `af7ab57ead44304b89bbd47dabeeba45b761ce16`, 02.11.2026. Бизнес-основание: [D01–D249, Confluence v39](https://confluence.ozero.dev/pages/viewpage.action?pageId=60751880), B01/B12/B13/B14/B16/B18. **Ни tenant isolation, ни описанные ниже новые jobs этим документом не объявляются реализованными.** Реестр — результат анализа текущего `develop`, включая MCP, OAuth AS и восстановление workflow/type операций.
 
 Машинный реестр [inventory/async-paths.json](inventory/async-paths.json) содержит 438 конкретных точек (`source`, `class`, `method`, `line`, `kind`, `evidence`) и 131 профиль пути. Каждый профиль задаёт владельца, scope, источник доверия, current/target, retry, dedup, fence и Jira-задачи реализации. Все 277 native SQL/JDBC вызовов и `@Query`, шесть R2dbcEntityTemplate select/count, пять точек построения SQL, 32 repository-интерфейса, 42 записи событий, пять publisher/DLT точек, listener, 16 scheduler методов, 21 cache/session-state точка, 24 S3 вызова, шесть startup hooks и три framework JDBC store constructors доступны отдельно; число — не число бизнес-операций.

@@ -7441,6 +7441,23 @@ components:
       type: object
       required: [emailEnabled, telegramEnabled, email, telegramAvailable, telegramStatus]
       properties:
+        inAppEnabled:
+          type: boolean
+          description: Saved inbox preference for the current company; classic mode returns true.
+        inAppAvailable:
+          type: boolean
+          nullable: true
+          description: Current ordinary inbox platform switch; absent on classic workers.
+        emailAvailable:
+          type: boolean
+          nullable: true
+        telegramNotificationsAvailable:
+          type: boolean
+          nullable: true
+          description: Current ordinary Telegram switch; telegramAvailable describes bot integration separately.
+        policyVersion:
+          type: string
+          nullable: true
         emailEnabled: {type: boolean}
         telegramEnabled: {type: boolean}
         email: {type: string, format: email}
@@ -7467,8 +7484,11 @@ components:
       type: object
       additionalProperties: false
       minProperties: 1
-      description: Независимые переключатели. Оба false оставляют inbox. Включение неподтверждённого/недоступного Telegram — 409. null не допускается.
+      description: Независимые переключатели текущей компании. Email и Telegram не меняют сохранённый inAppEnabled. Включение неподтверждённого/недоступного Telegram — 409. null не допускается.
       properties:
+        inAppEnabled:
+          type: boolean
+          description: Native storage only. Classic workers reject this field explicitly.
         emailEnabled: {type: boolean}
         telegramEnabled: {type: boolean}
     TelegramLinkDto:
@@ -8542,6 +8562,11 @@ components:
         id:
           type: string
           format: uuid
+        tenantId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Company scope in native storage. Links must use this company when selecting project or issue context.
         notificationType:
           $ref: '#/components/schemas/NotificationTypeDto'
         title:
@@ -8594,6 +8619,7 @@ components:
         - USER_UNBLOCKED
         - PERSONAL_ACCESS_TOKEN_CREATED
         - PERSONAL_ACCESS_TOKEN_REVOKED
+        - BILLING_NOTICE
         - ISSUE_COMMENT_CREATED
         - ISSUE_COMMENT_UPDATED
         - ISSUE_COMMENT_DELETED

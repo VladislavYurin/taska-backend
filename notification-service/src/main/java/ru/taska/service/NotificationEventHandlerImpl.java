@@ -1,5 +1,8 @@
 package ru.taska.service;
 
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -13,16 +16,10 @@ import ru.taska.event.TaskaEvent;
 import ru.taska.repository.NotificationRepository;
 import ru.taska.repository.ProcessedEventRepository;
 
-import java.time.Instant;
-import java.util.Collections;
-import java.util.List;
-import java.util.UUID;
-
-/**
- * Бизнес-логика обработки доменных событий из Kafka и создания уведомлений.
- */
+/** Бизнес-логика обработки доменных событий из Kafka и создания уведомлений. */
 @Slf4j
 @Service
+@org.springframework.context.annotation.Profile("!tenant-storage")
 @RequiredArgsConstructor
 public class NotificationEventHandlerImpl implements NotificationEventHandler {
 
@@ -88,7 +85,7 @@ public class NotificationEventHandlerImpl implements NotificationEventHandler {
                 || type == ru.taska.event.EventType.PERSONAL_ACCESS_TOKEN_REVOKED)
                 && event.aggregateId() != null && event.payload() != null
                 && event.payload().path("email").isString()) {
-            return settings.ensureMissing(event.aggregateId(), event.payload().path("email").asText());
+      return settings.ensureMissing(event.aggregateId(), event.payload().path("email").asText());
         }
         if ((type != ru.taska.event.EventType.USER_ACTIVATED && type != ru.taska.event.EventType.USER_EMAIL_CHANGED)
                 || event.aggregateId() == null || event.payload() == null

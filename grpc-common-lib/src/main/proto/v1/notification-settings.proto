@@ -30,6 +30,7 @@ message UpdateNotificationPreferencesRequest {
   NotificationSettingsUserRequest user = 1;
   optional bool email_enabled = 2;
   optional bool telegram_enabled = 3;
+  optional bool in_app_enabled = 4;
 }
 message ConfirmTelegramLinkRequest {
   // TAS-316: untrusted until verified by the message-bound mTLS/JWS interceptor.
@@ -49,6 +50,12 @@ message NotificationPreferencesResponse {
   string telegram_link_id = 8;
   string telegram_link_expires_at = 9;
   string telegram_error = 10;
+  optional bool in_app_enabled = 11;
+  optional bool in_app_available = 12;
+  optional bool email_available = 13;
+  optional string policy_version = 14;
+  // Ordinary notification availability, separate from bot/binding availability above.
+  optional bool telegram_notifications_available = 15;
 }
 message TelegramLinkResponse {
   string link_id = 1;

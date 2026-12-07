@@ -1,11 +1,5 @@
 package ru.taska.service.impl;
 
-import lombok.Getter;
-import org.springframework.stereotype.Service;
-import ru.taska.domain.dto.*;
-import ru.taska.domain.ActionChannel;
-import ru.taska.service.MetaService;
-
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -13,6 +7,11 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.function.Function;
+import lombok.Getter;
+import org.springframework.stereotype.Service;
+import ru.taska.domain.ActionChannel;
+import ru.taska.domain.dto.*;
+import ru.taska.service.MetaService;
 
 /**
  * Сервис словарей допустимых значений перечислений для {@code GET /api/v1/meta}.
@@ -34,15 +33,27 @@ public class MetaServiceImpl implements MetaService {
     private final String etag;
 
     public MetaServiceImpl() {
-        this.meta = new MetaResponseDto(
-                toPairList(new String[]{"TASK", "BUG", "STORY"}, code -> new IssueTypeMetaPairDto(code, issueTypeName(code))),
-                toPairList(IssuePriorityDto.values(), code -> new IssuePriorityMetaPairDto(code, priorityName(code))),
-                toPairList(IssueLinkTypeDto.values(), code -> new IssueLinkTypeMetaPairDto(code, linkTypeName(code))),
-                toPairList(NotificationTypeDto.values(), code -> new NotificationTypeMetaPairDto(code, notificationTypeName(code))
+    this.meta =
+        new MetaResponseDto(
+            toPairList(
+                new String[] {"TASK", "BUG", "STORY"},
+                code -> new IssueTypeMetaPairDto(code, issueTypeName(code))),
+            toPairList(
+                IssuePriorityDto.values(),
+                code -> new IssuePriorityMetaPairDto(code, priorityName(code))),
+            toPairList(
+                IssueLinkTypeDto.values(),
+                code -> new IssueLinkTypeMetaPairDto(code, linkTypeName(code))),
+            toPairList(
+                NotificationTypeDto.values(),
+                code ->
+                    new NotificationTypeMetaPairDto(code, notificationTypeName(code))
                         .selectable(code != NotificationTypeDto.UNKNOWN)),
-                toPairList(UserStatusDto.values(), code -> new UserStatusMetaPairDto(code, userStatusName(code))
-                        .selectable(code != UserStatusDto.UNSPECIFIED))
-        );
+            toPairList(
+                UserStatusDto.values(),
+                code ->
+                    new UserStatusMetaPairDto(code, userStatusName(code))
+                        .selectable(code != UserStatusDto.UNSPECIFIED)));
         this.meta.setActionChannels(toPairList(ActionChannel.values(),
                 code -> new ActionChannelMetaPairDto(code.name(), actionChannelName(code))));
         this.meta.setLinkViewTypes(toPairList(IssueLinkViewTypeDto.values(),
@@ -98,34 +109,35 @@ public class MetaServiceImpl implements MetaService {
     }
 
     private static String notificationTypeName(NotificationTypeDto code) {
-        return switch (code) {
-            case ISSUE_ASSIGNED -> "Issue assigned";
-            case ISSUE_TRANSITIONED -> "Issue status changed";
-            case ISSUE_CREATED -> "Issue created";
-            case ISSUE_UPDATED -> "Issue updated";
-            case ISSUE_DELETED -> "Issue deleted";
-            case USER_INVITED -> "User invited";
-            case USER_ACTIVATED -> "User activated";
-            case PROJECT_CREATED -> "Project created";
-            case PROJECT_ARCHIVED -> "Project archived";
-            case MEMBER_ADDED -> "Member added";
-            case MEMBER_UPDATED -> "Member role changed";
-            case MEMBER_REMOVED -> "Member removed";
-            case ISSUE_LINK_CREATED -> "Issue link created";
-            case ISSUE_LINK_DELETED -> "Issue link deleted";
-            case LABEL_ADDED -> "Label added";
-            case LABEL_REMOVED -> "Label removed";
-            case USER_BLOCKED -> "User blocked";
-            case USER_UNBLOCKED -> "User unblocked";
-            case PERSONAL_ACCESS_TOKEN_CREATED -> "Personal access token created";
-            case PERSONAL_ACCESS_TOKEN_REVOKED -> "Personal access token revoked";
-            case ISSUE_COMMENT_CREATED -> "Issue comment created";
-            case ISSUE_COMMENT_UPDATED -> "Issue comment updated";
-            case ISSUE_COMMENT_DELETED -> "Issue comment deleted";
-            case ISSUE_ATTACHMENT_ADDED -> "Issue attachment added";
-            case ISSUE_ATTACHMENT_DELETED -> "Issue attachment deleted";
-            case UNKNOWN -> "Unknown";
-        };
+    return switch (code) {
+      case ISSUE_ASSIGNED -> "Issue assigned";
+      case ISSUE_TRANSITIONED -> "Issue status changed";
+      case ISSUE_CREATED -> "Issue created";
+      case ISSUE_UPDATED -> "Issue updated";
+      case ISSUE_DELETED -> "Issue deleted";
+      case USER_INVITED -> "User invited";
+      case USER_ACTIVATED -> "User activated";
+      case PROJECT_CREATED -> "Project created";
+      case PROJECT_ARCHIVED -> "Project archived";
+      case MEMBER_ADDED -> "Member added";
+      case MEMBER_UPDATED -> "Member role changed";
+      case MEMBER_REMOVED -> "Member removed";
+      case ISSUE_LINK_CREATED -> "Issue link created";
+      case ISSUE_LINK_DELETED -> "Issue link deleted";
+      case LABEL_ADDED -> "Label added";
+      case LABEL_REMOVED -> "Label removed";
+      case USER_BLOCKED -> "User blocked";
+      case USER_UNBLOCKED -> "User unblocked";
+      case PERSONAL_ACCESS_TOKEN_CREATED -> "Personal access token created";
+      case PERSONAL_ACCESS_TOKEN_REVOKED -> "Personal access token revoked";
+      case ISSUE_COMMENT_CREATED -> "Issue comment created";
+      case ISSUE_COMMENT_UPDATED -> "Issue comment updated";
+      case ISSUE_COMMENT_DELETED -> "Issue comment deleted";
+      case ISSUE_ATTACHMENT_ADDED -> "Issue attachment added";
+      case ISSUE_ATTACHMENT_DELETED -> "Issue attachment deleted";
+      case BILLING_NOTICE -> "Billing notice";
+      case UNKNOWN -> "Unknown";
+    };
     }
 
     private static String userStatusName(UserStatusDto code) {
