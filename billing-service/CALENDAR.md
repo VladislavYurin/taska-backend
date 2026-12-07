@@ -25,3 +25,7 @@ python3 scripts/harness.py check --module billing-service
 ```
 
 Required SubscriptionCalendarTest, RenewalSchedulingTest and RenewalCalendarIntegrationTest cover leap/short months, UTC/DST/year boundaries, exact expiry, source-specific clocks, gaps, concurrent workers, restart/replay, authority failures, rollback, immutable/RLS history and scheduler reauthorization. They use owned PostgreSQL Testcontainers and the existing real invoice store. External PSP charges, production worklist/identity adapters and bank delivery are not claimed by these checks.
+
+Confirmed [catalog notices](PLAN-TERMS.md) select the announced version for a new
+renewal assignment when its effective date is no later than the target start. An
+existing assignment and invoice remain frozen, including their quoted price.

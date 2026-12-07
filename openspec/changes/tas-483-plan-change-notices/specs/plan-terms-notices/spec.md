@@ -7,7 +7,7 @@
 ## ADDED Requirements
 
 ### Requirement: Durable mandatory owner notice anchors warning
-Система SHALL создавать обязательный inbox текущему owner и email delivery при обнаружении новой версии выбранного тарифа. Единственный warning clock SHALL начинаться от durable inboxCreatedAt; default30 полных суток, общая настройка1..365 дней. Сбой email SHALL сохранять inbox и дату, оставляя повторяемую доставку.
+Система SHALL создавать обязательный inbox текущему owner (тип PLAN_TERMS_NOTICE) и email delivery при обнаружении новой версии выбранного тарифа. Единственный warning clock SHALL начинаться от durable inboxCreatedAt; default30 полных суток, общая настройка1..365 дней. Сбой email SHALL сохранять inbox и дату, оставляя повторяемую доставку.
 
 #### Scenario: Потерянный receipt и повтор worker
 - **WHEN** обязательный inbox создан, ответ потерян и worker повторяет notice после restart
@@ -39,8 +39,12 @@ Worker SHALL однократно применять опубликованны�
 - **WHEN** наступила дата новых лимитов и usage превышает новый предел
 - **THEN** существующий evaluator возвращает READ_ONLY для ограниченных операций, данные и lifetime count сохраняются; разрешённые recovery actions остаются по общей policy
 
+#### Scenario: An already granted scheduled period has started
+- **WHEN** a voluntary paid period becomes current while an older catalog notice is due
+- **THEN** the confirmed scheduled selection takes precedence; the obsolete notice is superseded, frozen financial history and independent intents stay unchanged, and no second voluntary operation is created
+
 ### Requirement: Announced conditions are visible separately
-Subscription API SHALL отдельно показывать объявленную версию, её цену/лимиты/capabilities и effectiveAt, не смешивая её с добровольной сменой плана. Текущие effective entitlement и frozen paid history SHALL оставаться различимыми.
+Subscription API SHALL отдельно показывать объявленную версию с source=CATALOG_NOTICE, её цену/лимиты/capabilities и effectiveAt, не смешивая её с добровольной сменой плана. Текущие effective entitlement и frozen paid history SHALL оставаться различимыми.
 
 #### Scenario: Read before and after effectiveAt
 - **WHEN** авторизованный owner/scoped administrator читает subscription до и после effectiveAt

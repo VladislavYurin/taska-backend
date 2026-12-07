@@ -90,3 +90,9 @@ The dedicated `PLAN_TERMS_NOTICE` inbox kind identifies catalog announcements.
 Its tenantId/sourceEventId identify the company/notice; the subscription read is the
 authoritative source of plan/effectiveAt, because the warning clock is committed only
 after inbox creation. Company-admin role alone does not grant financial-owner reads.
+
+A confirmed scheduled paid period that has started is already effective in the public
+view. Under the subscription lock, catalog refresh materializes its backing selector
+before discovering/applying notices. This does not create another selection operation,
+version transition or event; it preserves pending voluntary intents, newer applied
+same-code terms and all invoice/period snapshots. Obsolete notices are superseded.

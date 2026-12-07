@@ -79,6 +79,27 @@ class PlanTermsStoreIntegrationTest {
     return next;
   }
 
+  UUID publishSwitchedCode() {
+    UUID next = UUID.randomUUID();
+    sql(
+        "INSERT INTO taska.catalog_plans SELECT"
+            + " (jsonb_populate_record(NULL::taska.catalog_plans,to_jsonb(p)||jsonb_build_object('plan_code','SWITCHED'))).*"
+            + " FROM taska.catalog_plans p WHERE p.plan_code=(SELECT plan_code FROM"
+            + " taska.catalog_plan_versions WHERE id='"
+            + PAID
+            + "')");
+    sql(
+        "INSERT INTO taska.catalog_plan_versions SELECT"
+            + " (jsonb_populate_record(NULL::taska.catalog_plan_versions,to_jsonb(p)||jsonb_build_object('id','"
+            + next
+            + "','plan_code','SWITCHED','version',1,'published_at','"
+            + NOW
+            + "'))).* FROM taska.catalog_plan_versions p WHERE p.id='"
+            + PAID
+            + "'");
+    return next;
+  }
+
   NotificationAdmission receipt(PlanTermsStore.Pending pending) {
     return NotificationAdmission.newBuilder()
         .setEventId(pending.id().toString())
@@ -88,6 +109,18 @@ class PlanTermsStoreIntegrationTest {
         .setInboxCreatedAt(NOW.toString())
         .setAcceptedAt(NOW.plusSeconds(5).toString())
         .build();
+  }
+
+  String financialHistory() {
+    return operator
+        .sql(
+            "SELECT md5(jsonb_build_array((SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM"
+                + " taska.subscription_periods p WHERE tenant_id=:t),(SELECT jsonb_agg(to_jsonb(i)"
+                + " ORDER BY id) FROM taska.invoices i WHERE tenant_id=:t))::text)")
+        .bind("t", A)
+        .map((r, m) -> r.get(0, String.class))
+        .one()
+        .block(WAIT);
   }
 
   String state(UUID tenant) {
@@ -112,15 +145,16 @@ class PlanTermsStoreIntegrationTest {
         .block(WAIT);
   }
 
-  @Test
-  void anOlderDueNoticeCannotDowngradeAnAlreadyPurchasedNewerPaidPeriod() {
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+  void anOlderDueNoticeCannotDowngradeAnAlreadyPurchasedNewerPaidPeriod(boolean differentCode) {
     initialize(A, PAID);
     f.grant(A, f.proof(A, NOW, Instant.parse("2026-02-28T12:34:56Z")), "first").block(WAIT);
     terms = new PlanTermsStore(f.store, f.clock, 1);
     UUID second = publish(PAID, 2);
     var pending = run(A, terms.prepare(A)).getFirst();
     run(A, terms.receipt(pending, receipt(pending)));
-    UUID third = publish(second, 3),
+    UUID third = differentCode ? publishSwitchedCode() : publish(second, 3),
         invoice = UUID.randomUUID(),
         fact = UUID.randomUUID(),
         evidence = UUID.randomUUID();
@@ -150,14 +184,26 @@ class PlanTermsStoreIntegrationTest {
             + "' WHERE tenant_id='"
             + A
             + "'");
+    String financial = financialHistory();
     f.time.set(boundary);
     run(A, terms.refresh(A));
     var current = f.get(OWNER_A, A);
     assertEquals(third.toString(), current.getPlanVersionId());
     assertEquals(third.toString(), current.getCurrentTerms().getId());
+    assertTrue(state(A).startsWith(third + "|"));
+    assertEquals(
+        "SUPERSEDED",
+        operator
+            .sql("SELECT state FROM taska.change_notices WHERE id=:id")
+            .bind("id", pending.id())
+            .map((r, m) -> r.get(0, String.class))
+            .one()
+            .block(WAIT));
+    assertEquals(0, eventCount(A));
     assertFalse(current.hasScheduledPlanVersionId());
     assertEquals(third, header(A).get("next_plan_version_id"));
     assertEquals(2L, count("subscription_periods"));
+    assertEquals(financial, financialHistory());
   }
 
   @Test

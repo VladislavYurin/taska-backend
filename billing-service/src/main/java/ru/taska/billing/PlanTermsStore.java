@@ -254,14 +254,8 @@ ON CONFLICT(tenant_id,new_plan_version_id) DO NOTHING
 
   /** Safe for an authorized read refresh as well as a job. No network or new notice admission. */
   static Mono<Boolean> applyDue(DatabaseClient db, UUID tenant, Instant now) {
-    return db.sql(
-            "SELECT s.*,(SELECT min(starts_at) FROM taska.subscription_periods WHERE"
-                + " tenant_id=s.tenant_id) AS anchor_origin,p.plan_code,p.version AS plan_version"
-                + " FROM taska.subscriptions s JOIN taska.catalog_plan_versions p ON"
-                + " p.id=s.selected_plan_version_id WHERE s.tenant_id=:t FOR UPDATE OF s")
-        .bind("t", tenant)
-        .fetch()
-        .one()
+    return selectedState(db, tenant)
+        .flatMap(subscription -> completedPaidSelection(db, tenant, subscription, now))
         .flatMap(
             subscription -> {
               String code = subscription.get("plan_code").toString();
@@ -314,6 +308,50 @@ AND p.plan_code=:code AND p.version>:version ORDER BY p.version DESC LIMIT 1 FOR
                   .defaultIfEmpty(false);
             })
         .defaultIfEmpty(false);
+  }
+
+  private static Mono<Map<String, Object>> selectedState(DatabaseClient db, UUID tenant) {
+    return db.sql(
+            "SELECT s.*,(SELECT min(starts_at) FROM taska.subscription_periods WHERE"
+                + " tenant_id=s.tenant_id) AS anchor_origin,p.plan_code,p.version AS plan_version"
+                + " FROM taska.subscriptions s JOIN taska.catalog_plan_versions p ON"
+                + " p.id=s.selected_plan_version_id WHERE s.tenant_id=:t FOR UPDATE OF s")
+        .bind("t", tenant)
+        .fetch()
+        .one();
+  }
+
+  /**
+   * A granted scheduled period is already effective in the public view. Materialize its selector
+   * before discovering/applying catalog notices, without another business operation, version
+   * transition, receipt or event. Never overwrite an active voluntary intent or newer applied
+   * same-code terms. The caller already holds the subscription lock.
+   */
+  private static Mono<Map<String, Object>> completedPaidSelection(
+      DatabaseClient db, UUID tenant, Map<String, Object> subscription, Instant now) {
+    if (subscription.get("active_plan_change_id") != null
+        || subscription.get("next_plan_version_id") == null
+        || subscription.get("next_effective_at") == null
+        || ((OffsetDateTime) subscription.get("next_effective_at")).toInstant().isAfter(now))
+      return Mono.just(subscription);
+    return db.sql(
+"""
+UPDATE taska.subscriptions s SET selected_plan_version_id=p.plan_version_id,
+ selected_terms_snapshot=p.terms_snapshot,updated_at=:now
+FROM taska.subscription_periods p,taska.catalog_plan_versions current,
+ taska.catalog_plan_versions target
+WHERE s.tenant_id=:t AND p.tenant_id=s.tenant_id AND p.status='GRANTED'
+ AND p.starts_at<=:now AND p.ends_at>:now
+ AND s.active_plan_change_id IS NULL AND s.next_plan_version_id=p.plan_version_id
+ AND s.next_effective_at<=:now AND current.id=s.selected_plan_version_id
+ AND target.id=p.plan_version_id
+ AND (target.plan_code<>current.plan_code OR target.version>current.version)
+""")
+        .bind("t", tenant)
+        .bind("now", at(now))
+        .fetch()
+        .rowsUpdated()
+        .flatMap(n -> n > 0 ? selectedState(db, tenant) : Mono.just(subscription));
   }
 
   private static Mono<Void> supersede(DatabaseClient db, UUID tenant, String code, long version) {
