@@ -3378,7 +3378,7 @@ paths:
     post:
       x-pat-scope: write
       summary: Добавление комментария к задаче
-      description: В tenant-storage projectId и issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен и задаёт стабильный ключ повтора. В классическом режиме ключ необязателен и не обеспечивает durable idempotency.
+      description: В tenant-storage projectId и issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен и задаёт стабильный ключ повтора. В классическом режиме ключ необязателен и не обеспечивает durable idempotency. Без проверенного tenant-контекста runtime отклоняет запись до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-551).
       operationId: addComment
       tags:
         - comments
@@ -3429,7 +3429,7 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление комментария
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Без проверенного tenant-контекста runtime отклоняет запись до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-551).
       operationId: updateComment
       tags:
         - comments
@@ -3490,7 +3490,7 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление комментария
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Без проверенного tenant-контекста runtime отклоняет запись до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-551).
       operationId: deleteComment
       tags:
         - comments
@@ -3537,7 +3537,6 @@ paths:
               $ref: '#/components/headers/X-RequestId-Header'
         default:
           $ref: '#/components/responses/ErrorResponse'
-
   /api/v1/projects/{projectId}/workflow:
     get:
       x-pat-scope: read
