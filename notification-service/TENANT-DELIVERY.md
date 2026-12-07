@@ -8,7 +8,9 @@
 
 `notification_delivery_requests` остаётся canonical tenant channel queue вместо второй
 копии `notification_deliveries`. Append-only native migration 0002 добавляет lease и
-attempt metadata. `invitation_email_deliveries` и `email_delivery_attempts` защищены FORCE
+attempt metadata. Backfill accepted_at существующих ACCEPTED rows выполняется с временной
+migrator-only policy внутри одной Liquibase transaction; FORCE RLS не выключается, policy
+удаляется до commit. Runtime role не получает migrator membership или новый policy access. `invitation_email_deliveries` и `email_delivery_attempts` защищены FORCE
 RLS. Account security/control находятся в `account_message_deliveries`, private account
 commands — отдельно в `account_private_deliveries`.
 
@@ -16,7 +18,7 @@ Claim ограничен 10 записями за очередь и компан
 lease. Каждый reclaim повышает `lease_epoch`. Acceptance/completion требуют текущие
 id/tenant/epoch/state, непросроченный lease и короткий current authority grant.
 Network send выполняется вне SQL transactions. Stale completion ничего не меняет.
-После восьми попыток — FAILED; backoff 30 секунд с удвоением, максимум час.
+После восьми попыток обработки delivery (включая недоступность current authority) — FAILED; backoff 30 секунд с удвоением, максимум час.
 В SQL сохраняются только закрытые error codes, без exception text, email и SMTP body.
 
 PENDING означает durable request. Перед первым ordinary acceptance проверяются

@@ -718,4 +718,150 @@ class NativeDeliveryIntegrationTest {
     verifyNoInteractions(transport);
     assertTrue(claim(A, NativeDeliveryStore.Queue.TENANT).isEmpty());
   }
+
+  @Test
+  void upgradePopulated325DatabasePreservesAcceptedOperations() throws Exception {
+    String databaseName = "delivery_upgrade_" + UUID.randomUUID().toString().substring(0, 8);
+    sql("CREATE DATABASE " + databaseName);
+    try {
+      var bootstrap =
+          pg.execInContainer(
+              "psql",
+              "-X",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-U",
+              pg.getUsername(),
+              "-d",
+              databaseName,
+              "-v",
+              "service=notification",
+              "-v",
+              "schema=taska",
+              "-f",
+              "/tmp/bootstrap.psql");
+      assertEquals(0, bootstrap.getExitCode(), bootstrap.getStderr());
+      String url = pg.getJdbcUrl().replace("/" + pg.getDatabaseName(), "/" + databaseName);
+      try (var connection =
+          java.sql.DriverManager.getConnection(url, pg.getUsername(), pg.getPassword())) {
+        connection
+            .createStatement()
+            .execute(
+                "CREATE SCHEMA notification_liquibase AUTHORIZATION taska_notification_migrator");
+      }
+      try (var connection =
+          java.sql.DriverManager.getConnection(url, "taska_notification_deployer", DEPLOY)) {
+        connection.createStatement().execute("SET ROLE taska_notification_migrator");
+        var database = new liquibase.database.core.PostgresDatabase();
+        database.setConnection(new liquibase.database.jvm.JdbcConnection(connection));
+        database.setLiquibaseSchemaName("notification_liquibase");
+        try (var migration =
+            new liquibase.Liquibase(
+                "db/notification-tenant/changelog.json",
+                new liquibase.resource.ClassLoaderResourceAccessor(),
+                database)) {
+          migration.update(1, new liquibase.Contexts(), new liquibase.LabelExpression());
+        }
+      }
+      UUID event = UUID.randomUUID(), notice = UUID.randomUUID();
+      try (var connection =
+          java.sql.DriverManager.getConnection(url, pg.getUsername(), pg.getPassword())) {
+        var statement = connection.createStatement();
+        statement.execute(
+            "INSERT INTO"
+                + " taska.notification_delivery_requests(tenant_id,user_id,producer_service,source_event_id,channel,purpose,project_id,notification_type,policy_version,contact_version,status,updated_at)"
+                + " VALUES('"
+                + A
+                + "','"
+                + USER
+                + "','issue-service','"
+                + event
+                + "','EMAIL','ORDINARY','"
+                + PROJECT
+                + "','ISSUE_CREATED','1',1,'ACCEPTED','2026-01-01T00:00:00Z')");
+        statement.execute(
+            "INSERT INTO"
+                + " taska.account_notifications(id,user_id,notification_type,title,body,producer_service,source_event_id)"
+                + " VALUES('"
+                + notice
+                + "','"
+                + USER
+                + "','USER_BLOCKED','Safe','Safe','auth-service','"
+                + event
+                + "')");
+        statement.execute(
+            "INSERT INTO"
+                + " taska.account_message_deliveries(dedup_key,channel,purpose,user_id,notification_id,contact_version,status,updated_at)"
+                + " VALUES('owned-upgrade','EMAIL','SECURITY','"
+                + USER
+                + "','"
+                + notice
+                + "',1,'ACCEPTED','2026-01-01T00:00:00Z')");
+      }
+      var migration =
+          new NotificationStorageConfiguration()
+              .notificationTenantLiquibase(url, "taska_notification_deployer", DEPLOY);
+      migration.setResourceLoader(new org.springframework.core.io.DefaultResourceLoader());
+      migration.afterPropertiesSet();
+      migration.afterPropertiesSet();
+      try (var connection =
+          java.sql.DriverManager.getConnection(url, pg.getUsername(), pg.getPassword())) {
+        for (String table :
+            List.of("notification_delivery_requests", "account_message_deliveries")) {
+          try (var result =
+              connection
+                  .createStatement()
+                  .executeQuery(
+                      "SELECT count(*) FROM taska."
+                          + table
+                          + " WHERE status='ACCEPTED' AND accepted_at='2026-01-01T00:00:00Z' AND"
+                          + " attempts=0 AND lease_epoch=0 AND lease_until IS NULL")) {
+            assertTrue(result.next());
+            assertEquals(1, result.getInt(1));
+          }
+        }
+
+        try (var result =
+            connection
+                .createStatement()
+                .executeQuery(
+                    "SELECT relforcerowsecurity AND (SELECT count(*) FROM pg_policy WHERE"
+                        + " polrelid=pg_class.oid)=1 FROM pg_class WHERE"
+                        + " oid='taska.notification_delivery_requests'::regclass")) {
+          assertTrue(result.next());
+          assertTrue(result.getBoolean(1));
+        }
+        try (var result =
+            connection
+                .createStatement()
+                .executeQuery("SELECT count(*) FROM notification_liquibase.databasechangelog")) {
+          assertTrue(result.next());
+          assertEquals(2, result.getInt(1));
+        }
+      }
+
+      try (var connection =
+          java.sql.DriverManager.getConnection(url, "taska_notification_app", APP)) {
+        try (var result =
+            connection
+                .createStatement()
+                .executeQuery("SELECT count(*) FROM taska.notification_delivery_requests")) {
+          assertTrue(result.next());
+          assertEquals(0, result.getInt(1));
+        }
+        connection.setAutoCommit(false);
+        connection.createStatement().execute("SELECT set_config('app.tenant_id','" + A + "',true)");
+        try (var result =
+            connection
+                .createStatement()
+                .executeQuery("SELECT count(*) FROM taska.notification_delivery_requests")) {
+          assertTrue(result.next());
+          assertEquals(1, result.getInt(1));
+        }
+        connection.rollback();
+      }
+    } finally {
+      sql("DROP DATABASE " + databaseName + " WITH (FORCE)");
+    }
+  }
 }

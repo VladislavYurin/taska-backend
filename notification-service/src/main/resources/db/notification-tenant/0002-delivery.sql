@@ -9,7 +9,12 @@ ALTER TABLE taska.account_message_deliveries
  ADD COLUMN lease_until timestamptz, ADD COLUMN attempts integer NOT NULL DEFAULT 0 CHECK(attempts>=0),
  ADD COLUMN next_attempt_at timestamptz NOT NULL DEFAULT now(), ADD COLUMN accepted_at timestamptz,
  ADD COLUMN last_error text CHECK(last_error IS NULL OR last_error IN ('TEMPORARY','ATTEMPTS_EXHAUSTED','DESTINATION_CHANGED','ACCESS_REVOKED','CHANNEL_DISABLED','EXPIRED','SOURCE_REVOKED','PERMANENT'));
+-- FORCE RLS also applies to the migrator owner. This policy exists only inside this
+-- transactional changeset; the runtime role is NOINHERIT and cannot assume migrator.
+CREATE POLICY delivery_upgrade_0002 ON taska.notification_delivery_requests
+ TO taska_notification_migrator USING (true) WITH CHECK (true);
 UPDATE taska.notification_delivery_requests SET accepted_at=updated_at WHERE status='ACCEPTED';
+DROP POLICY delivery_upgrade_0002 ON taska.notification_delivery_requests;
 UPDATE taska.account_message_deliveries SET accepted_at=updated_at WHERE status='ACCEPTED';
 CREATE INDEX notification_delivery_due_idx ON taska.notification_delivery_requests(tenant_id,next_attempt_at,id) WHERE status IN ('PENDING','ACCEPTED');
 CREATE INDEX account_message_due_idx ON taska.account_message_deliveries(next_attempt_at,id) WHERE status IN ('PENDING','ACCEPTED');

@@ -94,7 +94,7 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
         e.require(self.sql('notification_db', "SELECT status FROM taska.notification_delivery_requests WHERE tenant_id='%s' AND source_event_id='%s';" % (tenant, blocked['id'])).strip() == 'CANCELLED', 'Revoked project recipient was not suppressed')
         e.require(control.expect('GET', '/', 200).json() == after, 'Revoked recipient received SMTP')
         report['currentProjectRevocationAtSend'] = 'PASS'
-        denied = self.run_worker(tenant, purpose='outbox')
+        denied = self.run_worker(tenant, purpose='outbox', expectedStatus='PERMISSION_DENIED')
         e.require(denied.get('status') in ('PERMISSION_DENIED', 'UNAUTHENTICATED'), 'Wrong worker purpose accepted')
         report['workerPurposeBoundary'] = 'PASS'
         return report
