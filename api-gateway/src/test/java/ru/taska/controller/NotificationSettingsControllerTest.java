@@ -1,5 +1,8 @@
 package ru.taska.controller;
 
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,13 +29,21 @@ import ru.taska.filter.*;
 import ru.taska.mapper.ContextMapper;
 import ru.taska.transport.grpc.GrpcAuthServiceClient;
 import ru.taska.transport.grpc.GrpcNotificationSettingsClient;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
 
-@WebFluxTest(controllers={NotificationSettingsController.class,TelegramWebhookController.class})
-@Import({GatewayRequestExecutor.class,GatewayContextFactory.class,RequestIdProvider.class,
-        BearerTokenExtractor.class,GatewayErrorHandler.class,RestErrorMapper.class})
-@TestPropertySource(properties={"NOTIFICATION_TELEGRAM_ENABLED=true","NOTIFICATION_TELEGRAM_WEBHOOK_SECRET=test-secret"})
+@WebFluxTest(controllers = {NotificationSettingsController.class, TelegramWebhookController.class})
+@Import({
+  GatewayRequestExecutor.class,
+  GatewayContextFactory.class,
+  RequestIdProvider.class,
+  BearerTokenExtractor.class,
+  GatewayErrorHandler.class,
+  RestErrorMapper.class
+})
+@TestPropertySource(
+    properties = {
+      "NOTIFICATION_TELEGRAM_ENABLED=true",
+      "NOTIFICATION_TELEGRAM_WEBHOOK_SECRET=test-secret"
+    })
 class NotificationSettingsControllerTest {
     @Autowired WebTestClient http;
     @MockitoBean GrpcNotificationSettingsClient settings;
@@ -45,38 +56,107 @@ class NotificationSettingsControllerTest {
     void setup() {
         when(auth.validateAccessToken(anyString(),anyString(),eq("valid"))).thenReturn(Mono.just(
                 ValidateAccessTokenResponse.newBuilder().setUserContext(UserContext.newBuilder().setUserId(user)).build()));
-        when(mapper.mapToGatewayUserContext(any())).thenReturn(GatewayUserContext.builder().userId(user)
-                .email("verified@example.test").status(GatewayUserStatus.ACTIVE).globalRole(GlobalRole.USER).build());
+    when(mapper.mapToGatewayUserContext(any()))
+        .thenReturn(
+            GatewayUserContext.builder()
+                .userId(user)
+                .email("verified@example.test")
+                .status(GatewayUserStatus.ACTIVE)
+                .globalRole(GlobalRole.USER)
+                .build());
     }
     @Test
     void anonymousCannotReadPreferences() {
-        http.get().uri("/api/v1/users/me/notification-preferences").exchange().expectStatus().isUnauthorized();
+    http.get()
+        .uri("/api/v1/users/me/notification-preferences")
+        .exchange()
+        .expectStatus()
+        .isUnauthorized();
         verifyNoInteractions(settings);
     }
     @Test
     void getUsesVerifiedIdentityAndReturnsStatus() {
         when(settings.get(any())).thenReturn(Mono.just(prefs));
-        http.get().uri("/api/v1/users/me/notification-preferences?userId=foreign").headers(h -> h.setBearerAuth("valid"))
-                .exchange().expectStatus().isOk().expectBody().jsonPath("$.telegramStatus").isEqualTo("NOT_CONNECTED")
-                .jsonPath("$.email").isEqualTo("verified@example.test");
-        verify(settings).get(argThat(c -> c.userContext().userId().equals(user) && c.userContext().email().equals("verified@example.test")));
+    http.get()
+        .uri("/api/v1/users/me/notification-preferences?userId=foreign")
+        .headers(h -> h.setBearerAuth("valid"))
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.telegramStatus")
+        .isEqualTo("NOT_CONNECTED")
+        .jsonPath("$.email")
+        .isEqualTo("verified@example.test");
+    verify(settings)
+        .get(
+            argThat(
+                c ->
+                    c.userContext().userId().equals(user)
+                        && c.userContext().email().equals("verified@example.test")));
     }
     @Test
     void patchPassesOnlySuppliedBooleanWithVerifiedIdentity() {
         when(settings.update(any(),eq(false),isNull())).thenReturn(Mono.just(prefs));
-        http.patch().uri("/api/v1/users/me/notification-preferences").headers(h -> h.setBearerAuth("valid"))
-                .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"emailEnabled\":false}")
-                .exchange().expectStatus().isOk();
+    http.patch()
+        .uri("/api/v1/users/me/notification-preferences")
+        .headers(h -> h.setBearerAuth("valid"))
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue("{\"emailEnabled\":false}")
+        .exchange()
+        .expectStatus()
+        .isOk();
         verify(settings).update(argThat(c -> c.userContext().userId().equals(user)),eq(false),isNull());
     }
+
+  @Test
+  void nativeInboxPatchPreservesExplicitFalseAndAvailability() {
+    when(settings.update(any(), eq(false), isNull(), isNull()))
+        .thenReturn(
+            Mono.just(
+                prefs.toBuilder()
+                    .setInAppEnabled(false)
+                    .setInAppAvailable(false)
+                    .setEmailAvailable(true)
+                    .setTelegramNotificationsAvailable(true)
+                    .setPolicyVersion("v-current")
+                    .build()));
+    http.patch()
+        .uri("/api/v1/users/me/notification-preferences")
+        .headers(h -> h.setBearerAuth("valid"))
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue("{\"inAppEnabled\":false}")
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.inAppEnabled")
+        .isEqualTo(false)
+        .jsonPath("$.inAppAvailable")
+        .isEqualTo(false)
+        .jsonPath("$.emailAvailable")
+        .isEqualTo(true)
+        .jsonPath("$.policyVersion")
+        .isEqualTo("v-current");
+    verify(settings).update(any(), eq(false), isNull(), isNull());
+  }
+
     @ParameterizedTest
     @ValueSource(strings={"FUTURE_STATUS", ""})
     void unknownBackendStatusDoesNotBreakSettingsOrInventBindingState(String status) {
         when(settings.get(any())).thenReturn(Mono.just(prefs.toBuilder().setTelegramStatus(status)
                 .setTelegramError("FUTURE_ERROR").build()));
-        http.get().uri("/api/v1/users/me/notification-preferences").headers(h -> h.setBearerAuth("valid"))
-                .exchange().expectStatus().isOk().expectBody().jsonPath("$.telegramStatus").isEqualTo("UNKNOWN")
-                .jsonPath("$.telegramError").isEqualTo("FUTURE_ERROR");
+    http.get()
+        .uri("/api/v1/users/me/notification-preferences")
+        .headers(h -> h.setBearerAuth("valid"))
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.telegramStatus")
+        .isEqualTo("UNKNOWN")
+        .jsonPath("$.telegramError")
+        .isEqualTo("FUTURE_ERROR");
     }
     @ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"true", "false"})
@@ -84,22 +164,54 @@ class NotificationSettingsControllerTest {
         String link=UUID.randomUUID().toString();
         var response=TelegramLinkResponse.newBuilder().setLinkId(link)
                 .setUrl("https://t.me/test_bot?start=test").setExpiresAt("2026-10-23T12:00:00Z");
-        if(withPreferences) response.setPreferences(prefs.toBuilder().setTelegramStatus("PENDING").setTelegramLinkId(link));
+    if (withPreferences)
+      response.setPreferences(
+          prefs.toBuilder().setTelegramStatus("PENDING").setTelegramLinkId(link));
         when(settings.link(any())).thenReturn(Mono.just(response.build()));
-        if(!withPreferences) when(settings.get(any())).thenReturn(Mono.just(prefs.toBuilder()
-                .setTelegramStatus("PENDING").setTelegramLinkId(link).setTelegramLinkExpiresAt("2026-10-23T12:00:00Z").build()));
-        var body=http.post().uri("/api/v1/users/me/telegram/link").headers(h -> h.setBearerAuth("valid"))
-                .exchange().expectStatus().isOk().expectBody().jsonPath("$.linkId").isEqualTo(link);
+    if (!withPreferences)
+      when(settings.get(any()))
+          .thenReturn(
+              Mono.just(
+                  prefs.toBuilder()
+                      .setTelegramStatus("PENDING")
+                      .setTelegramLinkId(link)
+                      .setTelegramLinkExpiresAt("2026-10-23T12:00:00Z")
+                      .build()));
+    var body =
+        http.post()
+            .uri("/api/v1/users/me/telegram/link")
+            .headers(h -> h.setBearerAuth("valid"))
+            .exchange()
+            .expectStatus()
+            .isOk()
+            .expectBody()
+            .jsonPath("$.linkId")
+            .isEqualTo(link);
         body.jsonPath("$.preferences.telegramStatus").isEqualTo("PENDING")
                 .jsonPath("$.preferences.telegramLinkId").isEqualTo(link);
         verify(settings,times(withPreferences?0:1)).get(any());
     }
-    @ParameterizedTest
-    @ValueSource(strings={"{\"emailEnabled\":null}","{\"telegramEnabled\":\"true\"}","{\"emailEnabled\":1}",
-            "{\"emailEnabled\":false,\"email\":\"attacker@example.test\"}","{\"telegramEnabled\":true,\"userId\":\"foreign\"}"})
-    void invalidPatchIsRejectedBeforeDownstream(String body) {
-        http.patch().uri("/api/v1/users/me/notification-preferences").headers(h -> h.setBearerAuth("valid"))
-                .contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange().expectStatus().isBadRequest();
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "{\"inAppEnabled\":null}",
+        "{\"inAppEnabled\":\"false\"}",
+        "{\"emailEnabled\":null}",
+        "{\"telegramEnabled\":\"true\"}",
+        "{\"emailEnabled\":1}",
+        "{\"emailEnabled\":false,\"email\":\"attacker@example.test\"}",
+        "{\"telegramEnabled\":true,\"userId\":\"foreign\"}"
+      })
+  void invalidPatchIsRejectedBeforeDownstream(String body) {
+    http.patch()
+        .uri("/api/v1/users/me/notification-preferences")
+        .headers(h -> h.setBearerAuth("valid"))
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(body)
+        .exchange()
+        .expectStatus()
+        .isBadRequest();
         verifyNoInteractions(settings);
     }
     @Test
@@ -123,7 +235,10 @@ class NotificationSettingsControllerTest {
     }
     @Test
     void linkConflictIs409AndKeepsRequestId() {
-        when(settings.link(any())).thenReturn(Mono.error(io.grpc.Status.ABORTED.withDescription("Already bound").asRuntimeException()));
+    when(settings.link(any()))
+        .thenReturn(
+            Mono.error(
+                io.grpc.Status.ABORTED.withDescription("Already bound").asRuntimeException()));
         http.post().uri("/api/v1/users/me/telegram/link").headers(h -> h.setBearerAuth("valid"))
                 .header("X-Request-Id","link-conflict").exchange().expectStatus().isEqualTo(409)
                 .expectHeader().valueEquals("X-Request-Id","link-conflict");
@@ -131,17 +246,32 @@ class NotificationSettingsControllerTest {
     @Test
     void webhookAuthenticatesItsOwnSecretWithoutJwtAndBoundsSize() {
         when(settings.webhook(eq("test-secret"),anyString())).thenReturn(Mono.empty());
-        http.post().uri("/api/v1/integrations/telegram/webhook").contentType(MediaType.APPLICATION_JSON)
-                .header("X-Telegram-Bot-Api-Secret-Token","wrong").bodyValue("{\"update_id\":1}")
-                .exchange().expectStatus().isForbidden();
+    http.post()
+        .uri("/api/v1/integrations/telegram/webhook")
+        .contentType(MediaType.APPLICATION_JSON)
+        .header("X-Telegram-Bot-Api-Secret-Token", "wrong")
+        .bodyValue("{\"update_id\":1}")
+        .exchange()
+        .expectStatus()
+        .isForbidden();
         verifyNoInteractions(settings);
-        http.post().uri("/api/v1/integrations/telegram/webhook").contentType(MediaType.APPLICATION_JSON)
-                .header("X-Telegram-Bot-Api-Secret-Token","test-secret").bodyValue("{\"update_id\":1}")
-                .exchange().expectStatus().isOk();
+    http.post()
+        .uri("/api/v1/integrations/telegram/webhook")
+        .contentType(MediaType.APPLICATION_JSON)
+        .header("X-Telegram-Bot-Api-Secret-Token", "test-secret")
+        .bodyValue("{\"update_id\":1}")
+        .exchange()
+        .expectStatus()
+        .isOk();
         verifyNoInteractions(auth);
-        http.post().uri("/api/v1/integrations/telegram/webhook").contentType(MediaType.APPLICATION_JSON)
-                .header("X-Telegram-Bot-Api-Secret-Token","test-secret").bodyValue("x".repeat(32769))
-                .exchange().expectStatus().isEqualTo(413);
+    http.post()
+        .uri("/api/v1/integrations/telegram/webhook")
+        .contentType(MediaType.APPLICATION_JSON)
+        .header("X-Telegram-Bot-Api-Secret-Token", "test-secret")
+        .bodyValue("x".repeat(32769))
+        .exchange()
+        .expectStatus()
+        .isEqualTo(413);
         verify(settings,times(1)).webhook(anyString(),anyString());
     }
 }

@@ -975,3 +975,13 @@ Classic-клиенты сохраняют прежние команды без �
 проверяет единое имя A/B/global, directory, версии, отказы и signed RPC на native.
 Фикстуры собственные, cleanup проверяется отдельно; наличие runner не означает PASS.
 [Точная область, проверки и ограничения](../../auth-service/GLOBAL-PROFILE.md).
+
+## Native notification admission (TAS-325)
+
+Исполнимая приёмка: `python3 scripts/harness/notification_inbox_e2e.py`. Она создаёт
+собственные восемь сервисов и fixtures, затем выполняет signed cleanup. Проверяет
+A/B preferences/read-all, foreign ID, current project revocation до pagination/count,
+concurrent replay и changed-body conflict, current contact вместо payload email,
+обязательный owner inbox при ordinary off/email failure, global security и Telegram binding.
+[Контракт и границы](../../notification-service/TENANT-INBOX.md). Отправка SMTP/Telegram
+и broker bridge TAS-326 отдельно; общий стенд и native rollout TAS-553 не затрагиваются.

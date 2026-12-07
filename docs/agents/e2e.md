@@ -226,3 +226,13 @@ Unicode и PAT-отказ в стандартном профиле. `python3 scr
 проверяет native A/B/global, текущие primaries, версии, directory и signed RPC.
 [Scope и границы](../../auth-service/GLOBAL-PROFILE.md). Оба RUN имеют собственные Compose
 и cleanup, выполняются последовательно с Maven checks; shared stage не используется.
+
+## Native notification inbox (TAS-325)
+
+```sh
+python3 scripts/harness/notification_inbox_e2e.py
+```
+
+Собственные восемь сервисов, REST/mTLS/PostgreSQL и signed cleanup. Scope и ограничения:
+[notification inbox](../../notification-service/TENANT-INBOX.md#повторяемая-проверка).
+Admission/PENDING не доказывают SMTP, Telegram send или Kafka bridge TAS-326.

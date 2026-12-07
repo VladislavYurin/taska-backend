@@ -9,7 +9,7 @@ import ru.taska.event.TaskaEvent;
 import ru.taska.event.TaskaEventContract;
 
 /** Validates the trusted producer/topic/scope part of an incoming event contract. */
-final class TaskaEventRegistry {
+public final class TaskaEventRegistry {
 
     private final String issueTopic;
     private final String projectTopic;
@@ -80,6 +80,20 @@ final class TaskaEventRegistry {
         return event;
     }
 
+  /** Envelope validation never substitutes for the authenticated ingress principal. */
+  public static TaskaEvent validateSource(TaskaEvent event) {
+    TaskaEventContract.requireValid(event);
+    switch (event.producerService()) {
+      case "issue-service" -> require(event, "issue-service", EventScopeKind.TENANT, ISSUE_EVENTS);
+      case "project-service" ->
+          require(event, "project-service", EventScopeKind.TENANT, PROJECT_EVENTS);
+      case "auth-service" ->
+          require(event, "auth-service", EventScopeKind.GLOBAL_USER, USER_EVENTS);
+      default -> throw new IllegalArgumentException("Unregistered producer");
+    }
+    return event;
+  }
+
     private static void require(
             TaskaEvent event, String producer, EventScopeKind scope, Set<EventType> allowedTypes) {
         EventType eventType = EventType.fromValue(event.eventType());
@@ -87,7 +101,7 @@ final class TaskaEventRegistry {
                 || scope != event.scopeKind()
                 || eventType == EventType.UNSUPPORTED
                 || !allowedTypes.contains(eventType)) {
-            throw new IllegalArgumentException("Event producer, topic and scope do not match registry");
+      throw new IllegalArgumentException("Event producer, topic and scope do not match registry");
         }
     }
 }

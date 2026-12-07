@@ -17,7 +17,13 @@ public class GrpcNotificationSettingsClient {
 
     public Mono<NotificationPreferencesResponse> get(GatewayContext c) { return ru.taska.security.tenant.RpcContextBridge.outbound(() -> client().getPreferences(user(c))); }
     public Mono<NotificationPreferencesResponse> update(GatewayContext c, Boolean email, Boolean telegram) {
+    return update(c, null, email, telegram);
+  }
+
+  public Mono<NotificationPreferencesResponse> update(
+      GatewayContext c, Boolean inApp, Boolean email, Boolean telegram) {
         var b=UpdateNotificationPreferencesRequest.newBuilder().setUser(user(c));
+    if (inApp != null) b.setInAppEnabled(inApp);
         if(email!=null) b.setEmailEnabled(email);
         if(telegram!=null) b.setTelegramEnabled(telegram);
         return ru.taska.security.tenant.RpcContextBridge.outbound(() -> client().updatePreferences(b.build()));

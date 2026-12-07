@@ -12,8 +12,17 @@ message ProjectRecipientsRequest {
   bool content_read = 4;
 }
 message ProjectRecipientsResponse { repeated string user_ids = 1; }
+message ProjectNotificationScopesRequest {
+  RequestContext context = 1;
+  string user_id = 2;
+  repeated string project_ids = 3;
+}
+message ProjectNotificationScopes {
+  repeated string project_ids = 1;
+}
 service ProjectRecipientService {
   rpc Check(ProjectRecipientsRequest) returns (ProjectRecipientsResponse);
+  rpc Scope(ProjectNotificationScopesRequest) returns (ProjectNotificationScopes);
 }
 message IssueRecipientsRequest {
   RequestContext context = 1;
