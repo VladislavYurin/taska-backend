@@ -937,3 +937,11 @@ credential `SERVICE`, purpose `membership`, scopes `memberships:read` и `profil
 Артефакты и состояние cleanup остаются в ignored `target/harness-e2e/`.
 
 Classic-клиенты сохраняют прежние команды без заголовка; это проверяют HTTP-тесты CommentControllerTest и WorklogControllerTest. Полный classic CRUD в legacy Compose не подтверждён: существующий issue outbox требует VerifiedTenantContext. Нативный сквозной сценарий выше проверяется отдельно; успешные controller-тесты не заменяют его.
+
+## Именованный local-сценарий: account-profile (TAS-477)
+
+`python3 scripts/harness/account_profile_classic_e2e.py` проверяет web/PAT, Unicode и
+независимые аккаунты на classic. `python3 scripts/harness/account_profile_e2e.py`
+проверяет единое имя A/B/global, directory, версии, отказы и signed RPC на native.
+Фикстуры собственные, cleanup проверяется отдельно; наличие runner не означает PASS.
+[Точная область, проверки и ограничения](../../auth-service/GLOBAL-PROFILE.md).

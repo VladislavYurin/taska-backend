@@ -32,6 +32,30 @@ class E2ETest(unittest.TestCase):
         with self.assertRaises(e.Invalid):
             self.store.load(path)
 
+    def test_external_artifacts_keep_checkout_authentication_and_shared_build_lock(self):
+        with tempfile.TemporaryDirectory() as external:
+            directory = Path(external).resolve() / 'artifacts'
+            store = e.StateStore(self.root, artifact_directory=directory)
+            state = store.create('c' * 16, 'local', 'owned-external', 'actor')
+            path = store.path(state['runId'])
+            self.assertEqual(store.load(path), state)
+            self.assertEqual(state['checkout'], str(self.root))
+            self.assertEqual(store.build_lock, self.store.build_lock)
+            with self.assertRaises(e.Invalid):
+                self.store.load(path)
+            envelope = json.loads(path.read_text())
+            envelope['state']['checkout'] = str(directory)
+            e.private_json(path, envelope)
+            with self.assertRaises(e.Invalid):
+                store.load(path)
+            alias = self.root / 'external-alias'
+            alias.symlink_to(directory, target_is_directory=True)
+            with self.assertRaises(e.Invalid):
+                e.StateStore(self.root, artifact_directory=alias)
+            directory.chmod(0o755)
+            with self.assertRaises(e.Invalid):
+                e.StateStore(self.root, artifact_directory=directory)
+
     def test_private_modes_and_symlink_rejected(self):
         path = self.store.path(self.state['runId'])
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)

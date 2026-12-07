@@ -101,7 +101,7 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
               if (scopes.isEmpty()) return Mono.just(false);
               if (!targetAdmin
                   && !(global
-                          ? Set.of("tenants:select", "tenants:create", "account:read")
+                          ? Set.of("tenants:select", "tenants:create", "account:read", "account:write")
                           : Set.of("read", "write"))
                       .containsAll(scopes)) return Mono.just(false);
               String sql;
@@ -137,7 +137,7 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
                         + " u.auth_version=:generation AND u.status='ACTIVE'";
               } else {
                 sql =
-                    "SELECT ARRAY['tenants:select','tenants:create','account:read']::text[] AS"
+                    "SELECT ARRAY['tenants:select','tenants:create','account:read','account:write']::text[] AS"
                         + " scopes FROM taska.web_sessions w JOIN taska.users u ON u.id=w.user_id"
                         + " WHERE w.id=:credential AND w.user_id=:user AND w.state='ACTIVE' AND"
                         + " w.revoked_at IS NULL AND w.expires_at>:now AND"

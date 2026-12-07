@@ -49,7 +49,7 @@ public final class GatewayCredentialResolver {
           "setPlatformBlock");
   private static final Set<String> WEB_TENANT_SCOPES = Set.of("read", "write");
   private static final Set<String> WEB_GLOBAL_SCOPES =
-      Set.of("tenants:select", "tenants:create", "account:read");
+      Set.of("tenants:select", "tenants:create", "account:read", "account:write");
 
   public GatewayCredentialResolver(
       DatabaseClient db,

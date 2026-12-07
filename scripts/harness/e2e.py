@@ -115,14 +115,20 @@ def mutex(path, wait=False):
 
 class StateStore:
     """HMAC binds registry/environment to this checkout. The key is never in state/report."""
-    def __init__(self, root):
+    def __init__(self, root, *, artifact_directory=None):
         self.root = Path(root).resolve()
-        self.directory = self.root / 'target/harness-e2e'
-        if self.directory.is_symlink() or (self.root / 'target').is_symlink():
-            raise Invalid('Artifact directory cannot be a symlink')
-        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if self.directory.stat().st_uid != os.getuid() or self.directory.stat().st_mode & 0o077:
-            raise Invalid('Artifact directory must be private (0700)')
+        default_directory = self.root / 'target/harness-e2e'
+        self.directory = default_directory if artifact_directory is None else Path(artifact_directory)
+        # Расположение артефактов не меняет checkout в подписанном состоянии и общий build lock.
+        if not self.directory.is_absolute() or (self.root / 'target').is_symlink():
+            raise Invalid('Artifact directory must be absolute and cannot use a symlink')
+        for directory in {default_directory, self.directory}:
+            if directory.is_symlink() or directory.resolve() != directory:
+                raise Invalid('Artifact directory cannot be a symlink')
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
+                raise Invalid('Artifact directory must be private (0700)')
+        self.build_lock = default_directory / '.build-lock'
         self.keyfile = self.directory / '.state-key'
         # Publish a complete key atomically. Parallel first runs never observe an empty file.
         tmp_key = self.directory / ('.key-' + secrets.token_hex(8))
@@ -416,7 +422,7 @@ class Local:
         if not self.state['dockerDaemon']:
             raise Blocked('Docker daemon identity unavailable')
         self.store.save(self.state)
-        with mutex(self.store.directory / '.build-lock', wait=True):
+        with mutex(self.store.build_lock, wait=True):
             run_command(['./mvnw', '-B', '-ntp', '-pl', ','.join(MODULES), '-am', 'package', '-DskipTests'], self.root, 1800)
             jars = self.dir / 'jars'
             jars.mkdir()
