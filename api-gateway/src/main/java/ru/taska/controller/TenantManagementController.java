@@ -5,10 +5,17 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.ChangeMemberRoleRequest;
+import ru.taska.api.b2b.v1.ChangeMemberStateRequest;
 import ru.taska.domain.EndpointSecurity;
 import ru.taska.domain.GatewayContext;
 import ru.taska.filter.GatewayRequestExecutor;
@@ -16,7 +23,7 @@ import ru.taska.service.TenantManagementClient;
 import ru.taska.service.TenantRestViews;
 
 /**
- * TAS-536 publishes the agreed ready operations; deferred login/invitation/recovery stay separate.
+ * Публичные операции компаний и веб-сессий.
  */
 @RestController
 public class TenantManagementController {
@@ -81,6 +88,31 @@ public class TenantManagementController {
           return TenantRestInput.body(e, Set.of("refreshToken"))
               .flatMap(b -> client.refresh(TenantRestInput.text(b, "refreshToken", 512), mutation));
         });
+  }
+
+  @PostMapping("/api/v1/auth/web-sessions")
+  public Mono<ResponseEntity<Object>> startWebSession(ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PUBLIC, c -> {
+      var mutation = TenantRestInput.mutation(e, false);
+      return TenantRestInput.body(e, Set.of("email", "password")).flatMap(body ->
+          client.startWebSession(TenantRestInput.text(body, "email", 320),
+              TenantRestInput.text(body, "password", 128), mutation));
+    });
+  }
+
+  @PostMapping("/api/v1/auth/mfa/challenges/{challengeId}/verify")
+  public Mono<ResponseEntity<Object>> verifyAdminMfa(@PathVariable UUID challengeId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PUBLIC, c -> {
+      var mutation = TenantRestInput.mutation(e, false);
+      return TenantRestInput.body(e, Set.of("code")).flatMap(body ->
+          client.verifyAdminMfa(challengeId, TenantRestInput.text(body, "code", 8), mutation));
+    });
+  }
+
+  @PostMapping("/api/v1/auth/mfa/challenges/{challengeId}/resend")
+  public Mono<ResponseEntity<Object>> resendAdminMfa(@PathVariable UUID challengeId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PUBLIC,
+        c -> client.resendAdminMfa(challengeId, TenantRestInput.mutation(e, false)));
   }
 
   @PostMapping("/api/v1/tenants")

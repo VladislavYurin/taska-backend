@@ -1,24 +1,33 @@
 package ru.taska.oauth;
 
+import java.time.Clock;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Mono;
 import ru.taska.dto.AuthResponseDto;
-import ru.taska.entity.*;
-import ru.taska.repository.*;
+import ru.taska.entity.Credential;
+import ru.taska.entity.CredentialType;
+import ru.taska.entity.User;
+import ru.taska.entity.UserCreatedVia;
+import ru.taska.entity.UserStatus;
+import ru.taska.mapper.UserMapper;
+import ru.taska.repository.CredentialRepository;
+import ru.taska.repository.InviteTokenRepository;
+import ru.taska.repository.OutboxEventRepository;
+import ru.taska.repository.UserRepository;
 import ru.taska.security.JwtService;
 import ru.taska.security.RefreshTokenService;
 import ru.taska.service.AccountLockService;
-import ru.taska.mapper.UserMapper;
 import ru.taska.util.DisplayNames;
-import java.time.Clock;
-import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
 public class OAuthAccountService {
+    @org.springframework.beans.factory.annotation.Value("${taska.b2b.sessions.enabled:false}")
+    private boolean nativeWebSessions;
     private final UserRepository users;
     private final CredentialRepository credentials;
     private final InviteTokenRepository invitations;
@@ -83,6 +92,8 @@ public class OAuthAccountService {
         });
     }
     private void checkStatus(User user) {
+        if (nativeWebSessions && user.getGlobalRole() == ru.taska.domain.GlobalRole.GLOBAL_ADMIN)
+            throw OAuthErrors.failure("MFA_REQUIRED");
         if (user.getStatus() == UserStatus.BLOCKED) throw OAuthErrors.failure("ACCOUNT_BLOCKED");
         if (user.getStatus() == UserStatus.LOCKED && user.getLockedUntil() != null && user.getLockedUntil().isAfter(clock.instant()))
             throw OAuthErrors.locked(user.getLockedUntil());

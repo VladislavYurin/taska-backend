@@ -11,12 +11,16 @@ import trusted_rpc_e2e as t
 from notification_inbox_e2e import NotificationInboxLocal
 
 class NotificationDeliveryLocal(NotificationInboxLocal):
+    def smtp_environment(self):
+        return {}
+
     def compose(self, *args, timeout=600, input_text=None):
         if self.compose_file.exists() and args and args[0] in ('create', 'up'):
             config = json.loads(self.compose_file.read_text())
             if 'fake-smtp' not in config['services']:
                 config['services']['fake-smtp'] = {
                     'image': 'python:3.13-alpine', 'command': ['python', '/fixture/fake_smtp.py'],
+                    'environment': self.smtp_environment(),
                     'volumes': [str(self.root / 'scripts/harness/fake_notification_smtp.py') + ':/fixture/fake_smtp.py:ro'],
                     'ports': ['127.0.0.1::8025'], 'labels': {e.LABEL: self.state['ownerNonce']}, 'networks': ['default']}
                 self.compose_file.write_text(json.dumps(config))

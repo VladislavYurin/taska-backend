@@ -3,7 +3,6 @@ info:
   x-tas-536-scope:
     readyOperations: 15
     deferred:
-      startWebSession: TAS-328
       invitationsListAndCreate: TAS-335
       invitationsAcceptAndPreview: TAS-336
       invitationsResendAndRevoke: TAS-339
@@ -927,7 +926,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '403':
-          description: PERMISSION_DENIED with details.reason ACCOUNT_BLOCKED, ACCOUNT_LOCKED (also details.lockedUntil as UTC date-time), or SIGNUP_DISABLED
+          description: PERMISSION_DENIED с details.reason ACCOUNT_BLOCKED, ACCOUNT_LOCKED (с details.lockedUntil), SIGNUP_DISABLED или MFA_REQUIRED для администратора при включённых native web-сессиях.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
@@ -5922,6 +5921,153 @@ paths:
         операцию создания; чтение удаления проекта сохраняет actor/admin authority.
         Ошибка зависимости не маскируется поиском у другого владельца.
 
+  "/api/v1/auth/web-sessions":
+    post:
+      operationId: startWebSession
+      summary: Начать глобальную веб-сессию
+      tags:
+      - Tenant Management
+      x-policy: PUBLIC_AUTH
+      x-implementation-tas:
+      - TAS-328
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResultDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordLoginRequestDto'
+
+  "/api/v1/auth/mfa/challenges/{challengeId}/verify":
+    post:
+      operationId: verifyAdminMfa
+      summary: Подтвердить код входа администратора
+      tags:
+      - Tenant Management
+      x-policy: MFA_CHALLENGE
+      x-implementation-tas:
+      - TAS-328
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessSessionDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security: []
+      parameters:
+      - name: challengeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfaVerifyRequestDto'
+
+  "/api/v1/auth/mfa/challenges/{challengeId}/resend":
+    post:
+      operationId: resendAdminMfa
+      summary: Повторно отправить код входа администратора
+      tags:
+      - Tenant Management
+      x-policy: MFA_CHALLENGE
+      x-implementation-tas:
+      - TAS-328
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfaChallengeDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security: []
+      parameters:
+      - name: challengeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+
   "/api/v1/auth/web-sessions/refresh":
     post:
       operationId: refreshWebSession
@@ -6549,6 +6695,68 @@ components:
       oneOf:
       - "$ref": "#/components/schemas/TenantAggregateQuotaBoundedDto"
       - "$ref": "#/components/schemas/TenantAggregateQuotaUnlimitedDto"
+    PasswordLoginRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+      required:
+      - email
+      - password
+    MfaChallengeDto:
+      type: object
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        purpose:
+          type: string
+          enum:
+          - ADMIN_LOGIN
+        expiresAt:
+          type: string
+          format: date-time
+        delivery:
+          type: string
+          enum:
+          - EMAIL
+        maskedDestination:
+          type: string
+          minLength: 1
+          maxLength: 254
+        retryAfterSeconds:
+          type: integer
+          minimum: 0
+      required:
+      - challengeId
+      - purpose
+      - expiresAt
+      - delivery
+      - maskedDestination
+      - retryAfterSeconds
+    LoginResultDto:
+      oneOf:
+      - $ref: '#/components/schemas/AccessSessionDto'
+      - $ref: '#/components/schemas/MfaChallengeDto'
+      description: После первого фактора GLOBAL_ADMIN получает запрос подтверждения почты. Сессия выдаётся после проверки кода.
+    MfaVerifyRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          minLength: 8
+          maxLength: 8
+          pattern: ^[0-9]{8}$
+      required:
+      - code
     AccessSessionDto:
       type: object
       additionalProperties: false
@@ -6702,6 +6910,10 @@ components:
       enum:
       - AUTHENTICATION_REQUIRED
       - MFA_REQUIRED
+      - MFA_DESTINATION_UNVERIFIED
+      - INVALID_MFA_CHALLENGE
+      - INVALID_MFA_CODE
+      - MFA_RETRY_LATER
       - TOKEN_REVOKED
       - TENANT_REQUIRED
       - TENANT_MISMATCH

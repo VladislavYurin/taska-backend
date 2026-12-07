@@ -1,11 +1,17 @@
 package ru.taska.oauth;
 
-import jakarta.servlet.http.*;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.security.*;
-import java.util.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -13,10 +19,13 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.security.web.authentication.session.ChangeSessionIdAuthenticationStrategy;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
+import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 import org.springframework.security.web.savedrequest.RequestCache;
-import org.springframework.security.web.csrf.*;
 import org.springframework.stereotype.Controller;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.util.UriComponentsBuilder;
 
 @Controller
@@ -25,7 +34,7 @@ public class SocialLoginController {
   private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(SocialLoginController.class);
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final Set<String> ERRORS = Set.of("STATE_INVALID", "SIGNUP_REQUIRED", "ACCOUNT_BLOCKED", "ACCOUNT_LOCKED",
-      "EMAIL_NOT_VERIFIED", "PROVIDER_UNAVAILABLE", "PROVIDER_CANCELLED", "RATE_LIMITED");
+      "EMAIL_NOT_VERIFIED", "PROVIDER_UNAVAILABLE", "PROVIDER_CANCELLED", "RATE_LIMITED", "MFA_REQUIRED");
   private final SocialIdentityClient identity;
   private final OAuthServerProperties policy;
   private final RequestCache requests;

@@ -135,7 +135,8 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
                         + " s.membership_version=:memberVersion AND s.revoked_at IS NULL AND"
                         + " s.expires_at>:now AND w.state='ACTIVE' AND w.revoked_at IS NULL AND"
                         + " w.expires_at>:now AND w.auth_version=:generation AND"
-                        + " u.auth_version=:generation AND u.status='ACTIVE'";
+                        + " u.auth_version=:generation AND u.status='ACTIVE'"
+                        + " AND (u.global_role<>'GLOBAL_ADMIN' OR w.assurance='ADMIN_EMAIL_MFA')";
               } else {
                 sql =
                     "SELECT"
@@ -144,7 +145,8 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
                         + " u.id=w.user_id WHERE w.id=:credential AND w.user_id=:user AND"
                         + " w.state='ACTIVE' AND w.revoked_at IS NULL AND w.expires_at>:now AND"
                         + " w.auth_version=:generation AND u.auth_version=:generation AND"
-                        + " u.status='ACTIVE'";
+                        + " u.status='ACTIVE'"
+                        + " AND (u.global_role<>'GLOBAL_ADMIN' OR w.assurance='ADMIN_EMAIL_MFA')";
               }
               var query =
                   db.sql(sql)

@@ -1,7 +1,12 @@
 package ru.taska.service;
 
 import com.google.protobuf.Message;
-import io.grpc.*;
+import io.grpc.Channel;
+import io.grpc.ClientInterceptor;
+import io.grpc.ManagedChannel;
+import io.grpc.Metadata;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.grpc.stub.MetadataUtils;
 import java.util.Map;
 import java.util.Set;
@@ -14,10 +19,62 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.AccessSession;
+import ru.taska.api.b2b.v1.AuthSessionServiceGrpc;
+import ru.taska.api.b2b.v1.BillingServiceGrpc;
+import ru.taska.api.b2b.v1.CancelTenantCreationRpcRequest;
+import ru.taska.api.b2b.v1.ChangeMemberRoleRequest;
+import ru.taska.api.b2b.v1.ChangeMemberStateRequest;
+import ru.taska.api.b2b.v1.ConfirmedAction;
+import ru.taska.api.b2b.v1.CreateTenantRequest;
+import ru.taska.api.b2b.v1.CreateTenantResponse;
+import ru.taska.api.b2b.v1.CreateTenantRpcRequest;
+import ru.taska.api.b2b.v1.CreateTenantSessionRpcRequest;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.Entitlement;
+import ru.taska.api.b2b.v1.GetEntitlementRpcRequest;
+import ru.taska.api.b2b.v1.GetProjectTaskQuotaRpcRequest;
+import ru.taska.api.b2b.v1.GetTenantOperationRpcRequest;
+import ru.taska.api.b2b.v1.GetTenantQuotasRpcRequest;
+import ru.taska.api.b2b.v1.LeaveTenantRpcRequest;
+import ru.taska.api.b2b.v1.ListBillingPlansRpcRequest;
+import ru.taska.api.b2b.v1.LoginResult;
+import ru.taska.api.b2b.v1.Membership;
+import ru.taska.api.b2b.v1.MfaChallenge;
+import ru.taska.api.b2b.v1.MfaVerifyRequest;
+import ru.taska.api.b2b.v1.MutationOptions;
+import ru.taska.api.b2b.v1.Operation;
+import ru.taska.api.b2b.v1.PageRequest;
+import ru.taska.api.b2b.v1.PasswordLoginRequest;
+import ru.taska.api.b2b.v1.PlanVersionPage;
+import ru.taska.api.b2b.v1.ProjectQuotaReadServiceGrpc;
+import ru.taska.api.b2b.v1.QuotaSnapshot;
+import ru.taska.api.b2b.v1.QuotaUsage;
+import ru.taska.api.b2b.v1.ReactorAuthSessionServiceGrpc;
+import ru.taska.api.b2b.v1.ReactorBillingServiceGrpc;
+import ru.taska.api.b2b.v1.ReactorProjectQuotaReadServiceGrpc;
+import ru.taska.api.b2b.v1.ReactorTenantServiceGrpc;
+import ru.taska.api.b2b.v1.RefreshSessionRequest;
+import ru.taska.api.b2b.v1.RefreshWebSessionRpcRequest;
+import ru.taska.api.b2b.v1.RemoveTenantMemberRpcRequest;
+import ru.taska.api.b2b.v1.RequestContext;
+import ru.taska.api.b2b.v1.ResendAdminMfaRpcRequest;
+import ru.taska.api.b2b.v1.RevokeTenantSessionRpcRequest;
+import ru.taska.api.b2b.v1.SetTenantMemberRoleRpcRequest;
+import ru.taska.api.b2b.v1.SetTenantMemberStateRpcRequest;
+import ru.taska.api.b2b.v1.StartWebSessionRpcRequest;
+import ru.taska.api.b2b.v1.Tenant;
+import ru.taska.api.b2b.v1.TenantSelectionRequest;
+import ru.taska.api.b2b.v1.TenantServiceGrpc;
+import ru.taska.api.b2b.v1.VerifyAdminMfaRpcRequest;
 import ru.taska.config.props.GrpcClientProperties;
 import ru.taska.domain.GatewayContext;
-import ru.taska.security.tenant.*;
+import ru.taska.security.tenant.ManagedRpcTrust;
+import ru.taska.security.tenant.ManagedServiceContexts;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.RpcContextSecurity;
+import ru.taska.security.tenant.TrustedRpcChannels;
+import ru.taska.security.tenant.VerifiedTenantContext;
 
 /** Thin signed adapters; the existing owning services retain all mutation and ACL decisions. */
 @Service
@@ -224,6 +281,30 @@ public class TenantManagementClient implements AutoCloseable {
                           .build());
             })
         .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+  }
+
+  public Mono<LoginResult> startWebSession(String email, String password, MutationOptions mutation) {
+    return Mono.defer(() -> {
+      guard();
+      return sessions().startWebSession(StartWebSessionRpcRequest.newBuilder().setMutation(mutation)
+          .setPayload(PasswordLoginRequest.newBuilder().setEmail(email).setPassword(password)).build());
+    }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+  }
+
+  public Mono<AccessSession> verifyAdminMfa(UUID challenge, String code, MutationOptions mutation) {
+    return Mono.defer(() -> {
+      guard();
+      return sessions().verifyAdminMfa(VerifyAdminMfaRpcRequest.newBuilder().setMutation(mutation)
+          .setChallengeId(challenge.toString()).setPayload(MfaVerifyRequest.newBuilder().setCode(code)).build());
+    }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+  }
+
+  public Mono<MfaChallenge> resendAdminMfa(UUID challenge, MutationOptions mutation) {
+    return Mono.defer(() -> {
+      guard();
+      return sessions().resendAdminMfa(ResendAdminMfaRpcRequest.newBuilder()
+          .setChallengeId(challenge.toString()).setMutation(mutation).build());
+    }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
   }
 
   public Mono<CreateTenantResponse> createTenant(

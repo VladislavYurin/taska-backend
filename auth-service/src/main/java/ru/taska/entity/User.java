@@ -65,6 +65,11 @@ public class User {
     @Builder.Default
     private long profileVersion = 1;
 
+    @Column("auth_version")
+    @org.springframework.data.annotation.ReadOnlyProperty
+    @Builder.Default
+    private long authVersion = 1;
+
     @Column("created_via")
     @Builder.Default
     private UserCreatedVia createdVia = UserCreatedVia.INVITATION;

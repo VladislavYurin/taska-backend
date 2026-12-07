@@ -14,6 +14,7 @@ final class RestErrorContract {
           "/api/v1/admin/tenants/.*",
           "/api/v1/auth/tenant-sessions(?:/.*)?",
           "/api/v1/auth/web-sessions(?:/refresh)?",
+          "/api/v1/auth/mfa/challenges/[^/]+/(?:verify|resend)",
           "/api/v1/account/tenant-tokens",
           "/api/v1/auth/tenant-oauth-consents");
 

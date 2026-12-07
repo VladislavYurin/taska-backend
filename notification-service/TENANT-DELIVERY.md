@@ -83,11 +83,11 @@ active, expiry и короткий validUntil <=5 секунд, затем email
 Несовпадение любого identity field закрывает отправку. active=false/expiry терминальны.
 Private secret держится только в памяти transport и не попадает в logs/SQL/errors.
 
-Реализация producer для создания/отзыва invitation — TAS-335/339, для recovery — TAS-327,
-для login — TAS-328. Эти задачи используют опубликованный queue/source contract и closed
-purpose template; пока Prepare отсутствует/недоступен, worker делает bounded retry и не
-отправляет письмо по данным события. Успешный private source проверяется с fake source
-в PostgreSQL integration tests; его будущая реальная producer реализация здесь не заявлена.
+Реализация producer для создания/отзыва invitation относится к TAS-335/339, для recovery к TAS-327.
+Вход администратора использует этот контракт в [TAS-328](../auth-service/ADMIN-EMAIL-MFA.md).
+При недоступности Prepare worker повторяет попытку в установленных пределах. Данные события
+сами по себе не разрешают отправку письма. PostgreSQL-тесты очереди используют тестовый источник,
+а сквозной сценарий TAS-328 проверяет реальный источник auth-service через mTLS/JWS.
 
 ## Проверки и rollout
 

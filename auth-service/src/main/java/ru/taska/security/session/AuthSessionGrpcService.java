@@ -10,11 +10,15 @@ import ru.taska.api.b2b.v1.AccessSession;
 import ru.taska.api.b2b.v1.CreateTenantSessionRpcRequest;
 import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.LoginResult;
+import ru.taska.api.b2b.v1.MfaChallenge;
 import ru.taska.api.b2b.v1.ReactorAuthSessionServiceGrpc;
 import ru.taska.api.b2b.v1.RefreshWebSessionRpcRequest;
+import ru.taska.api.b2b.v1.ResendAdminMfaRpcRequest;
 import ru.taska.api.b2b.v1.RevokeTenantSessionRpcRequest;
 import ru.taska.api.b2b.v1.RevokeWebSessionRpcRequest;
 import ru.taska.api.b2b.v1.StartWebSessionRpcRequest;
+import ru.taska.api.b2b.v1.VerifyAdminMfaRpcRequest;
+import ru.taska.domain.GlobalRole;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.security.tenant.RpcContextBridge;
@@ -29,12 +33,14 @@ public class AuthSessionGrpcService
   private final AuthService auth;
   private final WebSessionStore sessions;
   private final TenantAccessIssuer issuer;
+  private final AdminMfaStore mfa;
 
   public AuthSessionGrpcService(
-      AuthService auth, WebSessionStore sessions, TenantAccessIssuer issuer) {
+      AuthService auth, WebSessionStore sessions, TenantAccessIssuer issuer, AdminMfaStore mfa) {
     this.auth = auth;
     this.sessions = sessions;
     this.issuer = issuer;
+    this.mfa = mfa;
   }
 
   private static UUID id(String raw) {
@@ -56,7 +62,7 @@ public class AuthSessionGrpcService
             .setRefreshToken(issued.refreshToken())
             .setTokenType(AccessSession.TokenTypeValue.TOKEN_TYPE_Bearer)
             .setExpiresIn(issuer.expiresIn(issued))
-            .setMfaVerified(false);
+            .setMfaVerified(issued.mfaVerified());
     if (issued.tenantId() != null) result.setTenantId(issued.tenantId().toString());
     return result.build();
   }
@@ -75,13 +81,28 @@ public class AuthSessionGrpcService
                 return Mono.error(
                     new DomainException(DomainStatus.INVALID_ARGUMENT, "Missing login fields"));
               UUID key = id(req.getMutation().getIdempotencyKey());
-              return auth.authenticateOAuthCredentials(
+              return auth.authenticateWebCredentials(
                       req.getPayload().getEmail(), req.getPayload().getPassword())
-                  .flatMap(user -> sessions.openGlobal(id(user.getUserId()), "PASSWORD", key))
-                  .map(
-                      issued ->
-                          LoginResult.newBuilder().setAccessSession(response(issued)).build());
+                  .flatMap(user -> user.getGlobalRole() == GlobalRole.GLOBAL_ADMIN
+                      ? mfa.start(user.getId(), user.getAuthVersion(), key)
+                          .map(challenge -> LoginResult.newBuilder().setMfaChallenge(challenge).build())
+                      : sessions.openGlobal(user.getId(), "PASSWORD", key, user.getAuthVersion())
+                          .map(issued -> LoginResult.newBuilder().setAccessSession(response(issued)).build()));
             }));
+  }
+
+  @Override
+  public Mono<AccessSession> verifyAdminMfa(Mono<VerifyAdminMfaRpcRequest> request) {
+    return errors(request.flatMap(req -> {
+      UUID key = id(req.getMutation().getIdempotencyKey());
+      return mfa.verify(id(req.getChallengeId()), key, req.getPayload().getCode()).map(this::response);
+    }));
+  }
+
+  @Override
+  public Mono<MfaChallenge> resendAdminMfa(Mono<ResendAdminMfaRpcRequest> request) {
+    return errors(request.flatMap(req ->
+        mfa.resend(id(req.getChallengeId()), id(req.getMutation().getIdempotencyKey()))));
   }
 
   @Override

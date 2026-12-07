@@ -237,6 +237,10 @@ public final class GatewayCredentialResolver {
                   .switchIfEmpty(Mono.error(rejected()))
                   .flatMap(
                       facts -> {
+                        if ("GLOBAL_ADMIN".equals(facts.globalRole())
+                            && !"ADMIN_EMAIL_MFA".equals(facts.assurance()))
+                          return Mono.error(new DomainException(DomainStatus.PERMISSION_DENIED, "MFA_REQUIRED",
+                              java.util.Map.of("code", "MFA_REQUIRED")));
                         if (global && target != null) {
                           if (!"GLOBAL_ADMIN".equals(facts.globalRole()))
                             return Mono.error(
@@ -244,12 +248,6 @@ public final class GatewayCredentialResolver {
                                     DomainStatus.PERMISSION_DENIED,
                                     "ADMIN_GRANT_REQUIRED",
                                     java.util.Map.of("code", "ADMIN_GRANT_REQUIRED")));
-                          if (!"ADMIN_EMAIL_MFA".equals(facts.assurance()))
-                            return Mono.error(
-                                new DomainException(
-                                    DomainStatus.PERMISSION_DENIED,
-                                    "MFA_REQUIRED",
-                                    java.util.Map.of("code", "MFA_REQUIRED")));
                           var adminScope =
                               AdminScope.newBuilder()
                                   .setKind(AdminScope.KindValue.KIND_TENANT_SET)

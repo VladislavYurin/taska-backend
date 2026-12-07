@@ -11,14 +11,16 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.grpc.server.GlobalServerInterceptor;
 import org.springframework.stereotype.Component;
 import ru.taska.api.b2b.v1.AuthSessionServiceGrpc;
+import ru.taska.api.b2b.v1.PrivateDeliverySourceServiceGrpc;
 import ru.taska.security.tenant.RpcContextSecurity;
 import ru.taska.security.tenant.TenantServerInterceptor;
 
-/** Only tenant-session commands need a verified delegated context. */
+/** Проверяет контекст tenant-сессий и канал выдачи секрета почтовому worker. */
 @Component
 @GlobalServerInterceptor
 public final class AuthSessionInterceptor implements ServerInterceptor {
   private final ServerInterceptor guarded;
+  private static final String PREPARE = PrivateDeliverySourceServiceGrpc.getPrepareMethod().getFullMethodName();
 
   public AuthSessionInterceptor(
       ObjectProvider<RpcContextSecurity> provider,
@@ -44,7 +46,8 @@ public final class AuthSessionInterceptor implements ServerInterceptor {
                     AuthSessionServiceGrpc.getCreateTenantSessionMethod().getFullMethodName(),
                         new RpcContextSecurity.Policy(false, true),
                     AuthSessionServiceGrpc.getRevokeTenantSessionMethod().getFullMethodName(),
-                        new RpcContextSecurity.Policy(false, true)),
+                        new RpcContextSecurity.Policy(false, true),
+                    PREPARE, new RpcContextSecurity.Policy(false, false)),
                 environment);
   }
 
@@ -52,7 +55,8 @@ public final class AuthSessionInterceptor implements ServerInterceptor {
   public <Q, S> ServerCall.Listener<Q> interceptCall(
       ServerCall<Q, S> call, Metadata headers, ServerCallHandler<Q, S> next) {
     String name = call.getMethodDescriptor().getFullMethodName();
-    if (name.equals(AuthSessionServiceGrpc.getCreateTenantSessionMethod().getFullMethodName())
+    if (name.equals(PREPARE)
+        || name.equals(AuthSessionServiceGrpc.getCreateTenantSessionMethod().getFullMethodName())
         || name.equals(AuthSessionServiceGrpc.getRevokeTenantSessionMethod().getFullMethodName())
         || name.equals(AuthSessionServiceGrpc.getRevokeWebSessionMethod().getFullMethodName()))
       return guarded.interceptCall(call, headers, next);
