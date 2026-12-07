@@ -40,6 +40,9 @@ Credential errors сохраняют `details.code`; общий пересмот
 Tenant PAT/OAuth идут сразу в project owner: provisioning допускает только web session.
 Для глобального web actor project fallback заново запрашивает у auth текущие права
 администратора и MFA; он не преобразует account scope в tenant authority сам.
+Если эта дополнительная admin-проверка отказывает в доступе, сохраняется исходный
+404 tenant owner: недоступная/чужая операция не становится видимой через fallback.
+Это не маскирует первичные credential errors, UNAUTHENTICATED или UNAVAILABLE.
 
 ## Подключение
 

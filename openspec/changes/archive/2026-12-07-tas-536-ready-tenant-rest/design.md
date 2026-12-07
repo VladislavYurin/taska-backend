@@ -41,3 +41,7 @@ PROJECT выполняется от tenant-service по exact projectQuotaInvent
 разрешает project OPEN/PROVISION, пользовательский список проектов или project quota
 без ACL. Billing entitlement отдельно проверяет current membership; financial документы
 не получают этого допуска. Native issue профиль регистрирует готовый ProjectQuotaReadService.
+
+Дополнительный global admin fallback после tenant NOT_FOUND сохраняет исходный 404
+при PERMISSION_DENIED: иначе чужая creation operation меняет контракт на admin error.
+Первичный credential denial, UNAUTHENTICATED и UNAVAILABLE не маскируются.

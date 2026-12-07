@@ -42,6 +42,11 @@ class TenantManagementLocal(ProjectDeletionLocal):
                     self.startup_dns_retries.append(name)
                     print(json.dumps({'ownedStartupRetry': name, 'reason': 'database DNS'}), flush=True)
                     time.sleep(3)
+                    # Restarting reuses the failed network endpoint. Recreate only this owned
+                    # container and restore its read-only trust files before the next attempt.
+                    self.compose('rm', '--stop', '--force', name, timeout=60)
+                    self.compose('create', '--no-deps', name, timeout=180)
+                    self.compose('cp', str(self.material / 'trust-install'), name + ':/run/trust')
 
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
