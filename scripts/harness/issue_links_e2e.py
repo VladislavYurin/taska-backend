@@ -52,9 +52,10 @@ class IssueLinksLocal(IssueMetadataLocal):
         self.ready(member, path)
         self.ready(viewer, path)
 
+        # Отсутствие project membership скрывает проект (404); VIEWER видит его, но не пишет (403).
         before = self.link_state(tenant)
         for client, endpoint, expected in ((member, foreign_issues[0], 404), (member, hidden_issue, 404),
-                                           (viewer, target, 403), (outside, target, 403)):
+                                           (viewer, target, 403), (outside, target, 404)):
             response = client.expect('POST', path, expected, {'targetIssueId': endpoint, 'linkType': 'BLOCKS'})
             e.require(b'Owned inaccessible title' not in response.body, 'Refusal disclosed target title')
             e.require(self.link_state(tenant) == before, 'Denied create changed state')
