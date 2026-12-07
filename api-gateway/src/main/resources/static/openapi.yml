@@ -6217,6 +6217,47 @@ paths:
           default: 50
       x-pat-scope: read
 
+  "/api/v1/tenants/{tenantId}/billing/subscription":
+    get:
+      operationId: getSubscription
+      x-tas-483-ready-contract: >-
+        Current tenant-bound owner or explicitly scoped administrator, verified through primary authority. Current and announced conditions are separate; financial history remains immutable.
+      summary: getSubscription
+      tags:
+      - Tenant Management
+      x-policy: OWNER_OR_ADMIN_READ
+      x-implementation-tas:
+      - TAS-483
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/SubscriptionDto"
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      x-pat-scope: read
+
   "/api/v1/tenants/{tenantId}/billing/entitlement":
     get:
       operationId: getEntitlement
@@ -6897,6 +6938,89 @@ components:
       - createdAt
       - updatedAt
       x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    SubscriptionDto:
+      type: object
+      additionalProperties: false
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+        planVersionId:
+          type: string
+          format: uuid
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: ^(0|[1-9][0-9]{0,18})$
+        currentPeriodId:
+          type: string
+          format: uuid
+        paidThrough:
+          description: Exclusive end instant of current paid coverage. Absent for FREE and before first payment. Expired history may retain a past end; presence alone grants no access.
+          type: string
+          format: date-time
+        anchorDay:
+          type: integer
+          minimum: 1
+          maximum: 31
+        renewalCancelled:
+          type: boolean
+        scheduledPlanVersionId:
+          type: string
+          format: uuid
+        scheduledEffectiveAt:
+          type: string
+          format: date-time
+        autopayState:
+          type: string
+          enum:
+          - DISABLED
+          - CONSENTED
+          - SUSPENDED
+        announcedTerms:
+          $ref: '#/components/schemas/PlanTermsNoticeDto'
+        currentTerms:
+          $ref: '#/components/schemas/PlanVersionDto'
+      required:
+      - tenantId
+      - planVersionId
+      - version
+      - renewalCancelled
+      - autopayState
+    PlanTermsNoticeDto:
+      type: object
+      additionalProperties: false
+      description: Next mandatory catalog change. A missing effectiveAt means durable inbox or paid anchor is still pending.
+      properties:
+        source: {type: string, enum: [CATALOG_NOTICE], description: Catalog warning; voluntary changes use scheduled fields.}
+        id:
+          type: string
+          format: uuid
+        plan:
+          $ref: '#/components/schemas/PlanVersionDto'
+        state:
+          type: string
+          enum:
+          - PENDING_INBOX
+          - NOTICE_CREATED
+        warningSeconds:
+          type: integer
+          format: int64
+          minimum: 86400
+          maximum: 31536000
+        inboxCreatedAt:
+          type: string
+          format: date-time
+        effectiveAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - plan
+      - state
+      - warningSeconds
+
     PlanVersionDto:
       type: object
       additionalProperties: false
@@ -8762,6 +8886,7 @@ components:
         - PERSONAL_ACCESS_TOKEN_CREATED
         - PERSONAL_ACCESS_TOKEN_REVOKED
         - BILLING_NOTICE
+        - PLAN_TERMS_NOTICE
         - USER_PASSWORD_CHANGED
         - ISSUE_COMMENT_CREATED
         - ISSUE_COMMENT_UPDATED

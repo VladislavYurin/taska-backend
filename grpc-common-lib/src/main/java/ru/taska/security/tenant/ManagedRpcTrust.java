@@ -93,6 +93,7 @@ public final class ManagedRpcTrust implements RpcContextSecurity.Keys {
           "provisioning",
           "outbox",
           "billing",
+          "BILLING_PLAN_TERMS",
           "admin",
           "membership",
           "ACCOUNT_RECOVERY",

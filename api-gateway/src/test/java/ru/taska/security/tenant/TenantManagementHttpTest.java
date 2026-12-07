@@ -97,6 +97,78 @@ class TenantManagementHttpTest {
   }
 
   @Test
+  void subscriptionShowsCurrentAndAnnouncedTermsSeparatelyFromVoluntarySchedule() {
+    UUID current = UUID.randomUUID(), next = UUID.randomUUID();
+    var plan =
+        PlanVersion.newBuilder()
+            .setId(current.toString())
+            .setCode("FREE")
+            .setVersion("1")
+            .setName("Free")
+            .setKind(PlanVersion.KindValue.KIND_FREE)
+            .setPeriod(PlanVersion.PeriodValue.PERIOD_NONE)
+            .setState(PlanVersion.StateValue.STATE_PUBLISHED)
+            .setPrice(
+                Money.newBuilder()
+                    .setCurrency(Money.CurrencyValue.CURRENCY_EUR)
+                    .setAmountMinor("0")
+                    .setExponent(2))
+            .build();
+    var result =
+        Subscription.newBuilder()
+            .setTenantId(tenant.toString())
+            .setPlanVersionId(current.toString())
+            .setVersion("1")
+            .setAutopayState(Subscription.AutopayStateValue.AUTOPAY_STATE_DISABLED)
+            .setCurrentTerms(plan)
+            .setScheduledPlanVersionId(UUID.randomUUID().toString())
+            .setScheduledEffectiveAt("2027-03-01T00:00:00Z")
+            .setAnnouncedTerms(
+                PlanTermsNotice.newBuilder()
+                    .setSource(PlanTermsNotice.SourceValue.SOURCE_CATALOG_NOTICE)
+                    .setId(UUID.randomUUID().toString())
+                    .setPlan(plan.toBuilder().setId(next.toString()).setVersion("2"))
+                    .setState(PlanTermsNotice.StateValue.STATE_NOTICE_CREATED)
+                    .setWarningSeconds(2592000)
+                    .setInboxCreatedAt("2026-12-07T00:00:00Z")
+                    .setEffectiveAt("2027-01-06T00:00:00Z"))
+            .build();
+    when(client.subscription(eq(tenant), any())).thenReturn(Mono.just(result));
+    http.get()
+        .uri("/api/v1/tenants/" + tenant + "/billing/subscription")
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectHeader()
+        .valueEquals("Cache-Control", "private, no-store")
+        .expectBody()
+        .jsonPath("$.currentTerms.id")
+        .isEqualTo(current.toString())
+        .jsonPath("$.announcedTerms.plan.id")
+        .isEqualTo(next.toString())
+        .jsonPath("$.announcedTerms.source")
+        .isEqualTo("CATALOG_NOTICE")
+        .jsonPath("$.announcedTerms.effectiveAt")
+        .isEqualTo("2027-01-06T00:00:00Z")
+        .jsonPath("$.scheduledEffectiveAt")
+        .isEqualTo("2027-03-01T00:00:00Z");
+  }
+
+  @Test
+  void subscriptionPreservesOwnerDenial() {
+    when(client.subscription(eq(tenant), any()))
+        .thenReturn(
+            Mono.error(
+                Status.PERMISSION_DENIED.withDescription("OWNER_REQUIRED").asRuntimeException()));
+    http.get()
+        .uri("/api/v1/tenants/" + tenant + "/billing/subscription")
+        .exchange()
+        .expectStatus()
+        .isForbidden();
+    verifyNoInteractions(projects);
+  }
+
+  @Test
   void tenantIntegrationsKeepProjectOperationRouting() {
     for (var kind :
         new CredentialKind[] {

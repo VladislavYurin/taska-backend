@@ -236,3 +236,15 @@ python3 scripts/harness/notification_inbox_e2e.py
 Собственные восемь сервисов, REST/mTLS/PostgreSQL и signed cleanup. Scope и ограничения:
 [notification inbox](../../notification-service/TENANT-INBOX.md#повторяемая-проверка).
 Admission/PENDING не доказывают SMTP, Telegram send или Kafka bridge TAS-326.
+
+## Published terms notices (TAS-483)
+
+```sh
+python3 scripts/harness/plan_terms_e2e.py
+```
+
+Owned eight-service REST/mTLS/PostgreSQL/private SMTP, including notification and
+password-recovery regressions. Live admission verifies the future inbox clock and
+frozen email retry. A separate historical-receipt fixture verifies due application,
+READ_ONLY and unchanged counters; mutable-clock PG tests cover the full calendar.
+See [plan terms](../../billing-service/PLAN-TERMS.md). No shared native activation.

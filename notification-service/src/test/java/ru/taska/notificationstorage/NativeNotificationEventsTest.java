@@ -174,6 +174,114 @@ class NativeNotificationEventsTest {
   }
 
   @Test
+  void currentOwnerReceiptSurvivesLostResponseAndOwnerTransferWithoutAnotherLookup() {
+    var request =
+        CreateOwnerNoticeRequest.newBuilder()
+            .setTenantId(tenant.toString())
+            .setNoticeId(id.toString())
+            .setResolveCurrentOwner(true)
+            .setPurpose(CreateOwnerNoticeRequest.PurposeValue.PURPOSE_PLAN_TERMS)
+            .build();
+    String hash =
+        events.hash(
+            List.of(
+                tenant.toString(), id.toString(), "CURRENT_OWNER", request.getPurpose().name()));
+    var receipt =
+        NotificationAdmission.newBuilder()
+            .setEventId(id.toString())
+            .setInboxCreated(1)
+            .setDeliveryRequestsCreated(1)
+            .setMandatoryInboxId(UUID.randomUUID().toString())
+            .setInboxCreatedAt(Instant.now().minusSeconds(10).toString())
+            .build();
+    when(store.receipt(tenant, "billing-service", id, hash)).thenReturn(Mono.just(receipt));
+    assertEquals(
+        receipt,
+        service(
+                "billing-service",
+                "createOwnerNotificationNotice",
+                "NOTIFICATION_INGEST",
+                events.owner(request))
+            .block());
+    assertEquals(
+        receipt,
+        service(
+                "billing-service",
+                "createOwnerNotificationNotice",
+                "NOTIFICATION_INGEST",
+                events.owner(request))
+            .block());
+    verifyNoInteractions(policy, factory);
+    verify(store, times(2)).receipt(tenant, "billing-service", id, hash);
+    verifyNoMoreInteractions(store);
+  }
+
+  @Test
+  void currentOwnerMustStillPassAuthoritativeOwnerFenceBeforeContactOrInbox() {
+    var current = UUID.randomUUID();
+    var request =
+        CreateOwnerNoticeRequest.newBuilder()
+            .setTenantId(tenant.toString())
+            .setNoticeId(id.toString())
+            .setResolveCurrentOwner(true)
+            .setPurpose(CreateOwnerNoticeRequest.PurposeValue.PURPOSE_PLAN_TERMS)
+            .build();
+    when(store.receipt(eq(tenant), eq("billing-service"), eq(id), anyString()))
+        .thenReturn(Mono.empty());
+    when(policy.currentTermsOwner(tenant))
+        .thenReturn(
+            Mono.just(
+                new NativeNotificationPolicy.CurrentOwner(current, Instant.now().plusSeconds(5))));
+    when(policy.owner(tenant, current)).thenReturn(Mono.just(false));
+    assertThrows(
+        DomainException.class,
+        () ->
+            service(
+                    "billing-service",
+                    "createOwnerNotificationNotice",
+                    "NOTIFICATION_INGEST",
+                    events.owner(request))
+                .block());
+    verify(policy).currentTermsOwner(tenant);
+    verify(policy).owner(tenant, current);
+    verifyNoMoreInteractions(policy);
+    verifyNoInteractions(factory);
+    verify(store, never()).admit(any(), anyString(), any(), anyString(), anyString(), any(), any());
+  }
+
+  @Test
+  void automaticOwnerModeRejectsCallerTargetAndUnrelatedPurpose() {
+    var request =
+        CreateOwnerNoticeRequest.newBuilder()
+            .setTenantId(tenant.toString())
+            .setNoticeId(id.toString())
+            .setResolveCurrentOwner(true)
+            .setPurpose(CreateOwnerNoticeRequest.PurposeValue.PURPOSE_PLAN_TERMS);
+    assertThrows(
+        DomainException.class,
+        () ->
+            service(
+                    "billing-service",
+                    "createOwnerNotificationNotice",
+                    "NOTIFICATION_INGEST",
+                    events.owner(request.clone().setOwnerUserId(user.toString()).build()))
+                .block());
+    assertThrows(
+        DomainException.class,
+        () ->
+            service(
+                    "billing-service",
+                    "createOwnerNotificationNotice",
+                    "NOTIFICATION_INGEST",
+                    events.owner(
+                        request
+                            .setPurpose(CreateOwnerNoticeRequest.PurposeValue.PURPOSE_BANK_RENEWAL)
+                            .build()))
+                .block());
+    verifyNoInteractions(store, policy, factory);
+  }
+
+  @Test
   void canonicalHashIgnoresObjectPropertyOrderAndBindsSemanticChanges() {
     assertEquals(
         events.hash(Map.of("a", Map.of("x", 1, "y", 2), "b", 3)),

@@ -397,29 +397,32 @@ public final class SubscriptionStore {
                         return PlanCoveragePolicy.validate(db, tenant, e, clock.instant())
                             .then(supersede(db, tenant, e.supersededPeriodIds()))
                             .then(insertPeriod(db, tenant, e, plan.get("snapshot").toString()))
-                            .then(
-                                db.sql(
-                                        "UPDATE taska.subscriptions SET"
-                                            + " mode='PAID',selected_plan_version_id=CASE WHEN"
-                                            + " :starts<=:now THEN :plan ELSE"
-                                            + " selected_plan_version_id"
-                                            + " END,selected_terms_snapshot=CASE WHEN :starts<=:now"
-                                            + " THEN CAST(:snapshot AS jsonb) ELSE"
-                                            + " selected_terms_snapshot END,current_period_id=CASE"
-                                            + " WHEN :starts<=:now THEN :period ELSE"
-                                            + " current_period_id"
-                                            + " END,anchor_day=:day,anchor_time_utc=:time,version=version+1,updated_at=now()"
-                                            + " WHERE tenant_id=:tenant RETURNING version")
-                                    .bind("tenant", tenant)
-                                    .bind("starts", e.startsAt().atOffset(ZoneOffset.UTC))
-                                    .bind("now", clock.instant().atOffset(ZoneOffset.UTC))
-                                    .bind("plan", e.planVersionId())
-                                    .bind("snapshot", plan.get("snapshot"))
-                                    .bind("period", e.activationOperationId())
-                                    .bind("day", e.anchorDay())
-                                    .bind("time", e.anchorTimeUtc())
-                                    .map((r, m) -> r.get("version", Long.class))
-                                    .one())
+                            .then(PlanTermsStore.coverageSelection(db, tenant, e.planVersionId()))
+                            .flatMap(selected -> plan(db, selected, false))
+                            .flatMap(
+                                selection ->
+                                    db.sql(
+                                            "UPDATE taska.subscriptions SET"
+                                                + " mode='PAID',selected_plan_version_id=CASE WHEN"
+                                                + " :starts<=:now THEN :plan ELSE"
+                                                + " selected_plan_version_id"
+                                                + " END,selected_terms_snapshot=CASE WHEN"
+                                                + " :starts<=:now THEN CAST(:snapshot AS jsonb)"
+                                                + " ELSE selected_terms_snapshot"
+                                                + " END,current_period_id=CASE WHEN :starts<=:now"
+                                                + " THEN :period ELSE current_period_id"
+                                                + " END,anchor_day=:day,anchor_time_utc=:time,version=version+1,updated_at=now()"
+                                                + " WHERE tenant_id=:tenant RETURNING version")
+                                        .bind("tenant", tenant)
+                                        .bind("starts", e.startsAt().atOffset(ZoneOffset.UTC))
+                                        .bind("now", clock.instant().atOffset(ZoneOffset.UTC))
+                                        .bind("plan", selection.get("id"))
+                                        .bind("snapshot", selection.get("snapshot"))
+                                        .bind("period", e.activationOperationId())
+                                        .bind("day", e.anchorDay())
+                                        .bind("time", e.anchorTimeUtc())
+                                        .map((r, m) -> r.get("version", Long.class))
+                                        .one())
                             .flatMap(
                                 version ->
                                     PlanCoveragePolicy.applied(db, tenant, e, clock.instant())
@@ -640,13 +643,47 @@ public final class SubscriptionStore {
                 out.setScheduledEffectiveAt(next.toString());
               return out.build();
             })
+        .flatMap(
+            current ->
+                entitlements
+                    .refreshSnapshot(db, tenant)
+                    .map(
+                        snapshot ->
+                            current.toBuilder()
+                                .setPlanVersionId(snapshot.getPlanVersionId())
+                                .build()))
+        .flatMap(
+            current ->
+                db.sql(
+                        "SELECT p.*,c.kind FROM taska.catalog_plan_versions p JOIN"
+                            + " taska.catalog_plans c USING(plan_code) WHERE p.id=:id")
+                    .bind("id", UUID.fromString(current.getPlanVersionId()))
+                    .fetch()
+                    .one()
+                    .map(
+                        row ->
+                            current.toBuilder().setCurrentTerms(CatalogPlanViews.map(row)).build()))
+        .flatMap(
+            current ->
+                PlanTermsStore.announcement(db, tenant)
+                    .map(notice -> current.toBuilder().setAnnouncedTerms(notice).build())
+                    .defaultIfEmpty(current))
         .switchIfEmpty(Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));
   }
 
   public Mono<Subscription> get(GetSubscriptionRpcRequest request) {
     UUID tenant = uuid(request.getTenantId());
     return read(tenant, "getSubscription")
-        .flatMap(v -> transactions.execute(db -> view(db, tenant)));
+        .flatMap(
+            v ->
+                transactions.execute(
+                    db ->
+                        lock(db, tenant)
+                            .then(PlanTermsStore.applyDue(db, tenant, clock.instant()))
+                            .flatMap(
+                                changed ->
+                                    changed ? entitlements.changed(db, tenant) : Mono.empty())
+                            .then(view(db, tenant))));
   }
 
   private String binding(VerifiedTenantContext v, int limit) {

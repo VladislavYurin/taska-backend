@@ -428,7 +428,7 @@ class NativeNotificationStorageIntegrationTest {
     Notification n = notification(tenant);
     if (mandatory) {
       n.setProjectId(null);
-      n.setNotificationType(NotificationType.BILLING_NOTICE);
+      n.setNotificationType(NotificationType.PLAN_TERMS_NOTICE);
     }
     var channels =
         new NativeNotificationStore.Channels(true, true, !mandatory, "v1", 1, mandatory ? 0 : 9);
@@ -451,6 +451,37 @@ class NativeNotificationStorageIntegrationTest {
         .map((r, m) -> r.get("n", Long.class))
         .one()
         .block(WAIT);
+  }
+
+  @Test
+  void mandatoryReceiptUsesActualInboxIdentityAndTimeAndReplaysAcrossTenantBoundary() {
+    UUID event = UUID.randomUUID();
+    var first = as(A, USER, channelRequest(A, event, true)).block(WAIT);
+    assertNotNull(first);
+    assertTrue(first.hasMandatoryInboxId());
+    assertTrue(first.hasInboxCreatedAt());
+    var actual =
+        operator
+            .sql(
+                "SELECT id,created_at FROM taska.notifications WHERE tenant_id=:t AND"
+                    + " source_event_id=:e AND purpose='MANDATORY'")
+            .bind("t", A)
+            .bind("e", event)
+            .fetch()
+            .one()
+            .block(WAIT);
+    assertNotNull(actual);
+    assertEquals(actual.get("id").toString(), first.getMandatoryInboxId());
+    assertEquals(
+        ((java.time.OffsetDateTime) actual.get("created_at")).toInstant().toString(),
+        first.getInboxCreatedAt());
+    assertEquals(first, as(A, USER, channelRequest(A, event, true)).block(WAIT));
+    assertNull(as(B, USER, store.receipt(B, "billing-service", event, "a".repeat(64))).block(WAIT));
+    assertEquals(1L, rows("tenant_id='" + A + "' AND source_event_id='" + event + "'"));
+    var ordinary = as(B, USER, channelRequest(B, UUID.randomUUID(), false)).block(WAIT);
+    assertNotNull(ordinary);
+    assertFalse(ordinary.hasMandatoryInboxId());
+    assertFalse(ordinary.hasInboxCreatedAt());
   }
 
   @Test

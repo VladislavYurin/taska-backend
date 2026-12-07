@@ -319,8 +319,12 @@ public final class NativeNotificationStore {
   private Mono<NotificationAdmission> receipt(
       DatabaseClient db, UUID tenant, String producer, UUID event, String hash) {
     return db.sql(
-            "SELECT * FROM taska.processed_events WHERE tenant_id=:t AND producer_service=:p AND"
-                + " event_id=:e")
+            "SELECT p.*,n.id AS mandatory_inbox_id,n.created_at AS inbox_created_at"
+                + " FROM taska.processed_events p LEFT JOIN LATERAL (SELECT id,created_at"
+                + " FROM taska.notifications WHERE tenant_id=p.tenant_id AND"
+                + " producer_service=p.producer_service AND source_event_id=p.event_id"
+                + " AND purpose='MANDATORY' ORDER BY id LIMIT 1) n ON true"
+                + " WHERE p.tenant_id=:t AND p.producer_service=:p AND p.event_id=:e")
         .bind("t", tenant)
         .bind("p", producer)
         .bind("e", event)
@@ -364,7 +368,7 @@ public final class NativeNotificationStore {
                                           .bind("now", at(clock.instant()))
                                           .fetch()
                                           .one()
-                                          .map(r -> admission(r, event, hash))
+                                          .flatMap(r -> receipt(db, tenant, producer, event, hash))
                                           .doOnNext(accepted -> live(until)));
                         })));
   }
@@ -549,12 +553,16 @@ public final class NativeNotificationStore {
   private NotificationAdmission admission(Map<String, Object> row, UUID event, String hash) {
     if (!hash.equals(row.get("payload_hash")))
       throw new DomainException(DomainStatus.ALREADY_EXISTS, "IDEMPOTENCY_CONFLICT");
-    return NotificationAdmission.newBuilder()
-        .setEventId(event.toString())
-        .setInboxCreated(((Number) row.get("inbox_created")).intValue())
-        .setDeliveryRequestsCreated(((Number) row.get("delivery_requests_created")).intValue())
-        .setAcceptedAt(((OffsetDateTime) row.get("processed_at")).toInstant().toString())
-        .build();
+    var out =
+        NotificationAdmission.newBuilder()
+            .setEventId(event.toString())
+            .setInboxCreated(((Number) row.get("inbox_created")).intValue())
+            .setDeliveryRequestsCreated(((Number) row.get("delivery_requests_created")).intValue())
+            .setAcceptedAt(((OffsetDateTime) row.get("processed_at")).toInstant().toString());
+    if (row.get("mandatory_inbox_id") != null && row.get("inbox_created_at") != null)
+      out.setMandatoryInboxId(row.get("mandatory_inbox_id").toString())
+          .setInboxCreatedAt(((OffsetDateTime) row.get("inbox_created_at")).toInstant().toString());
+    return out.build();
   }
 
   private Notification row(io.r2dbc.spi.Row r) {

@@ -2,6 +2,8 @@
 
 Implemented backend subset of the [B2B contracts](../docs/b2b/contracts/README.md): a separate service/database, global versioned plan catalog, draft creation, explicit publication and internal resolution of current published offers. [Tenant-scoped subscriptions and coverage TAS-314](SUBSCRIPTIONS.md) extend this catalog. [Immutable invoice issuance TAS-475](INVOICES.md) adds tenant-scoped documents and protected RPCs. [Financial ledger foundation TAS-476](LEDGER.md) adds immutable money facts/matches/allocations. [UTC subscription calendar and renewal scheduler TAS-331](CALENDAR.md) add stable renewal assignments and guarded invoice issuance. Commercial provisioning, settlement policy and PSP calls remain separate. [Versioned entitlement snapshots TAS-319](ENTITLEMENTS.md) derive financial rights from confirmed coverage. This module does not charge money or bypass settlement authority.
 
+[Published terms notices TAS-483](PLAN-TERMS.md) add mandatory owner warning, deferred application and a protected subscription read. Shared native activation remains separate.
+
 ## Catalog and contracts
 
 The source of truth is [billing-catalog.proto](../grpc-common-lib/src/main/proto/v1/billing-catalog.proto). Existing blueprint field numbers are preserved. `PlanVersion.kind` (field 11) and `CreatePlanVersionRequest.kind` (field 7) explicitly identify FREE/PAID; kind is stable for a plan code. This closes the TAS-501 A16 ambiguity without deriving business eligibility from a zero price.
@@ -14,7 +16,7 @@ The source of truth is [billing-catalog.proto](../grpc-common-lib/src/main/proto
 
 Public-safe catalog metadata still travels over authenticated mTLS/JWS internally. Listing requires a verified `listBillingPlans` action with read scope (a gateway may delegate an anonymous public metadata request as SERVICE). Mutations require verified WEB_GLOBAL with session or ADMIN_PAT/ADMIN_OAUTH with credential/grant/generation, explicit PLATFORM+MODIFY, write scope, actor and no tenant scope. The mandatory online `RpcContextSecurity.Authority` must additionally validate current GLOBAL_ADMIN, completed web MFA or current administrative grant. A wire credential kind never establishes that authority. Missing trust configuration fails closed for every RPC.
 
-Gateway REST routing, production key/JWKS/online-authority adapters and tenant provisioning activation are not enabled by this module. The target `/api/v1/billing/plans` remains a public metadata contract; the delivered transport here is gRPC, as in the preceding tenant backend tasks. Shared deployment/readiness is not inferred from local tests or a merge.
+Public REST routes are defined by the [gateway OpenAPI](../api-gateway/src/main/resources/static/openapi.yml). The protected subscription read is described in [plan terms](PLAN-TERMS.md); remaining financial adapters retain their individual readiness gates. Shared native activation remains TAS-553 and is not inferred from a local check or merge.
 
 ## Data and bootstrap
 
