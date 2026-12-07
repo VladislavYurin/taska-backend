@@ -34,6 +34,10 @@ class AccountAvatarLocal(AccountProfileLocal):
         e.private_json(self.compose_file, compose)
         self.compose('up', '-d', '--no-deps', 'storage', timeout=180)
         self.storage = 'http://' + self.compose('port', 'storage', '9000').strip()
+        env = compose['services']['auth-service']['environment']
+        env['STORAGE_PUBLIC_URL'] = self.storage
+        env['STORAGE_BUCKET_AVATARS'] = self.bucket
+        e.private_json(self.compose_file, compose)
         auth_props = self.material / 'auth-service/application.properties'
         auth_props.write_text(auth_props.read_text() + 'storage.public-url=' + self.storage
                               + '\nstorage.bucket=' + self.bucket + '\ntaska.avatar.cleanup-delay=PT1S\n')
@@ -45,7 +49,6 @@ class AccountAvatarLocal(AccountProfileLocal):
                 if entry.startswith('BOOT-INF/lib/') and entry.endswith('.jar'):
                     (libraries / entry.rsplit('/', 1)[1]).write_bytes(archive.read(entry))
         params = self.material / 'avatar-s3.json'
-        env = compose['services']['auth-service']['environment']
         e.private_json(params, {'endpoint': self.storage, 'bucket': self.bucket,
                                 'access': env['STORAGE_ACCESS_KEY'], 'secret': env['STORAGE_SECRET_KEY']})
         e.run_command(['java', '--class-path', str(libraries / '*'),
@@ -62,8 +65,9 @@ class AccountAvatarLocal(AccountProfileLocal):
     def s3(self, method, url, status, content=None):
         parsed = urllib.parse.urlsplit(url)
         expected = urllib.parse.urlsplit(self.storage)
-        e.require((parsed.scheme, parsed.netloc) == (expected.scheme, expected.netloc)
-                  and parsed.path.startswith('/' + self.bucket + '/'), 'Чужой URL хранилища')
+        e.require((parsed.scheme, parsed.netloc) == (expected.scheme, expected.netloc),
+                  'Ссылка не использует опубликованный адрес собственного S3')
+        e.require(parsed.path.startswith('/' + self.bucket + '/'), 'Ссылка не использует bucket этого RUN')
         headers = {'Content-Type': 'image/png'} if content is not None else {}
         request = urllib.request.Request(url, data=content, method=method, headers=headers)
         try:
