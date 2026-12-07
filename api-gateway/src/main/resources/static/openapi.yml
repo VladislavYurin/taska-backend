@@ -69,7 +69,7 @@ paths:
       x-pat-scope: session
       operationId: listConnectedApps
       summary: Подключённые OAuth-приложения
-      description: Только JWT-сессия. Одна строка на приложение по активным grants; scopes объединены и отсортированы. Порядок connectedAt desc, appId desc, tenantId nulls first. OAuth выключен — available false и пустой items. lastUsedAt — последняя выдача access token (код или refresh), точность 10 минут. Ответ не кэшируется.
+      description: Только JWT-сессия. Одна строка на пару (приложение, компания) по активным grants; scopes объединены и отсортированы. Порядок connectedAt desc, appId desc, tenantId nulls first. OAuth выключен — available false и пустой items. lastUsedAt — последняя выдача access token (код или refresh), точность 10 минут. Ответ не кэшируется.
       tags: [connected-apps]
       security: [{bearerAuth: []}]
       responses:
@@ -110,7 +110,7 @@ paths:
           schema: {type: string, format: uuid}
       responses:
         '204':
-          description: Все подключения приложения отозваны либо отсутствуют.
+          description: Подключения приложения в указанной tenantId компании отозваны либо отсутствуют; без tenantId — во всех компаниях.
         '403':
           description: PAT и делегированный MCP запрещены; PERMISSION_DENIED с details.reason SESSION_REQUIRED.
           content:
@@ -998,9 +998,12 @@ paths:
 
   /api/v1/users/me:
     patch:
-      summary: Change the current user's display name
-      description: Only displayName changes. Invalid names return 400 with details.reason DISPLAY_NAME_INVALID.
-      x-pat-scope: write
+      summary: Изменить имя текущего глобального аккаунта
+      description: |
+        Только web-сессия аккаунта или компании. PAT/OAuth получают 403 PERMISSION_DENIED
+        с details.reason SESSION_REQUIRED. Меняется только displayName, общее для всех компаний;
+        неверное имя — 400 с details.reason DISPLAY_NAME_INVALID. Допустимы 1–128 Unicode code points.
+      x-pat-scope: session
       operationId: updateMyProfile
       tags: [user-profile]
       security:
@@ -1013,11 +1016,17 @@ paths:
               $ref: '#/components/schemas/UpdateDisplayNameRequestDto'
       responses:
         '200':
-          description: Updated profile including the normalized displayName
+          description: Профиль с нормализованным displayName
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ValidateAccessTokenResponseDto'
+        '403':
+          description: PAT/OAuth не меняют глобальный профиль; PERMISSION_DENIED с details.reason SESSION_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
     get:
@@ -2565,6 +2574,14 @@ paths:
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
         - name: projectId
           in: path
           required: true
@@ -2606,12 +2623,27 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление worklog
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: updateIssueWorklog
       tags:
         - worklogs
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -2658,12 +2690,27 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление worklog
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: deleteIssueWorklog
       tags:
         - worklogs
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -2763,7 +2810,7 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          description: Ключ повтора нативной загрузки. Повтор использует тот же ключ и неизменное тело; иначе конфликт. Без заголовка используется X-Request-Id, который клиент обязан сохранить и передать при повторе. Новый X-Request-Id означает новую загрузку.
+          description: Только для нативного профиля. В классическом профиле заголовок игнорируется, каждый вызов создаёт новую загрузку. Повтор нативной загрузки использует тот же ключ и неизменное тело; иначе конфликт. Без заголовка используется X-Request-Id, который клиент обязан сохранить и передать при повторе. Новый X-Request-Id означает новую загрузку.
           schema:
             type: string
             maxLength: 128
@@ -3331,12 +3378,21 @@ paths:
     post:
       x-pat-scope: write
       summary: Добавление комментария к задаче
+      description: В tenant-storage projectId и issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен и задаёт стабильный ключ повтора. В классическом режиме ключ необязателен и не обеспечивает durable idempotency.
       operationId: addComment
       tags:
         - comments
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
         - name: projectId
           in: path
           required: true
@@ -3373,12 +3429,27 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление комментария
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: updateComment
       tags:
         - comments
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -3419,12 +3490,27 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление комментария
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: deleteComment
       tags:
         - comments
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -4815,7 +4901,7 @@ paths:
           description: Идентификатор пользователя, чей аватар запрашивается
       responses:
         '200':
-          description: Native authenticated gateway path или legacy presigned URL успешно сгенерирован
+          description: Presigned URL успешно сгенерирован
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-RequestId-Header'
@@ -8625,12 +8711,16 @@ components:
           type: integer
           format: int64
           minimum: 1
-          description: Размер файла в байтах; допустимый размер проверяется по актуальной версии тарифа.
+          description: Размер файла в байтах. В классическом профиле максимум 2097152 байта, превышение возвращает 400. В нативном профиле допустимый размер проверяется по актуальной версии тарифа и конфигурации.
 
     CreateAttachmentUploadUrlResponseDto:
       type: object
-      required: [ uploadUrl, objectKey ]
+      required: [ uploadUrl, objectKey, expiresInSeconds ]
       properties:
+        expiresInSeconds:
+          type: integer
+          format: int64
+          description: Фактический срок действия выданной ссылки в секундах, переданный producer в классическом и нативном профилях.
         uploadUrl:
           type: string
           format: uri
@@ -8678,7 +8768,7 @@ components:
           type: string
           format: uuid
         author:
-          description: Профиль автора в списке worklogs, включая бывших участников проекта. Null при недоступном профиле; authorUserId сохраняется. В ответах записи поле может отсутствовать.
+          description: Текущий профиль автора. В tenant-storage отсутствующий или недоступный профиль отображается как «Удалённый пользователь» без старых персональных данных; authorUserId сохраняется. Legacy-ответы могут не содержать поле.
           $ref: '#/components/schemas/NullableUserSummaryDto'
         spentMinutes:
           type: integer
@@ -8736,7 +8826,7 @@ components:
         workDate:
           type: string
           format: date
-          description: Дата, за которую списывается время
+          description: Дата списания, не позже текущей даты плюс настроенный сервером maxFutureDays
           example: "2026-07-13"
         comment:
           type: string
@@ -8747,6 +8837,7 @@ components:
 
     UpdateIssueWorklogRequestDto:
       type: object
+      description: Требуется хотя бы одно изменение; заданная дата не позже текущей даты плюс серверный maxFutureDays.
       properties:
         spentMinutes:
           type: integer
@@ -8756,7 +8847,7 @@ components:
         workDate:
           type: string
           format: date
-          description: Дата, за которую списывается время
+          description: Дата списания, не позже текущей даты плюс настроенный сервером maxFutureDays
         comment:
           type: string
           maxLength: 2000
@@ -8967,14 +9058,14 @@ components:
 
         downloadUrl:
           type: string
-          description: Native authenticated gateway path или legacy presigned URL аватара
+          description: Presigned URL аватара
 
     GetAvatarDownloadUrlResponseDto:
       type: object
       properties:
         url:
           type: string
-          description: Native authenticated gateway path или legacy presigned URL аватара (отсутствует, если у пользователя нет аватара)
+          description: Presigned URL аватара (отсутствует, если у пользователя нет аватара)
           example: "https://s3.example.com/bucket/path?X-Amz-Algorithm=..."
           nullable: true
 
@@ -9348,7 +9439,7 @@ components:
         displayName:
           type: string
           minLength: 1
-          maxLength: 120
+          maxLength: 128
         email:
           type: string
           format: email

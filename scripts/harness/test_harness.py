@@ -264,7 +264,7 @@ class HarnessTest(unittest.TestCase):
     def test_real_repository_docs_and_original_required_selectors(self):
         self.assertEqual(h.docs_errors(h.ROOT, self.manifest), [])
         expected = {'McpClientSecurityIT', 'OutboxRetryServiceIT', 'OutboxRetryRepositoryIT', 'ListIssuesForBoardIT',
-                    'IssueTypeMoveIT', 'IssueTypeDeletionIT', 'IssueTypeWorkflowReservationIT', 'InvitedUnblockIT',
+                    'IssueTypeMoveIT', 'IssueTypeDeletionIT', 'IssueTypeWorkflowReservationIT', 'InvitedUnblockIT', 'PersonalAccessTokenIT',
                     'WorkflowBindingMigrationIT', 'IssueTypeCreationIT', 'WorkflowBindingChangeIT',
                     'WorkflowCreatedTypeBindingIT', 'WorkflowScopeCheckIT',
                     'WorkflowCreationIT', 'WorkflowEditIT', 'WorkflowServiceIT'}

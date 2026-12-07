@@ -837,4 +837,21 @@ class TenantProjectStorageIntegrationTest {
             .block(WAIT));
     as(A, ACTOR, store.execute(q -> q.settings(p.getId(), "{}", ACTOR))).block(WAIT);
   }
+  @Test
+  void fullSearchScopeIncludesReadableArchivedProjectsWithoutChangingDefaultList() {
+    var archived = create(A, "ARCH");
+    create(B, "OTHER");
+    sql("UPDATE taska.project_members SET root_membership_version=1");
+    sql("UPDATE taska.projects SET archived_at=now() WHERE tenant_id='" + A + "' AND id='" + archived.getId() + "'");
+    var api = lifecycleApi(false, false);
+    var normal = as(A, ACTOR, api.list(ACTOR.toString())).block(WAIT);
+    assertEquals(0, normal.getProjectResponseCount());
+    assertTrue(normal.hasIncludesArchived());
+    assertFalse(normal.getIncludesArchived());
+    var scope = as(A, ACTOR, api.list(ACTOR.toString(), true)).block(WAIT);
+    assertTrue(scope.getIncludesArchived());
+    assertEquals(1, scope.getProjectResponseCount());
+    assertEquals(archived.getId().toString(), scope.getProjectResponse(0).getId());
+  }
+
 }

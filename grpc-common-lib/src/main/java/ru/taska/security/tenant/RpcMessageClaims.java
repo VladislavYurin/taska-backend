@@ -1,11 +1,19 @@
 package ru.taska.security.tenant;
 
-import com.google.protobuf.*;
+import com.google.protobuf.Descriptors;
+import com.google.protobuf.Message;
 import io.grpc.Status;
-import java.util.*;
-import ru.taska.api.b2b.v1.*;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import mapper.GrpcErrorDetails;
+import ru.taska.api.b2b.v1.AdminGrant;
+import ru.taska.api.b2b.v1.AdminScope;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.RequestContext;
+import ru.taska.api.b2b.v1.TrustedTenantContext;
 
-/** Legacy actor/tenant/header fields are assertions about verified provenance, never authority. */
+/** Legacy actor/tenant/header подтверждают проверенное происхождение, но не дают полномочий. */
 final class RpcMessageClaims {
   private RpcMessageClaims() {}
 
@@ -67,10 +75,14 @@ final class RpcMessageClaims {
           || (route.mutation() && c.getAdministrativeLevel() != AdminGrant.LevelValue.LEVEL_MODIFY))
         throw Status.PERMISSION_DENIED.asRuntimeException();
     }
+    // Исключение относится только к чтениям профиля; управление credentials остаётся web-only.
+    boolean profileRead = !route.mutation() && rpc.startsWith("ru.taska.profile.v1.ProfileService/");
     if (route.scope().equals("GLOBAL_SELF_SESSION_FOR_MUTATION")
+        && !profileRead
         && c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
         && c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
-      throw Status.PERMISSION_DENIED.asRuntimeException();
+      throw Status.PERMISSION_DENIED.withDescription("Требуется web-сессия аккаунта")
+          .asRuntimeException(GrpcErrorDetails.encode(Map.of("reason", "SESSION_REQUIRED")));
     String scope =
         route.scope().equals("TENANT_STORAGE_ADMISSION")
             ? storageAdmissionScope(request)
@@ -88,7 +100,7 @@ final class RpcMessageClaims {
         rpc,
         (route.scope().equals("TENANT_SELF")
                 || route.scope().equals("GLOBAL_SELF_SESSION_FOR_MUTATION"))
-            && !java.util.Set.of("getUserProfile", "getUserDetailsByIds", "getAvatarDownloadUrl")
+            && !java.util.Set.of("getUserDetailsByIds", "getAvatarDownloadUrl")
                 .contains(route.action()));
   }
 

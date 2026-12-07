@@ -366,6 +366,12 @@ presigned download и legacy ownership относятся к legacy профил
 
 **Условия:** выделенная активная учётная запись без чужого аватара, задача P, небольшой валидный PNG и доступный клиенту S3.
 
+Автоматическая проверка classic upload-url: `python3 scripts/harness/attachment_classic_e2e.py`.
+Она поднимает собственный Compose, сверяет `expiresInSeconds` с подписанным сроком S3,
+проверяет независимость повторов с тем же `Idempotency-Key` и отказ при размере выше
+2097152 байт без создания attachment. Native runner дополнительно проверяет срок
+`expiresInSeconds` исходного и повторного upload-url в пределах окна intent.
+
 1. `POST /api/v1/projects/{P}/issues/{id}/attachments/upload-url` с `{"fileName":"e2e.png","contentType":"image/png","sizeBytes":${SIZE}}`: 200, objectKey/presigned upload URL. До PUT вложение не считается подтверждённым.
 2. Загрузить **точные байты** отдельным PUT на выданный URL с указанным contentType, без JWT Taska. 2xx от storage. `POST /api/v1/projects/{P}/issues/{id}/attachments/confirm` с objectKey/fileName/contentType: 201, attachmentId.
 3. `GET /api/v1/projects/{P}/issues/{id}/attachments`: 200; `GET /api/v1/projects/{P}/issues/{id}/attachments/{attachmentId}/download-url`: 200. Скачать и сравнить хеш/размер/тип с исходным файлом. VIEWER может читать; посторонний не получает URL.
@@ -904,3 +910,48 @@ FREE без отдельного paywall, configuration flags без запре�
 и project delete в READ_ONLY с однократным release. Это предметное дополнение к
 проектным/workflow сценариям и E2E-49, без заявления полного публичного покрытия.
 [Условия, проверяемые операции и cleanup](project-workflow-capabilities.md).
+
+
+## E2E-50. Нативные поиск и доска с ACL компаний (TAS-344)
+
+**Среда:** собственный локальный стек `python3 scripts/harness/issue_queries_e2e.py`,
+реальные auth/tenant/project/workflow/issue/billing/gateway, PostgreSQL/Kafka/S3 и mTLS/JWS.
+
+1. Создать A/B с одинаковым projectKey и совпадающими текстами задач.
+2. Глобальный поиск возвращает только разрешённый scope, страницы не пересекаются,
+   последняя и пустая страницы сохраняют total исходного фильтра.
+3. Чужой projectId даёт отказ; direct RPC не обходит тот же ACL.
+4. Доска применяет лимит на колонку после фильтров, сохраняет filtered total/hasMore.
+5. Проверить те же search/board операции прямым подписанным RPC.
+   Глобальный поиск сохраняет задачи доступного архивного проекта; устаревший статус
+   собственной фикстуры остаётся в unplaced с правильным total.
+6. Cleanup удаляет только ресурсы собственного запуска. Отчёт и private material
+   не сохраняются в Git; результат отдельного запуска не является активацией stage.
+
+### TAS-362: tenant comments/worklogs
+
+Локальный собственный стенд: `python3 scripts/harness/issue_subresources_e2e.py`.
+Два арендатора, реальные auth/tenant/project/billing/issue, подписанный RPC, app LOGIN/RLS.
+Мутации требуют явного `Idempotency-Key`; повтор использует прежний ключ.
+Проверяет отказ без ключа, вложенные ID, владельца комментария и manager worklog, повторы без новых эффектов,
+конкурентный `If-Match`, суммы времени, настроенную границу будущей даты и запрет пустого UPDATE,
+архив/удалённую задачу/отозванное членство и текущий
+профиль автора. После удаления аккаунта fixture текст сохраняется, автор отображается как
+«Удалённый пользователь». Удаляются только собственные fixture-аккаунты и контейнеры этого прогона.
+
+Для native-обогащения авторов требуется управляемое ребро `issue-service → auth-service`,
+RPC `ru.taska.b2b.v1.ProjectDirectoryService/Profiles`, action `readProjectProfiles`,
+credential `SERVICE`, purpose `membership`, scopes `memberships:read` и `profiles:read`.
+Получаются только bounded IDs авторов уже авторизованной страницы; email в issue-service не передаётся.
+Без доступного каталога enrichment возвращает отказ, а не старый snapshot.
+Артефакты и состояние cleanup остаются в ignored `target/harness-e2e/`.
+
+Classic-клиенты сохраняют прежние команды без заголовка; это проверяют HTTP-тесты CommentControllerTest и WorklogControllerTest. Полный classic CRUD в legacy Compose не подтверждён: существующий issue outbox требует VerifiedTenantContext. Нативный сквозной сценарий выше проверяется отдельно; успешные controller-тесты не заменяют его.
+
+## Именованный local-сценарий: account-profile (TAS-477)
+
+`python3 scripts/harness/account_profile_classic_e2e.py` проверяет web/PAT, Unicode и
+независимые аккаунты на classic. `python3 scripts/harness/account_profile_e2e.py`
+проверяет единое имя A/B/global, directory, версии, отказы и signed RPC на native.
+Фикстуры собственные, cleanup проверяется отдельно; наличие runner не означает PASS.
+[Точная область, проверки и ограничения](../../auth-service/GLOBAL-PROFILE.md).

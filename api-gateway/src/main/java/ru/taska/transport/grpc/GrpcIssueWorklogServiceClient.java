@@ -39,11 +39,20 @@ public class GrpcIssueWorklogServiceClient {
             Mono<AddIssueWorklogRequestDto> request,
             GatewayContext context
     ) {
+        return addIssueWorklog(issueId, request, context, null);
+    }
+
+    public Mono<IssueWorklogResponseDto> addIssueWorklog(
+            String issueId,
+            Mono<AddIssueWorklogRequestDto> request,
+            GatewayContext context,
+            IssueSubresourceScope scope
+    ) {
         log.info("[{}] Calling addIssueWorklog", context.requestId());
 
         return request
                 .map(requestDto -> issueWorklogMapper.toAddIssueWorklogGrpcRequest(issueId, requestDto, context))
-                .flatMap(grpcRequest -> ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().addIssueWorklog(grpcRequest)))
+                .flatMap(grpcRequest -> ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().addIssueWorklog(scope==null?grpcRequest:scope.bind(grpcRequest))))
                 .map(AddIssueWorklogResponse::getWorklog)
                 .map(issueWorklogMapper::toRestIssueWorklog);
     }
@@ -56,12 +65,21 @@ public class GrpcIssueWorklogServiceClient {
             String worklogId,
             GatewayContext context
     ) {
+        return deleteIssueWorklog(issueId, worklogId, context, null);
+    }
+
+    public Mono<Void> deleteIssueWorklog(
+            String issueId,
+            String worklogId,
+            GatewayContext context,
+            IssueSubresourceScope scope
+    ) {
         log.info("[{}] Calling deleteIssueWorklog", context.requestId());
 
         DeleteIssueWorklogRequest grpcRequest = issueWorklogMapper
                 .toDeleteIssueWorklogGrpcRequest(issueId, worklogId, context);
 
-        return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().deleteIssueWorklog(grpcRequest))
+        return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().deleteIssueWorklog(scope==null?grpcRequest:scope.bind(grpcRequest)))
                 .then();
     }
 
@@ -74,12 +92,22 @@ public class GrpcIssueWorklogServiceClient {
             int pageSize,
             GatewayContext context
     ) {
+        return listIssueWorklogs(issueId, page, pageSize, context, null);
+    }
+
+    public Mono<ListIssueWorklogsResponseDto> listIssueWorklogs(
+            String issueId,
+            int page,
+            int pageSize,
+            GatewayContext context,
+            IssueSubresourceScope scope
+    ) {
         log.info("[{}] Calling listIssueWorklogs", context.requestId());
 
         ListIssueWorklogsRequest grpcRequest = issueWorklogMapper
                 .toListIssueWorklogsGrpcRequest(issueId, page, pageSize, context);
 
-        return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().listIssueWorklogs(grpcRequest))
+        return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().listIssueWorklogs(scope==null?grpcRequest:scope.bind(grpcRequest)))
                 .map(issueWorklogMapper::toRestListIssueWorklogs);
     }
 
@@ -92,11 +120,21 @@ public class GrpcIssueWorklogServiceClient {
             Mono<UpdateIssueWorklogRequestDto> request,
             GatewayContext context
     ) {
+        return updateIssueWorklog(issueId, worklogId, request, context, null);
+    }
+
+    public Mono<IssueWorklogResponseDto> updateIssueWorklog(
+            String issueId,
+            String worklogId,
+            Mono<UpdateIssueWorklogRequestDto> request,
+            GatewayContext context,
+            IssueSubresourceScope scope
+    ) {
         log.info("[{}] Calling updateIssueWorklog", context.requestId());
 
         return request
                 .map(requestDto -> issueWorklogMapper.toUpdateIssueWorklogGrpcRequest(issueId, worklogId, requestDto, context))
-                .flatMap(grpcRequest -> ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().updateIssueWorklog(grpcRequest)))
+                .flatMap(grpcRequest -> ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().updateIssueWorklog(scope==null?grpcRequest:scope.bind(grpcRequest))))
                 .map(UpdateIssueWorklogResponse::getWorklog)
                 .map(issueWorklogMapper::toRestIssueWorklog);
     }

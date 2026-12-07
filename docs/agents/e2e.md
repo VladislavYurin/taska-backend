@@ -218,3 +218,11 @@ python3 scripts/harness/tenant_tokens_e2e.py
 Состояние и cleanup следуют `trusted_rpc_e2e.py`; shared stage не используется.
 Подключения OAuth проверяются отдельными HTTP/gRPC и owner-store regressions;
 браузерный выбор компании и consent bridge остаются TAS-543.
+
+## Единое имя аккаунта — TAS-477
+
+`python3 scripts/harness/account_profile_classic_e2e.py` проверяет web-only PATCH,
+Unicode и PAT-отказ в стандартном профиле. `python3 scripts/harness/account_profile_e2e.py`
+проверяет native A/B/global, текущие primaries, версии, directory и signed RPC.
+[Scope и границы](../../auth-service/GLOBAL-PROFILE.md). Оба RUN имеют собственные Compose
+и cleanup, выполняются последовательно с Maven checks; shared stage не используется.

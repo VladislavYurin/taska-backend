@@ -58,7 +58,7 @@ public final class TenantAccessIssuer {
             .notBefore(Date.from(now))
             .expiration(Date.from(expires));
     if (session.tenantId() == null)
-      builder.claim("scopes", List.of("tenants:select", "tenants:create", "account:read"));
+      builder.claim("scopes", List.of("tenants:select", "tenants:create", "account:read", "account:write"));
     else
       builder
           .claim("tenant_id", session.tenantId().toString())

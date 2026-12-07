@@ -271,6 +271,26 @@ public class IssueAclProbe {
 
   void run() {
     String mode = value("mode");
+    if (mode.equals("queries")) {
+      var page = call(IssueServiceGrpc.getSearchIssuesMethod().getFullMethodName(), "searchIssues",
+          c -> ru.taska.api.issue.v1.SearchIssuesRequest.newBuilder().setContext(c).setHeader(c.getHeader())
+              .setBody(ru.taska.api.issue.v1.SearchIssuesRequestBody.newBuilder().setProjectId(value("project"))
+                  .setActorUserId(value("actor")).setQuery("Query fixture").setPageSize(2)).build(),
+          (s, q) -> s.searchIssues(q));
+      require(page.getTotalCount() == 3 && page.getIssuesCount() == 2, "Direct RPC search lost scope/page");
+      denied(() -> call(IssueServiceGrpc.getSearchIssuesMethod().getFullMethodName(), "searchIssues",
+          c -> ru.taska.api.issue.v1.SearchIssuesRequest.newBuilder().setContext(c).setHeader(c.getHeader())
+              .setBody(ru.taska.api.issue.v1.SearchIssuesRequestBody.newBuilder().setProjectId(value("foreignProject"))
+                  .setActorUserId(value("actor"))).build(), (s, q) -> s.searchIssues(q)), Status.Code.NOT_FOUND);
+      var board = call(IssueServiceGrpc.getListIssuesForBoardMethod().getFullMethodName(), "listIssuesForBoard",
+          c -> ru.taska.api.issue.v1.ListIssuesForBoardRequest.newBuilder().setContext(c).setHeader(c.getHeader())
+              .setBody(ru.taska.api.issue.v1.ListIssuesForBoardRequestBody.newBuilder().setProjectId(value("project"))
+                  .setActorUserId(value("actor")).setIssueTypeKey("TASK").setStatusKey("TODO").setPageSizePerColumn(1).addDoneStatusKeys("TODO")).build(),
+          (s, q) -> s.listIssuesForBoard(q));
+      require(board.getIssuesCount() == 1 && board.getTotalCount() == 3 && board.getHasMore(), "Direct board lost window/count");
+      System.out.println("{\"nativeQueryRpc\":\"PASS\",\"rpcChecks\":3}");
+      return;
+    }
     if (mode.equals("denyWrite")) {
       var current = get(value("issue"));
       denied(

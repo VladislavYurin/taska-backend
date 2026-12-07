@@ -3,15 +3,23 @@ package ru.taska.issuestorage;
 import mapper.GrpcExceptionMapper;
 import org.springframework.grpc.server.service.GrpcService;
 import reactor.core.publisher.Mono;
+import ru.taska.api.issue.v1.AddIssueCommentRequest;
+import ru.taska.api.issue.v1.AddIssueCommentResponse;
 import ru.taska.api.issue.v1.AddIssueLabelRequest;
 import ru.taska.api.issue.v1.AddIssueLabelResponse;
+import ru.taska.api.issue.v1.AddIssueWorklogRequest;
+import ru.taska.api.issue.v1.AddIssueWorklogResponse;
 import ru.taska.api.issue.v1.AssignIssueRequest;
 import ru.taska.api.issue.v1.CountProjectIssuesBatchInternalRequest;
 import ru.taska.api.issue.v1.CountProjectIssuesBatchInternalResponse;
 import ru.taska.api.issue.v1.CreateIssueRequest;
 import ru.taska.api.issue.v1.CreateProjectLabelRequest;
+import ru.taska.api.issue.v1.DeleteIssueCommentRequest;
+import ru.taska.api.issue.v1.DeleteIssueCommentResponse;
 import ru.taska.api.issue.v1.DeleteIssueRequest;
 import ru.taska.api.issue.v1.DeleteIssueResponse;
+import ru.taska.api.issue.v1.DeleteIssueWorklogRequest;
+import ru.taska.api.issue.v1.DeleteIssueWorklogResponse;
 import ru.taska.api.issue.v1.DeleteProjectLabelRequest;
 import ru.taska.api.issue.v1.DeleteProjectLabelResponse;
 import ru.taska.api.issue.v1.GetIssueByKeyRequest;
@@ -24,10 +32,14 @@ import ru.taska.api.issue.v1.GetProjectTaskQuotasResponse;
 import ru.taska.api.issue.v1.IssueEventType;
 import ru.taska.api.issue.v1.IssueResponse;
 import ru.taska.api.issue.v1.IssueWithHistoryResponse;
+import ru.taska.api.issue.v1.ListIssueCommentsRequest;
+import ru.taska.api.issue.v1.ListIssueCommentsResponse;
 import ru.taska.api.issue.v1.ListIssueLabelsRequest;
 import ru.taska.api.issue.v1.ListIssueLabelsResponse;
 import ru.taska.api.issue.v1.ListIssueWatchersRequest;
 import ru.taska.api.issue.v1.ListIssueWatchersResponse;
+import ru.taska.api.issue.v1.ListIssueWorklogsRequest;
+import ru.taska.api.issue.v1.ListIssueWorklogsResponse;
 import ru.taska.api.issue.v1.ListProjectLabelsRequest;
 import ru.taska.api.issue.v1.ListProjectLabelsResponse;
 import ru.taska.api.issue.v1.PatchIssueRequest;
@@ -39,8 +51,12 @@ import ru.taska.api.issue.v1.RemoveIssueLabelResponse;
 import ru.taska.api.issue.v1.TransitionIssueRequest;
 import ru.taska.api.issue.v1.UnwatchIssueRequest;
 import ru.taska.api.issue.v1.UnwatchIssueResponse;
+import ru.taska.api.issue.v1.UpdateIssueCommentRequest;
+import ru.taska.api.issue.v1.UpdateIssueCommentResponse;
 import ru.taska.api.issue.v1.UpdateIssueRequest;
 import ru.taska.api.issue.v1.UpdateIssueResponse;
+import ru.taska.api.issue.v1.UpdateIssueWorklogRequest;
+import ru.taska.api.issue.v1.UpdateIssueWorklogResponse;
 import ru.taska.api.issue.v1.UpdateProjectLabelRequest;
 import ru.taska.api.issue.v1.WatchIssueRequest;
 import ru.taska.api.issue.v1.WatchIssueResponse;
@@ -55,10 +71,25 @@ import ru.taska.security.tenant.RpcContextBridge;
 public final class TenantIssueGrpc extends ReactorIssueServiceGrpc.IssueServiceImplBase {
   private final TenantIssueApi api;
   private final TenantIssueMetadataApi metadata;
+  private final TenantIssueSubresourceApi subresources;
+  private final TenantIssueQueryApi queries;
 
-  public TenantIssueGrpc(TenantIssueApi api, TenantIssueMetadataApi metadata) {
+  public TenantIssueGrpc(
+      TenantIssueApi api, TenantIssueMetadataApi metadata, TenantIssueSubresourceApi subresources, TenantIssueQueryApi queries) {
     this.api = api;
     this.metadata = metadata;
+    this.subresources = subresources;
+    this.queries = queries;
+  }
+
+  @Override
+  public Mono<ru.taska.api.issue.v1.SearchIssuesResponse> searchIssues(Mono<ru.taska.api.issue.v1.SearchIssuesRequest> q) {
+    return errors(q.flatMap(r -> queries.search(r.getBody())));
+  }
+
+  @Override
+  public Mono<ru.taska.api.issue.v1.ListIssuesForBoardResponse> listIssuesForBoard(Mono<ru.taska.api.issue.v1.ListIssuesForBoardRequest> q) {
+    return errors(q.flatMap(r -> queries.board(r.getBody())));
   }
 
   @Override
@@ -93,7 +124,8 @@ public final class TenantIssueGrpc extends ReactorIssueServiceGrpc.IssueServiceI
         q.flatMap(
             r ->
                 api.details(r.getBody())
-                    .flatMap(value -> metadata.enrich(value, r.getBody().getActorUserId()))));
+                    .flatMap(value -> metadata.enrich(value, r.getBody().getActorUserId()))
+                    .flatMap(value -> subresources.enrich(value, r.getBody().getActorUserId()))));
   }
 
   @Override
@@ -224,6 +256,46 @@ public final class TenantIssueGrpc extends ReactorIssueServiceGrpc.IssueServiceI
   @Override
   public Mono<GetIssueWatchStateResponse> getIssueWatchState(Mono<GetIssueWatchStateRequest> q) {
     return errors(q.flatMap(r -> metadata.state(r.getBody())));
+  }
+
+  @Override
+  public Mono<AddIssueCommentResponse> addIssueComment(Mono<AddIssueCommentRequest> q) {
+    return errors(q.flatMap(r -> subresources.addIssueComment(r.getBody())));
+  }
+
+  @Override
+  public Mono<UpdateIssueCommentResponse> updateIssueComment(Mono<UpdateIssueCommentRequest> q) {
+    return errors(q.flatMap(r -> subresources.updateIssueComment(r.getBody())));
+  }
+
+  @Override
+  public Mono<DeleteIssueCommentResponse> deleteIssueComment(Mono<DeleteIssueCommentRequest> q) {
+    return errors(q.flatMap(r -> subresources.deleteIssueComment(r.getBody())));
+  }
+
+  @Override
+  public Mono<ListIssueCommentsResponse> listIssueComments(Mono<ListIssueCommentsRequest> q) {
+    return errors(q.flatMap(r -> subresources.listIssueComments(r.getBody())));
+  }
+
+  @Override
+  public Mono<AddIssueWorklogResponse> addIssueWorklog(Mono<AddIssueWorklogRequest> q) {
+    return errors(q.flatMap(r -> subresources.addIssueWorklog(r.getBody())));
+  }
+
+  @Override
+  public Mono<UpdateIssueWorklogResponse> updateIssueWorklog(Mono<UpdateIssueWorklogRequest> q) {
+    return errors(q.flatMap(r -> subresources.updateIssueWorklog(r.getBody())));
+  }
+
+  @Override
+  public Mono<DeleteIssueWorklogResponse> deleteIssueWorklog(Mono<DeleteIssueWorklogRequest> q) {
+    return errors(q.flatMap(r -> subresources.deleteIssueWorklog(r.getBody())));
+  }
+
+  @Override
+  public Mono<ListIssueWorklogsResponse> listIssueWorklogs(Mono<ListIssueWorklogsRequest> q) {
+    return errors(q.flatMap(r -> subresources.listIssueWorklogs(r.getBody())));
   }
 
   private static <T> Mono<T> errors(Mono<T> work) {
