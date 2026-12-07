@@ -218,13 +218,20 @@ class PlanTermsStoreIntegrationTest {
     assertTrue(f.get(OWNER_A, A).getAnnouncedTerms().hasEffectiveAt());
   }
 
-  @Test
-  void firstPaidAnchorResolvesPendingDateWithoutInventingEarlierPaidCoverage() {
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+  void firstPaidAnchorResolvesPendingDateWithoutInventingEarlierPaidCoverage(boolean multiple) {
     initialize(A, PAID);
     UUID next = publish(PAID, 2);
     var pending = run(A, terms.prepare(A)).getFirst();
     run(A, terms.receipt(pending, receipt(pending)));
     assertFalse(f.get(OWNER_A, A).getAnnouncedTerms().hasEffectiveAt());
+    if (multiple) {
+      next = publish(next, 3);
+      var another = run(A, terms.prepare(A)).getFirst();
+      run(A, terms.receipt(another, receipt(another)));
+      assertFalse(f.get(OWNER_A, A).getAnnouncedTerms().hasEffectiveAt());
+    }
     Instant first = Instant.parse("2026-05-31T12:34:56Z");
     f.time.set(first);
     UUID evidence = f.proof(A, first, Instant.parse("2026-06-30T12:34:56Z"));
@@ -234,8 +241,11 @@ class PlanTermsStoreIntegrationTest {
     assertEquals(
         first,
         operator
-            .sql("SELECT effective_at FROM taska.change_notices WHERE tenant_id=:t")
+            .sql(
+                "SELECT effective_at FROM taska.change_notices WHERE tenant_id=:t AND"
+                    + " new_plan_version_id=:plan")
             .bind("t", A)
+            .bind("plan", next)
             .map((r, m) -> r.get(0, OffsetDateTime.class).toInstant())
             .one()
             .block(WAIT));

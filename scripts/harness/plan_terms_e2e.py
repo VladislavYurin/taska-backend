@@ -103,7 +103,7 @@ class PlanTermsLocal(PasswordRecoveryLocal):
         self.sql('issue_db', "INSERT INTO taska.issues(tenant_id,id,project_id,issue_number,issue_key,issue_type,summary,status_key,priority,reporter_id) VALUES('%s','%s','%s',1,'TERMS-1','TASK','Retained after lower limit','TODO','MEDIUM','%s');" % (historical,issue,project,actor))
         content = self.sql('issue_db', "SELECT row_to_json(i) FROM taska.issues i WHERE tenant_id='%s' AND id='%s';" % (historical,issue)).strip()
         counters = self.sql('issue_db', "SELECT row_to_json(c) FROM taska.project_counters c WHERE tenant_id='%s';" % historical).strip()
-        self.terms(historical)
+        # Scheduler is disabled: this authorized read must apply the due receipt itself.
         applied = history_client.expect('GET','/api/v1/tenants/' + historical + '/billing/subscription',200).json()
         e.require(applied['planVersionId'] == new and any(q['kind'] == 'TASK_LIFETIME' and q.get('limit') == '1' for q in applied['currentTerms']['limits']), 'Due historical receipt did not apply terms')
         self.terms(historical)
