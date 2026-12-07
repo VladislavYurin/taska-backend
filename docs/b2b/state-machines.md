@@ -123,6 +123,8 @@ Download: authenticated gateway streaming/range endpoint с authoritative rechec
 
 Avatar — глобальный объект пользователя, максимум 2 000 000 bytes, отдельный namespace/лимит, не tenant attachment; replace удаляет прежний объект после успешного нового commit. Доступ/выдача профиля регулируются текущей видимостью identity.
 
+Target policy TAS-550 для реализации TAS-366: `AVATAR_UPLOAD=false` запрещает обычному web actor и upload-url, и confirm (включая ранее выданный intent и повторы), возвращая403 `CAPABILITY_DISABLED`. Активный аватар не меняется; pending intent сохраняет исходный TTL, затем становится непригоден для публикации и очищается durable worker. Повторный on разрешает обычную проверку только неистёкшего intent, не восстанавливает очищенный файл. Существующее проверенное административное исключение TAS-366 сохраняется. Attachment finish policy сюда не переносится; подробности и границы текущего runtime — [async-and-files §6.1](async-and-files.md#61-глобальный-аватар-avatar_upload-на-upload-url-и-confirm).
+
 Export: frozen tenant/filter/requester identity + mutable operation; права перепроверяются на dequeue, каждом chunk и download. Архив хранится private, содержит только разрешённые рабочие данные; financial ledger не включается в рабочий export. Потеря доступа отменяет публикацию/скачивание, manifest и файл очищаются. Обработка bounded chunks не удерживает SQL transaction на время упаковки/S3.
 
 ## L11. Удаление компании и аккаунта
