@@ -214,6 +214,14 @@ class NotificationInboxLocal(ProjectAclLocal):
         e.require(first.expect('POST', inbox + '/read-all', 200).json()['updatedCount'] == 0, 'Revoked project changed rows')
         self.publish(self.event(a, projects[0], member))
         e.require(self.sql('notification_db', "SELECT count(*) FROM taska.notifications WHERE tenant_id='%s' AND user_id='%s';" % (a, member)).strip() == '2', 'Removed member received new data')
+        # First admission provisions current contact even when no account/TG row exists yet.
+        fresh_user = str(uuid.uuid4())
+        self.sql('auth_db', "INSERT INTO taska.users(id,email,display_name,status,global_role) VALUES('%s','fresh-inbox@harness.invalid','Fresh inbox fixture','ACTIVE','USER');" % fresh_user)
+        self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('%s','%s','MEMBER','ACTIVE');" % (b, fresh_user))
+        self.sql('project_db', "INSERT INTO taska.project_members(tenant_id,project_id,user_id,role,added_by,root_membership_version) VALUES('%s','%s','%s','MEMBER','%s',1);" % (b, projects[1], fresh_user, owner))
+        e.require(self.sql('notification_db', "SELECT count(*) FROM taska.account_notification_settings WHERE user_id='%s';" % fresh_user).strip() == '0', 'Fresh contact fixture was already provisioned')
+        fresh = self.publish(self.event(b, projects[1], fresh_user))
+        e.require(fresh['inbox'] == fresh['deliveries'] == 1, 'Absent Telegram binding suppressed inbox/email admission')
         # Mandatory notices ignore ordinary opt-out/global switches and freeze one admission.
         owner_client = owners[0][1]
         t.wait_protected_read(owner_client, prefs, 200)
@@ -258,7 +266,7 @@ class NotificationInboxLocal(ProjectAclLocal):
         e.require(self.sql('notification_db', "SELECT count(*) FROM taska.account_message_deliveries WHERE status='DELIVERED';").strip() == '0', 'Admission was reported as network delivery')
         return {'tenantInboxAndReadAll': 'PASS', 'tenantPreferencesAndNoBackfill': 'PASS', 'concurrentDedupAndConflict': 'PASS',
                 'currentProjectRevocation': 'PASS', 'signedSourcePurposeAndContact': 'PASS', 'currentContactAndVersion': 'PASS', 'primaryOutagePreservesState': 'PASS',
-                'mandatoryOwnerAndEmailFailure': 'PASS', 'separateAccountSecurity': 'PASS', 'globalTelegramBinding': 'PASS'}
+                'mandatoryOwnerAndEmailFailure': 'PASS', 'separateAccountSecurity': 'PASS', 'globalTelegramBinding': 'PASS', 'firstRecipientWithoutTelegram': 'PASS'}
 
 
 if __name__ == '__main__':

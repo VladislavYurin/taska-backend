@@ -420,4 +420,65 @@ class NativeNotificationStorageIntegrationTest {
             .one()
             .block(WAIT));
   }
+
+  private Mono<ru.taska.api.b2b.v1.NotificationAdmission> channelRequest(
+      UUID tenant, UUID event, boolean mandatory) {
+    String producer = mandatory ? "billing-service" : "issue-service",
+        purpose = mandatory ? "MANDATORY" : "ORDINARY";
+    Notification n = notification(tenant);
+    if (mandatory) {
+      n.setProjectId(null);
+      n.setNotificationType(NotificationType.BILLING_NOTICE);
+    }
+    var channels =
+        new NativeNotificationStore.Channels(true, true, !mandatory, "v1", 1, mandatory ? 0 : 9);
+    return store.admit(
+        tenant,
+        producer,
+        event,
+        "a".repeat(64),
+        n.getNotificationType().name(),
+        Instant.now().plusSeconds(10),
+        db ->
+            store
+                .userLock(db, tenant, USER)
+                .then(store.insert(db, tenant, producer, event, n, purpose, channels)));
+  }
+
+  private long rows(String condition) {
+    return operator
+        .sql("SELECT count(*) n FROM taska.notification_delivery_requests WHERE " + condition)
+        .map((r, m) -> r.get("n", Long.class))
+        .one()
+        .block(WAIT);
+  }
+
+  @Test
+  void optOutCancelsOnlyOwnOrdinaryPendingAndOptInNeverReactivatesThem() {
+    UUID event = UUID.randomUUID(), accepted = UUID.randomUUID();
+    as(A, USER, channelRequest(A, event, false)).block(WAIT);
+    as(B, USER, channelRequest(B, event, false)).block(WAIT);
+    as(A, USER, channelRequest(A, accepted, false)).block(WAIT);
+    as(A, USER, channelRequest(A, UUID.randomUUID(), true)).block(WAIT);
+    sql(
+        "UPDATE taska.notification_delivery_requests SET status='ACCEPTED' WHERE tenant_id='"
+            + A
+            + "' AND source_event_id='"
+            + accepted
+            + "'");
+    as(A, USER, store.update(principal(A, false), null, false, false)).block(WAIT);
+    assertEquals(2, rows("tenant_id='" + A + "' AND purpose='ORDINARY' AND status='CANCELLED'"));
+    assertEquals(2, rows("tenant_id='" + B + "' AND status='PENDING'"));
+    assertEquals(2, rows("tenant_id='" + A + "' AND status='ACCEPTED'"));
+    assertEquals(1, rows("tenant_id='" + A + "' AND purpose='MANDATORY' AND status='PENDING'"));
+    assertEquals(
+        2,
+        rows(
+            "tenant_id='"
+                + A
+                + "' AND channel='TELEGRAM' AND contact_version=1 AND telegram_version=9"));
+    as(A, USER, store.update(principal(A, false), null, true, true)).block(WAIT);
+    assertEquals(2, rows("tenant_id='" + A + "' AND status='CANCELLED'"));
+    assertEquals(1, rows("tenant_id='" + A + "' AND status='PENDING'"));
+  }
 }

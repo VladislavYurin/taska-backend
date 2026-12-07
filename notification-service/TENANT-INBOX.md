@@ -4,7 +4,8 @@
 Публичный контракт — [static OpenAPI gateway](../api-gateway/src/main/resources/static/openapi.yml),
 private contracts — [notification-native.proto](../grpc-common-lib/src/main/proto/v1/notification-native.proto)
 и [issue-metadata-access.proto](../grpc-common-lib/src/main/proto/v1/issue-metadata-access.proto).
-Classic профиль сохраняет прежнюю схему и обработчик.
+Classic профиль сохраняет прежнюю схему и обработчик; append-only migration 0012
+расширяет type constraint новым опубликованным BILLING_NOTICE без изменения существующих строк.
 
 ## Публичные операции
 

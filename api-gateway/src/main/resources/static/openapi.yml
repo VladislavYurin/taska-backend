@@ -7484,7 +7484,7 @@ components:
       type: object
       additionalProperties: false
       minProperties: 1
-      description: Независимые переключатели. Оба false оставляют inbox. Включение неподтверждённого/недоступного Telegram — 409. null не допускается.
+      description: Независимые переключатели текущей компании. Email и Telegram не меняют сохранённый inAppEnabled. Включение неподтверждённого/недоступного Telegram — 409. null не допускается.
       properties:
         inAppEnabled:
           type: boolean
