@@ -295,6 +295,9 @@ message AddIssueWorklogBody {
   int32 spent_minutes = 3;
   string work_date = 4;
   optional string comment = 5;
+  string project_id = 6;
+  optional int32 expected_version = 7;
+  string idempotency_key = 8;
 }
 
 message UpdateIssueWorklogRequest {
@@ -319,6 +322,9 @@ message UpdateIssueWorklogBody {
   optional int32 spent_minutes = 4;
   optional string work_date = 5;
   optional string comment = 6;
+  string project_id = 7;
+  optional int32 expected_version = 8;
+  string idempotency_key = 9;
 }
 
 message DeleteIssueWorklogRequest {
@@ -340,6 +346,9 @@ message DeleteIssueWorklogBody {
   string issue_id = 1;
   string worklog_id = 2;
   string actor_user_id  = 3;
+  string project_id = 4;
+  optional int32 expected_version = 5;
+  string idempotency_key = 6;
 }
 
 message ListIssueWorklogsRequest {
@@ -362,6 +371,7 @@ message ListIssueWorklogsBody {
   string actor_user_id = 2;
   optional int32 page = 3; // zero-based, default 0
   optional int32 page_size = 4; // 1..100, default 20
+  string project_id = 5;
 }
 
 message AddIssueWorklogResponse {
@@ -1825,6 +1835,9 @@ message AddIssueCommentRequestBody {
    * Текст комментария.
    */
   string body = 4;
+  string project_id = 5;
+  optional int32 expected_version = 6;
+  string idempotency_key = 7;
 }
 
 /**
@@ -1878,6 +1891,9 @@ message UpdateIssueCommentRequestBody {
    * Новый текст комментария.
    */
   string body = 5;
+  string project_id = 6;
+  optional int32 expected_version = 7;
+  string idempotency_key = 8;
 }
 
 /**
@@ -1926,6 +1942,9 @@ message DeleteIssueCommentRequestBody {
    * Идентификатор пользователя, инициировавшего запрос.
    */
   string actor_user_id = 4;
+  string project_id = 5;
+  optional int32 expected_version = 6;
+  string idempotency_key = 7;
 }
 
 /**
@@ -1979,6 +1998,7 @@ message ListIssueCommentsRequestBody {
    * Номер страницы, начиная с 0 (опционально).
    */
   optional int32 page = 5;
+  string project_id = 6;
 }
 
 /**

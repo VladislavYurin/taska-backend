@@ -399,7 +399,9 @@
           "*",
           "TenantIssueStorageIntegrationTest",
           "TrustedIssueOutboxIntegrationTest",
-          "TenantIssueMetadataIntegrationTest"
+          "TenantIssueMetadataIntegrationTest",
+          "TenantIssueSubresourceIntegrationTest",
+          "TenantIssueQueryIntegrationTest"
         ],
         "noTestsReason": null
       },

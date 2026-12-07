@@ -67,8 +67,17 @@ public class IssueApiConfiguration {
 
   @Bean
   PrimaryIssueAccess primaryIssueAccess(
-      TenantDecisionFacts facts, ManagedDomainReads reads, RpcContextSecurity security) {
-    return new PrimaryIssueAccess(facts, reads, security);
+      TenantDecisionFacts facts,
+      ManagedDomainReads reads,
+      RpcContextSecurity security,
+      ru.taska.config.props.IssueProperties properties) {
+    return new PrimaryIssueAccess(
+        facts,
+        reads,
+        security,
+        properties.allowedRoles().manageWorklogRoles().stream()
+            .map(Enum::name)
+            .collect(java.util.stream.Collectors.toSet()));
   }
 
   @Bean
@@ -148,6 +157,18 @@ public class IssueApiConfiguration {
       ru.taska.issuestorage.AttachmentUploadPolicy policy) {
     return new ru.taska.issuestorage.AttachmentUploads(
         store, owner, authority, objects, policy, Clock.systemUTC());
+  }
+
+  @Bean
+  ru.taska.issuestorage.TenantIssueQueries tenantIssueQueries(TenantIssueStore store, TenantIssueAccess access) {
+    return new ru.taska.issuestorage.TenantIssueQueries(store, access);
+  }
+
+  @Bean
+  ru.taska.issuestorage.TenantIssueQueryApi tenantIssueQueryApi(
+      ru.taska.issuestorage.TenantIssueQueries queries, TenantIssueAccess access,
+      ru.taska.issuestorage.TenantIssueMetadataApi metadata, ru.taska.config.props.IssueProperties properties) {
+    return new ru.taska.issuestorage.TenantIssueQueryApi(queries, access, metadata, properties);
   }
 
   @Bean

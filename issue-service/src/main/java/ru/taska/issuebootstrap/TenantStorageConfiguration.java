@@ -285,12 +285,14 @@ SELECT current_user='taska_issue_app' AND NOT
             ru.taska.api.b2b.v1.ProjectQuotaReadServiceGrpc.getGetTenantTaskQuotaSummaryMethod()
                 .getFullMethodName()))
       policies.put(method, new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
-    // Разрешены реализованные CRUD, метки и подписки; поиск и остальные домены закрыты.
+    // Разрешены реализованные CRUD, метки, подписки, комментарии и worklogs; остальные домены закрыты.
     ru.taska.security.tenant.RpcRoutePolicies.policies("issue-service")
         .forEach(
             (rpc, policy) -> {
               String method = rpc.substring(rpc.lastIndexOf('/') + 1);
               if (java.util.Set.of(
+                      "SearchIssues",
+                      "ListIssuesForBoard",
                       "CountProjectIssuesBatchInternal",
                       "GetProjectTaskQuotas",
                       "CreateIssue",
@@ -313,6 +315,14 @@ SELECT current_user='taska_issue_app' AND NOT
                       "UnwatchIssue",
                       "ListIssueWatchers",
                       "GetIssueWatchState",
+                      "AddIssueComment",
+                      "UpdateIssueComment",
+                      "DeleteIssueComment",
+                      "ListIssueComments",
+                      "AddIssueWorklog",
+                      "UpdateIssueWorklog",
+                      "DeleteIssueWorklog",
+                      "ListIssueWorklogs",
                       "ListAttachments",
                       "GetAttachmentDownloadUrl",
                       "DeleteAttachment",

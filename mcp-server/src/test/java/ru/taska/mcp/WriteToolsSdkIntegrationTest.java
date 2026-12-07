@@ -109,7 +109,14 @@ class WriteToolsSdkIntegrationTest {
               client
                   .callTool(
                       new McpSchema.CallToolRequest(
-                          "add_comment", Map.of("issue_key", "TAS-1", "body", "SDK comment")))
+                          "add_comment",
+                          Map.of(
+                              "issue_key",
+                              "TAS-1",
+                              "body",
+                              "SDK comment",
+                              "idempotency_key",
+                              WriteToolsTest.KEY)))
                   .isError())
           .isFalse();
       assertThat(
@@ -123,7 +130,9 @@ class WriteToolsSdkIntegrationTest {
                               "spent_minutes",
                               30,
                               "work_date",
-                              "2026-10-20")))
+                              "2026-10-20",
+                              "idempotency_key",
+                              WriteToolsTest.KEY)))
                   .isError())
           .isFalse();
       assertThat(GATEWAY.comments).hasValue(1);

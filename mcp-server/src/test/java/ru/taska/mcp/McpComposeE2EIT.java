@@ -203,7 +203,16 @@ class McpComposeE2EIT {
                 Map.of("issue_key", createdKey, "target_status", "IN_PROGRESS"));
         assertThat(transition.path("data").path("issue").path("status").asText())
             .isEqualTo("IN_PROGRESS");
-        ok(writer, "add_comment", Map.of("issue_key", createdKey, "body", "MCP E2E comment"));
+        ok(
+            writer,
+            "add_comment",
+            Map.of(
+                "issue_key",
+                createdKey,
+                "body",
+                "MCP E2E comment",
+                "idempotency_key",
+                UUID.randomUUID().toString()));
         ok(
             writer,
             "log_work",
@@ -215,7 +224,9 @@ class McpComposeE2EIT {
                 "work_date",
                 LocalDate.now().toString(),
                 "comment",
-                "MCP E2E work"));
+                "MCP E2E work",
+                "idempotency_key",
+                UUID.randomUUID().toString()));
         var history = ok(reader, "get_issue", Map.of("issue_key", createdKey));
         var comments = ok(reader, "list_comments", Map.of("issue_key", createdKey));
         var worklogs = ok(reader, "list_worklogs", Map.of("issue_key", createdKey));

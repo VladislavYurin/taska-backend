@@ -407,8 +407,11 @@ class Local:
         self.compose_file = self.dir / 'compose.json'
 
     def compose(self, *args, timeout=600, input_text=None):
+        # Диагностика копирования остаётся в приватном каталоге собственного прогона.
+        diagnostic = self.dir / 'compose-copy-diagnostic.json' if args and args[0] == 'cp' else None
         return run_command(['docker', 'compose', '--env-file', '/dev/null', '-p', self.project,
-                            '-f', str(self.compose_file), *args], self.root, timeout, input_text)
+                            '-f', str(self.compose_file), *args], self.root, timeout, input_text,
+                           diagnostic_path=diagnostic)
 
     def provision(self):
         try:
