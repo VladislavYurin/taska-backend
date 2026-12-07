@@ -155,7 +155,8 @@ class PlanTermsStoreIntegrationTest {
     var current = f.get(OWNER_A, A);
     assertEquals(third.toString(), current.getPlanVersionId());
     assertEquals(third.toString(), current.getCurrentTerms().getId());
-    assertEquals(third.toString(), current.getScheduledPlanVersionId());
+    assertFalse(current.hasScheduledPlanVersionId());
+    assertEquals(third, header(A).get("next_plan_version_id"));
     assertEquals(2L, count("subscription_periods"));
   }
 
