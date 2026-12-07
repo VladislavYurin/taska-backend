@@ -19,7 +19,8 @@ public final class ProvisioningReadTransaction {
                   || !"getTenantOperation".equals(original.action())
                   || claims.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
                   || !claims.hasSessionId()
-                  || !original.scopes().contains("read"))
+                  || !(original.scopes().contains("tenants:select")
+                      || original.scopes().contains("read")))
                 return Mono.error(
                     new DomainException(DomainStatus.PERMISSION_DENIED, "Session required"));
               var local =

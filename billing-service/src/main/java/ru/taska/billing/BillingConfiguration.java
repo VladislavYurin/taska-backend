@@ -200,7 +200,8 @@ public class BillingConfiguration {
   @ConditionalOnMissingBean
   EntitlementStore.ReadAuthority entitlementReadAuthority(
       ObjectProvider<RpcContextSecurity> security,
-      ObjectProvider<ru.taska.security.tenant.ManagedRpcTrust> managed) {
+      ObjectProvider<ru.taska.security.tenant.ManagedRpcTrust> managed,
+      ObjectProvider<ru.taska.capability.ManagedDomainReads> sources) {
     return context ->
         ru.taska.security.tenant.VerifiedTenantContext.current()
             .flatMap(
@@ -211,8 +212,29 @@ public class BillingConfiguration {
                         CatalogErrors.fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
                   var request = ru.taska.security.tenant.RpcContextBridge.details(context);
                   var c = request.getContext();
-                  if (actual != context
+                  if (actual != context) return Mono.just(false);
+                  if (c.getCredentialKind()
+                          == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_WEB_TENANT
                       || c.getCredentialKind()
+                          == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_USER_PAT
+                      || c.getCredentialKind()
+                          == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_USER_OAUTH) {
+                    var reads = sources.getIfAvailable();
+                    if (reads == null)
+                      return Mono.error(
+                          CatalogErrors.fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
+                    if (!"getEntitlement".equals(actual.action())
+                        || !actual.scopes().contains("read")) return Mono.just(false);
+                    return guard
+                        .authorize(
+                            request,
+                            ru.taska.api.b2b.v1.BillingServiceGrpc.getGetEntitlementMethod()
+                                .getFullMethodName(),
+                            new RpcContextSecurity.Policy(true, false))
+                        .then(reads.actorMembership(actual))
+                        .thenReturn(true);
+                  }
+                  if (c.getCredentialKind()
                           != ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_SERVICE
                       || !c.hasServicePurpose()
                       || !"billing".equals(c.getServicePurpose())) return Mono.just(false);

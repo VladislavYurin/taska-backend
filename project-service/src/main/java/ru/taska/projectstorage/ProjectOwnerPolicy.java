@@ -83,10 +83,18 @@ public final class ProjectOwnerPolicy implements ProjectQuotaOwner.Policy {
                           && (claim.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_TENANT
                               || claim.getCredentialKind()
                                   == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL);
+              // Only the root's aggregate read may reconcile counts for a regular member.
+              // The inventory remains an internal tenant-service RPC, not a public directory.
+              boolean aggregateReader =
+                  use == ProjectQuotaOwner.Use.INVENTORY
+                      && "tenant-service".equals(claim.getIssuerService())
+                      && "projectQuotaInventory".equals(c.action())
+                      && c.scopes().equals(Set.of("read"));
               if ((use == ProjectQuotaOwner.Use.OPEN
                       || use == ProjectQuotaOwner.Use.PROVISION
                       || use == ProjectQuotaOwner.Use.INVENTORY)
-                  && !admin) return Mono.error(denied());
+                  && !admin
+                  && !aggregateReader) return Mono.error(denied());
               if ((use == ProjectQuotaOwner.Use.OPEN || use == ProjectQuotaOwner.Use.PROVISION)
                   && member.getTenantLifecycle() != Tenant.LifecycleValue.LIFECYCLE_ACTIVE)
                 return Mono.error(
@@ -94,7 +102,7 @@ public final class ProjectOwnerPolicy implements ProjectQuotaOwner.Policy {
                         DomainStatus.FAILED_PRECONDITION,
                         "Company lifecycle does not allow project opening"));
               if (use == ProjectQuotaOwner.Use.INVENTORY) {
-                if (!admin) return Mono.error(denied());
+                if (!admin && !aggregateReader) return Mono.error(denied());
                 return Mono.empty();
               }
               if (operation == null || project == null) return Mono.error(denied());

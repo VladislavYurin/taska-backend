@@ -63,7 +63,14 @@ public class TenantCapabilitiesClient implements AutoCloseable {
               if (parent == null || guard == null)
                 return Mono.error(Status.UNAVAILABLE.asRuntimeException());
               if (!tenant.toString().equals(parent.tenantId()))
-                return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
+                return Mono.error(
+                    Status.PERMISSION_DENIED.asRuntimeException(
+                        mapper.GrpcErrorDetails.encode(
+                            java.util.Map.of(
+                                "code",
+                                parent.tenantId() == null
+                                    ? "TENANT_REQUIRED"
+                                    : "TENANT_MISMATCH"))));
               String rpc =
                   TenantCapabilitiesServiceGrpc.getGetTenantCapabilitiesMethod()
                       .getFullMethodName();

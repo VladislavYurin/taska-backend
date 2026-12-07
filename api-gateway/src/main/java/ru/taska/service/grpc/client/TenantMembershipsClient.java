@@ -5,6 +5,9 @@ import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.stub.MetadataUtils;
 import jakarta.annotation.PreDestroy;
+import java.nio.file.Path;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -17,10 +20,6 @@ import ru.taska.api.b2b.v1.TenantServiceGrpc;
 import ru.taska.domain.GatewayContext;
 import ru.taska.security.tenant.FileMtlsRpcChannels;
 import ru.taska.security.tenant.RpcContextSecurity;
-
-import java.nio.file.Path;
-import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
 @Service
 public class TenantMembershipsClient implements AutoCloseable {
@@ -61,56 +60,55 @@ public class TenantMembershipsClient implements AutoCloseable {
             int limit,
             GatewayContext context
     ) {
-        return Mono.defer(
-                        () -> {
-                            var guard = security.getIfAvailable();
-                            var parent = context.verified();
-                            var policy = new RpcContextSecurity.Policy(true, false);
-                            if (parent == null || guard == null)
-                                return Mono.error(Status.UNAVAILABLE.asRuntimeException());
-                            if (!tenantId.toString().equals(parent.tenantId()))
-                                return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
-                            if (limit < 1 || limit > 100 ||
-                                (cursor != null && (cursor.isEmpty() || cursor.length() > 2048))
-                            ) {
-                                return Mono.error(Status.INVALID_ARGUMENT.asRuntimeException());
-                            }
-                            var page = PageRequest.newBuilder().setLimit(limit);
-                            if (cursor != null) {
-                                page.setCursor(cursor);
-                            }
-                            var rpc = TenantServiceGrpc.getListTenantMembersMethod().getFullMethodName();
-                            var request = ListTenantMembersRpcRequest.newBuilder()
-                                    .setContext(
-                                            guard.delegate(
-                                                    parent,
-                                                    "tenant-service",
-                                                    "listTenantMembers",
-                                                    parent.scopes()
-                                            )
-                                    )
-                                    .setPage(page)
-                                    .setTenantId(String.valueOf(tenantId))
-                                    .build();
-                            return guard
-                                    .sign(parent, request, rpc, policy)
-                                    .flatMap(assertion -> {
-                                        var headers = new Metadata();
-                                        headers.put(
-                                                Metadata.Key.of(
-                                                        "x-taska-context",
-                                                        Metadata.ASCII_STRING_MARSHALLER
-                                                ),
-                                                assertion
-                                        );
-                                        return ReactorTenantServiceGrpc.newReactorStub(channel())
-                                                .withDeadlineAfter(5, TimeUnit.SECONDS)
-                                                .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers))
-                                                .listTenantMembers(request);
-                                    });
-
-                        })
-                .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+    return Mono.defer(
+            () -> {
+              var guard = security.getIfAvailable();
+              var parent = context.verified();
+              var policy = new RpcContextSecurity.Policy(true, false);
+              if (parent == null || guard == null)
+                return Mono.error(Status.UNAVAILABLE.asRuntimeException());
+              if (!tenantId.toString().equals(parent.tenantId()))
+                return Mono.error(
+                    Status.PERMISSION_DENIED.asRuntimeException(
+                        mapper.GrpcErrorDetails.encode(
+                            java.util.Map.of(
+                                "code",
+                                parent.tenantId() == null
+                                    ? "TENANT_REQUIRED"
+                                    : "TENANT_MISMATCH"))));
+              if (limit < 1
+                  || limit > 100
+                  || (cursor != null && (cursor.isEmpty() || cursor.length() > 2048))) {
+                return Mono.error(Status.INVALID_ARGUMENT.asRuntimeException());
+              }
+              var page = PageRequest.newBuilder().setLimit(limit);
+              if (cursor != null) {
+                page.setCursor(cursor);
+              }
+              var rpc = TenantServiceGrpc.getListTenantMembersMethod().getFullMethodName();
+              var request =
+                  ListTenantMembersRpcRequest.newBuilder()
+                      .setContext(
+                          guard.delegate(
+                              parent, "tenant-service", "listTenantMembers", parent.scopes()))
+                      .setPage(page)
+                      .setTenantId(String.valueOf(tenantId))
+                      .build();
+              return guard
+                  .sign(parent, request, rpc, policy)
+                  .flatMap(
+                      assertion -> {
+                        var headers = new Metadata();
+                        headers.put(
+                            Metadata.Key.of("x-taska-context", Metadata.ASCII_STRING_MARSHALLER),
+                            assertion);
+                        return ReactorTenantServiceGrpc.newReactorStub(channel())
+                            .withDeadlineAfter(5, TimeUnit.SECONDS)
+                            .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers))
+                            .listTenantMembers(request);
+                      });
+            })
+        .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
     }
 
     @PreDestroy

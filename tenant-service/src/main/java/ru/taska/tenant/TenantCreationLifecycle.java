@@ -121,7 +121,9 @@ public final class TenantCreationLifecycle {
                             && tenant.toString().equals(v.tenantId());
                     if (!"cancelTenantCreation".equals(v.action())
                         || v.actorId() == null
-                        || !v.scopes().contains("write")
+                        || !(global
+                            ? v.scopes().contains("tenants:create") || v.scopes().contains("write")
+                            : v.scopes().contains("write"))
                         || !claims.hasSessionId()
                         || claims.getSessionId().isBlank()
                         || (!global && !scoped))

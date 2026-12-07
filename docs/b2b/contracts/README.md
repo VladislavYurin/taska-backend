@@ -4,6 +4,19 @@
 
 OpenAPI содержит 86 операций на 75 paths, 122 именованные schemas; основные DTO закрыты `additionalProperties: false`. Proto содержит 94 RPC: REST orchestration + 3 quota authority + access decision + entitlement lookup + verified payment ingress + project-quota read с project ACL + append-only payment evidence refinement + 3 unmatched wire intake/list/assignment RPC. Названия, поля и номера определены; coding tasks реализуют этот контракт, а не повторяют аналитическое «согласовать API». Политика действия обязательна вместе со схемой: формат сам не доказывает права или финансовый факт.
 
+## Реализованный REST scope TAS-536
+
+Из этого blueprint опубликованы только 15 готовых операций, перечисленных в
+[договоре gateway](../../../api-gateway/TENANT-MANAGEMENT.md). Точные ограничения
+готовых RPC указаны у операций в `x-tas-536-ready-contract`; целевые `x-policy`
+с административными сценариями не доказывают, что каждый такой сценарий уже доступен.
+Авторитетным HTTP-контрактом остаётся static OpenAPI gateway.
+
+Вход TAS-328, приглашения TAS-335/336/339 и восстановление пароля TAS-327 помечены
+`x-tas-536-deferred-to`. Их наличие в blueprint не означает реализацию в TAS-536.
+FREE creation требует production identity/HMAC/purpose providers; отсутствие
+провайдера даёт отказ без изменения состояния, а не обход eligibility.
+
 ## 1. Идентификаторы, даты, деньги и версии
 
 UUID — canonical lowercase UUID string; сервер генерирует resource/operation IDs. `userId` глобален, `tenantId` — одна компания. В маршруте tenant обязателен для управления компанией; существующие проектные/issue routes получают выбранный tenant из проверенного credential. Несовпадающие URL/header/body/resource IDs никогда не переключают tenant.

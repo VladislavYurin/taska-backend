@@ -12,6 +12,8 @@ paths:
   /api/v1/tenants:
     post:
       operationId: createTenant
+      x-tas-536-ready-contract: >-
+        Текущий WEB_GLOBAL, tenants:create. PAID создаётся асинхронно; FREE требует configured identity/HMAC/purpose providers и без них отвечает 503 без записи компании.
       summary: createTenant
       tags:
       - Tenant
@@ -204,6 +206,8 @@ paths:
   /api/v1/tenants/{tenantId}/cancel-creation:
     post:
       operationId: cancelTenantCreation
+      x-tas-536-ready-contract: >-
+        Собственник с текущей WEB_GLOBAL (tenants:create) или WEB_TENANT (write), подтверждение и If-Match. Административный обход владельца этим REST не добавляется.
       summary: cancelTenantCreation
       tags:
       - Tenant
@@ -413,6 +417,8 @@ paths:
   /api/v1/tenants/{tenantId}/members:
     get:
       operationId: listTenantMembers
+      x-tas-536-ready-contract: >-
+        Текущее tenant membership и read: WEB_TENANT/USER_PAT/USER_OAUTH. Global admin без tenant credential этим REST не поддерживается.
       summary: listTenantMembers
       tags:
       - Tenant
@@ -453,6 +459,8 @@ paths:
   /api/v1/tenants/{tenantId}/members/{userId}/role:
     patch:
       operationId: setTenantMemberRole
+      x-tas-536-ready-contract: >-
+        Текущий TENANT_ADMIN в выбранной компании, write, If-Match. Защита владельца и последнего администратора остаётся у tenant-service; global admin bypass не добавляется.
       summary: setTenantMemberRole
       tags:
       - Tenant
@@ -512,6 +520,8 @@ paths:
   /api/v1/tenants/{tenantId}/members/{userId}/state:
     patch:
       operationId: setTenantMemberState
+      x-tas-536-ready-contract: >-
+        Текущий TENANT_ADMIN в выбранной компании, write, If-Match; global admin bypass не добавляется.
       summary: setTenantMemberState
       tags:
       - Tenant
@@ -571,6 +581,8 @@ paths:
   /api/v1/tenants/{tenantId}/members/{userId}:
     delete:
       operationId: removeTenantMember
+      x-tas-536-ready-contract: >-
+        Текущий TENANT_ADMIN в выбранной компании, write, If-Match; защищённый владелец не исключается; global admin bypass не добавляется.
       summary: removeTenantMember
       tags:
       - Tenant
@@ -624,6 +636,8 @@ paths:
   /api/v1/tenants/{tenantId}/leave:
     post:
       operationId: leaveTenant
+      x-tas-536-ready-contract: >-
+        Текущий участник выходит только сам с write и confirmed=true; If-Match не требуется. Владелец сначала передаёт владение.
       summary: leaveTenant
       tags:
       - Tenant
@@ -672,6 +686,7 @@ paths:
   /api/v1/tenants/{tenantId}/invitations:
     get:
       operationId: listTenantInvitations
+      x-tas-536-deferred-to: TAS-335
       summary: listTenantInvitations
       tags:
       - Tenant
@@ -710,6 +725,7 @@ paths:
       - $ref: '#/components/parameters/Limit'
     post:
       operationId: createTenantInvitation
+      x-tas-536-deferred-to: TAS-335
       summary: createTenantInvitation
       tags:
       - Tenant
@@ -758,6 +774,7 @@ paths:
   /api/v1/tenants/{tenantId}/invitations/{invitationId}/resend:
     post:
       operationId: resendTenantInvitation
+      x-tas-536-deferred-to: TAS-339
       summary: resendTenantInvitation
       tags:
       - Tenant
@@ -806,6 +823,7 @@ paths:
   /api/v1/tenants/{tenantId}/invitations/{invitationId}:
     delete:
       operationId: revokeTenantInvitation
+      x-tas-536-deferred-to: TAS-339
       summary: revokeTenantInvitation
       tags:
       - Tenant
@@ -855,6 +873,7 @@ paths:
   /api/v1/tenant-invitations/preview:
     post:
       operationId: previewTenantInvitation
+      x-tas-536-deferred-to: TAS-336
       summary: previewTenantInvitation
       tags:
       - Tenant
@@ -896,6 +915,7 @@ paths:
   /api/v1/tenant-invitations/accept:
     post:
       operationId: acceptTenantInvitation
+      x-tas-536-deferred-to: TAS-336
       summary: acceptTenantInvitation
       tags:
       - Tenant
@@ -937,6 +957,8 @@ paths:
   /api/v1/tenants/{tenantId}/quotas:
     get:
       operationId: getTenantQuotas
+      x-tas-536-ready-contract: >-
+        Текущее tenant membership и read. Только SEAT, PROJECT, STORAGE_BYTES; projectId и lifetime project quotas в агрегат не публикуются.
       summary: getTenantQuotas
       tags:
       - Tenant
@@ -1014,6 +1036,8 @@ paths:
   /api/v1/tenants/{tenantId}/operations/{operationId}:
     get:
       operationId: getTenantOperation
+      x-tas-536-ready-contract: >-
+        Tenant provisioning читает исходный actor с WEB_GLOBAL/WEB_TENANT. PROJECT_DELETE сохраняет project ACL, tenant PAT/OAuth и отдельную current admin/MFA проверку для WEB_GLOBAL; global роль сама по себе не даёт tenant authority.
       summary: getTenantOperation
       tags:
       - Tenant
@@ -1299,6 +1323,7 @@ paths:
   /api/v1/auth/web-sessions:
     post:
       operationId: startWebSession
+      x-tas-536-deferred-to: TAS-328
       summary: startWebSession
       tags:
       - Account
@@ -1340,6 +1365,8 @@ paths:
   /api/v1/auth/web-sessions/refresh:
     post:
       operationId: refreshWebSession
+      x-tas-536-ready-contract: >-
+        Публичный маршрут с refresh credential и Idempotency-Key; access token не требуется.
       summary: refreshWebSession
       tags:
       - Account
@@ -1469,6 +1496,8 @@ paths:
   /api/v1/auth/tenant-sessions:
     post:
       operationId: createTenantSession
+      x-tas-536-ready-contract: >-
+        Текущий WEB_GLOBAL, tenants:select; выбранная компания проверяется auth/tenant primary.
       summary: createTenantSession
       tags:
       - Account
@@ -1511,6 +1540,8 @@ paths:
   /api/v1/auth/tenant-sessions/{sessionId}:
     delete:
       operationId: revokeTenantSession
+      x-tas-536-ready-contract: >-
+        Текущий WEB_GLOBAL, tenants:select; разрешён отзыв только собственной tenant-сессии.
       summary: revokeTenantSession
       tags:
       - Account
@@ -1549,6 +1580,7 @@ paths:
   /api/v1/auth/password-recovery:
     post:
       operationId: requestPasswordRecovery
+      x-tas-536-deferred-to: TAS-327
       summary: requestPasswordRecovery
       tags:
       - Account
@@ -1590,6 +1622,7 @@ paths:
   /api/v1/auth/password-recovery/complete:
     post:
       operationId: completePasswordRecovery
+      x-tas-536-deferred-to: TAS-327
       summary: completePasswordRecovery
       tags:
       - Account
@@ -1948,6 +1981,8 @@ paths:
   /api/v1/billing/plans:
     get:
       operationId: listBillingPlans
+      x-tas-536-ready-contract: >-
+        Публичный каталог опубликованных тарифов без tenant/account данных; служебный read с purpose billing.
       summary: listBillingPlans
       tags:
       - Billing
@@ -2664,6 +2699,8 @@ paths:
   /api/v1/tenants/{tenantId}/billing/entitlement:
     get:
       operationId: getEntitlement
+      x-tas-536-ready-contract: >-
+        Текущий tenant-bound credential, read и активное membership по tenant primary. Финансовые документы сохраняют отдельные owner/admin правила; entitlement не даёт финансовых прав.
       summary: getEntitlement
       tags:
       - Billing
@@ -3716,6 +3753,8 @@ paths:
   /api/v1/tenants/{tenantId}/projects/{projectId}/task-quota:
     get:
       operationId: getProjectTaskQuota
+      x-tas-536-ready-contract: >-
+        Текущая выбранная компания, read и current project ACL. Владелец данных — issue-service; чужой проект не раскрывается.
       summary: getProjectTaskQuota
       tags:
       - Tenant

@@ -268,11 +268,13 @@ class GatewayCredentialResolverIntegrationTest {
     var nonAdmin = denied(resolver.resolve(token, b.toString(), "getTenant"));
     assertEquals(DomainStatus.PERMISSION_DENIED, nonAdmin.getStatus());
     assertEquals("ADMIN_GRANT_REQUIRED", nonAdmin.getMessage());
+    assertEquals("ADMIN_GRANT_REQUIRED", nonAdmin.getDetails().get("code"));
 
     sql("UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='" + user + "'");
     var noMfa = denied(resolver.resolve(token, b.toString(), "getTenant"));
     assertEquals(DomainStatus.PERMISSION_DENIED, noMfa.getStatus());
     assertEquals("MFA_REQUIRED", noMfa.getMessage());
+    assertEquals("MFA_REQUIRED", noMfa.getDetails().get("code"));
 
     sql(
         "UPDATE taska.web_sessions SET assurance='ADMIN_EMAIL_MFA' WHERE id='"
@@ -335,6 +337,7 @@ class GatewayCredentialResolverIntegrationTest {
         denied(resolver.resolve(issuer.issue(sessionA), b.toString(), "getTenant"));
     assertEquals(DomainStatus.PERMISSION_DENIED, mismatch.getStatus());
     assertEquals("TENANT_MISMATCH", mismatch.getMessage());
+    assertEquals("TENANT_MISMATCH", mismatch.getDetails().get("code"));
   }
 
   @Test
