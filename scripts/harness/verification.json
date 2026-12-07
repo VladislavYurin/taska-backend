@@ -400,6 +400,7 @@
           "TenantIssueStorageIntegrationTest",
           "TrustedIssueOutboxIntegrationTest",
           "TenantIssueMetadataIntegrationTest",
+          "TenantIssueSubresourceIntegrationTest",
           "TenantIssueQueryIntegrationTest"
         ],
         "noTestsReason": null

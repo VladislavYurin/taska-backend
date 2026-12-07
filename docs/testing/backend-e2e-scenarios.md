@@ -901,6 +901,7 @@ source head/tree, revisions JAR и cleanup. Результат отдельно�
 в ignored target; описание сценария не является отчётом PASS. Протокол и
 активация: [PROJECT-DELETION.md](../../project-service/PROJECT-DELETION.md).
 
+
 ## E2E-50. Нативные поиск и доска с ACL компаний (TAS-344)
 
 **Среда:** собственный локальный стек `python3 scripts/harness/issue_queries_e2e.py`,
@@ -916,3 +917,23 @@ source head/tree, revisions JAR и cleanup. Результат отдельно�
    собственной фикстуры остаётся в unplaced с правильным total.
 6. Cleanup удаляет только ресурсы собственного запуска. Отчёт и private material
    не сохраняются в Git; результат отдельного запуска не является активацией stage.
+
+### TAS-362: tenant comments/worklogs
+
+Локальный собственный стенд: `python3 scripts/harness/issue_subresources_e2e.py`.
+Два арендатора, реальные auth/tenant/project/billing/issue, подписанный RPC, app LOGIN/RLS.
+Мутации требуют явного `Idempotency-Key`; повтор использует прежний ключ.
+Проверяет отказ без ключа, вложенные ID, владельца комментария и manager worklog, повторы без новых эффектов,
+конкурентный `If-Match`, суммы времени, настроенную границу будущей даты и запрет пустого UPDATE,
+архив/удалённую задачу/отозванное членство и текущий
+профиль автора. После удаления аккаунта fixture текст сохраняется, автор отображается как
+«Удалённый пользователь». Удаляются только собственные fixture-аккаунты и контейнеры этого прогона.
+
+Для native-обогащения авторов требуется управляемое ребро `issue-service → auth-service`,
+RPC `ru.taska.b2b.v1.ProjectDirectoryService/Profiles`, action `readProjectProfiles`,
+credential `SERVICE`, purpose `membership`, scopes `memberships:read` и `profiles:read`.
+Получаются только bounded IDs авторов уже авторизованной страницы; email в issue-service не передаётся.
+Без доступного каталога enrichment возвращает отказ, а не старый snapshot.
+Артефакты и состояние cleanup остаются в ignored `target/harness-e2e/`.
+
+Classic-клиенты сохраняют прежние команды без заголовка; это проверяют HTTP-тесты CommentControllerTest и WorklogControllerTest. Полный classic CRUD в legacy Compose не подтверждён: существующий issue outbox требует VerifiedTenantContext. Нативный сквозной сценарий выше проверяется отдельно; успешные controller-тесты не заменяют его.

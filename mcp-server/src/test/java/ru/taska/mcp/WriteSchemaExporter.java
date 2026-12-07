@@ -143,8 +143,8 @@ public final class WriteSchemaExporter {
         output,
         dtos,
         "add_comment",
-        props("issue_key", key, "body", string(1, 10000)),
-        List.of("issue_key", "body"),
+        props("issue_key", key, "body", string(1, 10000), "idempotency_key", uuid),
+        List.of("issue_key", "body", "idempotency_key"),
         ref("CommentResponseDto"));
     add(
         output,
@@ -158,8 +158,10 @@ public final class WriteSchemaExporter {
             "work_date",
             dates,
             "comment",
-            string(0, 2000)),
-        List.of("issue_key", "spent_minutes", "work_date"),
+            string(0, 2000),
+            "idempotency_key",
+            uuid),
+        List.of("issue_key", "spent_minutes", "work_date", "idempotency_key"),
         ref("IssueWorklogResponseDto"));
     for (String name : List.of("add_label", "remove_label"))
       add(

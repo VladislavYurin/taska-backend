@@ -1,0 +1,43 @@
+## ADDED Requirements
+### Requirement: Nested scope and authority
+Система SHALL проверять tenant/project/issue/resource цепочку и актуальные права до чтения или записи.
+#### Scenario: Foreign nested identifier
+- **WHEN** UUID проекта, задачи или дочернего ресурса принадлежит другой области
+- **THEN** запрос получает отказ без раскрытия данных и без записи
+#### Scenario: Revoked membership or archived issue
+- **WHEN** caller removed/suspended либо обычная mutation направлена в архивную/удалённую задачу
+- **THEN** запись и её побочные эффекты не выполняются
+### Requirement: Atomic mutations and replay
+Система SHALL сохранять данные, версии, totals, историю, outbox, аудит и receipt атомарно.
+#### Scenario: Concurrent version
+- **WHEN** два изменения используют одну ожидаемую версию
+- **THEN** успешно ровно одно и totals меняются однократно
+#### Scenario: Explicit replay key
+- **WHEN** REST-мутация в доверенном tenant-режиме или MCP add_comment/log_work вызвана без явного idempotency key
+- **THEN** запрос отклоняется до записи, новый HTTP requestId не подменяет ключ команды
+#### Scenario: Classic REST compatibility
+- **WHEN** прежний classic-клиент вызывает REST-мутацию без Idempotency-Key
+- **THEN** запрос сохраняет прежнюю семантику без durable idempotency; отсутствие заголовка само по себе не даёт отказ
+#### Scenario: Repeated worklog command
+- **WHEN** тот же actor повторяет ключ с тем же payload
+- **THEN** возвращается сохранённый результат без второго изменения totals
+#### Scenario: Failed effect
+- **WHEN** запись outbox/аудита не удалась
+- **THEN** дочерний ресурс, задача и totals остаются прежними
+### Requirement: Author privacy and ownership
+Система SHALL брать автора из verified actor и не раскрывать прежний профиль удалённого автора.
+#### Scenario: Deleted author
+- **WHEN** профиль автора отсутствует или больше не доступен через текущий directory
+- **THEN** комментарий/история сохраняются, автор показан как «Удалённый пользователь», свободный текст не переписывается
+#### Scenario: Foreign author mutation
+- **WHEN** обычный участник изменяет чужой комментарий или worklog без manage-worklog права
+- **THEN** операция отклоняется без записи
+
+### Requirement: Existing worklog validation
+Система SHALL сохранять действующие ограничения worklog при переходе в tenant-storage.
+#### Scenario: Future work date
+- **WHEN** дата при создании или изменении позже текущей даты плюс настроенный maxFutureDays
+- **THEN** запрос получает INVALID_ARGUMENT без изменения записи, totals, истории и receipts
+#### Scenario: Empty worklog update
+- **WHEN** в UPDATE не переданы минуты, дата и комментарий
+- **THEN** запрос получает INVALID_ARGUMENT без изменения состояния

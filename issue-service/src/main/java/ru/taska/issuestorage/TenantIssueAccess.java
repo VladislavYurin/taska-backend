@@ -21,7 +21,31 @@ public interface TenantIssueAccess {
       Instant until,
       boolean bypassBusinessRules,
       boolean auditRequired,
-      Set<String> bypassed) {
+      Set<String> bypassed,
+      boolean manageWorklogs,
+      boolean platformAdmin) {
+    public Permit(
+        UUID tenant,
+        UUID actor,
+        String operation,
+        UUID project,
+        Instant until,
+        boolean bypassBusinessRules,
+        boolean auditRequired,
+        Set<String> bypassed) {
+      this(
+          tenant,
+          actor,
+          operation,
+          project,
+          until,
+          bypassBusinessRules,
+          auditRequired,
+          bypassed,
+          false,
+          false);
+    }
+
     public Permit {
       bypassed = Set.copyOf(bypassed);
     }

@@ -1,20 +1,27 @@
 package ru.taska.security.directory;
 
-import java.util.*;
+import java.util.Set;
+import java.util.UUID;
 import mapper.GrpcExceptionMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Profile;
 import org.springframework.grpc.server.service.GrpcService;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.Membership;
+import ru.taska.api.b2b.v1.ProjectProfileFacets;
+import ru.taska.api.b2b.v1.ProjectProfileRequest;
+import ru.taska.api.b2b.v1.ReactorProjectDirectoryServiceGrpc;
 import ru.taska.api.project.v1.ProjectMemberDetailsResponse;
 import ru.taska.capability.ManagedDomainReads;
-import ru.taska.exception.*;
-import ru.taska.security.tenant.*;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.VerifiedTenantContext;
 
 /**
- * Bounded project enrichment only; the global user directory stays closed in the native profile.
+ * Ограниченный каталог текущих профилей для проектов и авторов записей; глобальный поиск закрыт.
  */
 @GrpcService
 @Profile("tenant-storage")
@@ -41,7 +48,8 @@ public class ProjectDirectoryRpc
                               var claim = RpcContextBridge.details(c).getContext();
                               if (claim.getCredentialKind()
                                       != CredentialKind.CREDENTIAL_KIND_SERVICE
-                                  || !claim.getServiceIdentity().equals("project-service")
+                                  || !Set.of("project-service", "issue-service")
+                                      .contains(claim.getServiceIdentity())
                                   || !claim.getServicePurpose().equals("membership")
                                   || !c.scopes()
                                       .containsAll(Set.of("memberships:read", "profiles:read")))
@@ -92,7 +100,12 @@ public class ProjectDirectoryRpc
                                                             r.get("id", UUID.class).toString())
                                                         .setDisplayName(
                                                             r.get("display_name", String.class))
-                                                        .setEmail(r.get("email", String.class))
+                                                        .setEmail(
+                                                            claim
+                                                                    .getServiceIdentity()
+                                                                    .equals("project-service")
+                                                                ? r.get("email", String.class)
+                                                                : "")
                                                         .build())
                                             .all()
                                             .collectList()

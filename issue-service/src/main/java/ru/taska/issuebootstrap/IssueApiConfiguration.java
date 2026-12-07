@@ -67,8 +67,17 @@ public class IssueApiConfiguration {
 
   @Bean
   PrimaryIssueAccess primaryIssueAccess(
-      TenantDecisionFacts facts, ManagedDomainReads reads, RpcContextSecurity security) {
-    return new PrimaryIssueAccess(facts, reads, security);
+      TenantDecisionFacts facts,
+      ManagedDomainReads reads,
+      RpcContextSecurity security,
+      ru.taska.config.props.IssueProperties properties) {
+    return new PrimaryIssueAccess(
+        facts,
+        reads,
+        security,
+        properties.allowedRoles().manageWorklogRoles().stream()
+            .map(Enum::name)
+            .collect(java.util.stream.Collectors.toSet()));
   }
 
   @Bean

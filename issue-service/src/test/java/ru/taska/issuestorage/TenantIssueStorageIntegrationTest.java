@@ -718,10 +718,15 @@ class TenantIssueStorageIntegrationTest {
         java.util.stream.Stream.concat(
                 TABLES.stream(),
                 java.util.stream.Stream.of(
-                    "task_lifetime_quota_state", "task_quota_outbox", "project_labels",
+                    "task_lifetime_quota_state",
+                    "task_quota_outbox",
+                    "project_labels",
                     "project_cleanup_receipts",
                     "project_cleanup_uploads",
-                    "issue_resource_identities"))
+                    "issue_resource_identities",
+                    "issue_comments",
+                    "issue_worklogs",
+                    "issue_subresource_receipts"))
             .toList()) {
       assertTrue(
           operator
@@ -744,7 +749,7 @@ class TenantIssueStorageIntegrationTest {
                 .safeIssueRuntime(factory(pg.getUsername(), pg.getPassword()))
                 .afterPropertiesSet());
     assertEquals(
-        11L,
+        12L,
         operator
             .sql("SELECT count(*) n FROM issue_liquibase.databasechangelog")
             .map((r, m) -> r.get("n", Long.class))
@@ -1863,14 +1868,14 @@ class TenantIssueStorageIntegrationTest {
         operator
             .sql(
                 """
-                INSERT INTO taska.attachment_object_manifest
-                (id,tenant_id,project_id,issue_id,actor_id,object_key,staging_object_key,
-                 reservation_id,operation_id,generation,state,expected_bytes,confirmed_bytes,
-                 content_type,checksum_sha256,expires_at,created_at,staging_version_id,
-                 final_object_version,maximum_attachment_bytes,policy_version,request_hash,reservation_version)
-                VALUES(:id,:t,:p,:i,:a,:key,:staging,:r,:op,1,'CONFIRMED',1,1,
-                 'text/plain',repeat('a',64),now()+interval '1 hour',now(),'staging-v','final-v',1,1,repeat('b',64),1)
-                """)
+INSERT INTO taska.attachment_object_manifest
+(id,tenant_id,project_id,issue_id,actor_id,object_key,staging_object_key,
+ reservation_id,operation_id,generation,state,expected_bytes,confirmed_bytes,
+ content_type,checksum_sha256,expires_at,created_at,staging_version_id,
+ final_object_version,maximum_attachment_bytes,policy_version,request_hash,reservation_version)
+VALUES(:id,:t,:p,:i,:a,:key,:staging,:r,:op,1,'CONFIRMED',1,1,
+ 'text/plain',repeat('a',64),now()+interval '1 hour',now(),'staging-v','final-v',1,1,repeat('b',64),1)
+""")
             .bind("id", UUID.randomUUID())
             .bind("t", fixture.getKey())
             .bind("p", PROJECT)
@@ -2023,7 +2028,7 @@ class TenantIssueStorageIntegrationTest {
             .map((r, m) -> r.get("n", Long.class))
             .one()
             .block(WAIT));
-}
+  }
 
   @Test
   void projectCleanupRetiresOnlyAfterTheFinalBoundedBatch() {

@@ -2565,6 +2565,14 @@ paths:
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
         - name: projectId
           in: path
           required: true
@@ -2606,12 +2614,27 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление worklog
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: updateIssueWorklog
       tags:
         - worklogs
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -2658,12 +2681,27 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление worklog
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: deleteIssueWorklog
       tags:
         - worklogs
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -3331,12 +3369,21 @@ paths:
     post:
       x-pat-scope: write
       summary: Добавление комментария к задаче
+      description: В tenant-storage projectId и issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен и задаёт стабильный ключ повтора. В классическом режиме ключ необязателен и не обеспечивает durable idempotency.
       operationId: addComment
       tags:
         - comments
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
         - name: projectId
           in: path
           required: true
@@ -3373,12 +3420,27 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление комментария
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: updateComment
       tags:
         - comments
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -3419,12 +3481,27 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление комментария
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: deleteComment
       tags:
         - comments
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -8682,7 +8759,7 @@ components:
           type: string
           format: uuid
         author:
-          description: Профиль автора в списке worklogs, включая бывших участников проекта. Null при недоступном профиле; authorUserId сохраняется. В ответах записи поле может отсутствовать.
+          description: Текущий профиль автора. В tenant-storage отсутствующий или недоступный профиль отображается как «Удалённый пользователь» без старых персональных данных; authorUserId сохраняется. Legacy-ответы могут не содержать поле.
           $ref: '#/components/schemas/NullableUserSummaryDto'
         spentMinutes:
           type: integer
@@ -8740,7 +8817,7 @@ components:
         workDate:
           type: string
           format: date
-          description: Дата, за которую списывается время
+          description: Дата списания, не позже текущей даты плюс настроенный сервером maxFutureDays
           example: "2026-07-13"
         comment:
           type: string
@@ -8751,6 +8828,7 @@ components:
 
     UpdateIssueWorklogRequestDto:
       type: object
+      description: Требуется хотя бы одно изменение; заданная дата не позже текущей даты плюс серверный maxFutureDays.
       properties:
         spentMinutes:
           type: integer
@@ -8760,7 +8838,7 @@ components:
         workDate:
           type: string
           format: date
-          description: Дата, за которую списывается время
+          description: Дата списания, не позже текущей даты плюс настроенный сервером maxFutureDays
         comment:
           type: string
           maxLength: 2000
