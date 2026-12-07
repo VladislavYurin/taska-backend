@@ -136,6 +136,7 @@ public class MetaServiceImpl implements MetaService {
       case ISSUE_ATTACHMENT_ADDED -> "Issue attachment added";
       case ISSUE_ATTACHMENT_DELETED -> "Issue attachment deleted";
       case BILLING_NOTICE -> "Billing notice";
+      case USER_PASSWORD_CHANGED -> "Password changed";
       case UNKNOWN -> "Unknown";
     };
     }

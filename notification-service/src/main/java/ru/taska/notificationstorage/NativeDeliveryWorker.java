@@ -201,8 +201,12 @@ public class NativeDeliveryWorker {
                                                   ? "Безопасность аккаунта Taska"
                                                   : "Новое уведомление Taska",
                                           j.tenant() == null
-                                              ? "Откройте настройки безопасности аккаунта в Taska"
-                                                  + " для проверки изменений."
+                                              ? "USER_PASSWORD_CHANGED".equals(j.notificationType())
+                                                  ? "Пароль аккаунта Taska изменён. Если это"
+                                                      + " сделали не вы, восстановите доступ и"
+                                                      + " проверьте настройки безопасности."
+                                                  : "Откройте настройки безопасности аккаунта в"
+                                                      + " Taska для проверки изменений."
                                               : "Откройте уведомления в Taska. Компания: "
                                                   + j.tenant()
                                                   + ".",
@@ -281,13 +285,31 @@ public class NativeDeliveryWorker {
                       p.getEmail(),
                       null,
                       title,
-                      "Код или токен подтверждения: "
-                          + p.getSecret()
+                      (p.getActionUrl().isBlank()
+                              ? "Код или токен подтверждения: " + p.getSecret()
+                              : "Для восстановления пароля откройте ссылку: " + recoveryUrl(p))
                           + "\nСрок действия: "
                           + expiry
                           + (j.tenant() == null ? "" : "\nКомпания: " + j.tenant()),
                       deadline));
             });
+  }
+
+  private static String recoveryUrl(PreparedPrivateDelivery p) {
+    try {
+      var uri = java.net.URI.create(p.getActionUrl());
+      if (p.getPurpose() != PrivateDeliveryPurpose.ACCOUNT_RECOVERY
+          || !"https".equals(uri.getScheme())
+          || uri.getHost() == null
+          || uri.getRawUserInfo() != null
+          || uri.getRawFragment() != null
+          || p.getActionUrl().length() > 4096
+          || !Objects.equals(uri.getRawQuery(), "token=" + p.getSecret()))
+        throw new IllegalArgumentException();
+      return p.getActionUrl();
+    } catch (RuntimeException error) {
+      throw NativeNotificationPolicy.unavailable();
+    }
   }
 
   static record Scope(UUID tenant, Instant until) {}

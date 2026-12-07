@@ -240,7 +240,8 @@
           "TrustedGatewayContextTest",
           "TenantCapabilitiesControllerTest",
           "TrustedRpcConfigurationTest",
-          "ManagedRpcStartupTest"
+          "ManagedRpcStartupTest",
+          "PasswordRecoveryHttpTest"
         ],
         "noTestsReason": null
       },
@@ -285,7 +286,10 @@
           "TenantOAuthGrantBoundaryTest",
           "GatewayCredentialResolverIntegrationTest",
           "AuthRpcTrustIntegrationTest",
-          "RpcTrustControlBoundaryTest"
+          "RpcTrustControlBoundaryTest",
+          "PasswordRecoveryStoreIntegrationTest",
+          "PasswordRecoveryBoundaryTest",
+          "RecoverySecretsTest"
         ],
         "noTestsReason": null
       },
