@@ -306,7 +306,12 @@ This proves the named subset, not full product E2E, Kafka delivery or stand roll
 
 ## E2E-19. Комментарии и счётчик
 
-**Условия:** M/A/V в P, задача M.
+**Условия:** M/A/V в P, задача M, поддерживаемый native tenant runtime и стабильный
+`Idempotency-Key` для каждой команды. Native runner: `python3 scripts/harness/issue_subresources_e2e.py`.
+Classic runtime без verified tenant отклоняет создание/изменение/удаление до записи:
+HTTP 400, `details.code=TENANT_REQUIRED` (TAS-551). Его отдельная проверка
+`python3 scripts/harness/comment_classic_e2e.py` подтверждает три отказа, неизменность
+comments/history/watchers/outbox и доступность чтения; это не позитивный CRUD E2E-19.
 
 1. `POST /api/v1/projects/{P}/issues/{id}/comments` с `{"body":"E2E ${RUN} comment"}`: **200**, UUID автора/комментария. `GET /api/v1/projects/{P}/issues/{id}/comments` с page/pageSize: 200, нужный текст/профиль/channel; commentCount карточки увеличен на один.
 2. `PUT /api/v1/projects/{P}/issues/{id}/comments/{commentId}` с новым body: 200; GET показывает новое содержимое, количество не увеличилось. Проверить автора, updatedAt и канал последней записи.

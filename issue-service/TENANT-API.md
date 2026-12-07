@@ -98,6 +98,30 @@ authority. Контракт и owned fault-сценарии: [приёмка TAS
 
 ## Проверки
 
+### Совместимость classic-комментариев (TAS-551)
+
+Legacy Add/Update/DeleteIssueComment без `VerifiedTenantContext` с tenant scope
+отклоняются до вызова доменной записи: gRPC `FAILED_PRECONDITION`, classic REST HTTP 400,
+`details.code=TENANT_REQUIRED`. Входная валидация и чтение комментариев сохраняются.
+Необязательный classic `Idempotency-Key` не восстанавливает поддержку записи:
+tenant outbox требует проверенный контекст. Синтетический tenant и события без tenant
+не создаются. Это явный отказ несовместимого runtime, не успешный classic CRUD.
+
+Проверка трёх HTTP-отказов и неизменности comments/history/watchers/outbox в собственном
+Compose, затем положительная native-приёмка:
+
+```sh
+python3 scripts/harness/comment_classic_e2e.py
+python3 scripts/harness/issue_subresources_e2e.py
+```
+
+Первый runner печатает путь к подписанному state своего RUN; восстановление очистки:
+`python3 scripts/harness/comment_classic_e2e.py --cleanup /path/to/own/state.json`.
+Он создаёт готовые project/issue/comment fixtures только внутри собственного Compose;
+успешное classic-создание проекта этим не утверждается.
+
+### Общие проверки
+
 ```sh
 python3 scripts/harness.py check --module issue-service
 python3 scripts/harness.py check --module api-gateway
