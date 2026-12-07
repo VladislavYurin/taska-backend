@@ -1,5 +1,10 @@
 package ru.taska.security;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -20,12 +25,6 @@ import ru.taska.repository.RefreshTokenRepository;
 import ru.taska.repository.UserRepository;
 import ru.taska.security.config.JwtProperties;
 import ru.taska.service.AccountLockService;
-
-import java.time.Duration;
-import java.time.Instant;
-import java.util.UUID;
-
-import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Unit-тесты {@link RefreshTokenServiceImpl}.
@@ -91,9 +90,11 @@ class RefreshTokenServiceImplTest {
         @Test
         @DisplayName("ACTIVE — выдаёт новую пару, отзывает старый")
         void active_rotates() {
-            Mockito.when(refreshTokenRepository.findValidToken(ArgumentMatchers.anyString(), ArgumentMatchers.any()))
-                    .thenReturn(Mono.just(existingToken));
-            Mockito.when(userRepository.findById(userId)).thenReturn(Mono.just(activeUser));
+      Mockito.when(
+              refreshTokenRepository.findValidLegacyToken(
+                  ArgumentMatchers.anyString(), ArgumentMatchers.any()))
+          .thenReturn(Mono.just(existingToken));
+      Mockito.when(userRepository.findByIdForUpdate(userId)).thenReturn(Mono.just(activeUser));
             Mockito.when(accountLockService.resolveLockState(activeUser)).thenReturn(Mono.just(activeUser));
             Mockito.when(refreshTokenRepository.save(ArgumentMatchers.any(RefreshToken.class)))
                     .thenAnswer(inv -> {
@@ -120,9 +121,11 @@ class RefreshTokenServiceImplTest {
     class StatusChecks {
 
         private void stubTokenAndUser(User user) {
-            Mockito.when(refreshTokenRepository.findValidToken(ArgumentMatchers.anyString(), ArgumentMatchers.any()))
-                    .thenReturn(Mono.just(existingToken));
-            Mockito.when(userRepository.findById(userId)).thenReturn(Mono.just(user));
+      Mockito.when(
+              refreshTokenRepository.findValidLegacyToken(
+                  ArgumentMatchers.anyString(), ArgumentMatchers.any()))
+          .thenReturn(Mono.just(existingToken));
+      Mockito.when(userRepository.findByIdForUpdate(userId)).thenReturn(Mono.just(user));
             Mockito.when(accountLockService.resolveLockState(user)).thenReturn(Mono.just(user));
         }
 
@@ -179,8 +182,10 @@ class RefreshTokenServiceImplTest {
         @Test
         @DisplayName("Токен не найден / истёк — UNAUTHENTICATED, БД по юзеру не дёргается")
         void tokenNotFound_shortCircuits() {
-            Mockito.when(refreshTokenRepository.findValidToken(ArgumentMatchers.anyString(), ArgumentMatchers.any()))
-                    .thenReturn(Mono.empty());
+      Mockito.when(
+              refreshTokenRepository.findValidLegacyToken(
+                  ArgumentMatchers.anyString(), ArgumentMatchers.any()))
+          .thenReturn(Mono.empty());
 
             StepVerifier.create(service.validateAndRotate("raw"))
                     .expectErrorMatches(e ->
@@ -189,16 +194,19 @@ class RefreshTokenServiceImplTest {
                                     && e.getMessage().contains("Invalid or expired refresh token"))
                     .verify();
 
-            Mockito.verify(userRepository, Mockito.never()).findById(ArgumentMatchers.any(UUID.class));
+      Mockito.verify(userRepository, Mockito.never())
+          .findByIdForUpdate(ArgumentMatchers.any(UUID.class));
             Mockito.verify(accountLockService, Mockito.never()).resolveLockState(ArgumentMatchers.any());
         }
 
         @Test
         @DisplayName("Юзер не найден — NOT_FOUND")
         void userNotFound_throwsNotFound() {
-            Mockito.when(refreshTokenRepository.findValidToken(ArgumentMatchers.anyString(), ArgumentMatchers.any()))
-                    .thenReturn(Mono.just(existingToken));
-            Mockito.when(userRepository.findById(userId)).thenReturn(Mono.empty());
+      Mockito.when(
+              refreshTokenRepository.findValidLegacyToken(
+                  ArgumentMatchers.anyString(), ArgumentMatchers.any()))
+          .thenReturn(Mono.just(existingToken));
+      Mockito.when(userRepository.findByIdForUpdate(userId)).thenReturn(Mono.empty());
 
             StepVerifier.create(service.validateAndRotate("raw"))
                     .expectErrorMatches(e ->
@@ -220,9 +228,11 @@ class RefreshTokenServiceImplTest {
                     .lockedUntil(NOW.minusSeconds(60)).build();
             User refreshed = User.builder().id(userId).status(UserStatus.ACTIVE).build();
 
-            Mockito.when(refreshTokenRepository.findValidToken(ArgumentMatchers.anyString(), ArgumentMatchers.any()))
-                    .thenReturn(Mono.just(existingToken));
-            Mockito.when(userRepository.findById(userId)).thenReturn(Mono.just(lockedStale));
+      Mockito.when(
+              refreshTokenRepository.findValidLegacyToken(
+                  ArgumentMatchers.anyString(), ArgumentMatchers.any()))
+          .thenReturn(Mono.just(existingToken));
+      Mockito.when(userRepository.findByIdForUpdate(userId)).thenReturn(Mono.just(lockedStale));
             Mockito.when(accountLockService.resolveLockState(lockedStale)).thenReturn(Mono.just(refreshed));
             Mockito.when(refreshTokenRepository.save(ArgumentMatchers.any(RefreshToken.class)))
                     .thenAnswer(inv -> {

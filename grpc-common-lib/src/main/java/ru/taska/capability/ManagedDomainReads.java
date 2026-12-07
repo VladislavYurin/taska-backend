@@ -73,7 +73,20 @@ public final class ManagedDomainReads implements AutoCloseable {
       Set<String> scopes,
       Function<RequestContext, Q> request,
       BiFunction<Q, ClientInterceptor, Mono<R>> send) {
-    var policy = new RpcContextSecurity.Policy(tenant != null, false);
+    return service(purpose, audience, rpc, action, tenant, scopes, false, request, send);
+  }
+
+  public <Q extends Message, R> Mono<R> service(
+      String purpose,
+      String audience,
+      String rpc,
+      String action,
+      UUID tenant,
+      Set<String> scopes,
+      boolean mutation,
+      Function<RequestContext, Q> request,
+      BiFunction<Q, ClientInterceptor, Mono<R>> send) {
+    var policy = new RpcContextSecurity.Policy(tenant != null, mutation);
     return contexts
         .authorize(purpose, audience, rpc, action, tenant, scopes, policy)
         .flatMap(

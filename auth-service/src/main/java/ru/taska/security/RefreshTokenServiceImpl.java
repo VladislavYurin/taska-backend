@@ -1,7 +1,11 @@
 package ru.taska.security;
 
-import ru.taska.exception.DomainException;
-import ru.taska.exception.DomainStatus;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Base64;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -11,19 +15,13 @@ import ru.taska.dto.RefreshTokenResponseDto;
 import ru.taska.entity.RefreshToken;
 import ru.taska.entity.User;
 import ru.taska.entity.UserStatus;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
 import ru.taska.repository.RefreshTokenRepository;
 import ru.taska.repository.UserRepository;
 import ru.taska.security.config.JwtProperties;
 import ru.taska.service.AccountLockService;
 import ru.taska.util.DataMaskingHelper;
-
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
-import java.time.Instant;
-import java.util.Base64;
-
 
 @Service
 @Slf4j
@@ -103,54 +101,81 @@ public class RefreshTokenServiceImpl implements RefreshTokenService {
     public Mono<RefreshTokenResponseDto> validateAndRotate(String rawToken) {
         String tokenHash = hashToken(rawToken);
 
-        log.debug("Validating and rotating refresh token: {}", DataMaskingHelper.maskJwt(tokenHash));
+    log.debug("Validating and rotating refresh token: {}", DataMaskingHelper.maskJwt(tokenHash));
 
         Instant now = Instant.now();
-        return refreshTokenRepository.findValidToken(tokenHash, now)
-                .switchIfEmpty(Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED,
-                        "Invalid or expired refresh token")))
-                .flatMap(existingToken ->
-                        // Правильная обработка проверки пользователя
-                        userRepository.findById(existingToken.getUserId())
-                                .switchIfEmpty(Mono.error(new DomainException(DomainStatus.NOT_FOUND,
-                                        "User not found")))
-                                .flatMap(accountLockService::resolveLockState)
-                                .flatMap(user -> {
-                                    // Проверки статуса — до создания нового токена,
-                                    // чтобы отказ не сжёг старый refresh
-                                    if (user.getStatus() == UserStatus.BLOCKED
-                                            || user.getStatus() == UserStatus.INVITED
-                                            || user.getStatus() == UserStatus.LOCKED) {
-                                        log.debug("Token refresh FAILED for user id={} status={}: token id={}",
-                                                user.getId(), user.getStatus(), existingToken.getId());
-                                        return Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED,
-                                                "Invalid credentials"));
-                                    }
-                                    log.debug("Found existing token with id: {}", existingToken.getId());
+    return refreshTokenRepository
+        .findValidLegacyToken(tokenHash, now)
+        .switchIfEmpty(
+            Mono.error(
+                new DomainException(
+                    DomainStatus.UNAUTHENTICATED, "Invalid or expired refresh token")))
+        .flatMap(
+            existingToken ->
+                // Правильная обработка проверки пользователя
+                userRepository
+                    .findByIdForUpdate(existingToken.getUserId())
+                    .switchIfEmpty(
+                        Mono.error(new DomainException(DomainStatus.NOT_FOUND, "User not found")))
+                    .flatMap(accountLockService::resolveLockState)
+                    .flatMap(
+                        user -> {
+                          // Проверки статуса — до создания нового токена,
+                          // чтобы отказ не сжёг старый refresh
+                          if (user.getStatus() == UserStatus.BLOCKED
+                              || user.getStatus() == UserStatus.INVITED
+                              || user.getStatus() == UserStatus.LOCKED) {
+                            log.debug(
+                                "Token refresh FAILED for user id={} status={}: token id={}",
+                                user.getId(),
+                                user.getStatus(),
+                                existingToken.getId());
+                            return Mono.error(
+                                new DomainException(
+                                    DomainStatus.UNAUTHENTICATED, "Invalid credentials"));
+                          }
+                          log.debug("Found existing token with id: {}", existingToken.getId());
 
-                                    String newRawToken = generateRawToken();
-                                    String newTokenHash = hashToken(newRawToken);
+                          String newRawToken = generateRawToken();
+                          String newTokenHash = hashToken(newRawToken);
 
-                                    RefreshToken newRefreshToken = RefreshToken.builder()
-                                            .userId(existingToken.getUserId())
-                                            .tokenHash(newTokenHash)
-                                            .issuedAt(now)
-                                            .expiresAt(now.plusSeconds(jwtProperties.getRefreshTokenTtl().getSeconds()))
-                                            .createdAt(now)
-                                            .build();
+                          RefreshToken newRefreshToken =
+                              RefreshToken.builder()
+                                  .userId(existingToken.getUserId())
+                                  .tokenHash(newTokenHash)
+                                  .issuedAt(now)
+                                  .expiresAt(
+                                      now.plusSeconds(
+                                          jwtProperties.getRefreshTokenTtl().getSeconds()))
+                                  .createdAt(now)
+                                  .build();
 
-                                    return refreshTokenRepository.save(newRefreshToken)
-                                            .flatMap(savedNewToken -> {
-                                                log.debug("Saved new token with id: {}", savedNewToken.getId());
-                                                return refreshTokenRepository.markReplacedIfActive(
-                                                                existingToken.getId(),
-                                                                newRefreshToken.getId(),
-                                                                now)
-                                                        .doOnSuccess(updated -> log.debug("Revoked old token, rows updated: {}", updated))
-                                                        .thenReturn(new RefreshTokenResponseDto(savedNewToken, newRawToken));
-                                            });
-                                })
-                );
+                          return refreshTokenRepository
+                              .findValidLegacyToken(tokenHash, Instant.now())
+                              .switchIfEmpty(
+                                  Mono.error(
+                                      new DomainException(
+                                          DomainStatus.UNAUTHENTICATED, "Invalid refresh token")))
+                              .then(refreshTokenRepository.save(newRefreshToken))
+                              .flatMap(
+                                  savedNewToken -> {
+                                    log.debug("Saved new token with id: {}", savedNewToken.getId());
+                                    return refreshTokenRepository
+                                        .markReplacedIfActive(
+                                            existingToken.getId(), newRefreshToken.getId(), now)
+                                        .flatMap(
+                                            updated ->
+                                                updated == 1L
+                                                    ? Mono.just(updated)
+                                                    : Mono.error(
+                                                        new DomainException(
+                                                            DomainStatus.UNAUTHENTICATED,
+                                                            "Invalid refresh token")))
+                                        .thenReturn(
+                                            new RefreshTokenResponseDto(
+                                                savedNewToken, newRawToken));
+                                  });
+                        }));
     }
 
     // Вспомогательный класс

@@ -339,6 +339,7 @@ public class NativeNotificationEvents implements NotificationEventHandler {
                       switch (type) {
                         case USER_ACTIVATED, USER_EMAIL_CHANGED, USER_SIGNUP_EXISTING_ACCOUNT ->
                             NotificationType.USER_ACTIVATED;
+                        case USER_PASSWORD_CHANGED -> NotificationType.USER_PASSWORD_CHANGED;
                         case USER_BLOCKED -> NotificationType.USER_BLOCKED;
                         case USER_UNBLOCKED -> NotificationType.USER_UNBLOCKED;
                         case PERSONAL_ACCESS_TOKEN_CREATED ->
@@ -352,7 +353,12 @@ public class NativeNotificationEvents implements NotificationEventHandler {
                           .userId(user)
                           .notificationType(kind)
                           .title("Изменения безопасности аккаунта")
-                          .body("Откройте настройки безопасности аккаунта для проверки изменений.")
+                          .body(
+                              type == EventType.USER_PASSWORD_CHANGED
+                                  ? "Пароль аккаунта Taska изменён. Если это сделали не вы,"
+                                      + " восстановите доступ и проверьте настройки безопасности."
+                                  : "Откройте настройки безопасности аккаунта для проверки"
+                                      + " изменений.")
                           .build();
                   return policy
                       .contact(user)

@@ -31,7 +31,10 @@ public final class NotificationIngressProbe implements AutoCloseable {
             identity.resolve("tls.key"),
             "test");
     authChannel = channels.create("localhost", input.path("authPort").asInt(), "auth-service");
-    String audience = value("mode").equals("contact") ? "auth-service" : "notification-service";
+    String audience =
+        Set.of("contact", "recoveryOutbox", "classicValidate").contains(value("mode"))
+            ? "auth-service"
+            : "notification-service";
     target = channels.create("localhost", input.path("targetPort").asInt(), audience);
     var auth = new RpcControlClient(authChannel);
     var trust =
@@ -93,6 +96,47 @@ public final class NotificationIngressProbe implements AutoCloseable {
   private Object execute() {
     String mode = value("mode"),
         purpose = input.hasNonNull("purpose") ? value("purpose") : "NOTIFICATION_INGEST";
+    if (mode.equals("classicValidate")) {
+      var result =
+          ru.taska.api.auth.v1.AuthServiceGrpc.newBlockingStub(target)
+              .withDeadlineAfter(25, TimeUnit.SECONDS)
+              .validateAccessToken(
+                  ru.taska.api.auth.v1.ValidateAccessTokenRequest.newBuilder()
+                      .setHeader(
+                          Header.newBuilder()
+                              .setRequestId(UUID.randomUUID().toString())
+                              .setNodeId("api-gateway"))
+                      .setBody(
+                          ru.taska.api.auth.v1.ValidateAccessTokenRequestBody.newBuilder()
+                              .setAccessToken(value("token")))
+                      .build());
+      if (!result.getUserContext().getUserId().equals(value("user")))
+        throw new IllegalStateException("Incorrect own token subject");
+      return Map.of("validated", true);
+    }
+    if (mode.equals("recoveryOutbox")) {
+      String rpc = PasswordRecoveryServiceGrpc.getRunOutboxMethod().getFullMethodName();
+      var c =
+          context(
+              "auth-service",
+              rpc,
+              "runPasswordRecoveryOutbox",
+              false,
+              "recovery:dispatch",
+              purpose);
+      var q =
+          RunPasswordRecoveryOutboxRequest.newBuilder()
+              .setContext(RpcContextBridge.details(c))
+              .build();
+      var result =
+          PasswordRecoveryServiceGrpc.newBlockingStub(target)
+              .withDeadlineAfter(25, TimeUnit.SECONDS)
+              .withInterceptors(
+                  MetadataUtils.newAttachHeadersInterceptor(
+                      headers(c, q, rpc, new RpcContextSecurity.Policy(false, false))))
+              .runOutbox(q);
+      return Map.of("dispatched", result.getDispatched());
+    }
     if (mode.equals("contact")) {
       String rpc = NotificationContactServiceGrpc.getReadMethod().getFullMethodName();
       var c =

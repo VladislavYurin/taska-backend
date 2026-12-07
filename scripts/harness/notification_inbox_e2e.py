@@ -110,7 +110,7 @@ class NotificationInboxLocal(ProjectAclLocal):
                         (libraries / Path(item.filename).name).write_bytes(archive.read(item))
         parameters = self.material / ('notification-probe-' + str(uuid.uuid4()) + '.json')
         auth_port = int(self.compose('port', 'auth-service', '9090').strip().rsplit(':', 1)[1])
-        target_port = auth_port if mode == 'contact' else int(self.compose('port', 'notification-service', '9090').strip().rsplit(':', 1)[1])
+        target_port = auth_port if mode in ('contact', 'recoveryOutbox', 'classicValidate') else int(self.compose('port', 'notification-service', '9090').strip().rsplit(':', 1)[1])
         e.private_json(parameters, {'material': str(self.material), 'mode': mode, 'issuer': issuer,
                                   'authPort': auth_port, 'targetPort': target_port, **params})
         result = e.run_command(['java', '--class-path', str(libraries / '*'),
@@ -150,7 +150,7 @@ class NotificationInboxLocal(ProjectAclLocal):
         a, b = [item[0] for item in owners]
         first, second = clients
         # Named scope for the worker scenario; independent of publish call order/replays.
-        self.notification_fixture = {'tenant_b': b, 'project_b': projects[1], 'recipient': member}
+        self.notification_fixture = {'tenant_a': a, 'tenant_b': b, 'project_b': projects[1], 'recipient': member}
         prefs = '/api/v1/users/me/notification-preferences'
         inbox = '/api/v1/notifications'
         for client in clients:

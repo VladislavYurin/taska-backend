@@ -49,7 +49,8 @@ public final class NativeDeliveryStore {
       boolean accepted,
       Long replyChat,
       String replyText,
-      String bot) {}
+      String bot,
+      String notificationType) {}
 
   private final TenantTransactionExecutor tenants;
   private final DatabaseClient global;
@@ -121,7 +122,9 @@ public final class NativeDeliveryStore {
                       + " WHERE d.id=due.id RETURNING d.*"
                       + (q == Queue.ACCOUNT
                           ? ",(SELECT source_event_id FROM taska.account_notifications WHERE"
-                              + " id=d.notification_id) AS origin_event_id"
+                              + " id=d.notification_id) AS origin_event_id,(SELECT"
+                              + " notification_type FROM taska.account_notifications WHERE"
+                              + " id=d.notification_id) AS account_kind"
                           : ""));
           if (q.tenant) s = s.bind("tenant", tenant);
           return cleanup
@@ -448,7 +451,8 @@ public final class NativeDeliveryStore {
         r.get("accepted_at", OffsetDateTime.class) != null,
         a ? r.get("reply_chat_id", Long.class) : null,
         a ? r.get("reply_text", String.class) : null,
-        a ? r.get("bot_username", String.class) : null);
+        a ? r.get("bot_username", String.class) : null,
+        a ? r.get("account_kind", String.class) : null);
   }
 
   static Instant time(io.r2dbc.spi.Row r, String name) {

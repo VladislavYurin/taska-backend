@@ -995,3 +995,29 @@ revocation перед send, accepted-before-off retry, стабильный SMTP
 нового inbox. Успешные private invitation/recovery producers принадлежат следующим задачам;
 здесь их queue/lease/TTL/identity contract проверяют PostgreSQL tests с fake source.
 Общий стенд и Telegram provider не используются. См. [контракт](../../notification-service/TENANT-DELIVERY.md).
+
+
+## TAS-327 — global password recovery
+
+Owned local: `python3 scripts/harness/password_recovery_e2e.py` (параметры `--help`).
+[Контракты, ключи и rollout](../../auth-service/PASSWORD-RECOVERY.md).
+
+1. Provider-only identity с ACTIVE memberships A/B и независимая identity C.
+   Native GetMe A/B/global возвращает passwordSet=false. Start для known/unknown
+   возвращает одинаковый202; replay не создаёт второго письма. Closed mailbox
+   отказывает без nonce. Proof извлекается только из собственного email.
+2. Ссылка ведёт на `/reset-password?token=...`. Invite/expired/used proof даёт422.
+   Complete устанавливает первый пароль и возвращает204 без session. Старые
+   A/B/global access отвергнуты, C работает, memberships/роли/profile_version сохранны.
+3. Потерянный ответ: тот же key/body →204, другое тело →409, другой key →422.
+   Новый own GetMe показывает passwordSet=true. Пароль аутентифицирует, security
+   account delivery создан ровно один раз независимо от ordinary flags.
+4. Два concurrent complete с разными key: один204, один422; generation увеличена
+   один раз. Classic JWT и refresh предыдущего поколения перестают работать.
+5. PG regression дополняет E2E: expiry/contact/version source fences, common
+   password policy, temporary lock, key rotation/replay, IP admission, concurrent
+   reset/issuance/rotation. Unit/PG не считаются доказательством внешней доставки.
+
+Общий стенд не переключается; native login/email MFA и MFA recovery остаются
+отдельными задачами. После финального review повторить affected E2E на final head,
+проверить cleanup и сохранить санитизированный отчёт вне Git.

@@ -7,6 +7,7 @@ info:
       invitationsListAndCreate: TAS-335
       invitationsAcceptAndPreview: TAS-336
       invitationsResendAndRevoke: TAS-339
+    subsequentOperations:
       passwordRecovery: TAS-327
   title: Taska API Gateway Contract
   version: 1.0.0
@@ -26,6 +27,103 @@ servers:
     description: Current host
 
 paths:
+  /api/v1/auth/password-recovery:
+    post:
+      operationId: requestPasswordRecovery
+      description: >-
+        Независимый от компании запрос. Одинаковый 202 для неизвестного, заблокированного и активного email.
+        IP limit 10/minute; email suppression 3/hour также учитывает неизвестные адреса. Повтор key/body сохраняет результат 24h.
+        Письмо отправляется асинхронно; ответ не содержит proof или признака существования аккаунта.
+      x-pat-scope: public
+      summary: requestPasswordRecovery
+      tags:
+      - PasswordRecovery
+      x-policy: PUBLIC_AUTH
+      x-implementation-tas:
+      - TAS-327
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryAcknowledgement'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetStartRequest'
+  /api/v1/auth/password-recovery/complete:
+    post:
+      operationId: completePasswordRecovery
+      description: >-
+        IP limit 30/minute, включая invalid/replay; gateway учитывает только доверенные proxy hops.
+        Одноразовый proof ACCOUNT_RECOVERY действует 30 минут. Устанавливает пароль и отзывает все web/tenant/refresh сессии аккаунта,
+        не изменяя memberships и роли; новую сессию не выдаёт. Invalid/expired/used/invite proof: 422 CONFIRMATION_EXPIRED.
+        Потерянный ответ: тот же token/Idempotency-Key/newPassword возвращает 204 в течение 24h без повторного сброса;
+        другое тело с тем же key: 409 IDEMPOTENCY_CONFLICT. Новый key с использованным proof: 422.
+        Обычный PasswordValidator: default min8/max128 code points, upper/digit/special, максимум72 UTF-8 bytes BCrypt.
+      x-pat-scope: public
+      summary: completePasswordRecovery
+      tags:
+      - PasswordRecovery
+      x-policy: RESET_BEARER_LIMITED
+      x-implementation-tas:
+      - TAS-327
+      responses:
+        '204':
+          description: Success
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetCompleteRequest'
   /api/v1/auth/tenant-oauth-consents:
     post:
       operationId: approveTenantOAuthGrant
@@ -7709,6 +7807,46 @@ components:
           type: string
           format: date-time
 
+    PasswordResetStartRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+      required:
+      - email
+    DeliveryAcknowledgement:
+      type: object
+      additionalProperties: false
+      properties:
+        accepted:
+          type: boolean
+          enum:
+          - true
+        retryAfterSeconds:
+          type: integer
+          minimum: 0
+      required:
+      - accepted
+      - retryAfterSeconds
+      description: Same result for unknown/blocked/existing identities; no account enumeration.
+    PasswordResetCompleteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 32
+          maxLength: 512
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: Общий PasswordValidator; default upper/digit/special и максимум72 UTF-8 bytes BCrypt.
+      required:
+      - token
+      - newPassword
     PasswordByTokenRequestDto:
       type: object
       required: [token, newPassword]
@@ -7748,6 +7886,10 @@ components:
             - $ref: '#/components/schemas/AvatarDto'
           nullable: true
           description: Аватар текущего пользователя; null, если отсутствует или профиль временно недоступен (см. avatarUnavailable).
+        passwordSet:
+          type: boolean
+          nullable: true
+          description: Собственный актуальный PASSWORD credential в native web session; null означает недоступное обогащение. Directory не раскрывает это поле.
         avatarUnavailable:
           type: boolean
           default: false
@@ -8620,6 +8762,7 @@ components:
         - PERSONAL_ACCESS_TOKEN_CREATED
         - PERSONAL_ACCESS_TOKEN_REVOKED
         - BILLING_NOTICE
+        - USER_PASSWORD_CHANGED
         - ISSUE_COMMENT_CREATED
         - ISSUE_COMMENT_UPDATED
         - ISSUE_COMMENT_DELETED

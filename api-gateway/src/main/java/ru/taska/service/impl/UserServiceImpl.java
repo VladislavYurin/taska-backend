@@ -31,21 +31,36 @@ public class UserServiceImpl implements UserService {
     @Override
     public Mono<ValidateAccessTokenResponseDto> getMyInfo(GatewayContext context) {
         log.info("[{}] Resolving getMyInfo from context", context.requestId());
-        return Mono.defer(() -> {
-            var response = authMapper.toValidateAccessTokenRestResponse(context.userContext());
-            response.setAvatarUnavailable(false);
-            return Mono.defer(() -> profileClient.getUserProfileAvatar(context))
-                    .map(avatar -> {
-                        response.setAvatar(avatar);
-                        return response;
-                    })
-                    .defaultIfEmpty(response)
-                    .onErrorResume(error -> {
-                        log.warn("[{}] Could not load current user avatar", context.requestId(), error);
-                        response.setAvatar(null);
-                        response.setAvatarUnavailable(true);
-                        return Mono.just(response);
-                    });
+    return Mono.defer(
+        () -> {
+          var response = authMapper.toValidateAccessTokenRestResponse(context.userContext());
+          response.setAvatarUnavailable(false);
+          return Mono.defer(() -> profileClient.getUserProfileAvatar(context))
+              .map(
+                  avatar -> {
+                    response.setAvatar(avatar);
+                    return response;
+                  })
+              .defaultIfEmpty(response)
+              .onErrorResume(
+                  error -> {
+                    log.warn("[{}] Could not load current user avatar", context.requestId(), error);
+                    response.setAvatar(null);
+                    response.setAvatarUnavailable(true);
+                    return Mono.just(response);
+                  })
+              .flatMap(
+                  result ->
+                      context.verified() == null
+                          ? Mono.just(result)
+                          : Mono.defer(() -> profileClient.getMyPasswordState(context))
+                              .map(
+                                  set -> {
+                                    result.setPasswordSet(set);
+                                    return result;
+                                  })
+                              .defaultIfEmpty(result)
+                              .onErrorReturn(result));
         });
     }
 }

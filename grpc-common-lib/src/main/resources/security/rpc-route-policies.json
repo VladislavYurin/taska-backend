@@ -1323,6 +1323,15 @@
       "mutation": false,
       "action": "getProjectDeletion",
       "requestClass": "ru.taska.api.b2b.v1.ProjectDeletionRequest"
+    },
+    {
+      "rpc": "ru.taska.b2b.v1.PasswordRecoveryService/GetMyPasswordState",
+      "audience": "auth-service",
+      "scope": "GLOBAL_SELF_SESSION_FOR_MUTATION",
+      "tenantRequired": false,
+      "mutation": false,
+      "action": "getMyPasswordState",
+      "requestClass": "ru.taska.api.b2b.v1.MyPasswordStateRequest"
     }
   ]
 }

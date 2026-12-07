@@ -61,6 +61,8 @@ message UserContext {
   optional string token_id = 8;
   repeated string scopes = 9;
   google.protobuf.Timestamp token_expires_at = 10;
+  // Internal PASSWORD proof generation, never a public credential or actor fact.
+  optional int64 auth_version = 11;
 }
 
 /**

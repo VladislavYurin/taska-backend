@@ -101,6 +101,7 @@ message PreparedPrivateDelivery {
   string valid_until = 8; // short authority lease, at most five seconds from preparation
   string expires_at = 9;
   string email = 10;
+  string action_url = 12; // optional producer-owned HTTPS recovery link, same private boundary
   string secret = 11; // raw token/code only on this private channel, held in memory
 }
 service PrivateDeliverySourceService {
