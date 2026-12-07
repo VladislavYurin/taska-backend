@@ -1,13 +1,26 @@
 // Real OAuth protocol against the owned harness applications. No shared user/session data.
 const fs = require('node:fs');
 const crypto = require('node:crypto');
+const http = require('node:http');
+const https = require('node:https');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
 async function main() {
   const f = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+  // Real loopback HTTPS reverse proxy. Browser redirects, Secure cookies and CSRF retain
+  // the configured issuer; TLS is test-owned, and no shared ingress is used.
+  const proxy = https.createServer({ key: fs.readFileSync(f.tlsKey), cert: fs.readFileSync(f.tlsCertificate) }, (request, response) => {
+    const upstream = http.request(f.origin + request.url, { method: request.method, headers: request.headers }, incoming => {
+      response.writeHead(incoming.statusCode, incoming.headers); incoming.pipe(response);
+    });
+    upstream.on('error', () => { response.writeHead(502); response.end(); });
+    request.pipe(upstream);
+  });
+  await new Promise((resolve, reject) => { proxy.once('error', reject); proxy.listen(f.browserPort, '127.0.0.1', resolve); });
   const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true });
-  const context = await browser.newContext();
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const browserOrigin = f.issuer;
   context.setDefaultTimeout(30000);
   const page = await context.newPage();
   let phase = 'registration';
@@ -30,16 +43,18 @@ async function main() {
     const verifier = crypto.randomBytes(48).toString('base64url');
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
     async function authorize(state) {
-      await page.goto(f.origin + '/oauth2/authorize?' + new URLSearchParams({ response_type: 'code', client_id: client,
+      await page.goto(browserOrigin + '/oauth2/authorize?' + new URLSearchParams({ response_type: 'code', client_id: client,
         redirect_uri: redirect, scope: 'read write offline_access', state, code_challenge: challenge,
         code_challenge_method: 'S256', resource: 'https://mcp.owned.invalid/mcp' }));
     }
     phase = 'real account login';
     await authorize('owned-client-state-1');
+    phase = 'login form loading';
     await page.locator('#signin-email').fill(f.email);
     await page.locator('#signin-password').fill(f.password);
     await page.waitForFunction(() => document.getElementById('signin-submit')?.hasAttribute('aria-disabled') === false);
     await page.locator('#signin-submit').click();
+    phase = 'authenticated consent handoff';
     await page.waitForURL('https://app.owned.invalid/connect?**');
     const handoff = new URL(page.url());
     const state = handoff.searchParams.get('state');
@@ -63,7 +78,7 @@ async function main() {
     assert.deepEqual(await replay.json(), receipt);
     expectStatus(await approve(state, f.other, f.otherTenant), 409, 'same account cannot fork another company');
     phase = 'grant preview and manual scope narrowing';
-    await page.goto(f.origin + receipt.redirectPath);
+    await page.goto(browserOrigin + receipt.redirectPath);
     await page.getByText('It will work only in the company you chose.').waitFor();
     // A second GET previews the still-unclaimed grant. It cannot consume the final consent.
     await page.reload();
@@ -105,7 +120,7 @@ async function main() {
     await authorize('owned-client-state-2');
     await page.waitForURL('https://app.owned.invalid/connect?**');
     const cancelledState = new URL(page.url()).searchParams.get('state');
-    await page.goto(f.origin + '/consent?state=' + encodeURIComponent(cancelledState) + '&tenant_choice=cancelled');
+    await page.goto(browserOrigin + '/consent?state=' + encodeURIComponent(cancelledState) + '&tenant_choice=cancelled');
     await page.getByRole('button', { name: 'Choose a company', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Deny', exact: true }).click();
     await page.waitForURL(redirect + '?**');
@@ -122,6 +137,6 @@ async function main() {
     fs.writeFileSync(f.output + '.diagnostic.json', JSON.stringify({ phase, error: String(error),
       pagePath: new URL(page.url()).pathname, text: await page.locator('body').innerText().catch(() => '') }), { mode: 0o600 });
     throw new Error('Owned OAuth browser failed at ' + phase);
-  } finally { await context.close(); await browser.close(); }
+  } finally { await context.close(); await browser.close(); await new Promise(resolve => proxy.close(resolve)); }
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

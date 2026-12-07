@@ -57,6 +57,13 @@ identity service credential. `ClaimTenantOAuthGrant` остаётся единс
 
 Сначала применяются additive migration/RPC и совместимые приложения, затем включаются
 флаги в согласованной среде. Rollback отключает флаги, сохраняя bindings и миграцию.
+Миграция `0003` выполняет backfill только строк с непустым pending state и создаёт индекс
+в транзакции. Она удерживает блокировку таблицы до commit: это не online migration.
+Для общей БД оператор планирует окно обслуживания OAuth (включая classic consent),
+проверяет размер `oauth2_authorization` и длительность миграции на копии, приостанавливает
+новые consent/code exchange на время применения и возобновляет их после readiness.
+Для большой БД нужен отдельный план пакетного backfill/concurrent index до rollout;
+автоматическое включение native режима не заменяет это условие (TAS-553).
 Shared rollout отслеживается отдельно (TAS-553); merge не доказывает native stage/claude.ai E2E.
 
 Проверки включают PostgreSQL/protocol tests oauth/auth, HTTP boundary gateway, browser

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import secrets
 import shutil
+import socket
 import tempfile
 import time
 import uuid
@@ -28,6 +29,10 @@ class TenantOAuthConsentLocal(CapabilitiesLocal):
 
     def __init__(self, root, store, state):
         super().__init__(root, store, state)
+        with socket.socket() as available:
+            available.bind(('127.0.0.1', 0))
+            self.browser_port = available.getsockname()[1]
+        self.issuer = 'https://127.0.0.1:' + str(self.browser_port)
         self.oauth_secrets = {key: secrets.token_hex(32) for key in
                               ('introspection-secret', 'identity-service-credential',
                                'mcp-exchange-credential', 'delegation-signing-secret')}
@@ -43,7 +48,7 @@ class TenantOAuthConsentLocal(CapabilitiesLocal):
         props['taska.domain.tenant-service.port'] = '9090'
         if name == 'auth-service':
             props.update({'taska.b2b.tenant-oauth.enabled': 'true', 'oauth-bridge.enabled': 'true',
-                          'oauth-bridge.issuer': 'https://auth.owned.invalid',
+                          'oauth-bridge.issuer': self.issuer,
                           'oauth-bridge.resource': 'https://mcp.owned.invalid/mcp',
                           'oauth-bridge.introspection-uri': 'http://127.0.0.1:8082/oauth2/introspect',
                           'oauth-bridge.grant-validation-uri': 'http://127.0.0.1:8082/internal/grants/validate'})
@@ -98,7 +103,7 @@ class TenantOAuthConsentLocal(CapabilitiesLocal):
         props = {'server.port': '8082', 'spring.application.name': 'oauth-server',
                  'spring.datasource.url': 'jdbc:postgresql://database:5432/oauth_db',
                  'spring.datasource.username': 'taska', 'spring.datasource.password': 'taska',
-                 'taska.oauth.issuer': 'https://auth.owned.invalid',
+                 'taska.oauth.issuer': self.issuer,
                  'taska.oauth.resource': 'https://mcp.owned.invalid/mcp',
                  'taska.oauth.dcr-enabled': 'true',
                  'taska.oauth.redirect-uris': 'http://127.0.0.1:6276/oauth/callback',
@@ -138,6 +143,8 @@ class TenantOAuthConsentLocal(CapabilitiesLocal):
 
     def scenarios(self):
         actor, clients = self.seed()
+        # Native FREE integrations are disabled by default; enable only in this owned database.
+        self.sql('tenant_db', "INSERT INTO taska.platform_configuration_versions(key,version,value_type,value,effective_at,changed_by,created_at) VALUES('FREE_MCP',2,'BOOLEAN','true',now(),'%s',now());" % actor)
         tenant, owner = clients[0]
         other_tenant, other = clients[1]
         for company, _ in clients:
@@ -162,8 +169,11 @@ class TenantOAuthConsentLocal(CapabilitiesLocal):
         hashed = self.command('java', '--class-path', str(libraries / '*'), str(helper), str(password_file)).strip()
         self.sql('auth_db', "INSERT INTO taska.credentials(user_id,credential_type,secret_hash,algo) VALUES('%s','PASSWORD','%s','BCRYPT');" % (actor, hashed))
         fixture = self.material / 'browser.json'
-        result = self.material / 'browser-result.json'
+        result = self.dir / 'browser-result.json'
         e.private_json(fixture, {'origin': self.oauth_origin, 'gateway': self.state['origin'],
+                                'issuer': self.issuer, 'browserPort': self.browser_port,
+                                'tlsKey': str(self.material / 'oauth-server/tls.key'),
+                                'tlsCertificate': str(self.material / 'oauth-server/tls.crt'),
                                 'actor': actor, 'tenant': tenant, 'otherTenant': other_tenant,
                                 'owner': owner.token, 'other': other.token, 'mismatch': mismatch.token,
                                 'email': 'owned@harness.invalid', 'password': password,

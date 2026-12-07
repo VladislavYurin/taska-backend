@@ -70,6 +70,15 @@ test('native handoff preserves state/client/scopes in query, without auto approv
   assert.equal(posts.length, 0);
 });
 
+test('missing native connect URI fails closed before navigation or approval', async () => {
+  metadata.connect_uri = '';
+  await visit('&tenant_choice=cancelled');
+  await page.waitForFunction(() => document.title === 'Connection failed · Taska');
+  assert.equal(page.url().startsWith(origin + '/consent?'), true);
+  assert.equal(await page.getByRole('button', { name: 'Allow', exact: true }).count(), 0);
+  assert.equal(posts.length, 0);
+});
+
 test('return requires explicit Allow and can narrow a previously remembered write scope', async () => {
   await visit(`&tenant_grant=${grant}&tenant_name=forged`);
   await page.getByText('It will work only in the company you chose.').waitFor();
