@@ -11,6 +11,11 @@ from password_recovery_e2e import PasswordRecoveryLocal
 
 
 class PlanTermsLocal(PasswordRecoveryLocal):
+    def configure_service(self, name, env, props):
+        super().configure_service(name, env, props)
+        if name == 'api-gateway':
+            props['taska.rpc.trust.billing-port'] = '9090'
+
     def configure_container(self, name, service):
         super().configure_container(name, service)
         if name in ('billing-service', 'tenant-service'):
