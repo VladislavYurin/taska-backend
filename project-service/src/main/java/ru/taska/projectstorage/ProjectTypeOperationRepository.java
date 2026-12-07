@@ -24,19 +24,32 @@ public class ProjectTypeOperationRepository {
                 .bind("p",project).bind("id",operation).map(row -> gate(row.get("id",UUID.class),row.get("kind",String.class),Boolean.TRUE.equals(row.get("active",Boolean.class)))).one();
     }
     public Mono<Void> requireFree(UUID project) { return active(project).flatMap(gate -> Mono.error(busy(gate))).then(); }
+    /** Закрывает только существующий intent: технический actor не создаёт новую authority. */
+    public Mono<Void> closeExisting(UUID project, UUID operation, String kind) {
+        return find(project, operation).switchIfEmpty(Mono.error(new DomainException(DomainStatus.DATA_LOSS,
+                "TYPE_OPERATION_GATE_MISSING")))
+                .flatMap(saved -> {
+                    if (!saved.getKind().equals(kind)) return Mono.error(new DomainException(DomainStatus.DATA_LOSS,
+                            "TYPE_OPERATION_GATE_MISMATCH"));
+                    return sql("UPDATE taska.project_type_operations SET active=false WHERE tenant_id=:tenant AND project_id=:p AND id=:id AND kind=:kind")
+                            .bind("p",project).bind("id",operation).bind("kind",kind).fetch().rowsUpdated()
+                            .flatMap(count -> count == 1 ? Mono.empty() : Mono.error(new DomainException(DomainStatus.ABORTED,
+                                    "TYPE_OPERATION_GATE_CHANGED")));
+                });
+    }
     public Mono<Void> reserve(UUID project,UUID operation,String kind) {
         return find(project,operation).flatMap(saved -> {
             if(!saved.getKind().equals(kind)||!saved.getActive()) return Mono.error(new DomainException(DomainStatus.ABORTED,
                     "Project type operation was already closed",Map.of("reason","PROJECT_TYPE_OPERATION_FINISHED")));
             return Mono.just(saved);
         }).switchIfEmpty(Mono.defer(()->active(project).flatMap(saved->Mono.<ProjectTypeOperationGate>error(busy(saved)))
-                .switchIfEmpty(insertSql("INSERT INTO taska.project_type_operations(tenant_id,id,project_id,kind,active,grant_id,actor_auth_version,membership_version) VALUES(:tenant,:id,:p,:kind,true,:grant,:authVersion,:memberVersion)")
+                .switchIfEmpty(insertSql("INSERT INTO taska.project_type_operations(tenant_id,id,project_id,kind,active,grant_id,actor_auth_version,membership_version,grant_generation) VALUES(:tenant,:id,:p,:kind,true,:grant,:authVersion,:memberVersion,:grantVersion)")
                         .bind("id",operation).bind("p",project).bind("kind",kind).then().thenReturn(gate(operation,kind,true))))).then();
     }
     /** Also stores a terminal receipt if a timed-out reserve has not arrived yet. */
     public Mono<Void> close(UUID project,UUID operation,String kind) {
         return insertSql("""
-                INSERT INTO taska.project_type_operations(tenant_id,id,project_id,kind,active,grant_id,actor_auth_version,membership_version) VALUES(:tenant,:id,:p,:kind,false,:grant,:authVersion,:memberVersion)
+                INSERT INTO taska.project_type_operations(tenant_id,id,project_id,kind,active,grant_id,actor_auth_version,membership_version,grant_generation) VALUES(:tenant,:id,:p,:kind,false,:grant,:authVersion,:memberVersion,:grantVersion)
                 ON CONFLICT(tenant_id,id) DO UPDATE SET active=false
                   WHERE taska.project_type_operations.tenant_id=:tenant AND taska.project_type_operations.project_id=:p AND taska.project_type_operations.kind=:kind
                 """).bind("id",operation).bind("p",project).bind("kind",kind).fetch().rowsUpdated()
@@ -53,6 +66,6 @@ public class ProjectTypeOperationRepository {
         return db.sql(statement).bind("tenant", tenant);
     }
     private DatabaseClient.GenericExecuteSpec insertSql(String statement) {
-        return authority.get().bind(sql(statement));
+        return authority.get().bindOperation(sql(statement));
     }
 }

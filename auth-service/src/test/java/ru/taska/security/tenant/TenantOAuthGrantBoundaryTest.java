@@ -63,7 +63,15 @@ class TenantOAuthGrantBoundaryTest {
   final OAuthIntrospectionClient introspection = TenantOAuthTestSupport.introspection();
   final AtomicReference<Mono<Long>> membership = new AtomicReference<>(Mono.just(2L));
   final ru.taska.security.pat.TenantPersonalTokenFacts admission = mock(ru.taska.security.pat.TenantPersonalTokenFacts.class);
-  { when(admission.admitOAuth(any(), any())).thenReturn(Mono.empty()); }
+
+  {
+    when(admission.admitOAuth(any(), any())).thenReturn(Mono.empty());
+    when(introspection.resolveConsent(anyString(), any()))
+        .thenReturn(
+            Mono.just(
+                new OAuthIntrospectionClient.PendingConsent(CLIENT, List.of("read", "write"))));
+  }
+
   final TenantOAuthGrantGrpcService service =
       new TenantOAuthGrantGrpcService(store, (t, u) -> membership.get(), introspection, admission);
   final String requestId = UUID.randomUUID().toString();
@@ -142,9 +150,15 @@ class TenantOAuthGrantBoundaryTest {
 
   @Test
   void disabledMcpCannotPersistConsent() throws Exception {
-    when(admission.admitOAuth(any(), any())).thenReturn(Mono.error(new ru.taska.exception.DomainException(
-        ru.taska.exception.DomainStatus.PERMISSION_DENIED, "CAPABILITY_DISABLED", Map.of("code", "CAPABILITY_DISABLED"))));
-    rejected(Status.Code.PERMISSION_DENIED, "CAPABILITY_DISABLED", approve(tenantSession(), request()));
+    when(admission.admitOAuth(any(), any()))
+        .thenReturn(
+            Mono.error(
+                new ru.taska.exception.DomainException(
+                    ru.taska.exception.DomainStatus.PERMISSION_DENIED,
+                    "CAPABILITY_DISABLED",
+                    Map.of("code", "CAPABILITY_DISABLED"))));
+    rejected(
+        Status.Code.PERMISSION_DENIED, "CAPABILITY_DISABLED", approve(tenantSession(), request()));
     verifyNoInteractions(store);
   }
 
@@ -199,14 +213,18 @@ class TenantOAuthGrantBoundaryTest {
   @Test
   void liveMembershipAtTheSessionGenerationIsRequired() throws Exception {
     membership.set(Mono.empty());
-    rejected(Status.Code.PERMISSION_DENIED, "MEMBERSHIP_INACTIVE", approve(tenantSession(), request()));
+    rejected(
+        Status.Code.PERMISSION_DENIED, "MEMBERSHIP_INACTIVE", approve(tenantSession(), request()));
     membership.set(
         Mono.error(new DomainException(DomainStatus.PERMISSION_DENIED, "MEMBERSHIP_INACTIVE")));
-    rejected(Status.Code.PERMISSION_DENIED, "MEMBERSHIP_INACTIVE", approve(tenantSession(), request()));
+    rejected(
+        Status.Code.PERMISSION_DENIED, "MEMBERSHIP_INACTIVE", approve(tenantSession(), request()));
     membership.set(Mono.just(3L));
-    rejected(Status.Code.PERMISSION_DENIED, "MEMBERSHIP_INACTIVE", approve(tenantSession(), request()));
+    rejected(
+        Status.Code.PERMISSION_DENIED, "MEMBERSHIP_INACTIVE", approve(tenantSession(), request()));
     membership.set(Mono.error(new IllegalStateException("tenant-service down")));
-    rejected(Status.Code.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE", approve(tenantSession(), request()));
+    rejected(
+        Status.Code.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE", approve(tenantSession(), request()));
     verifyNoInteractions(store);
   }
 
@@ -253,6 +271,57 @@ class TenantOAuthGrantBoundaryTest {
   }
 
   @Test
+  void mismatchedAccountAndPendingOutageCannotConsumeApproval() throws Exception {
+    when(introspection.resolveConsent(anyString(), any()))
+        .thenReturn(
+            Mono.error(
+                new ru.taska.exception.DomainException(
+                    ru.taska.exception.DomainStatus.PERMISSION_DENIED,
+                    "ACCOUNT_MISMATCH",
+                    Map.of("code", "ACCOUNT_MISMATCH"))));
+    rejected(
+        Status.Code.PERMISSION_DENIED, "ACCOUNT_MISMATCH", approve(tenantSession(), request()));
+    verifyNoInteractions(store);
+    when(introspection.resolveConsent(anyString(), any()))
+        .thenReturn(
+            Mono.error(
+                new ru.taska.exception.DomainException(
+                    ru.taska.exception.DomainStatus.UNAVAILABLE,
+                    "DEPENDENCY_UNAVAILABLE",
+                    Map.of("code", "DEPENDENCY_UNAVAILABLE"))));
+    rejected(
+        Status.Code.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE", approve(tenantSession(), request()));
+    verifyNoInteractions(store);
+  }
+
+  @Test
+  void minimalPayloadUsesServerFactsAndForgedLegacyFactsCannotReachStore() throws Exception {
+    UUID key = UUID.randomUUID(), grant = UUID.randomUUID();
+    when(store.approve(user, session, 2, tenant, CLIENT, List.of("read", "write"), STATE, key))
+        .thenReturn(
+            Mono.just(new TenantOAuthGrantStore.Approved(grant, tenant, List.of("read", "write"))));
+    var minimal =
+        ApproveTenantOAuthGrantRpcRequest.newBuilder()
+            .setPayload(
+                OAuthConsentRequest.newBuilder()
+                    .setTenantId(tenant.toString())
+                    .setAuthorizationRequestId(STATE))
+            .setMutation(MutationOptions.newBuilder().setIdempotencyKey(key.toString()))
+            .build();
+    assertEquals(
+        grant.toString(),
+        ((ru.taska.api.b2b.v1.OAuthConsentResult) approve(tenantSession(), minimal).block())
+            .getGrantId());
+    org.mockito.Mockito.clearInvocations(store);
+    var forged =
+        request().toBuilder()
+            .setPayload(request().getPayload().toBuilder().setClientId("foreign-client"))
+            .build();
+    rejected(Status.Code.INVALID_ARGUMENT, "VALIDATION_FAILED", approve(tenantSession(), forged));
+    verifyNoInteractions(store);
+  }
+
+  @Test
   void ordinaryOAuthCannotChangeAccountOrIssueAPat() throws Exception {
     Map<Flag, Boolean> flags = new EnumMap<>(Flag.class);
     for (var flag : Flag.values()) flags.put(flag, true);
@@ -268,7 +337,14 @@ class TenantOAuthGrantBoundaryTest {
                       verified.requestId(),
                       Instant.now().plusSeconds(20),
                       new CapabilityFacts.Identity(
-                          true, false, "1", true, "authorization", null, false, Set.of("read", "write")),
+                          true,
+                          false,
+                          "1",
+                          true,
+                          "authorization",
+                          null,
+                          false,
+                          Set.of("read", "write")),
                       MembershipSnapshot.newBuilder()
                           .setTenantId(tenant.toString())
                           .setUserId(user.toString())
@@ -396,7 +472,9 @@ class TenantOAuthGrantBoundaryTest {
         .thenReturn(
             Mono.error(
                 new DomainException(
-                    DomainStatus.UNAUTHENTICATED, "TOKEN_REVOKED", Map.of("code", "TOKEN_REVOKED"))));
+                    DomainStatus.UNAUTHENTICATED,
+                    "TOKEN_REVOKED",
+                    Map.of("code", "TOKEN_REVOKED"))));
     rejected(
         Status.Code.UNAUTHENTICATED,
         "TOKEN_REVOKED",

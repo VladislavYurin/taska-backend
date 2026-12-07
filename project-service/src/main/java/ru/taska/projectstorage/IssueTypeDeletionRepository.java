@@ -29,6 +29,23 @@ public class IssueTypeDeletionRepository {
     return sql(SELECT+"WHERE tenant_id=:tenant AND project_id=:project AND state IN ('PENDING','CANCELLING')")
         .bind("project",project).map((row,metadata)->read(row)).one();
   }
+  public Mono<IssueTypeDeletion> request(UUID project,UUID actor,String request) {
+    return sql(SELECT+"WHERE tenant_id=:tenant AND project_id=:project AND actor_user_id=:actor AND request_id=:request ORDER BY created_at DESC,id DESC LIMIT 1")
+        .bind("project",project).bind("actor",actor).bind("request",request).map((r,m)->read(r)).one();
+  }
+  public Mono<IssueTypeDeletion> completedOwned(UUID project,UUID actor,String source,String target,Map<String,String> mappings,UUID expected) {
+    var q=sql(SELECT+"WHERE tenant_id=:tenant AND project_id=:project AND actor_user_id=:actor AND source_code=:source AND state='COMPLETED' AND status_mappings=CAST(:mapping AS jsonb) "
+        +(target==null?"AND target_code IS NULL ":"AND target_code=:target ")
+        +(expected==null?"":"AND source_generation=:expected ")+"ORDER BY created_at DESC,id DESC LIMIT 1")
+        .bind("project",project).bind("actor",actor).bind("source",source).bind("mapping",mapper.writeValueAsString(mappings));
+    if(target!=null) q=q.bind("target",target);
+    if(expected!=null) q=q.bind("expected",expected);
+    return q.map((r,m)->read(r)).one();
+  }
+  public Mono<Boolean> cancelledAndReleased(UUID project,UUID operation) {
+    return sql("SELECT state='CANCELLED' AND reservation_released AS finished FROM taska.issue_type_deletions WHERE tenant_id=:tenant AND project_id=:project AND id=:id")
+        .bind("project",project).bind("id",operation).map((r,m)->Boolean.TRUE.equals(r.get("finished",Boolean.class))).one().defaultIfEmpty(false);
+  }
   public Mono<IssueTypeDeletion> completed(UUID project, String source, String target, Map<String,String> mapping, UUID expected) {
     var spec=sql(SELECT+"WHERE tenant_id=:tenant AND project_id=:project AND source_code=:source AND state='COMPLETED' AND status_mappings=CAST(:mapping AS jsonb) "
         +(target==null?"AND target_code IS NULL ":"AND target_code=:target ")

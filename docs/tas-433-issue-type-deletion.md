@@ -25,6 +25,36 @@
 
 ## Выкатка и проверки
 
+### Native профиль — TAS-493
+
+В `tenant-storage` применяется тот же REST-контракт с отдельными scoped stores.
+Новые handlers выполняют RPC **до** SQL владельца. Вместо legacy advisory seed 433
+issue-owner использует строку `project_counters`: перенос держит исключительную
+блокировку, обычные изменения issue — совместимую, создание уже блокирует её при
+выделении номера. Fences проверяются перед записью в той же транзакции. При отказе
+откатываются также idempotency claim, номер, lifetime usage, history и outbox.
+Перенос не уменьшает TASK_LIFETIME usage и не меняет идентичность issue, вложения,
+комментарии, метки и watchers.
+
+Workflow pin резервируется также при удалении пустого типа без target: исходное
+поколение не может получить новую конфигурацию во время удаления. Под workflow
+lock сопоставляется текущий набор binding generations со снимком реестра,
+полученным до SQL; устаревший writer получает `ISSUE_TYPES_CHANGED`. Release
+сохраняет неизменяемый closure даже без pin, поэтому поздний Reserve не оставит
+блокировку. Source binding удаляется только по своему поколению после COMPLETED.
+
+Native receipts содержат отпечаток команды с исходными поколениями authority и
+tenant/project/operation. Coordinator state не меняет этот отпечаток. CANCELLED
+предотвращает поздний Apply; APPLIED допускает только доведение вперёд. Gate
+закрывается после подтверждённой очистки обоих владельцев. Управление worker и
+его минимальные managed edges описаны в
+[native project API](../project-service/TENANT-API.md#native-типы-и-capabilities--tas-493).
+
+Приёмка отказов, повторов и сбоев —
+[project/workflow capabilities](testing/project-workflow-capabilities.md).
+
+### Общие требования
+
 Нужна согласованная выкладка project-service, issue-service, workflow-service и gateway с новыми миграциями/RPC. Во время использования удаления не должно оставаться старых экземпляров issue/workflow writers, которые не соблюдают новые fences. Предыдущие Liquibase changesets не меняются. Откат схемы с сохранёнными intent/receipt требует отдельного плана; нельзя удалять эти записи или принудительно снимать pending/pin при неопределённом исходе.
 
 Новые PG проверки запускаются явно (обычный Surefire исключает `*IT`):

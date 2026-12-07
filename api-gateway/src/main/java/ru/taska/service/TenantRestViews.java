@@ -1,0 +1,90 @@
+package ru.taska.service;
+
+import com.google.protobuf.Descriptors;
+import com.google.protobuf.Message;
+import io.grpc.Status;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import ru.taska.api.b2b.v1.Tenant;
+
+/** Explicit public projection: adding an internal proto field never publishes it automatically. */
+public final class TenantRestViews {
+  private TenantRestViews() {}
+
+  private static final Map<String, String> FIELDS =
+      Map.ofEntries(
+          Map.entry(
+              "AccessSession",
+              "session_id user_id tenant_id access_token refresh_token token_type expires_in"
+                  + " mfa_verified"),
+          Map.entry("CreateTenantResponse", "tenant operation"),
+          Map.entry(
+              "Operation",
+              "id type state tenant_id resource_id created_at updated_at failure_code"),
+          Map.entry(
+              "Membership",
+              "id tenant_id user_id role state is_owner display_name email avatar_path version"),
+          Map.entry("QuotaSnapshot", "tenant_id version quotas as_of"),
+          Map.entry("QuotaUsage", "kind used reserved limit unlimited project_id version"),
+          Map.entry("PlanVersionPage", "items next_cursor"),
+          Map.entry(
+              "PlanVersion",
+              "kind id code version name price period limits capabilities state published_at"),
+          Map.entry("Money", "amount_minor currency exponent"),
+          Map.entry("QuotaLimit", "kind limit unlimited"),
+          Map.entry(
+              "Entitlement",
+              "tenant_id version plan_version_id coverage_period_id valid_from valid_until"
+                  + " restrictions limits features paid_through issued_at"));
+
+  public static Object rest(Message value) {
+    if (value instanceof Tenant tenant) return TenantRegistryClient.toRestTenant(tenant);
+    if (value instanceof ru.taska.api.b2b.v1.QuotaSnapshot snapshot) {
+      var aggregate = snapshot.toBuilder().clearQuotas();
+      for (var usage : snapshot.getQuotasList()) {
+        // The root also supplies an internal lifetime maximum. Public lifetime quota needs ACL
+        // on the separate project route, so the aggregate projection omits that internal value.
+        if (usage.getKind() == ru.taska.api.b2b.v1.QuotaUsage.KindValue.KIND_TASK_LIFETIME)
+          continue;
+        if (usage.hasProjectId()) throw invalid();
+        aggregate.addQuotas(usage);
+      }
+      value = aggregate.build();
+    }
+    var descriptor = value.getDescriptorForType();
+    String fields = FIELDS.get(descriptor.getName());
+    if (fields == null || !descriptor.getFullName().startsWith("ru.taska.b2b.v1.")) throw invalid();
+    Map<String, Object> result = new LinkedHashMap<>();
+    for (String name : fields.split(" ")) {
+      var field = descriptor.findFieldByName(name);
+      if (field == null) throw invalid();
+      if (field.hasPresence() && !value.hasField(field)) continue;
+      Object raw = value.getField(field);
+      result.put(
+          field.getJsonName(),
+          field.isRepeated()
+              ? ((List<?>) raw).stream().map(TenantRestViews::scalar).toList()
+              : scalar(raw));
+    }
+    return result;
+  }
+
+  private static Object scalar(Object value) {
+    if (value instanceof Message nested) return rest(nested);
+    if (value instanceof Descriptors.EnumValueDescriptor enumeration) {
+      var first = enumeration.getType().getValues().getFirst().getName();
+      if (!first.endsWith("UNSPECIFIED") || enumeration.getNumber() <= 0) throw invalid();
+      String prefix = first.substring(0, first.length() - "UNSPECIFIED".length());
+      if (!enumeration.getName().startsWith(prefix)) throw invalid();
+      return enumeration.getName().substring(prefix.length());
+    }
+    return value;
+  }
+
+  private static io.grpc.StatusRuntimeException invalid() {
+    return Status.UNAVAILABLE
+        .withDescription("Invalid tenant management response")
+        .asRuntimeException();
+  }
+}

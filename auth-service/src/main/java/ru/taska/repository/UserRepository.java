@@ -44,7 +44,13 @@ public interface UserRepository extends ReactiveCrudRepository<User, UUID> {
         """)
     Flux<UserDetailsDto> searchDirectory(String pattern, int limit, long offset);
 
-    @Query("UPDATE taska.users SET display_name=:displayName,updated_at=now() WHERE id=:id RETURNING *")
+    @Query("""
+        UPDATE taska.users
+           SET updated_at=CASE WHEN display_name IS DISTINCT FROM :displayName THEN now() ELSE updated_at END,
+               display_name=:displayName
+         WHERE id=:id
+         RETURNING *
+        """)
     Mono<User> updateDisplayName(UUID id, String displayName);
 
     Mono<Boolean> existsByEmail(String email);

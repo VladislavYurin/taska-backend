@@ -134,6 +134,16 @@ public final class TenantProjectApi {
 
   private Mono<Authorized> authorize(
       TenantProjectStore.Session s, Frame f, UUID id, Action action, boolean lock) {
+    return authorize(s, f, id, action, lock, null);
+  }
+
+  private Mono<Authorized> authorize(
+      TenantProjectStore.Session s,
+      Frame f,
+      UUID id,
+      Action action,
+      boolean lock,
+      UUID typeReceipt) {
     return s.database()
         .sql(
             "SELECT EXISTS(SELECT 1 FROM taska.project_deletion_operations WHERE tenant_id=:t AND"
@@ -151,26 +161,48 @@ public final class TenantProjectApi {
                 role(s, f, id)
                     .flatMap(
                         role ->
-                            facts
-                                .decision(
-                                    f,
-                                    action,
-                                    new CapabilityFacts.Target(tenant(f), id, null, null),
-                                    role,
-                                    lock && p.getArchivedAt() != null
-                                            && action != Action.PROJECT_ARCHIVE
-                                            && action != Action.PROJECT_RESTORE
-                                        ? Set.of(ErrorCode.ERROR_CODE_INVALID_STATE)
-                                        : Set.of())
+                            (typeReceipt == null
+                                    ? facts.decision(
+                                        f,
+                                        action,
+                                        new CapabilityFacts.Target(tenant(f), id, null, null),
+                                        role,
+                                        lock
+                                                && p.getArchivedAt() != null
+                                                && action != Action.PROJECT_ARCHIVE
+                                                && action != Action.PROJECT_RESTORE
+                                            ? Set.of(ErrorCode.ERROR_CODE_INVALID_STATE)
+                                            : Set.of())
+                                    : facts.acceptedType(
+                                        f,
+                                        new CapabilityFacts.Target(
+                                            tenant(f), id, null, typeReceipt),
+                                        role,
+                                        p.getArchivedAt() != null
+                                            ? Set.of(ErrorCode.ERROR_CODE_INVALID_STATE)
+                                            : Set.of()))
                                 .flatMap(
                                     decision ->
                                         audit(s, f, action, id, decision)
                                             .thenReturn(new Authorized(p, role)))));
   }
 
+  Mono<Frame> typeFrame(String actorId) {
+    return frame("write").doOnNext(f -> actor(f, actorId));
+  }
+
+  Mono<Void> typeRead(TenantProjectStore.Session s, Frame f, UUID project) {
+    return authorize(s, f, project, Action.ISSUE_TYPE_READ, false).then();
+  }
+
+  Mono<Void> typeWrite(TenantProjectStore.Session s, Frame f, UUID project, UUID savedOperation) {
+    return authorize(s, f, project, Action.ISSUE_TYPE_CONFIGURE, true, savedOperation).then();
+  }
+
   /** Текущее право удаления проверяется и для архивного проекта. */
   Mono<Project> deletionAdmission(TenantProjectStore.Session s, Frame f, UUID id) {
     return s.lock(id)
+        .delayUntil(p -> s.operations().requireFree(id))
         .switchIfEmpty(Mono.error(missing()))
         .flatMap(
             p ->
@@ -265,6 +297,10 @@ public final class TenantProjectApi {
   }
 
   public Mono<ListMyProjectsResponse> list(String actor) {
+    return list(actor, false);
+  }
+
+  public Mono<ListMyProjectsResponse> list(String actor, boolean includeArchived) {
     return frame("read")
         .flatMap(
             f -> {
@@ -274,7 +310,7 @@ public final class TenantProjectApi {
                       s.database()
                           .sql(
                               visibleSql(f)
-                                  + " AND p.archived_at IS NULL ORDER BY p.created_at,p.id")
+                                  + (includeArchived ? "" : " AND p.archived_at IS NULL") + " ORDER BY p.created_at,p.id")
                           .bind("t", tenant(f))
                           .bind("u", user(f))
                           .bind("g", Long.parseLong(f.membership().getVersion()))
@@ -290,6 +326,7 @@ public final class TenantProjectApi {
                           .map(
                               all ->
                                   ListMyProjectsResponse.newBuilder()
+                                      .setIncludesArchived(includeArchived)
                                       .addAllProjectResponse(all)
                                       .build()));
             });

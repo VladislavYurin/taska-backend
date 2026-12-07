@@ -1,5 +1,13 @@
 openapi: 3.0.3
 info:
+  x-tas-536-scope:
+    readyOperations: 15
+    deferred:
+      startWebSession: TAS-328
+      invitationsListAndCreate: TAS-335
+      invitationsAcceptAndPreview: TAS-336
+      invitationsResendAndRevoke: TAS-339
+      passwordRecovery: TAS-327
   title: Taska API Gateway Contract
   version: 1.0.0
   description: |
@@ -18,6 +26,45 @@ servers:
     description: Current host
 
 paths:
+  /api/v1/auth/tenant-oauth-consents:
+    post:
+      operationId: approveTenantOAuthGrant
+      tags: [TenantOAuthConsent]
+      x-pat-scope: session
+      summary: Approve one company for a pending OAuth authorization
+      description: >-
+        Requires a current WEB_TENANT session and write scope. The server derives client and scopes
+        from the pending authorization before persisting approval. ACCOUNT_MISMATCH returns403 without
+        consuming it. Login and final Allow remain on oauth-server; this call never issues an OAuth token.
+        Repeating approval for another company returns409 INVALID_STATE. Native OAuth flags must be enabled together.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TenantOAuthConsentRequestDto'}
+      responses:
+        '201':
+          description: Approval saved; explicit Allow is still required on the authorization server.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TenantOAuthConsentResultDto'}
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
   /api/v1/auth/signup:
     post:
       operationId: signup
@@ -69,7 +116,7 @@ paths:
       x-pat-scope: session
       operationId: listConnectedApps
       summary: Подключённые OAuth-приложения
-      description: Только JWT-сессия. Одна строка на приложение по активным grants; scopes объединены и отсортированы. Порядок connectedAt desc, appId desc, tenantId nulls first. OAuth выключен — available false и пустой items. lastUsedAt — последняя выдача access token (код или refresh), точность 10 минут. Ответ не кэшируется.
+      description: Только JWT-сессия. Одна строка на пару (приложение, компания) по активным grants; scopes объединены и отсортированы. Порядок connectedAt desc, appId desc, tenantId nulls first. OAuth выключен — available false и пустой items. lastUsedAt — последняя выдача access token (код или refresh), точность 10 минут. Ответ не кэшируется.
       tags: [connected-apps]
       security: [{bearerAuth: []}]
       responses:
@@ -110,7 +157,7 @@ paths:
           schema: {type: string, format: uuid}
       responses:
         '204':
-          description: Все подключения приложения отозваны либо отсутствуют.
+          description: Подключения приложения в указанной tenantId компании отозваны либо отсутствуют; без tenantId — во всех компаниях.
         '403':
           description: PAT и делегированный MCP запрещены; PERMISSION_DENIED с details.reason SESSION_REQUIRED.
           content:
@@ -998,9 +1045,12 @@ paths:
 
   /api/v1/users/me:
     patch:
-      summary: Change the current user's display name
-      description: Only displayName changes. Invalid names return 400 with details.reason DISPLAY_NAME_INVALID.
-      x-pat-scope: write
+      summary: Изменить имя текущего глобального аккаунта
+      description: |
+        Только web-сессия аккаунта или компании. PAT/OAuth получают 403 PERMISSION_DENIED
+        с details.reason SESSION_REQUIRED. Меняется только displayName, общее для всех компаний;
+        неверное имя — 400 с details.reason DISPLAY_NAME_INVALID. Допустимы 1–128 Unicode code points.
+      x-pat-scope: session
       operationId: updateMyProfile
       tags: [user-profile]
       security:
@@ -1013,11 +1063,17 @@ paths:
               $ref: '#/components/schemas/UpdateDisplayNameRequestDto'
       responses:
         '200':
-          description: Updated profile including the normalized displayName
+          description: Профиль с нормализованным displayName
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ValidateAccessTokenResponseDto'
+        '403':
+          description: PAT/OAuth не меняют глобальный профиль; PERMISSION_DENIED с details.reason SESSION_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
     get:
@@ -2009,7 +2065,9 @@ paths:
     get:
       x-pat-scope: read
       summary: Возвращает список связей для задачи
-      description: Порядок элементов — createdAt asc, id asc.
+      description: >-
+        Порядок элементов — createdAt asc, id asc. В tenant-storage проверяется доступ
+        к обоим концам связи; удалённые и недоступные цели исключаются вместе с preview.
       operationId: listIssueLinks
       tags:
         - issue
@@ -2039,6 +2097,11 @@ paths:
     post:
       x-pat-scope: write
       summary: Устанавливает новую связь для задачи
+      description: >-
+        В tenant-storage обе задачи должны быть доступны в одном tenant и проекте.
+        Чужой tenant/project — 404 без записи. Повтор активной связи — 409;
+        RELATES_TO уникальна независимо от направления, BLOCKS/DUPLICATES — по направлению.
+        Связь, версии обеих задач, history и outbox сохраняются атомарно.
       operationId: createIssueLink
       tags:
         - issue
@@ -2076,6 +2139,10 @@ paths:
     delete:
       x-pat-scope: write
       summary: Выполняет мягкое удаление связи между задачами
+      description: >-
+        В tenant-storage проверяются полномочия на обе задачи и проект. Связь с мягко
+        удалённой целью можно очистить без возврата её preview. Чужой issueId/linkId
+        и повторное удаление — 404 без записи; версии, history и outbox атомарны.
       operationId: deleteIssueLink
       tags:
         - issue
@@ -2565,6 +2632,14 @@ paths:
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
         - name: projectId
           in: path
           required: true
@@ -2606,12 +2681,27 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление worklog
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: updateIssueWorklog
       tags:
         - worklogs
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -2658,12 +2748,27 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление worklog
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
       operationId: deleteIssueWorklog
       tags:
         - worklogs
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -2763,7 +2868,7 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          description: Ключ повтора нативной загрузки. Повтор использует тот же ключ и неизменное тело; иначе конфликт. Без заголовка используется X-Request-Id, который клиент обязан сохранить и передать при повторе. Новый X-Request-Id означает новую загрузку.
+          description: Только для нативного профиля. В классическом профиле заголовок игнорируется, каждый вызов создаёт новую загрузку. Повтор нативной загрузки использует тот же ключ и неизменное тело; иначе конфликт. Без заголовка используется X-Request-Id, который клиент обязан сохранить и передать при повторе. Новый X-Request-Id означает новую загрузку.
           schema:
             type: string
             maxLength: 128
@@ -3331,12 +3436,21 @@ paths:
     post:
       x-pat-scope: write
       summary: Добавление комментария к задаче
+      description: В tenant-storage projectId и issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен и задаёт стабильный ключ повтора. В классическом режиме ключ необязателен и не обеспечивает durable idempotency. Без проверенного tenant-контекста runtime отклоняет запись до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-551).
       operationId: addComment
       tags:
         - comments
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
         - name: projectId
           in: path
           required: true
@@ -3373,12 +3487,27 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление комментария
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Без проверенного tenant-контекста runtime отклоняет запись до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-551).
       operationId: updateComment
       tags:
         - comments
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -3419,12 +3548,27 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление комментария
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Без проверенного tenant-контекста runtime отклоняет запись до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-551).
       operationId: deleteComment
       tags:
         - comments
       security:
         - bearerAuth: [ ]
       parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Обязателен в доверенном tenant-режиме; при повторе используйте прежний ключ. В классическом режиме необязателен, durable idempotency не поддерживается.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: If-Match
+          in: header
+          required: false
+          description: Положительная версия записи (допустимы кавычки).
+          schema:
+            type: string
         - name: projectId
           in: path
           required: true
@@ -3451,7 +3595,6 @@ paths:
               $ref: '#/components/headers/X-RequestId-Header'
         default:
           $ref: '#/components/responses/ErrorResponse'
-
   /api/v1/projects/{projectId}/workflow:
     get:
       x-pat-scope: read
@@ -4833,7 +4976,7 @@ paths:
           description: Идентификатор пользователя, чей аватар запрашивается
       responses:
         '200':
-          description: Native authenticated gateway path или legacy presigned URL успешно сгенерирован
+          description: Presigned URL успешно сгенерирован
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-RequestId-Header'
@@ -5286,6 +5429,55 @@ paths:
         default: {$ref: '#/components/responses/ErrorResponse'}
 
   /api/v1/tenants:
+    post:
+      operationId: createTenant
+      x-tas-536-ready-contract: >-
+        Текущий WEB_GLOBAL, tenants:create. PAID создаётся асинхронно; FREE требует configured identity/HMAC/purpose providers и без них отвечает 503 без записи компании.
+      summary: createTenant
+      tags:
+      - Tenant Management
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas:
+      - TAS-536
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/CreateTenantResponseDto"
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '409':
+          "$ref": "#/components/responses/ErrorResponse"
+        '422':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreateTenantRequestDto"
+      x-pat-scope: session
     get:
       operationId: listTenants
       tags: [tenant]
@@ -5619,6 +5811,8 @@ paths:
   /api/v1/tenants/{tenantId}/members:
     get:
       operationId: listTenantMembers
+      x-tas-536-ready-contract: >-
+        Текущее tenant membership и read: WEB_TENANT/USER_PAT/USER_OAUTH. Global admin без tenant credential этим REST не поддерживается.
       tags: [tenant-members]
       summary: Участники выбранной компании
       x-pat-scope: read
@@ -5696,29 +5890,340 @@ paths:
         '422': { description: Требуется подтверждение ключа проекта }
         '428': { description: Отсутствует If-Match }
         '503': { description: Primary authority временно недоступна }
-  /api/v1/tenants/{tenantId}/operations/{operationId}:
+  "/api/v1/tenants/{tenantId}/operations/{operationId}":
     get:
-      tags: [Project Deletion]
-      operationId: getProjectDeletionOperation
-      x-pat-scope: read
-      summary: Получить состояние операции PROJECT_DELETE
-      description: Текущий actor исходного запроса или администратор той же компании. Этот маршрут публикует операции удаления проектов; другие виды операций остаются в своих API.
-      security:
-        - bearerAuth: []
-      parameters:
-        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: operationId, in: path, required: true, schema: { type: string, format: uuid } }
+      operationId: getTenantOperation
+      x-tas-536-ready-contract: >-
+        Tenant provisioning читает исходный actor с WEB_GLOBAL/WEB_TENANT. PROJECT_DELETE сохраняет project ACL, tenant PAT/OAuth и отдельную current admin/MFA проверку для WEB_GLOBAL; global роль сама по себе не даёт tenant authority.
+      summary: getTenantOperation
+      tags:
+      - Tenant Management
+      x-policy: OPERATION_ACTOR_OR_ADMIN
+      x-implementation-tas:
+      - TAS-536
       responses:
         '200':
-          description: Состояние операции
+          description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ProjectDeletionOperationDto'
-        '401': { description: Требуется аутентификация }
-        '403': { description: Текущий доступ отозван }
-        '404': { description: Операция недоступна }
-        '503': { description: Primary authority временно недоступна }
+                "$ref": "#/components/schemas/OperationDto"
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: operationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      x-pat-scope: read
+      description: Операции компании и PROJECT_DELETE. WEB_GLOBAL читает собственную
+        операцию создания; чтение удаления проекта сохраняет actor/admin authority.
+        Ошибка зависимости не маскируется поиском у другого владельца.
+
+  "/api/v1/auth/web-sessions/refresh":
+    post:
+      operationId: refreshWebSession
+      x-tas-536-ready-contract: >-
+        Публичный маршрут с refresh credential и Idempotency-Key; access token не требуется.
+      summary: refreshWebSession
+      tags:
+      - Tenant Management
+      x-policy: REFRESH_FAMILY
+      x-implementation-tas:
+      - TAS-536
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AccessSessionDto"
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '409':
+          "$ref": "#/components/responses/ErrorResponse"
+        '422':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+      security: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/RefreshSessionRequestDto"
+      x-pat-scope: session
+
+  "/api/v1/auth/tenant-sessions":
+    post:
+      operationId: createTenantSession
+      x-tas-536-ready-contract: >-
+        Текущий WEB_GLOBAL, tenants:select; выбранная компания проверяется auth/tenant primary.
+      summary: createTenantSession
+      tags:
+      - Tenant Management
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas:
+      - TAS-536
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AccessSessionDto"
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '409':
+          "$ref": "#/components/responses/ErrorResponse"
+        '422':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/TenantSelectionRequestDto"
+      x-pat-scope: session
+
+  "/api/v1/auth/tenant-sessions/{sessionId}":
+    delete:
+      operationId: revokeTenantSession
+      x-tas-536-ready-contract: >-
+        Текущий WEB_GLOBAL, tenants:select; разрешён отзыв только собственной tenant-сессии.
+      summary: revokeTenantSession
+      tags:
+      - Tenant Management
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas:
+      - TAS-536
+      responses:
+        '204':
+          description: Success
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '409':
+          "$ref": "#/components/responses/ErrorResponse"
+        '422':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      x-pat-scope: session
+
+  "/api/v1/billing/plans":
+    get:
+      operationId: listBillingPlans
+      x-tas-536-ready-contract: >-
+        Публичный каталог опубликованных тарифов без tenant/account данных; служебный read с purpose billing.
+      summary: listBillingPlans
+      tags:
+      - Tenant Management
+      x-policy: PUBLIC_SAFE_METADATA
+      x-implementation-tas:
+      - TAS-536
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/PlanVersionPageDto"
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+      security: []
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      x-pat-scope: read
+
+  "/api/v1/tenants/{tenantId}/billing/entitlement":
+    get:
+      operationId: getEntitlement
+      x-tas-536-ready-contract: >-
+        Текущий tenant-bound credential, read и активное membership по tenant primary. Финансовые документы сохраняют отдельные owner/admin правила; entitlement не даёт финансовых прав.
+      summary: getEntitlement
+      tags:
+      - Tenant Management
+      x-policy: TENANT_MEMBER_OR_ADMIN
+      x-implementation-tas:
+      - TAS-536
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/EntitlementDto"
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      x-pat-scope: read
+
+  "/api/v1/tenants/{tenantId}/projects/{projectId}/task-quota":
+    get:
+      operationId: getProjectTaskQuota
+      x-tas-536-ready-contract: >-
+        Текущая выбранная компания, read и current project ACL. Владелец данных — issue-service; чужой проект не раскрывается.
+      summary: getProjectTaskQuota
+      tags:
+      - Tenant Management
+      x-policy: TENANT_PROJECT_ACL
+      x-implementation-tas:
+      - TAS-536
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/QuotaUsageDto"
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: projectId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      x-pat-scope: read
 
 components:
   parameters:
@@ -5816,6 +6321,645 @@ components:
             $ref: '#/components/schemas/RestErrorResponse'
 
   schemas:
+    TenantOAuthConsentRequestDto:
+      type: object
+      additionalProperties: false
+      required: [tenantId, authorizationRequestId]
+      properties:
+        tenantId: {type: string, format: uuid}
+        authorizationRequestId:
+          type: string
+          minLength: 1
+          maxLength: 256
+          pattern: '^[A-Za-z0-9_.~=-]{1,256}$'
+    TenantOAuthConsentResultDto:
+      type: object
+      additionalProperties: false
+      required: [grantId, tenantId, redirectPath]
+      properties:
+        grantId: {type: string, format: uuid}
+        tenantId: {type: string, format: uuid}
+        redirectPath:
+          type: string
+          maxLength: 2000
+          description: Relative /consent URL with exactly state and tenant_grant. The UI uses its configured OAuth origin.
+          pattern: '^/consent\?state=[^&]+&tenant_grant=[0-9a-f-]{36}$'
+    QuotaLimitBoundedDto:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+          - SEAT
+          - PROJECT
+          - STORAGE_BYTES
+          - TASK_LIFETIME
+        limit:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        unlimited:
+          type: boolean
+          not:
+            enum:
+            - true
+      required:
+      - kind
+      - unlimited
+      - limit
+      description: unlimited=true requires absence of limit; unlimited=false requires
+        limit.
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    QuotaLimitUnlimitedDto:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+          - SEAT
+          - PROJECT
+          - STORAGE_BYTES
+          - TASK_LIFETIME
+        unlimited:
+          type: boolean
+          not:
+            enum:
+            - false
+      required:
+      - kind
+      - unlimited
+      description: unlimited=true requires absence of limit; unlimited=false requires
+        limit.
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    QuotaUsageBoundedDto:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+          - SEAT
+          - PROJECT
+          - STORAGE_BYTES
+          - TASK_LIFETIME
+        used:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        reserved:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        limit:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        unlimited:
+          type: boolean
+          not:
+            enum:
+            - true
+        projectId:
+          type: string
+          format: uuid
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+      required:
+      - kind
+      - used
+      - reserved
+      - unlimited
+      - version
+      - limit
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    QuotaUsageUnlimitedDto:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+          - SEAT
+          - PROJECT
+          - STORAGE_BYTES
+          - TASK_LIFETIME
+        used:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        reserved:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        unlimited:
+          type: boolean
+          not:
+            enum:
+            - false
+        projectId:
+          type: string
+          format: uuid
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+      required:
+      - kind
+      - used
+      - reserved
+      - unlimited
+      - version
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    TenantAggregateQuotaBoundedDto:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+          - SEAT
+          - PROJECT
+          - STORAGE_BYTES
+        used:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        reserved:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        limit:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        unlimited:
+          type: boolean
+          not:
+            enum:
+            - true
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+      required:
+      - kind
+      - used
+      - reserved
+      - unlimited
+      - version
+      - limit
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    TenantAggregateQuotaUnlimitedDto:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+          - SEAT
+          - PROJECT
+          - STORAGE_BYTES
+        used:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        reserved:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        unlimited:
+          type: boolean
+          not:
+            enum:
+            - false
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+      required:
+      - kind
+      - used
+      - reserved
+      - unlimited
+      - version
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    TenantAggregateQuotaDto:
+      description: 'unlimited=true: limit отсутствует; unlimited=false: limit обязателен.'
+      oneOf:
+      - "$ref": "#/components/schemas/TenantAggregateQuotaBoundedDto"
+      - "$ref": "#/components/schemas/TenantAggregateQuotaUnlimitedDto"
+    AccessSessionDto:
+      type: object
+      additionalProperties: false
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        accessToken:
+          type: string
+          minLength: 1
+          maxLength: 8192
+        refreshToken:
+          type: string
+          minLength: 32
+          maxLength: 512
+        tokenType:
+          type: string
+          enum:
+          - Bearer
+        expiresIn:
+          type: integer
+          minimum: 60
+          maximum: 900
+        mfaVerified:
+          type: boolean
+      required:
+      - sessionId
+      - userId
+      - accessToken
+      - refreshToken
+      - tokenType
+      - expiresIn
+      - mfaVerified
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    ChangeMemberRoleRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        role:
+          type: string
+          enum:
+          - MEMBER
+          - TENANT_ADMIN
+      required:
+      - role
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    ChangeMemberStateRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        state:
+          type: string
+          enum:
+          - ACTIVE
+          - SUSPENDED
+      required:
+      - state
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    CreateTenantRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          "$ref": "#/components/schemas/TenantName"
+        planVersionId:
+          type: string
+          format: uuid
+      required:
+      - name
+      - planVersionId
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    CreateTenantResponseDto:
+      type: object
+      additionalProperties: false
+      properties:
+        tenant:
+          "$ref": "#/components/schemas/TenantDto"
+        operation:
+          "$ref": "#/components/schemas/OperationDto"
+      required:
+      - tenant
+      - operation
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    EntitlementDto:
+      type: object
+      additionalProperties: false
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        planVersionId:
+          type: string
+          format: uuid
+        coveragePeriodId:
+          type: string
+          format: uuid
+        validFrom:
+          type: string
+          format: date-time
+        validUntil:
+          type: string
+          format: date-time
+        restrictions:
+          type: array
+          items:
+            "$ref": "#/components/schemas/TenantRestrictionCode"
+          maxItems: 20
+        limits:
+          type: array
+          items:
+            "$ref": "#/components/schemas/QuotaLimitDto"
+          maxItems: 4
+        features:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 80
+          maxItems: 100
+        paidThrough:
+          type: string
+          format: date-time
+          description: Exclusive end of selected GRANTED paid coverage; may be in the
+            past.
+        issuedAt:
+          type: string
+          format: date-time
+      required:
+      - tenantId
+      - version
+      - planVersionId
+      - validFrom
+      - restrictions
+      - limits
+      - features
+      - issuedAt
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    ErrorCodeDto:
+      type: string
+      enum:
+      - AUTHENTICATION_REQUIRED
+      - MFA_REQUIRED
+      - TOKEN_REVOKED
+      - TENANT_REQUIRED
+      - TENANT_MISMATCH
+      - TENANT_NOT_FOUND
+      - MEMBERSHIP_INACTIVE
+      - SCOPE_DENIED
+      - SESSION_REQUIRED
+      - ADMIN_GRANT_REQUIRED
+      - ADMIN_SCOPE_DENIED
+      - RESOURCE_NOT_FOUND
+      - VERSION_CONFLICT
+      - IDEMPOTENCY_CONFLICT
+      - QUOTA_EXCEEDED
+      - CAPABILITY_DISABLED
+      - READ_ONLY
+      - OWNER_REQUIRED
+      - LAST_ADMIN
+      - OWNER_MEMBERSHIP_PROTECTED
+      - INVITATION_EXPIRED
+      - INVITATION_EMAIL_MISMATCH
+      - FREE_ELIGIBILITY_USED
+      - PAYMENT_PENDING
+      - INVALID_STATE
+      - CONFIRMATION_REQUIRED
+      - CONFIRMATION_EXPIRED
+      - RATE_LIMITED
+      - DEPENDENCY_UNAVAILABLE
+      - POLICY_NOT_CONFIGURED
+      - VALIDATION_FAILED
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    MoneyDto:
+      type: object
+      additionalProperties: false
+      properties:
+        amountMinor:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        currency:
+          type: string
+          enum:
+          - EUR
+          - USD
+        exponent:
+          type: integer
+          minimum: 0
+          maximum: 4
+          enum:
+          - 2
+      required:
+      - amountMinor
+      - currency
+      - exponent
+      description: Unsigned minor units as decimal string; EUR/USD exponent=2. Signed
+        ledger delta is separate; never float money.
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    OperationDto:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          minLength: 1
+          maxLength: 64
+        state:
+          type: string
+          enum:
+          - PENDING
+          - RUNNING
+          - SUCCEEDED
+          - FAILED
+          - MANUAL_REVIEW
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        tenantId:
+          type: string
+          format: uuid
+        resourceId:
+          type: string
+          format: uuid
+        failureCode:
+          "$ref": "#/components/schemas/ErrorCodeDto"
+      required:
+      - id
+      - type
+      - state
+      - createdAt
+      - updatedAt
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    PlanVersionDto:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+          - FREE
+          - PAID
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        price:
+          "$ref": "#/components/schemas/MoneyDto"
+        period:
+          type: string
+          enum:
+          - CALENDAR_MONTH
+          - NONE
+        limits:
+          type: array
+          items:
+            "$ref": "#/components/schemas/QuotaLimitDto"
+          maxItems: 4
+        capabilities:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 80
+          maxItems: 100
+        state:
+          type: string
+          enum:
+          - DRAFT
+          - PUBLISHED
+          - RETIRED
+        publishedAt:
+          type: string
+          format: date-time
+      required:
+      - kind
+      - id
+      - code
+      - version
+      - name
+      - price
+      - period
+      - limits
+      - capabilities
+      - state
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    PlanVersionPageDto:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/PlanVersionDto"
+          maxItems: 100
+        nextCursor:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      required:
+      - items
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    QuotaLimitDto:
+      description: 'unlimited=true: limit отсутствует; unlimited=false: limit обязателен.'
+      oneOf:
+      - "$ref": "#/components/schemas/QuotaLimitBoundedDto"
+      - "$ref": "#/components/schemas/QuotaLimitUnlimitedDto"
+
+    QuotaSnapshotDto:
+      type: object
+      additionalProperties: false
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+        quotas:
+          type: array
+          items:
+            "$ref": "#/components/schemas/TenantAggregateQuotaDto"
+          maxItems: 3
+        asOf:
+          type: string
+          format: date-time
+      required:
+      - tenantId
+      - version
+      - quotas
+      - asOf
+      description: Only aggregate SEAT/PROJECT/STORAGE_BYTES totals. Project TASK_LIFETIME
+        requires separate project ACL endpoint; no hidden project IDs in tenant-wide response.
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+
+    QuotaUsageDto:
+      description: 'unlimited=true: limit отсутствует; unlimited=false: limit обязателен.'
+      oneOf:
+      - "$ref": "#/components/schemas/QuotaUsageBoundedDto"
+      - "$ref": "#/components/schemas/QuotaUsageUnlimitedDto"
+
+    RefreshSessionRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        refreshToken:
+          type: string
+          minLength: 32
+          maxLength: 512
+      required:
+      - refreshToken
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    TenantSelectionRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+      required:
+      - tenantId
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
     CapabilityAction:
       type: string
       description: Closed server action registry shared with the common evaluator. Tenant capabilities returns tenant-level actions; resource-specific actions require the corresponding target API.
@@ -5980,6 +7124,17 @@ components:
       x-class-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
       additionalProperties: false
       properties:
+        creationOperationId:
+          type: string
+          format: uuid
+        creationKind:
+          type: string
+          enum:
+          - FREE
+          - PAID
+        planVersionId:
+          type: string
+          format: uuid
         id: {type: string, format: uuid}
         name:
           type: string
@@ -8643,12 +9798,16 @@ components:
           type: integer
           format: int64
           minimum: 1
-          description: Размер файла в байтах; допустимый размер проверяется по актуальной версии тарифа.
+          description: Размер файла в байтах. В классическом профиле максимум 2097152 байта, превышение возвращает 400. В нативном профиле допустимый размер проверяется по актуальной версии тарифа и конфигурации.
 
     CreateAttachmentUploadUrlResponseDto:
       type: object
-      required: [ uploadUrl, objectKey ]
+      required: [ uploadUrl, objectKey, expiresInSeconds ]
       properties:
+        expiresInSeconds:
+          type: integer
+          format: int64
+          description: Фактический срок действия выданной ссылки в секундах, переданный producer в классическом и нативном профилях.
         uploadUrl:
           type: string
           format: uri
@@ -8696,7 +9855,7 @@ components:
           type: string
           format: uuid
         author:
-          description: Профиль автора в списке worklogs, включая бывших участников проекта. Null при недоступном профиле; authorUserId сохраняется. В ответах записи поле может отсутствовать.
+          description: Текущий профиль автора. В tenant-storage отсутствующий или недоступный профиль отображается как «Удалённый пользователь» без старых персональных данных; authorUserId сохраняется. Legacy-ответы могут не содержать поле.
           $ref: '#/components/schemas/NullableUserSummaryDto'
         spentMinutes:
           type: integer
@@ -8754,7 +9913,7 @@ components:
         workDate:
           type: string
           format: date
-          description: Дата, за которую списывается время
+          description: Дата списания, не позже текущей даты плюс настроенный сервером maxFutureDays
           example: "2026-07-13"
         comment:
           type: string
@@ -8765,6 +9924,7 @@ components:
 
     UpdateIssueWorklogRequestDto:
       type: object
+      description: Требуется хотя бы одно изменение; заданная дата не позже текущей даты плюс серверный maxFutureDays.
       properties:
         spentMinutes:
           type: integer
@@ -8774,7 +9934,7 @@ components:
         workDate:
           type: string
           format: date
-          description: Дата, за которую списывается время
+          description: Дата списания, не позже текущей даты плюс настроенный сервером maxFutureDays
         comment:
           type: string
           maxLength: 2000
@@ -8985,14 +10145,14 @@ components:
 
         downloadUrl:
           type: string
-          description: Native authenticated gateway path или legacy presigned URL аватара
+          description: Presigned URL аватара
 
     GetAvatarDownloadUrlResponseDto:
       type: object
       properties:
         url:
           type: string
-          description: Native authenticated gateway path или legacy presigned URL аватара (отсутствует, если у пользователя нет аватара)
+          description: Presigned URL аватара (отсутствует, если у пользователя нет аватара)
           example: "https://s3.example.com/bucket/path?X-Amz-Algorithm=..."
           nullable: true
 
@@ -9366,7 +10526,7 @@ components:
         displayName:
           type: string
           minLength: 1
-          maxLength: 120
+          maxLength: 128
         email:
           type: string
           format: email

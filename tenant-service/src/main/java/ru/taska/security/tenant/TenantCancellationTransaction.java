@@ -19,7 +19,8 @@ public final class TenantCancellationTransaction {
                   || claims.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
                   || !claims.hasSessionId()
                   || claims.getSessionId().isBlank()
-                  || !original.scopes().contains("write"))
+                  || !(original.scopes().contains("tenants:create")
+                      || original.scopes().contains("write")))
                 return Mono.error(
                     new DomainException(
                         DomainStatus.PERMISSION_DENIED, "Global web session required"));

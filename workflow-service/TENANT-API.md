@@ -50,9 +50,18 @@ Retired graphs remain inactive, retaining historical template-instance identity.
 Native issue CRUD/migration activation belongs to TAS-343. A request requiring issue status changes
 cannot infer zero usage from an unavailable owner. Status mappings, deleting a status from a bound
 graph, or a destination missing source keys return `UNAVAILABLE`, reason
-`WORKFLOW_MIGRATION_UNAVAILABLE`, with all local effects rolled back. These status transfers and
-later project/type operation activation TAS-493 are not claimed here. Existing journal/pin and
-generation fences remain enforced; no global recovery scan or fabricated recovery actor is enabled.
+`WORKFLOW_MIGRATION_UNAVAILABLE`, with all local effects rolled back.
+Произвольная миграция статусов остаётся отдельной границей. Нативное создание и удаление
+типов TAS-493 используют key-only binding/reservation RPC: исходный журнал проекта задаёт
+неизменяемые поколения, mapping и доказательство actor. Новая операция проверяет текущие
+полномочия; SERVICE разрешено только завершение сохранённого намерения.
+
+При удалении резервируется целевой граф, а без target — исходный. Терминальный Release
+сохраняет неизменяемую RLS closure даже без pin: поздний Reserve не открывает операцию заново.
+COMPLETED снимает только binding исходного поколения. Под блокировкой изменения графа
+повторно сверяется snapshot registry: устаревший writer не возвращает удалённое поколение
+после освобождения pin. Внешние RPC выполняются до SQL. Доверенные recovery-рёбра и
+ограниченный worker описаны в [project-service](../project-service/TENANT-API.md).
 
 The additive migration creates append-only, RLS-protected creation receipts and authorization
 audit, and enforces unique graph orders. Upgrade preflight refuses existing tied orders before

@@ -306,7 +306,12 @@ This proves the named subset, not full product E2E, Kafka delivery or stand roll
 
 ## E2E-19. Комментарии и счётчик
 
-**Условия:** M/A/V в P, задача M.
+**Условия:** M/A/V в P, задача M, поддерживаемый native tenant runtime и стабильный
+`Idempotency-Key` для каждой команды. Native runner: `python3 scripts/harness/issue_subresources_e2e.py`.
+Classic runtime без verified tenant отклоняет создание/изменение/удаление до записи:
+HTTP 400, `details.code=TENANT_REQUIRED` (TAS-551). Его отдельная проверка
+`python3 scripts/harness/comment_classic_e2e.py` подтверждает три отказа, неизменность
+comments/history/watchers/outbox и доступность чтения; это не позитивный CRUD E2E-19.
 
 1. `POST /api/v1/projects/{P}/issues/{id}/comments` с `{"body":"E2E ${RUN} comment"}`: **200**, UUID автора/комментария. `GET /api/v1/projects/{P}/issues/{id}/comments` с page/pageSize: 200, нужный текст/профиль/channel; commentCount карточки увеличен на один.
 2. `PUT /api/v1/projects/{P}/issues/{id}/comments/{commentId}` с новым body: 200; GET показывает новое содержимое, количество не увеличилось. Проверить автора, updatedAt и канал последней записи.
@@ -334,6 +339,8 @@ This proves the named subset, not full product E2E, Kafka delivery or stand roll
 
 1. `POST /api/v1/issues/{I1}/links` с `{"targetIssueId":"${I2}","linkType":"BLOCKS"}`: 201; `GET /api/v1/issues/{I1}/links` и `GET /api/v1/issues/{I2}/links` 200, противоположные направления/viewLinkType и targetIssue согласованы. Самоссылка, дубликат, неизвестный linkType и связь в чужой проект отклоняются по правилам доступа.
 2. `DELETE /api/v1/issues/{I1}/links/{linkId}`: 204; связь отсутствует с обеих сторон.
+Native TAS-364: `python3 scripts/harness/issue_links_e2e.py` проверяет links REST на собственном Compose: оба конца tenant/project ACL, directed/undirected дубли, конкурентные команды, сохранность отказов, list/details/history после удаления цели и административные полномочия. Для штатного удаления связи с мягко удалённой целью проверка проекта сохраняется; preview цели не возвращается. Интеграционный `TenantIssueLinkIntegrationTest` отдельно проверяет FORCE RLS/FK и rollback effects. Счётчик/пагинация не добавляются в существующий links DTO.
+
 Native TAS-363: `python3 scripts/harness/issue_metadata_e2e.py` автоматизирует поднабор E2E-21 на собственных семи приложениях: labels/watchers REST, роли, current target/account, mTLS purpose-bound resolver, однократные эффекты и privacy. Это не email/Telegram delivery E2E и не позитивная проверка search/board TAS-344.
 
 3. A `POST /api/v1/projects/{P}/labels` с `{"name":"E2E ${RUN}","color":"#0052CC"}`: 201; `GET /api/v1/projects/{P}/labels`: 200. `PATCH /api/v1/projects/{P}/labels/{labelId}` с name/color: 200; повторное имя/неправильный HEX/слишком длинное имя — отказ без порчи прежней метки. MEMBER не создаёт/редактирует/удаляет проектную метку.
@@ -366,6 +373,12 @@ presigned download и legacy ownership относятся к legacy профил
 
 **Условия:** выделенная активная учётная запись без чужого аватара, задача P, небольшой валидный PNG и доступный клиенту S3.
 
+Автоматическая проверка classic upload-url: `python3 scripts/harness/attachment_classic_e2e.py`.
+Она поднимает собственный Compose, сверяет `expiresInSeconds` с подписанным сроком S3,
+проверяет независимость повторов с тем же `Idempotency-Key` и отказ при размере выше
+2097152 байт без создания attachment. Native runner дополнительно проверяет срок
+`expiresInSeconds` исходного и повторного upload-url в пределах окна intent.
+
 1. `POST /api/v1/projects/{P}/issues/{id}/attachments/upload-url` с `{"fileName":"e2e.png","contentType":"image/png","sizeBytes":${SIZE}}`: 200, objectKey/presigned upload URL. До PUT вложение не считается подтверждённым.
 2. Загрузить **точные байты** отдельным PUT на выданный URL с указанным contentType, без JWT Taska. 2xx от storage. `POST /api/v1/projects/{P}/issues/{id}/attachments/confirm` с objectKey/fileName/contentType: 201, attachmentId.
 3. `GET /api/v1/projects/{P}/issues/{id}/attachments`: 200; `GET /api/v1/projects/{P}/issues/{id}/attachments/{attachmentId}/download-url`: 200. Скачать и сравнить хеш/размер/тип с исходным файлом. VIEWER может читать; посторонний не получает URL.
@@ -373,6 +386,19 @@ presigned download и legacy ownership относятся к legacy профил
 5. `DELETE /api/v1/projects/{P}/issues/{id}/attachments/{attachmentId}`: 204; list/карточка больше не содержат его, новый download URL не выдаётся. Не требовать немедленной недействительности уже выданного presigned URL, если storage-политика этого не обещает.
 6. Аналогично `POST /api/v1/users/me/avatar/upload-url`: 200; PUT байтов; `POST /api/v1/users/me/avatar/confirm`: 200; me/каталог и `GET /api/v1/users/{userId}/avatar` возвращают аватар. Скачать и сравнить байты.
 7. Неверный размер/MIME, чужой avatar objectKey и confirm до PUT отклоняются. `DELETE /api/v1/users/me/avatar`: 204; последующий get avatar — предусмотренный 404, профиль/каталог корректно работают без него.
+
+**Целевая приёмка переключения AVATAR_UPLOAD (решение TAS-550; реализовать/исполнить в TAS-366).**
+Только в собственной изолированной среде с собственным аккаунтом, аватаром и platform flags:
+получить intent при on, загрузить staging bytes, затем переключить off. Новый upload-url,
+confirm старого intent и его повтор должны вернуть 403 `CAPABILITY_DISABLED`/`AVATAR_UPLOAD`;
+проверить неизменность active generation, profile version, чтения прежнего аватара и tenant quota.
+Проверить также повтор уже успешно завершённого confirm после off: отказ без отката/дубликата.
+До TTL включить on и подтвердить тот же intent с актуальными identity/ownership/content/version
+проверками; TTL не продлевается. В отдельном intent дождаться expiry при off, проверить
+недоступность публикации и cleanup только временного файла, включая повтор после storage outage;
+on после expiry не оживляет intent. Отдельно проверить существующее административное исключение
+и отсутствие override у TENANT_ADMIN/неподтверждённой роли. Общие флаги стенда не переключать
+ради этих сценариев. Docs-only TAS-550 не является доказательством выполнения этой приёмки.
 
 **Очистка:** удалить только загруженные RUN файлы/аватар через публичный API. Не заменять/удалять существующий чужой аватар; при недоступном внешнем S3 позитивный upload/download остаётся непроверенным.
 
@@ -894,3 +920,58 @@ state и не затрагивает общий стенд. Invoice/coverage/man
 source head/tree, revisions JAR и cleanup. Результат отдельного запуска хранится
 в ignored target; описание сценария не является отчётом PASS. Протокол и
 активация: [PROJECT-DELETION.md](../../project-service/PROJECT-DELETION.md).
+
+## Дополнительная приёмка capabilities проектов и workflow (TAS-493)
+
+`python3 scripts/harness/project_workflow_capabilities_e2e.py` проверяет финансовые
+отказы через REST и прямые RPC, сохранность данных и квот, effective project ADMIN,
+FREE без отдельного paywall, configuration flags без запрета прежнего графа,
+проверенную административную MFA/bypass с аудитом, archive без освобождения usage
+и project delete в READ_ONLY с однократным release. Это предметное дополнение к
+проектным/workflow сценариям и E2E-49, без заявления полного публичного покрытия.
+[Условия, проверяемые операции и cleanup](project-workflow-capabilities.md).
+
+
+## E2E-50. Нативные поиск и доска с ACL компаний (TAS-344)
+
+**Среда:** собственный локальный стек `python3 scripts/harness/issue_queries_e2e.py`,
+реальные auth/tenant/project/workflow/issue/billing/gateway, PostgreSQL/Kafka/S3 и mTLS/JWS.
+
+1. Создать A/B с одинаковым projectKey и совпадающими текстами задач.
+2. Глобальный поиск возвращает только разрешённый scope, страницы не пересекаются,
+   последняя и пустая страницы сохраняют total исходного фильтра.
+3. Чужой projectId даёт отказ; direct RPC не обходит тот же ACL.
+4. Доска применяет лимит на колонку после фильтров, сохраняет filtered total/hasMore.
+5. Проверить те же search/board операции прямым подписанным RPC.
+   Глобальный поиск сохраняет задачи доступного архивного проекта; устаревший статус
+   собственной фикстуры остаётся в unplaced с правильным total.
+6. Cleanup удаляет только ресурсы собственного запуска. Отчёт и private material
+   не сохраняются в Git; результат отдельного запуска не является активацией stage.
+
+### TAS-362: tenant comments/worklogs
+
+Локальный собственный стенд: `python3 scripts/harness/issue_subresources_e2e.py`.
+Два арендатора, реальные auth/tenant/project/billing/issue, подписанный RPC, app LOGIN/RLS.
+Мутации требуют явного `Idempotency-Key`; повтор использует прежний ключ.
+Проверяет отказ без ключа, вложенные ID, владельца комментария и manager worklog, повторы без новых эффектов,
+конкурентный `If-Match`, суммы времени, настроенную границу будущей даты и запрет пустого UPDATE,
+архив/удалённую задачу/отозванное членство и текущий
+профиль автора. После удаления аккаунта fixture текст сохраняется, автор отображается как
+«Удалённый пользователь». Удаляются только собственные fixture-аккаунты и контейнеры этого прогона.
+
+Для native-обогащения авторов требуется управляемое ребро `issue-service → auth-service`,
+RPC `ru.taska.b2b.v1.ProjectDirectoryService/Profiles`, action `readProjectProfiles`,
+credential `SERVICE`, purpose `membership`, scopes `memberships:read` и `profiles:read`.
+Получаются только bounded IDs авторов уже авторизованной страницы; email в issue-service не передаётся.
+Без доступного каталога enrichment возвращает отказ, а не старый snapshot.
+Артефакты и состояние cleanup остаются в ignored `target/harness-e2e/`.
+
+Classic-клиенты сохраняют прежние команды без заголовка; это проверяют HTTP-тесты CommentControllerTest и WorklogControllerTest. Полный classic CRUD в legacy Compose не подтверждён: существующий issue outbox требует VerifiedTenantContext. Нативный сквозной сценарий выше проверяется отдельно; успешные controller-тесты не заменяют его.
+
+## Именованный local-сценарий: account-profile (TAS-477)
+
+`python3 scripts/harness/account_profile_classic_e2e.py` проверяет web/PAT, Unicode и
+независимые аккаунты на classic. `python3 scripts/harness/account_profile_e2e.py`
+проверяет единое имя A/B/global, directory, версии, отказы и signed RPC на native.
+Фикстуры собственные, cleanup проверяется отдельно; наличие runner не означает PASS.
+[Точная область, проверки и ограничения](../../auth-service/GLOBAL-PROFILE.md).

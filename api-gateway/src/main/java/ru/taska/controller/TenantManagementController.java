@@ -1,0 +1,214 @@
+package ru.taska.controller;
+
+import com.google.protobuf.Message;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.*;
+import ru.taska.domain.EndpointSecurity;
+import ru.taska.domain.GatewayContext;
+import ru.taska.filter.GatewayRequestExecutor;
+import ru.taska.service.TenantManagementClient;
+import ru.taska.service.TenantRestViews;
+
+/**
+ * TAS-536 publishes the agreed ready operations; deferred login/invitation/recovery stay separate.
+ */
+@RestController
+public class TenantManagementController {
+  private final GatewayRequestExecutor executor;
+  private final TenantManagementClient client;
+
+  public TenantManagementController(
+      GatewayRequestExecutor executor, TenantManagementClient client) {
+    this.executor = executor;
+    this.client = client;
+  }
+
+  private Mono<ResponseEntity<Object>> response(
+      ServerWebExchange e,
+      int status,
+      EndpointSecurity security,
+      Function<GatewayContext, Mono<? extends Message>> call) {
+    e.getResponse().getHeaders().setCacheControl("private, no-store");
+    return executor
+        .execute(e, security, c -> call.apply(c).map(TenantRestViews::rest))
+        .map(body -> ResponseEntity.status(status).body(body));
+  }
+
+  @PostMapping("/api/v1/auth/tenant-sessions")
+  public Mono<ResponseEntity<Object>> createSession(ServerWebExchange e) {
+    return response(
+        e,
+        201,
+        EndpointSecurity.PROTECTED,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, false);
+          return TenantRestInput.body(e, Set.of("tenantId"))
+              .flatMap(
+                  b ->
+                      client.createSession(
+                          TenantRestInput.uuid(TenantRestInput.text(b, "tenantId", 36), "tenantId"),
+                          mutation,
+                          c));
+        });
+  }
+
+  @DeleteMapping("/api/v1/auth/tenant-sessions/{sessionId}")
+  public Mono<ResponseEntity<Void>> revokeSession(
+      @PathVariable UUID sessionId, ServerWebExchange e) {
+    e.getResponse().getHeaders().setCacheControl("private, no-store");
+    return executor
+        .execute(
+            e,
+            EndpointSecurity.PROTECTED,
+            c -> client.revokeSession(sessionId, TenantRestInput.mutation(e, false), c))
+        .thenReturn(ResponseEntity.noContent().build());
+  }
+
+  @PostMapping("/api/v1/auth/web-sessions/refresh")
+  public Mono<ResponseEntity<Object>> refresh(ServerWebExchange e) {
+    return response(
+        e,
+        200,
+        EndpointSecurity.PUBLIC,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, false);
+          return TenantRestInput.body(e, Set.of("refreshToken"))
+              .flatMap(b -> client.refresh(TenantRestInput.text(b, "refreshToken", 512), mutation));
+        });
+  }
+
+  @PostMapping("/api/v1/tenants")
+  public Mono<ResponseEntity<Object>> createTenant(ServerWebExchange e) {
+    return response(
+        e,
+        202,
+        EndpointSecurity.PROTECTED,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, false);
+          return TenantRestInput.body(e, Set.of("name", "planVersionId"))
+              .flatMap(
+                  b ->
+                      client.createTenant(
+                          TenantRestInput.text(b, "name", 240),
+                          TenantRestInput.uuid(
+                              TenantRestInput.text(b, "planVersionId", 36), "planVersionId"),
+                          mutation,
+                          c));
+        });
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/cancel-creation")
+  public Mono<ResponseEntity<Object>> cancel(@PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(
+        e,
+        200,
+        EndpointSecurity.PROTECTED,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, true);
+          return TenantRestInput.body(e, Set.of("confirmed"))
+              .flatMap(b -> client.cancel(tenantId, TenantRestInput.confirmed(b), mutation, c));
+        });
+  }
+
+  @PatchMapping("/api/v1/tenants/{tenantId}/members/{userId}/role")
+  public Mono<ResponseEntity<Object>> role(
+      @PathVariable UUID tenantId, @PathVariable UUID userId, ServerWebExchange e) {
+    return response(
+        e,
+        200,
+        EndpointSecurity.PROTECTED,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, true);
+          return TenantRestInput.body(e, Set.of("role"))
+              .flatMap(
+                  b -> {
+                    var role =
+                        switch (TenantRestInput.text(b, "role", 32)) {
+                          case "MEMBER" -> ChangeMemberRoleRequest.RoleValue.ROLE_MEMBER;
+                          case "TENANT_ADMIN" ->
+                              ChangeMemberRoleRequest.RoleValue.ROLE_TENANT_ADMIN;
+                          default -> throw TenantRestInput.invalid("role");
+                        };
+                    return client.role(tenantId, userId, role, mutation, c);
+                  });
+        });
+  }
+
+  @PatchMapping("/api/v1/tenants/{tenantId}/members/{userId}/state")
+  public Mono<ResponseEntity<Object>> state(
+      @PathVariable UUID tenantId, @PathVariable UUID userId, ServerWebExchange e) {
+    return response(
+        e,
+        200,
+        EndpointSecurity.PROTECTED,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, true);
+          return TenantRestInput.body(e, Set.of("state"))
+              .flatMap(
+                  b -> {
+                    var state =
+                        switch (TenantRestInput.text(b, "state", 32)) {
+                          case "ACTIVE" -> ChangeMemberStateRequest.StateValue.STATE_ACTIVE;
+                          case "SUSPENDED" -> ChangeMemberStateRequest.StateValue.STATE_SUSPENDED;
+                          default -> throw TenantRestInput.invalid("state");
+                        };
+                    return client.state(tenantId, userId, state, mutation, c);
+                  });
+        });
+  }
+
+  @DeleteMapping("/api/v1/tenants/{tenantId}/members/{userId}")
+  public Mono<ResponseEntity<Object>> remove(
+      @PathVariable UUID tenantId, @PathVariable UUID userId, ServerWebExchange e) {
+    return response(
+        e,
+        202,
+        EndpointSecurity.PROTECTED,
+        c -> client.remove(tenantId, userId, TenantRestInput.mutation(e, true), c));
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/leave")
+  public Mono<ResponseEntity<Object>> leave(@PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(
+        e,
+        202,
+        EndpointSecurity.PROTECTED,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, false);
+          return TenantRestInput.body(e, Set.of("confirmed"))
+              .flatMap(b -> client.leave(tenantId, TenantRestInput.confirmed(b), mutation, c));
+        });
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/quotas")
+  public Mono<ResponseEntity<Object>> quotas(@PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PROTECTED, c -> client.quotas(tenantId, c));
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/projects/{projectId}/task-quota")
+  public Mono<ResponseEntity<Object>> projectQuota(
+      @PathVariable UUID tenantId, @PathVariable UUID projectId, ServerWebExchange e) {
+    return response(
+        e, 200, EndpointSecurity.PROTECTED, c -> client.projectQuota(tenantId, projectId, c));
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/entitlement")
+  public Mono<ResponseEntity<Object>> entitlement(
+      @PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PROTECTED, c -> client.entitlement(tenantId, c));
+  }
+
+  @GetMapping("/api/v1/billing/plans")
+  public Mono<ResponseEntity<Object>> plans(
+      @RequestParam(required = false) String cursor,
+      @RequestParam(required = false, defaultValue = "50") int limit,
+      ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PUBLIC, c -> client.plans(cursor, limit));
+  }
+}

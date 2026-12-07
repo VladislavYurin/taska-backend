@@ -105,7 +105,7 @@ storage-lib `S3StorageClientIT` по-прежнему запускается я�
 | `issue-service` | `ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT` |
 | `project-service` | `IssueTypeDeletionIT,IssueTypeCreationIT` |
 | `workflow-service` | `IssueTypeWorkflowReservationIT,WorkflowBindingChangeIT,WorkflowCreatedTypeBindingIT,WorkflowScopeCheckIT,WorkflowCreationIT,WorkflowEditIT,WorkflowServiceIT` |
-| `auth-service` | `InvitedUnblockIT` |
+| `auth-service` | `InvitedUnblockIT,PersonalAccessTokenIT` |
 
 Источник: [verification.json](../../scripts/harness/verification.json). [PR CI](../../.github/workflows/pr-check.yml) получает все 16 модулей из manifest и вызывает тот же `check --module`. `storage-lib` и `metrics-starter` теперь имеют отдельные matrix jobs. Для `kafka-lib` и `metrics-starter` явно указано отсутствие default Surefire test sources; появление таких тестов требует обновить ожидания manifest. CI проверяет документацию и Python/Node-тесты harness отдельной job.
 

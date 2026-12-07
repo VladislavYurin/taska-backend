@@ -40,6 +40,7 @@ class AuthRpcTrustIntegrationTest {
   static final Duration WAIT = Duration.ofSeconds(15);
   static final String RPC = "owned.Projects/Create", ACTION = "createProject";
   static final String TENANT_SERVICE = "ru.taska.b2b.v1.TenantService/";
+  static final String GET_PROJECT_DELETION = "ru.taska.b2b.v1.ProjectDeletionService/GetDeletion";
   static final String GET_TENANT = TENANT_SERVICE + "GetTenant";
   static final String LIST_TENANTS = TENANT_SERVICE + "ListTenants";
   static final String RENAME_TENANT = TENANT_SERVICE + "RenameTenant";
@@ -159,6 +160,18 @@ class AuthRpcTrustIntegrationTest {
             ACTION,
             Set.of("WEB_GLOBAL"),
             Set.of("read", "write"),
+            "USER",
+            Set.of(),
+            "BOUND",
+            Set.of()));
+    fixture.edges.add(
+        new ManagedRpcTrust.Edge(
+            "api-gateway",
+            "project-service",
+            GET_PROJECT_DELETION,
+            "getProjectDeletion",
+            Set.of("WEB_GLOBAL"),
+            Set.of("read"),
             "USER",
             Set.of(),
             "BOUND",
@@ -383,6 +396,14 @@ class AuthRpcTrustIntegrationTest {
         webAdminTargetContext(
             "tenant-service", "getTenant", AdminGrant.LevelValue.LEVEL_READ, "read");
     assertTrue(backend.allowed(read, GET_TENANT, new RpcContextSecurity.Policy(true, false)).block(WAIT));
+    var projectRead =
+        webAdminTargetContext(
+            "project-service", "getProjectDeletion", AdminGrant.LevelValue.LEVEL_READ, "read");
+    assertTrue(
+        backend
+            .allowed(projectRead, GET_PROJECT_DELETION, new RpcContextSecurity.Policy(true, false))
+            .block(WAIT));
+    assertFalse(backend.allowed(projectRead, GET_PROJECT_DELETION, POLICY).block(WAIT));
     var modify =
         webAdminTargetContext(
             "tenant-service",
@@ -432,9 +453,17 @@ class AuthRpcTrustIntegrationTest {
 
     sql("UPDATE taska.web_sessions SET assurance='PASSWORD' WHERE id='" + web + "'");
     assertFalse(backend.allowed(read, GET_TENANT, new RpcContextSecurity.Policy(true, false)).block(WAIT));
+    assertFalse(
+        backend
+            .allowed(projectRead, GET_PROJECT_DELETION, new RpcContextSecurity.Policy(true, false))
+            .block(WAIT));
     sql("UPDATE taska.web_sessions SET assurance='ADMIN_EMAIL_MFA' WHERE id='" + web + "'");
     sql("UPDATE taska.users SET global_role='USER' WHERE id='" + actor + "'");
     assertFalse(backend.allowed(read, GET_TENANT, new RpcContextSecurity.Policy(true, false)).block(WAIT));
+    assertFalse(
+        backend
+            .allowed(projectRead, GET_PROJECT_DELETION, new RpcContextSecurity.Policy(true, false))
+            .block(WAIT));
   }
 
   @Test

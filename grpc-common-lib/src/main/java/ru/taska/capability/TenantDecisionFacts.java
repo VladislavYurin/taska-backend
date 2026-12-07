@@ -52,6 +52,23 @@ public final class TenantDecisionFacts {
       PlanKind plan,
       PlatformConfigurationSnapshotCache.Lease configuration,
       Instant until) {
+    public Frame withRestrictions(Set<RestrictionCode> additional) {
+      var reasons = new java.util.HashSet<>(membership.getIndependentRestrictionsList());
+      reasons.addAll(additional);
+      return new Frame(
+          context,
+          actor,
+          membership.toBuilder()
+              .clearIndependentRestrictions()
+              .addAllIndependentRestrictions(reasons)
+              .build(),
+          lifecycle,
+          entitlement,
+          plan,
+          configuration,
+          until);
+    }
+
     public boolean companyAdmin() {
       return membership.getRole() == Membership.RoleValue.ROLE_TENANT_ADMIN;
     }
@@ -195,7 +212,10 @@ public final class TenantDecisionFacts {
   }
 
   public Mono<RpcActorFacts> actor(VerifiedTenantContext c) {
-    var b = binding(c);
+    return actor(c, binding(c));
+  }
+
+  private Mono<RpcActorFacts> actor(VerifiedTenantContext c, Binding b) {
     return identity
         .actorFacts(RpcContextBridge.details(c), b.rpc(), b.policy())
         .map(
@@ -232,6 +252,11 @@ public final class TenantDecisionFacts {
     return current(scope, true);
   }
 
+  /** RPC задаётся константой handler: короткие action вроде get не уникальны между сервисами. */
+  public Mono<Frame> currentForRpc(String scope, String rpc) {
+    return current(scope, false, rpc);
+  }
+
   private static boolean webAdministrative(RpcActorFacts actor, VerifiedTenantContext c) {
     return actor.getGlobalAdmin()
         && actor.getWebMfa()
@@ -240,12 +265,26 @@ public final class TenantDecisionFacts {
   }
 
   private Mono<Frame> current(String scope, boolean administrative) {
+    return current(scope, administrative, null);
+  }
+
+  private Mono<Frame> current(String scope, boolean administrative, String rpc) {
     return VerifiedTenantContext.current()
         .flatMap(
             c -> {
               if (scope != null && !c.scopes().contains(scope))
                 return Mono.error(denied("SCOPE_DENIED"));
-              return actor(c)
+              var registered = rpc == null ? null : RpcRoutePolicies.all().get(rpc);
+              if (rpc != null
+                  && (registered == null
+                      || !registered
+                          .audience()
+                          .equals(RpcContextBridge.details(c).getContext().getAudienceService())
+                      || !registered.action().equals(c.action())))
+                return Mono.error(denied("RPC_BINDING_MISMATCH"));
+              return (registered == null
+                      ? actor(c)
+                      : actor(c, new Binding(rpc, registered.policy())))
                   .flatMap(
                       actor ->
                           (administrative && webAdministrative(actor, c)
@@ -317,6 +356,22 @@ public final class TenantDecisionFacts {
         Set.of(),
         new Accepted(
             operation, target, Set.of(Action.PROJECT_CREATE), Set.of(Flag.PROJECT_CREATION)));
+  }
+
+  /** Только вызывающий owner проверяет сохранённый intent до передачи его operation. */
+  public Mono<CapabilityEvaluator.Decision> acceptedType(
+      Frame frame, Target target, ProjectRole role, Set<ErrorCode> integrity) {
+    return decide(
+        frame,
+        Action.ISSUE_TYPE_CONFIGURE,
+        target,
+        role,
+        integrity,
+        new Accepted(
+            target.operation(),
+            target,
+            Set.of(Action.ISSUE_TYPE_CONFIGURE),
+            Set.of(Flag.ISSUE_TYPE_CONFIGURATION)));
   }
 
   public Mono<CapabilityEvaluator.Decision> decision(

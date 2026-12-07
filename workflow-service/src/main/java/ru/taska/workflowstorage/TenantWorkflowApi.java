@@ -2,19 +2,52 @@ package ru.taska.workflowstorage;
 
 import com.google.protobuf.Timestamp;
 import java.time.OffsetDateTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.function.BiFunction;
-import reactor.core.publisher.*;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.ErrorCode;
 import ru.taska.api.project.v1.ProjectIssueTypeResponse;
-import ru.taska.api.workflow.v1.*;
-import ru.taska.capability.*;
+import ru.taska.api.workflow.v1.AddWorkflowStatusRequestBody;
+import ru.taska.api.workflow.v1.AddWorkflowTransitionRequestBody;
+import ru.taska.api.workflow.v1.CheckProjectWorkflowScopeRequest;
+import ru.taska.api.workflow.v1.CreateWorkflowRequestBody;
+import ru.taska.api.workflow.v1.GetWorkflowForProjectRequestBody;
+import ru.taska.api.workflow.v1.IssueType;
+import ru.taska.api.workflow.v1.ListProjectWorkflowsRequestBody;
+import ru.taska.api.workflow.v1.ListProjectWorkflowsResponse;
+import ru.taska.api.workflow.v1.ProjectWorkflow;
+import ru.taska.api.workflow.v1.StatusCategory;
+import ru.taska.api.workflow.v1.ValidateTransitionRequestBody;
+import ru.taska.api.workflow.v1.ValidateTransitionResponseBody;
+import ru.taska.api.workflow.v1.WorkflowMutationRequest;
+import ru.taska.api.workflow.v1.WorkflowResponse;
+import ru.taska.api.workflow.v1.WorkflowStatus;
+import ru.taska.api.workflow.v1.WorkflowTransition;
+import ru.taska.capability.Action;
+import ru.taska.capability.CapabilityEvaluator;
+import ru.taska.capability.CapabilityFacts;
+import ru.taska.capability.TenantDecisionFacts;
 import ru.taska.capability.TenantDecisionFacts.Frame;
-import ru.taska.dto.*;
-import ru.taska.exception.*;
+import ru.taska.dto.CreateWorkflowStatusDto;
+import ru.taska.dto.CreateWorkflowTransitionDto;
+import ru.taska.dto.WorkflowCreationDto;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
 import ru.taska.service.WorkflowCreationValidator;
 import ru.taska.service.WorkflowMutationService.Operation;
-import ru.taska.workflowstorage.TenantWorkflowStore.*;
+import ru.taska.workflowstorage.TenantWorkflowStore.Binding;
+import ru.taska.workflowstorage.TenantWorkflowStore.Session;
+import ru.taska.workflowstorage.TenantWorkflowStore.Status;
+import ru.taska.workflowstorage.TenantWorkflowStore.Transition;
+import ru.taska.workflowstorage.TenantWorkflowStore.Workflow;
 import tools.jackson.databind.ObjectMapper;
 
 /** Native workflow boundary. Primary authority precedes SQL; SQL callbacks never perform RPCs. */
@@ -178,6 +211,30 @@ public final class TenantWorkflowApi {
             });
   }
 
+  /** Только после проверки журнала владельца: сохранённый intent закрепляет флаг, но не права. */
+  Mono<Authorized> authorizeTypeOperation(Frame frame, UUID project, UUID operation) {
+    return projects.check(project).flatMap(access -> {
+      if (!access.getProjectExists() || !access.getIsMember()) return Mono.error(missing());
+      if (!access.hasProjectArchived()) return Mono.error(unavailable("Archive-aware project authority required"));
+      var role = switch (access.getRole()) {
+        case PROJECT_ROLE_ADMIN -> CapabilityFacts.ProjectRole.ADMIN;
+        case PROJECT_ROLE_MEMBER -> CapabilityFacts.ProjectRole.MEMBER;
+        case PROJECT_ROLE_VIEWER -> CapabilityFacts.ProjectRole.VIEWER;
+        default -> CapabilityFacts.ProjectRole.NONE;
+      };
+      var target = new CapabilityFacts.Target(uuid(frame.context().tenantId()), project, null, operation);
+      var integrity = access.getProjectArchived() ? Set.of(ErrorCode.ERROR_CODE_INVALID_STATE) : Set.<ErrorCode>of();
+      return facts.acceptedType(frame, target, role, integrity)
+          .map(d -> new Authorized(frame, project, List.of(), d));
+    });
+  }
+
+  Mono<Void> auditTypeOperation(Session session, Authorized authorized) {
+    if (!java.time.Instant.now().isBefore(authorized.frame().until()))
+      return Mono.error(unavailable("Current authorization expired while waiting for workflow lock"));
+    return audit(session, authorized);
+  }
+
   private <T> Mono<T> read(Authorized a, BiFunction<Session, Authorized, Mono<T>> work) {
     return store.execute(
         s ->
@@ -192,6 +249,7 @@ public final class TenantWorkflowApi {
         s ->
             s.lockProject(a.project())
                 .then(s.requireWritable(a.project()))
+                .then(currentRegistry(s,a))
                 .then(
                     Mono.defer(
                         () ->
@@ -203,6 +261,16 @@ public final class TenantWorkflowApi {
                                             + " lock"))))
                 .then(audit(s, a))
                 .then(Mono.defer(() -> work.apply(s, a))));
+  }
+
+  /** Под lock отклоняет снимок реестра, устаревший во время завершения type operation. */
+  private Mono<Void> currentRegistry(Session s, Authorized a) {
+    var expected=a.types().stream().collect(java.util.stream.Collectors.toMap(ProjectIssueTypeResponse::getCode,ProjectIssueTypeResponse::getGeneration));
+    return s.bindings(List.of(a.project())).collectList().flatMap(bindings -> {
+      var actual=bindings.stream().collect(java.util.stream.Collectors.toMap(Binding::type,b -> b.generation().toString()));
+      return actual.equals(expected)?Mono.empty():Mono.error(new DomainException(DomainStatus.ABORTED,
+          "ISSUE_TYPES_CHANGED",Map.of("reason","ISSUE_TYPES_CHANGED")));
+    });
   }
 
   private Mono<Void> audit(Session s, Authorized a) {

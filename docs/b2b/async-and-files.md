@@ -136,7 +136,7 @@ Target namespaces:
 
 1. Reserve: authoritative actor/tenant/project write ACL, upload flag и lifecycle; atomic usage admission `confirmedBytes + activeReservedBytes + request <= limit`. GLOBAL_ADMIN может превысить, но тот же счётчик. Max attachment 20,000,000 bytes, global avatar 2,000,000 bytes; значения — decimal bytes из бизнес-спеки, не текущее 2,097,152 в storage config. Reserve TTL 15min; PUT TTL min(5min, reserve expiry). Response содержит reservation ID, exact PUT headers и expiry; private no-store.
 2. PUT: только staging key; size и content type bound to signed request where backend supports; server validation остаётся обязательной. Включённое object versioning либо эквивалентная immutable upload receipt — prerequisite storage adapter. Confirm фиксирует конкретный versionId, а не «последний объект по ключу». Без version-pinned source target feature не включать.
-3. Confirm: recheck account/grant/membership/project/lifecycle и reservation ownership. Upload flag выключен после reserve — разрешён finish ранее принятой операции; новое admission запрещено. Повторный quota admission не нужен; pause/block/revocation не дают publish. HEAD конкретной версии + content inspection/declared MIME/размер/sha256. Фактический размер > reserve — reject, durable cleanup; не расширять резерв молча. Размер <=reserve фиксируется фактически, difference release один раз.
+3. Confirm вложения: recheck account/grant/membership/project/lifecycle и reservation ownership. ATTACHMENT_UPLOAD выключен после reserve — разрешён finish ранее принятой операции; новое admission запрещено. Это правило не относится к глобальному аватару: его AVATAR_UPLOAD проверяется также на confirm по §6.1 ниже. Повторный quota admission не нужен; pause/block/revocation не дают publish. HEAD конкретной версии + content inspection/declared MIME/размер/sha256. Фактический размер > reserve — reject, durable cleanup; не расширять резерв молча. Размер <=reserve фиксируется фактически, difference release один раз.
 4. Promote: server-side copy конкретной staging version в immutable final key с проверкой source checksum; client PUT final key невозможен. Operation journal хранит итог object version/checksum. DB attachment + usage commit + history/outbox одной owned domain transaction/receipt; межсервисный quota commit через устойчивый reservation receipt. Crash после S3 copy до DB commit восстанавливается тем же ID; orphan record durable.
 5. Read: API выдаёт authenticated download endpoint; gateway/owner делает online check при каждом GET/Range, expiry/ACL/tombstone и admin grant scope/level. Backend stream из S3 без reusable публичного S3 URL; response private/no-store и безопасный Content-Disposition attachment. Для долгого stream перепроверка access lease <=30s; уже выданные клиенту bytes отозвать невозможно. Так старый URL/Range не переживает отзыв доступа. Экспорт тем же путём, deadline от первого READY.
 6. Delete: после authorized command поставить DELETING + outbox, немедленно закрыть чтение; worker удаляет конкретный final object version и staging versions своего manifest. Только подтверждённый DELETE/доказанный NoSuchKey даёт DELETED и release usage. S3 outage оставляет usage и retry; CAS+receipt исключают double release. Separate attachment delete запрещён при storage READ_ONLY; допустимы отдельный project offboarding и административное исключение.
@@ -158,6 +158,31 @@ stateDiagram-v2
 ```
 
 Для удалённого project/tenant generation любой старый upload/confirm/download запрещён, даже если ID или код проекта создан заново. Storage cleanup технический и не возрождает domain row. Clean-start TAS-370 сохраняет immutable manifest удаления прежних тестовых objects/events/queues; rollback/restore не replay старые нетенантные события в v2. Старые envelopes без scope карантинируются, не присваиваются «default tenant».
+
+### 6.1. Глобальный аватар: AVATAR_UPLOAD на upload-url и confirm
+
+**Принятое бизнес-решение TAS-550, вариант B; реализация и runtime-приёмка — TAS-366.**
+Для обычного авторизованного web actor текущий `AVATAR_UPLOAD=false` запрещает и
+`POST /api/v1/users/me/avatar/upload-url`, и `POST /api/v1/users/me/avatar/confirm`:
+403 `CAPABILITY_DISABLED` с указанием `AVATAR_UPLOAD`. Проверка выполняется и для ранее
+выданного URL/intent, и для повторного confirm, до публикации/замены аватара. Прежняя
+принятая policy не даёт разрешения при off. Active avatar generation, profile version,
+разрешённое чтение и tenant quota сохраняются. Если confirm завершился до off, отказ
+повтору не откатывает уже опубликованный аватар.
+
+Выключение флага не отзывает физически уже выданный S3 PUT и не отменяет pending intent
+немедленно: временный файл остаётся непубличным до исходного TTL. Отказ не продлевает TTL.
+По истечении intent становится непригоден для confirm; durable cleanup удаляет только его
+временные объекты и повторяется при storage outage, не затрагивая действующий аватар.
+После повторного on неистёкший intent допускает обычный confirm с актуальными проверками
+identity/session/ownership, policy, content и версии. Истёкший либо очищенный intent не
+восстанавливается: нужна новая загрузка. Само переключение флага не публикует аватар.
+
+Существующее исключение `GLOBAL_ADMIN` из TAS-366 сохраняется только по проверенному
+административному каналу и его правилам MFA/audit. Строка роли и `TENANT_ADMIN` не дают
+override или доступ к чужому профилю; запрет PAT/OAuth для изменения аватара сохраняется.
+Это целевой контракт для auth-service/storage/gateway: данный docs-only change не меняет
+исполняемый REST/proto/DB и не доказывает готовность поведения на стенде.
 
 ## 7. Новые workers: реализация уже определена
 

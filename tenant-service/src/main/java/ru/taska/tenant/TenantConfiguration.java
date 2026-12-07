@@ -68,11 +68,12 @@ public class TenantConfiguration {
   @ConditionalOnMissingBean
   PublishedPlans publishedPlans(
       ObjectProvider<ru.taska.api.b2b.v1.ReactorBillingServiceGrpc.ReactorBillingServiceStub> stubs,
-      ObjectProvider<RpcContextSecurity> security) {
+      ObjectProvider<RpcContextSecurity> security,
+      ObjectProvider<ru.taska.security.tenant.ManagedServiceContexts> managed) {
     var stub = stubs.getIfAvailable();
     var trust = security.getIfAvailable();
-    if (stub != null && trust != null)
-      return new GrpcPublishedPlans(stub, trust, Clock.systemUTC());
+    if (stub != null && trust != null && managed.getIfAvailable() != null)
+      return new GrpcPublishedPlans(stub, trust, Clock.systemUTC(), managed.getIfAvailable());
     return id ->
         Mono.error(TenantRegistryService.fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
   }
@@ -211,7 +212,7 @@ public class TenantConfiguration {
       TenantTransactionExecutor transactions,
       MembershipCursor cursor,
       @Value(
-              "${taska.tenant.membership-readers:auth-service,api-gateway,project-service,workflow-service,issue-service,tenant-service}")
+              "${taska.tenant.membership-readers:auth-service,api-gateway,project-service,workflow-service,issue-service,tenant-service,billing-service}")
           java.util.Set<String> readers) {
     return new TenantMembershipService(transactions, cursor, readers);
   }
@@ -249,12 +250,14 @@ public class TenantConfiguration {
               ru.taska.api.b2b.v1.ReactorWorkflowProvisioningServiceGrpc
                   .ReactorWorkflowProvisioningServiceStub>
           workflow,
-      ObjectProvider<RpcContextSecurity> trust) {
+      ObjectProvider<RpcContextSecurity> trust,
+      ObjectProvider<ru.taska.security.tenant.ManagedServiceContexts> managed) {
     var b = billing.getIfAvailable();
     var w = workflow.getIfAvailable();
     var security = trust.getIfAvailable();
-    if (b != null && w != null && security != null)
-      return new GrpcProvisioningDependencies(b, w, security, Clock.systemUTC());
+    if (b != null && w != null && security != null && managed.getIfAvailable() != null)
+      return new GrpcProvisioningDependencies(
+          b, w, security, Clock.systemUTC(), managed.getIfAvailable());
     return new TenantProvisioning.Dependencies() {
       public Mono<Void> workflow(
           java.util.UUID tenant, java.util.UUID operation, java.util.UUID template) {
@@ -281,14 +284,16 @@ public class TenantConfiguration {
   TenantProvisioningWorker provisioningWorker(
       ConnectionFactory factory,
       ObjectProvider<RpcContextSecurity> security,
-      TenantProvisioning provisioning) {
+      TenantProvisioning provisioning,
+      ObjectProvider<ru.taska.security.tenant.ManagedServiceContexts> managed) {
     return new TenantProvisioningWorker(
         org.springframework.r2dbc.core.DatabaseClient.create(factory),
         () -> {
           var trust = security.getIfAvailable();
-          return trust == null
+          return trust == null || managed.getIfAvailable() == null
               ? null
-              : new ru.taska.security.tenant.ProvisioningAuthority(trust, Clock.systemUTC());
+              : new ru.taska.security.tenant.ProvisioningAuthority(
+                  trust, Clock.systemUTC(), managed.getIfAvailable());
         },
         provisioning);
   }
@@ -366,7 +371,14 @@ public class TenantConfiguration {
               ru.taska.api.b2b.v1.ReactorProjectQuotaReadServiceGrpc
                   .ReactorProjectQuotaReadServiceStub>
           stubs,
-      ObjectProvider<RpcContextSecurity> security) {
+      ObjectProvider<RpcContextSecurity> security,
+      ObjectProvider<ru.taska.capability.ManagedDomainReads> reads,
+      ObjectProvider<ru.taska.security.tenant.ManagedServiceContexts> managed) {
+    if (reads.getIfAvailable() != null
+        && managed.getIfAvailable() != null
+        && security.getIfAvailable() != null)
+      return new ManagedTaskQuotaSource(
+          reads.getIfAvailable(), managed.getIfAvailable(), security.getIfAvailable());
     var stub = stubs.getIfAvailable();
     var trust = security.getIfAvailable();
     if (stub != null && trust != null)
@@ -474,8 +486,10 @@ public class TenantConfiguration {
           security, org.springframework.beans.factory.ObjectProvider<ru.taska.capability.ManagedDomainReads> sources) {
     var stub = stubs.getIfAvailable();
     var trust = security.getIfAvailable();
-    if(stub==null && sources.getIfAvailable()!=null)
-      stub=ru.taska.api.b2b.v1.ReactorStorageQuotaOwnerServiceGrpc.newReactorStub(sources.getIfAvailable().channel("issue-service"));
+    if (stub == null && sources.getIfAvailable() != null)
+      stub =
+          ru.taska.api.b2b.v1.ReactorStorageQuotaOwnerServiceGrpc.newReactorStub(
+              sources.getIfAvailable().channel("issue-service"));
     if (stub != null && trust != null)
       return new ru.taska.quota.GrpcStorageQuotaOwner(
           stub, trust, Clock.systemUTC(), "tenant-service");
@@ -553,6 +567,10 @@ public class TenantConfiguration {
           security,
           Map.ofEntries(
               java.util.Map.entry(
+                  ru.taska.api.b2b.v1.ContentQuotaServiceGrpc.getGetContentStorageQuotaMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              java.util.Map.entry(
                   ru.taska.api.b2b.v1.TenantServiceGrpc.getTransferTenantOwnershipMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
@@ -601,8 +619,9 @@ public class TenantConfiguration {
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
               java.util.Map.entry(
-                  ru.taska.api.b2b.v1.QuotaAuthorityServiceGrpc.getReleaseStorageUsageMethod().getFullMethodName(),
-                  new RpcContextSecurity.Policy(true,false)),
+                  ru.taska.api.b2b.v1.QuotaAuthorityServiceGrpc.getReleaseStorageUsageMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
               java.util.Map.entry(
                   ru.taska.api.b2b.v1.TenantPaymentStateServiceGrpc.getGetTenantPaymentStateMethod()
                       .getFullMethodName(),

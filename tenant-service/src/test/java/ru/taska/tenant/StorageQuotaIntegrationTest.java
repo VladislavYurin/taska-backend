@@ -690,6 +690,52 @@ class StorageQuotaIntegrationTest {
         .block(WAIT);
   }
 
+  static TrustedTenantContext.Builder contentClaims(UUID tenant) {
+    return TrustedTenantContext.newBuilder()
+        .setTenantId(tenant.toString())
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_SERVICE)
+        .setIssuerService("issue-service")
+        .setAudienceService("tenant-service")
+        .setServiceIdentity("issue-service")
+        .setServicePurpose("billing")
+        .setAction("getContentStorageQuota")
+        .addScopes("read");
+  }
+
+  @Test
+  void contentSnapshotIsScopedReadOnlyAndDoesNotReenterPolicyOrWaitForCounterLock() {
+    reserve(10);
+    long before = rows(rootAdmin, "quota_reservations");
+    permitted.set(false);
+    var result =
+        RegistryTestContext.withClaims(
+                contentClaims(A).build(),
+                rootTx.execute(
+                    db ->
+                        db.sql(
+                                "SELECT version FROM taska.quota_counters WHERE tenant_id=:t AND"
+                                    + " resource='STORAGE_BYTES' FOR UPDATE")
+                            .bind("t", A)
+                            .fetch()
+                            .one()
+                            .then(root.contentSnapshot(A))))
+            .block(WAIT);
+    assertEquals("10", result.getStorage().getReserved());
+    assertEquals("0", result.getStorage().getUsed());
+    assertEquals(before, rows(rootAdmin, "quota_reservations"));
+    for (var invalid :
+        List.of(
+            contentClaims(A).setActorUserId(ACTOR.toString()),
+            contentClaims(A).setServicePurpose("membership"),
+            contentClaims(B),
+            contentClaims(A).setIssuerService("project-service"),
+            contentClaims(A).addScopes("write")))
+      assertThrows(
+          DomainException.class,
+          () ->
+              RegistryTestContext.withClaims(invalid.build(), root.contentSnapshot(A)).block(WAIT));
+  }
+
   static Receipt upload(Reservation r, int bytes) throws Exception {
     as(r.tenant(), owner.prepare(r, "text/plain")).block(WAIT);
     byte[] data = new byte[bytes];

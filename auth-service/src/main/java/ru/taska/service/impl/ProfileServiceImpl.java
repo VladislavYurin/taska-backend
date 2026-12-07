@@ -55,9 +55,24 @@ public class ProfileServiceImpl implements ProfileService {
 
     @Override
     public Mono<String> getAvatarDownloadUrl(UUID actorUserId) {
-        return verifyUserExists(actorUserId)
+        return readableAvatarOwner(actorUserId)
                 .then(Mono.defer(() -> userAvatarRepository.findByUserId(actorUserId)))
                 .flatMap(avatar -> storageClient.createPresignedDownloadUrl(avatar.getObjectKey()));
+    }
+
+    /** Чужой глобальный аватар доступен native actor только через текущий tenant directory. */
+    private Mono<User> readableAvatarOwner(UUID target) {
+        return Mono.deferContextual(context -> {
+            if (!context.hasKey(VerifiedTenantContext.class)) return verifyUserExists(target);
+            var verified = VerifiedTenantContext.require(context);
+            if (target.toString().equals(verified.actorId())) return verifyUserExists(target);
+            if (verified.actorId() == null || verified.tenantId() == null)
+                return Mono.error(new DomainException(DomainStatus.NOT_FOUND, "Resource not found"));
+            return getUserDetailsByIds(List.of(target))
+                    .next()
+                    .switchIfEmpty(Mono.error(new DomainException(DomainStatus.NOT_FOUND, "Resource not found")))
+                    .then(verifyUserExists(target));
+        });
     }
 
     @Override

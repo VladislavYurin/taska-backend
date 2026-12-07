@@ -101,6 +101,16 @@ public class TenantStorageConfiguration {
       ru.taska.security.tenant.RpcRoutePolicies.policies("workflow-service").forEach((rpc, policy) -> {
         if (rpc.startsWith("ru.taska.workflow.v1.WorkflowService/")) policies.put(rpc, policy);
       });
+      policies.put(ru.taska.api.registry.v1.WorkflowCreatedTypeBindingGrpc.getApplyMethod().getFullMethodName(),
+          new ru.taska.security.tenant.RpcContextSecurity.Policy(true,true));
+      policies.put(ru.taska.api.registry.v1.WorkflowCreatedTypeBindingGrpc.getCancelMethod().getFullMethodName(),
+          new ru.taska.security.tenant.RpcContextSecurity.Policy(true,true));
+      policies.put(ru.taska.api.registry.v1.IssueTypeWorkflowReservationGrpc.getReserveMethod().getFullMethodName(),
+          new ru.taska.security.tenant.RpcContextSecurity.Policy(true,true));
+      policies.put(ru.taska.api.registry.v1.IssueTypeWorkflowReservationGrpc.getGetMethod().getFullMethodName(),
+          new ru.taska.security.tenant.RpcContextSecurity.Policy(true,false));
+      policies.put(ru.taska.api.registry.v1.IssueTypeWorkflowReservationGrpc.getReleaseMethod().getFullMethodName(),
+          new ru.taska.security.tenant.RpcContextSecurity.Policy(true,true));
       policies.put(
           ru.taska.api.b2b.v1.WorkflowProvisioningServiceGrpc.getProvisionTenantWorkflowMethod()
               .getFullMethodName(),

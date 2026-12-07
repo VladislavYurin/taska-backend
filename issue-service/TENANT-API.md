@@ -52,9 +52,11 @@ outbox, аудит полномочий и результат повтора ф�
 История читается под блокировкой строки задачи, чтобы состояние и история соответствовали
 одной версии. Профили исторических авторов не обогащаются через глобальный поиск.
 Нативные детали возвращают основные поля и историю; комментарии, подписки, связи и файлы
-активируются отдельными задачами. Изменение типа через PATCH запрещено до активации нативного
-протокола переноса типа. Поиск, доска, вложенные домены и миграция статусов workflow относятся
-к отдельным задачам активации (TAS-344/362/363/364/365 и связанные задачи).
+возвращаются отдельными scoped обработчиками. Изменение типа через обычный PATCH
+запрещено; перенос при удалении типа использует нативный протокол TAS-493.
+Поиск и доска реализованы в TAS-344, комментарии и worklogs — в TAS-362.
+Доступ к обоим концам связи реализован в TAS-364: [native links](ISSUE-LINKS.md).
+Миграция статусов workflow относится к отдельной задаче активации.
 
 ## Использование квоты в ответах проекта
 
@@ -77,7 +79,48 @@ SERVICE purpose `billing` и scopes `read/catalog:read`; это не разре�
 добавочного proto и сохранить операторские настройки доверия. Требования к ролям БД
 описаны в [TENANT-STORAGE](TENANT-STORAGE.md), семантика квоты — в [TASK-QUOTAS](TASK-QUOTAS.md).
 
+## Перенос issue при удалении типа — TAS-493
+
+`IssueTypeIssueMigration` принимает ключ сохранённой операции проекта. До SQL проверяются
+текущие полномочия, поколения source/target, исходный actor и замороженный workflow mapping.
+Под исключительной блокировкой project counter до 5000 живых source rows переносятся одной
+транзакцией: тип, статус, version, history, `IssueUpdated` outbox и APPLIED receipt. Идентификаторы
+и прочие поля issue сохраняются; пожизненная квота создания не уменьшается. Частичный перенос
+невозможен. Обычная мутация держит разделяемую блокировку counter и проверяет type fences;
+новое создание сериализуется обновлением counter.
+
+Cancel под той же блокировкой сохраняет CANCELLED tombstone, если Apply ещё не зафиксирован.
+Если Apply уже зафиксирован, возвращается тот же APPLIED без повторных событий. Receipt
+связывает tenant/project/operation, actor и поколения полномочий с неизменяемым command hash.
+Терминальное завершение снимает только собственные fences. Служебный контекст recovery
+может Cancel, но не новый Apply; отзыв исходного credential не создаёт новую пользовательскую
+authority. Контракт и owned fault-сценарии: [приёмка TAS-493](../docs/testing/project-workflow-capabilities.md).
+
 ## Проверки
+
+### Совместимость classic-комментариев (TAS-551)
+
+Legacy Add/Update/DeleteIssueComment без `VerifiedTenantContext` с tenant scope
+отклоняются до вызова доменной записи: gRPC `FAILED_PRECONDITION`, classic REST HTTP 400,
+`details.code=TENANT_REQUIRED`. Входная валидация и чтение комментариев сохраняются.
+Необязательный classic `Idempotency-Key` не восстанавливает поддержку записи:
+tenant outbox требует проверенный контекст. Синтетический tenant и события без tenant
+не создаются. Это явный отказ несовместимого runtime, не успешный classic CRUD.
+
+Проверка трёх HTTP-отказов и неизменности comments/history/watchers/outbox в собственном
+Compose, затем положительная native-приёмка:
+
+```sh
+python3 scripts/harness/comment_classic_e2e.py
+python3 scripts/harness/issue_subresources_e2e.py
+```
+
+Первый runner печатает путь к подписанному state своего RUN; восстановление очистки:
+`python3 scripts/harness/comment_classic_e2e.py --cleanup /path/to/own/state.json`.
+Он создаёт готовые project/issue/comment fixtures только внутри собственного Compose;
+успешное classic-создание проекта этим не утверждается.
+
+### Общие проверки
 
 ```sh
 python3 scripts/harness.py check --module issue-service
@@ -95,3 +138,5 @@ outbox или аудита. Изолированный E2E собирает се
 или работу ещё не реализованных нативных доменов.
 
 Метки и подписки TAS-363: [native API, current recipients, schema и rollout](LABELS-WATCHERS.md).
+
+Поиск и доска TAS-344: [нативные запросы](TENANT-QUERIES.md).

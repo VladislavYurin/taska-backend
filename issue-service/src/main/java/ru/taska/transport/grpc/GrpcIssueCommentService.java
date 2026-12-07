@@ -23,6 +23,12 @@ import ru.taska.transport.grpc.dto.IssueActorContext;
 import ru.taska.transport.grpc.dto.UpdateIssueCommentContext;
 import ru.taska.transport.grpc.logging.GrpcIssueLogging;
 import validator.GrpcRequestValidators;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
+import ru.taska.security.tenant.VerifiedTenantContext;
+
+import java.util.Map;
+import java.util.function.Supplier;
 
 @Slf4j
 @Service
@@ -48,10 +54,10 @@ public class GrpcIssueCommentService {
                             log.info("[{}][{}] addIssueComment: issueId={}, authorUserId={}",
                                     ctx.requestId(), ctx.nodeId(), ctx.issueId(), ctx.authorUserId());
 
-                            return commentService.addComment(
+                            return writeWithTenant(() -> commentService.addComment(
                                             ctx.requestId(), ctx.nodeId(),
                                             ctx.issueId(), ctx.authorUserId(), ctx.body()
-                                    )
+                                    ))
                                     .doOnSuccess(comment -> log.info(
                                             "[{}][{}] addIssueComment: successfully added, commentId={}",
                                             ctx.requestId(), ctx.nodeId(), comment.getId()
@@ -82,10 +88,10 @@ public class GrpcIssueCommentService {
                                     ctx.requestId(), ctx.nodeId(),
                                     ctx.issueId(), ctx.commentId(), ctx.actorUserId());
 
-                            return commentService.updateComment(
+                            return writeWithTenant(() -> commentService.updateComment(
                                             ctx.requestId(), ctx.nodeId(),
                                             ctx.issueId(), ctx.commentId(), ctx.actorUserId(), ctx.body()
-                                    )
+                                    ))
                                     .doOnSuccess(comment -> log.info(
                                             "[{}][{}] updateIssueComment: successfully updated, commentId={}",
                                             ctx.requestId(), ctx.nodeId(), comment.getId()
@@ -115,10 +121,10 @@ public class GrpcIssueCommentService {
                                     ctx.requestId(), ctx.nodeId(),
                                     ctx.issueId(), ctx.commentId(), ctx.actorUserId());
 
-                            return commentService.deleteComment(
+                            return writeWithTenant(() -> commentService.deleteComment(
                                             ctx.requestId(), ctx.nodeId(),
                                             ctx.issueId(), ctx.commentId(), ctx.actorUserId()
-                                    )
+                                    ))
                                     .doOnSuccess(comment -> log.info(
                                             "[{}][{}] deleteIssueComment: successfully deleted, commentId={}",
                                             ctx.requestId(), ctx.nodeId(), comment.getId()
@@ -168,6 +174,18 @@ public class GrpcIssueCommentService {
                                     ));
                         }))
                 .transform(GrpcExceptionHandler.withErrorHandling("listIssueComments"));
+    }
+
+    /** Tenant outbox cannot publish a classic command without a verified tenant scope. */
+    private <T> Mono<T> writeWithTenant(Supplier<Mono<T>> mutation) {
+        return Mono.deferContextual(context -> {
+            VerifiedTenantContext verified = context.getOrDefault(VerifiedTenantContext.class, null);
+            if (verified == null || verified.tenantId() == null || verified.tenantId().isBlank()) {
+                return Mono.error(new DomainException(DomainStatus.FAILED_PRECONDITION,
+                        "Comment writes require verified tenant context", Map.of("code", "TENANT_REQUIRED")));
+            }
+            return mutation.get();
+        });
     }
 
     private Mono<AddIssueCommentContext> validateAddComment(

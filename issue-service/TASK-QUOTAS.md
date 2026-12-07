@@ -56,8 +56,8 @@ Cleanup не зависит от billing availability: сохраняет пос
 
 `task_quota_outbox` — отдельный append-only transactional outbox с tenant, numeric
 versions, maximum и over_limit; private issue contents в нём нет. Issue outbox
-сохраняет прежний FK к существующему issue. Подключение publisher/consumer сигнала
-OVER_QUOTA и проверки всех остальных content writes выполняется в TAS-495;
+сохраняет прежний FK к существующему issue. TAS-495 подключает [онлайн reconciliation и guard остальных content writes](CONTENT-CAPABILITIES.md);
+publisher/consumer этого outbox не активирован и не используется как кешированное разрешение записи;
 активация tenant create handlers — TAS-343, owner-confirmed deletion — TAS-459.
 Здесь нет фонового worker с фиктивным tenant или permissive production policy.
 

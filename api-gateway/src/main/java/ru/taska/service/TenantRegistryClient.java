@@ -89,7 +89,7 @@ public class TenantRegistryClient implements AutoCloseable {
                 return Mono.error(Status.UNAVAILABLE.asRuntimeException());
               }
               if (parent.tenantId() != null || !parent.scopes().containsAll(LIST_SCOPES)) {
-                return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
+                return Mono.error(denied("SCOPE_DENIED"));
               }
 
               var page = PageRequest.newBuilder().setLimit(limit);
@@ -122,10 +122,11 @@ public class TenantRegistryClient implements AutoCloseable {
               if (guard == null || parent == null) {
                 return Mono.error(Status.UNAVAILABLE.asRuntimeException());
               }
-              if (!tenantId.toString().equals(parent.tenantId())
-                  || !parent.scopes().containsAll(READ_SCOPES)) {
-                return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
-              }
+              if (!tenantId.toString().equals(parent.tenantId()))
+                return Mono.error(
+                    denied(parent.tenantId() == null ? "TENANT_REQUIRED" : "TENANT_MISMATCH"));
+              if (!parent.scopes().containsAll(READ_SCOPES))
+                return Mono.error(denied("SCOPE_DENIED"));
 
               var request =
                   GetTenantRpcRequest.newBuilder()
@@ -161,14 +162,15 @@ public class TenantRegistryClient implements AutoCloseable {
                 return Mono.error(Status.UNAVAILABLE.asRuntimeException());
               }
               if (!tenantId.toString().equals(parent.tenantId())) {
-                return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
+                return Mono.error(
+                    denied(parent.tenantId() == null ? "TENANT_REQUIRED" : "TENANT_MISMATCH"));
               }
               Set<String> renameScopes =
                   parent.scopes().containsAll(RENAME_SCOPES)
                       ? RENAME_SCOPES
                       : parent.scopes().containsAll(WRITE_SCOPES) ? WRITE_SCOPES : Set.of();
               if (renameScopes.isEmpty()) {
-                return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
+                return Mono.error(denied("SCOPE_DENIED"));
               }
 
               var request =
@@ -302,9 +304,10 @@ public class TenantRegistryClient implements AutoCloseable {
               var parent = context.verified();
               if (guard == null || parent == null)
                 return Mono.error(Status.UNAVAILABLE.asRuntimeException());
-              if (!tenant.toString().equals(parent.tenantId())
-                  || !parent.scopes().contains("write"))
-                return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
+              if (!tenant.toString().equals(parent.tenantId()))
+                return Mono.error(
+                    denied(parent.tenantId() == null ? "TENANT_REQUIRED" : "TENANT_MISMATCH"));
+              if (!parent.scopes().contains("write")) return Mono.error(denied("SCOPE_DENIED"));
               var scopes =
                   parent.scopes().containsAll(RENAME_SCOPES) ? RENAME_SCOPES : WRITE_SCOPES;
               var q = build.apply(guard.delegate(parent, "tenant-service", action, scopes));
@@ -362,7 +365,7 @@ public class TenantRegistryClient implements AutoCloseable {
     }
   }
 
-  private static TenantDto toRestTenant(Tenant tenant) {
+  public static TenantDto toRestTenant(Tenant tenant) {
     try {
       if (tenant.getRestrictionsCount() > 20
           || tenant.getName().isEmpty()
@@ -386,6 +389,13 @@ public class TenantRegistryClient implements AutoCloseable {
               .createdAt(OffsetDateTime.parse(tenant.getCreatedAt()))
               .version(positiveInt64(tenant.getVersion()))
               .ownerVersion(positiveInt64(tenant.getOwnerVersion()));
+      if (tenant.hasCreationOperationId())
+        result.creationOperationId(canonicalUuid(tenant.getCreationOperationId()));
+      if (tenant.hasPlanVersionId()) result.planVersionId(canonicalUuid(tenant.getPlanVersionId()));
+      if (tenant.hasCreationKind())
+        result.creationKind(
+            TenantDto.CreationKindEnum.fromValue(
+                enumSuffix(tenant.getCreationKind().name(), "CREATION_KIND_")));
       if (tenant.hasCreationDeadline()) {
         result.creationDeadline(OffsetDateTime.parse(tenant.getCreationDeadline()));
       }
@@ -420,6 +430,12 @@ public class TenantRegistryClient implements AutoCloseable {
     TenantDto result = toRestTenant(tenant);
     if (!expectedTenantId.equals(result.getId())) throw invalidResponse();
     return result;
+  }
+
+  private static io.grpc.StatusRuntimeException denied(String code) {
+    return Status.PERMISSION_DENIED
+        .withDescription(code)
+        .asRuntimeException(mapper.GrpcErrorDetails.encode(java.util.Map.of("code", code)));
   }
 
   private static UUID canonicalUuid(String value) {

@@ -89,6 +89,14 @@ Issue consumer учитывает actor-specific watched_by_me в чтении T
 
 Run-state и evidence находятся в ignored target; cleanup после прерывания: `python3 scripts/harness/attachment_lifecycle_e2e.py --cleanup /absolute/path/to/state.json`. Это не весь E2E-22 и не проверка общего стенда. Контракты/метрики/повторный запуск — [runbook](../../issue-service/ATTACHMENT-LIFECYCLE.md).
 
+## Project/workflow capabilities (TAS-493)
+
+`python3 scripts/harness/project_workflow_capabilities_e2e.py` проверяет финансовый
+READ_ONLY, direct RPC guards, FREE/global flags, применимость прежнего графа,
+текущую административную MFA и честный учёт bypass, archive и project delete/replay.
+Используются собственные native сервисы и fixtures; общий стенд не меняется.
+[Матрица сценария и границы](../testing/project-workflow-capabilities.md).
+
 ## Opt-in stage
 
 Stage не запускается без `--tier stage --config FILE`. До запуска владелец среды выделяет пять разных ACTIVE actors A/M/V/O/G, разрешает создание и архивирование собственных проектов и принимает остаточные archived projects (публичного удаления проекта нет). Обычный JWT нужен для G; GLOBAL_ADMIN не заменяет project ADMIN. Runner не создаёт/блокирует пользователей на stage, не читает secrets из DB и не выполняет fault injection.
@@ -210,3 +218,11 @@ python3 scripts/harness/tenant_tokens_e2e.py
 Состояние и cleanup следуют `trusted_rpc_e2e.py`; shared stage не используется.
 Подключения OAuth проверяются отдельными HTTP/gRPC и owner-store regressions;
 браузерный выбор компании и consent bridge остаются TAS-543.
+
+## Единое имя аккаунта — TAS-477
+
+`python3 scripts/harness/account_profile_classic_e2e.py` проверяет web-only PATCH,
+Unicode и PAT-отказ в стандартном профиле. `python3 scripts/harness/account_profile_e2e.py`
+проверяет native A/B/global, текущие primaries, версии, directory и signed RPC.
+[Scope и границы](../../auth-service/GLOBAL-PROFILE.md). Оба RUN имеют собственные Compose
+и cleanup, выполняются последовательно с Maven checks; shared stage не используется.

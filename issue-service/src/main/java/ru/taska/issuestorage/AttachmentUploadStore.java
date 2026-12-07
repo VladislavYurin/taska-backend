@@ -66,6 +66,17 @@ public final class AttachmentUploadStore {
 
   public Mono<Upload> begin(
       UUID project, UUID issue, String mime, long bytes, String filename, String key) {
+    return begin(project, issue, mime, bytes, filename, key, Mono.empty());
+  }
+
+  public Mono<Upload> begin(
+      UUID project,
+      UUID issue,
+      String mime,
+      long bytes,
+      String filename,
+      String key,
+      Mono<Void> newAdmission) {
     if (key == null
         || key.isBlank()
         || key.length() > 128
@@ -116,6 +127,7 @@ public final class AttachmentUploadStore {
                           .bind("final", prefix + "/final")
                           .fetch()
                           .rowsUpdated()
+                          .flatMap(inserted -> inserted > 0 ? newAdmission : Mono.empty())
                           .then(
                               db.sql(
                                       "SELECT * FROM taska.attachment_uploads WHERE tenant_id=:t"

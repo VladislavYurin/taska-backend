@@ -82,7 +82,8 @@ public final class GrpcMembershipAuthority
                           return Mono.error(
                               new ru.taska.exception.DomainException(
                                   ru.taska.exception.DomainStatus.PERMISSION_DENIED,
-                                  "MEMBERSHIP_INACTIVE"));
+                                  "MEMBERSHIP_INACTIVE",
+                                  java.util.Map.of("code", "MEMBERSHIP_INACTIVE")));
                         return Mono.just(Long.parseLong(snapshot.getVersion()));
                       })
                   .onErrorResume(

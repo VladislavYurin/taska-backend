@@ -24,6 +24,7 @@ public final class PrimaryAttachmentPolicy implements AttachmentUploadPolicy {
   private final ProjectAccessClient projects;
   private final TenantIssueStore issues;
   private final AttachmentLifecyclePolicy lifecycle;
+  private final IssueQuotaGuard quotas;
 
   public PrimaryAttachmentPolicy(
       TenantDecisionFacts facts,
@@ -39,11 +40,22 @@ public final class PrimaryAttachmentPolicy implements AttachmentUploadPolicy {
       RpcContextSecurity security,
       TenantIssueStore issues,
       AttachmentLifecyclePolicy lifecycle) {
+    this(facts, reads, security, issues, lifecycle, null);
+  }
+
+  public PrimaryAttachmentPolicy(
+      TenantDecisionFacts facts,
+      ManagedDomainReads reads,
+      RpcContextSecurity security,
+      TenantIssueStore issues,
+      AttachmentLifecyclePolicy lifecycle,
+      IssueQuotaGuard quotas) {
     this.facts = facts;
     this.reads = reads;
     this.projects = new ProjectAccessClient(reads, security, "issue-service");
     this.issues = issues;
     this.lifecycle = lifecycle;
+    this.quotas = quotas;
   }
 
   public Mono<Grant> check(
@@ -167,32 +179,53 @@ public final class PrimaryAttachmentPolicy implements AttachmentUploadPolicy {
                                                               target,
                                                               role,
                                                               integrity);
-                                              return decision.flatMap(
-                                                  d -> {
-                                                    var permit =
-                                                        new TenantIssueAccess.Permit(
-                                                            target.tenant(),
-                                                            UUID.fromString(c.actorId()),
-                                                            c.action(),
-                                                            project,
-                                                            frame.until(),
-                                                            d.businessBypass(),
-                                                            d.auditRequired(),
-                                                            d.bypassedRestrictions().stream()
-                                                                .map(Enum::name)
-                                                                .collect(
-                                                                    java.util.stream.Collectors
-                                                                        .toSet()));
-                                                    return issues
-                                                        .execute(s -> s.audit(permit, issue))
-                                                        .then(
-                                                            terms(
-                                                                frame
-                                                                    .entitlement()
-                                                                    .getPlanVersionId(),
-                                                                upload,
-                                                                d.businessBypass()));
-                                                  });
+                                              return decision
+                                                  .flatMap(
+                                                      d -> {
+                                                        if (principal || finish)
+                                                          return Mono.just(d);
+                                                        if (quotas == null)
+                                                          return Mono.error(
+                                                              new DomainException(
+                                                                  DomainStatus.UNAVAILABLE,
+                                                                  "CONTENT_QUOTA_UNAVAILABLE"));
+                                                        return quotas
+                                                            .current(frame)
+                                                            .flatMap(
+                                                                current ->
+                                                                    facts.decision(
+                                                                        current,
+                                                                        Action.ATTACHMENT_UPLOAD,
+                                                                        target,
+                                                                        role,
+                                                                        integrity));
+                                                      })
+                                                  .flatMap(
+                                                      d -> {
+                                                        var permit =
+                                                            new TenantIssueAccess.Permit(
+                                                                target.tenant(),
+                                                                UUID.fromString(c.actorId()),
+                                                                c.action(),
+                                                                project,
+                                                                frame.until(),
+                                                                d.businessBypass(),
+                                                                d.auditRequired(),
+                                                                d.bypassedRestrictions().stream()
+                                                                    .map(Enum::name)
+                                                                    .collect(
+                                                                        java.util.stream.Collectors
+                                                                            .toSet()));
+                                                        return issues
+                                                            .execute(s -> s.audit(permit, issue))
+                                                            .then(
+                                                                terms(
+                                                                    frame
+                                                                        .entitlement()
+                                                                        .getPlanVersionId(),
+                                                                    upload,
+                                                                    d.businessBypass()));
+                                                      });
                                             });
                                   }));
             });

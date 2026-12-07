@@ -223,8 +223,8 @@ docker run --rm --entrypoint /bin/promtool \
 | `update_issue` | PATCH, минимум одно изменение, If-Match из аргумента или авторизованного by-key snapshot |
 | `transition_issue` | Точный key/id/уникальное имя статуса собственного workflow типа; только доступный нескрытый переход |
 | `assign_issue` | me/UUID/точное имя/email либо null для снятия; тот же исполнитель — без PATCH |
-| `add_comment` | body 1..10000, не пробелы; без durable idempotency |
-| `log_work` | spent_minutes 1..1440, существующая ISO date, comment до 2000; без durable idempotency |
+| `add_comment` | body 1..10000, не пробелы; UUID idempotency_key обязателен |
+| `log_work` | spent_minutes 1..1440, существующая ISO date, comment до 2000; UUID idempotency_key обязателен |
 | `add_label` / `remove_label` | Только существующая метка проекта, меняется только привязка; повтор — без записи |
 | `link_issues` | Обе задачи разрешаются с ACL, BLOCKS/RELATES_TO/DUPLICATES; без durable idempotency |
 | `watch_issue` / `unwatch_issue` | Только текущий пользователь и одна задача; повтор безопасен |
@@ -251,8 +251,11 @@ HTTP client не выполняет автоматических повторо�
 После таймаута/обрыва/5xx результат записи может быть неизвестен: `WRITE_OUTCOME_UNKNOWN`
 требует перечитать объект/комментарии/worklogs/связи и уточнить намерение при неоднозначности.
 Ошибка output schema или превышение result cap после записи также запрещает повтор вслепую.
-Для create безопасен только прежний idempotency_key; для комментария, worklog и связи такой
-гарантии REST нет. Отмена запроса не обещает отката принятой операции.
+Для create повтор допустим только с прежним idempotency_key и теми же аргументами.
+Комментарии/worklogs имеют durable receipts в native tenant-storage. Legacy-хранилище их не
+поддерживает: после обрыва требуется сверка состояния. Поэтому MCP idempotentHint этих двух
+инструментов остаётся false до подтверждённого переключения backend. Для связи гарантии
+durable-повтора нет. Отмена запроса не обещает отката принятой операции.
 
 `ToolAuditTarget` содержит только валидированный ключ/UUID, отдельно от пользовательских имён
 и DTO context. `ToolInvocation` сохраняет совместимый четырёхаргументный constructor.

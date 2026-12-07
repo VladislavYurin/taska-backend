@@ -46,6 +46,17 @@ public class GrpcCommentServiceClient {
             Integer pageSize,
             GatewayContext context
     ) {
+        return listComments(issueId, actorUserId, page, pageSize, context, null);
+    }
+
+    public Mono<CommentsListResponseDto> listComments(
+            UUID issueId,
+            UUID actorUserId,
+            Integer page,
+            Integer pageSize,
+            GatewayContext context,
+            IssueSubresourceScope scope
+    ) {
         log.info("[{}] Calling listComments for issue: {}", context.requestId(), issueId);
 
         ListIssueCommentsRequest request = ListIssueCommentsRequest.newBuilder()
@@ -58,7 +69,7 @@ public class GrpcCommentServiceClient {
                         .build())
                 .build();
 
-        return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().listIssueComments(Mono.just(request)))
+        return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().listIssueComments(Mono.just(scope==null?request:scope.bind(request))))
                 .map(commentRestMapper::toCommentsListResponseDto);
     }
 
@@ -71,6 +82,16 @@ public class GrpcCommentServiceClient {
             String body,
             GatewayContext context
     ) {
+        return addComment(issueId, authorUserId, body, context, null);
+    }
+
+    public Mono<CommentResponseDto> addComment(
+            UUID issueId,
+            UUID authorUserId,
+            String body,
+            GatewayContext context,
+            IssueSubresourceScope scope
+    ) {
         log.info("[{}] Calling addComment for issue: {}", context.requestId(), issueId);
 
         AddIssueCommentRequest request = AddIssueCommentRequest.newBuilder()
@@ -82,7 +103,7 @@ public class GrpcCommentServiceClient {
                         .build())
                 .build();
 
-        return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().addIssueComment(Mono.just(request)))
+        return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().addIssueComment(Mono.just(scope==null?request:scope.bind(request))))
                 .map(commentRestMapper::toCommentResponseDto);
     }
 
@@ -96,6 +117,17 @@ public class GrpcCommentServiceClient {
             String body,
             GatewayContext context
     ) {
+        return updateComment(issueId, commentId, actorUserId, body, context, null);
+    }
+
+    public Mono<CommentResponseDto> updateComment(
+            UUID issueId,
+            UUID commentId,
+            UUID actorUserId,
+            String body,
+            GatewayContext context,
+            IssueSubresourceScope scope
+    ) {
         log.info("[{}] Calling updateComment: {}", context.requestId(), commentId);
 
         UpdateIssueCommentRequest request = UpdateIssueCommentRequest.newBuilder()
@@ -108,7 +140,7 @@ public class GrpcCommentServiceClient {
                         .build())
                 .build();
 
-        return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().updateIssueComment(Mono.just(request)))
+        return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().updateIssueComment(Mono.just(scope==null?request:scope.bind(request))))
                 .map(commentRestMapper::toCommentResponseDto);
     }
 
@@ -121,6 +153,16 @@ public class GrpcCommentServiceClient {
             UUID actorUserId,
             GatewayContext context
     ) {
+        return deleteComment(issueId, commentId, actorUserId, context, null);
+    }
+
+    public Mono<Void> deleteComment(
+            UUID issueId,
+            UUID commentId,
+            UUID actorUserId,
+            GatewayContext context,
+            IssueSubresourceScope scope
+    ) {
         log.info("[{}] Calling deleteComment: {}", context.requestId(), commentId);
 
         DeleteIssueCommentRequest request = DeleteIssueCommentRequest.newBuilder()
@@ -132,7 +174,7 @@ public class GrpcCommentServiceClient {
                         .build())
                 .build();
 
-        return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().deleteIssueComment(Mono.just(request)))
+        return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().deleteIssueComment(Mono.just(scope==null?request:scope.bind(request))))
                 .then();
     }
 

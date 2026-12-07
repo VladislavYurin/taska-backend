@@ -182,7 +182,8 @@ class TenantOAuthGrantStoreIntegrationTest {
         0,
         count(
             "SELECT count(*) FROM taska.oauth_grant_approvals WHERE"
-                + " position(convert_to('pending-state','UTF8') IN authorization_request_sha256)>0"));
+                + " position(convert_to('pending-state','UTF8') IN"
+                + " authorization_request_sha256)>0"));
 
     // Before the claim the grant is not usable by the token endpoint.
     rejected(
@@ -227,6 +228,29 @@ class TenantOAuthGrantStoreIntegrationTest {
         grants.validate(approved.grantId(), USER, CLIENT, 2, null),
         DomainStatus.UNAUTHENTICATED,
         "TOKEN_REVOKED");
+  }
+
+  @Test
+  void previewIsBoundToThePendingRequestAndNeverClaimsIt() {
+    var approved = approve(sessionA, A, List.of("read"), REQUEST, UUID.randomUUID()).block(WAIT);
+    for (int attempt = 0; attempt < 2; attempt++)
+      assertEquals(
+          A, grants.inspect(approved.grantId(), USER, CLIENT, REQUEST).block(WAIT).tenantId());
+    rejected(
+        grants.inspect(approved.grantId(), UUID.randomUUID(), CLIENT, REQUEST),
+        DomainStatus.NOT_FOUND,
+        "RESOURCE_NOT_FOUND");
+    rejected(
+        grants.inspect(approved.grantId(), USER, CLIENT, OTHER_REQUEST),
+        DomainStatus.NOT_FOUND,
+        "RESOURCE_NOT_FOUND");
+    assertEquals(
+        0, count("SELECT count(*) FROM taska.oauth_grant_approvals WHERE claimed_at IS NOT NULL"));
+    grants.claim(approved.grantId(), USER, CLIENT, REQUEST).block(WAIT);
+    rejected(
+        grants.inspect(approved.grantId(), USER, CLIENT, REQUEST),
+        DomainStatus.ABORTED,
+        "INVALID_STATE");
   }
 
   @Test
@@ -346,7 +370,8 @@ class TenantOAuthGrantStoreIntegrationTest {
     time.set(now);
     var late = approve(sessionA, A, List.of("read"), REQUEST, UUID.randomUUID()).block(WAIT);
     time.set(now.plus(TenantOAuthGrantStore.CLAIM_WINDOW).plusSeconds(1));
-    rejected(grants.claim(late.grantId(), USER, CLIENT, REQUEST), DomainStatus.ABORTED, "INVALID_STATE");
+    rejected(
+        grants.claim(late.grantId(), USER, CLIENT, REQUEST), DomainStatus.ABORTED, "INVALID_STATE");
 
     time.set(now);
     var approved =
@@ -355,7 +380,8 @@ class TenantOAuthGrantStoreIntegrationTest {
     grants.validate(approved.grantId(), USER, CLIENT, 1, A).block(WAIT);
 
     // Any change to the grant bumps its generation; the authorization keeps the old one.
-    update("UPDATE taska.integration_grants SET version=version+1 WHERE id=:id", approved.grantId());
+    update(
+        "UPDATE taska.integration_grants SET version=version+1 WHERE id=:id", approved.grantId());
     rejected(
         grants.validate(approved.grantId(), USER, CLIENT, 1, A),
         DomainStatus.UNAUTHENTICATED,
@@ -406,14 +432,20 @@ class TenantOAuthGrantStoreIntegrationTest {
             .map((r, m) -> r.get(0, UUID.class))
             .one()
             .block(WAIT);
-    rejected(grants.claim(patGrant, USER, CLIENT, REQUEST), DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND");
     rejected(
-        grants.validate(patGrant, USER, CLIENT, 1, A), DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND");
+        grants.claim(patGrant, USER, CLIENT, REQUEST),
+        DomainStatus.NOT_FOUND,
+        "RESOURCE_NOT_FOUND");
+    rejected(
+        grants.validate(patGrant, USER, CLIENT, 1, A),
+        DomainStatus.NOT_FOUND,
+        "RESOURCE_NOT_FOUND");
   }
 
   @Test
   void malformedConsentIsRejectedBeforeAnyWrite() {
-    for (var scopes : List.of(List.<String>of(), List.of("write"), List.of("read", "read"), List.of("admin")))
+    for (var scopes :
+        List.of(List.<String>of(), List.of("write"), List.of("read", "read"), List.of("admin")))
       rejected(
           approve(sessionA, A, scopes, REQUEST, UUID.randomUUID()),
           DomainStatus.INVALID_ARGUMENT,
@@ -426,7 +458,14 @@ class TenantOAuthGrantStoreIntegrationTest {
     for (String client : List.of("", " " + CLIENT, "c".repeat(2049)))
       rejected(
           grants.approve(
-              USER, sessionA.sessionId(), 2, A, client, List.of("read"), REQUEST, UUID.randomUUID()),
+              USER,
+              sessionA.sessionId(),
+              2,
+              A,
+              client,
+              List.of("read"),
+              REQUEST,
+              UUID.randomUUID()),
           DomainStatus.INVALID_ARGUMENT,
           "VALIDATION_FAILED");
     assertEquals(0, count("SELECT count(*) FROM taska.integration_grants"));

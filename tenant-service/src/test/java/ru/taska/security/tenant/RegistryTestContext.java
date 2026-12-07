@@ -27,7 +27,15 @@ public final class RegistryTestContext {
             tenant == null ? null : tenant.toString(),
             UUID.randomUUID().toString(),
             action,
-            Set.of("read", "write"),
+            kind == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+                    && tenant == null
+                    && "getTenantOperation".equals(action)
+                ? Set.of("tenants:select")
+                : kind == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+                        && tenant == null
+                        && "cancelTenantCreation".equals(action)
+                    ? Set.of("tenants:create")
+                    : Set.of("read", "write"),
             wire.toByteArray());
     return work.contextWrite(verified::install);
   }

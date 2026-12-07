@@ -88,6 +88,25 @@ class CommentPrivacyIntegrationTest extends AbstractIT {
     }
 
     @Test
+    void missingTenantAtOutboxRollsBackCommentHistoryAndWatchers() {
+        Issue issue = createIssue();
+        Issue before = issueRepository.findById(issue.getId()).block();
+        reactor.test.StepVerifier.create(comments.addComment("rollback", "test", issue.getId(), ACTOR, SECRET))
+                .expectErrorSatisfies(error -> assertThat(error)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessage("Verified context required"))
+                .verify();
+
+        for (String table : List.of("issue_comments", "issue_history", "issue_watchers", "outbox_events")) {
+            String column = table.equals("outbox_events") ? "aggregate_id" : "issue_id";
+            Long count = database.sql("SELECT count(*) FROM taska." + table + " WHERE " + column + " = :id")
+                    .bind("id", issue.getId()).map(row -> row.get(0, Long.class)).one().block();
+            assertThat(count).as(table + " must roll back").isZero();
+        }
+        assertThat(issueRepository.findById(issue.getId()).block()).isEqualTo(before);
+    }
+
+    @Test
     void migration_redactsAllCommentEventsAndStatusesWithoutChangingOtherHistory() throws Exception {
         Issue issue = createIssue();
         List<String> types = List.of("COMMENT_CREATED", "COMMENT_UPDATED", "COMMENT_DELETED", "UPDATED");

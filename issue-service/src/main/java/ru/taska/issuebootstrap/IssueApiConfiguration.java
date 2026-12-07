@@ -27,9 +27,26 @@ import ru.taska.security.tenant.RpcTrustBackend;
   TenantIssueGrpc.class,
   ru.taska.issuestorage.TenantAttachmentGrpc.class,
   ru.taska.issuestorage.AttachmentAdmissionGrpc.class,
-  ru.taska.issuestorage.IssueProjectCleanup.class
+  ru.taska.issuestorage.IssueProjectCleanup.class,
+  ru.taska.issuestorage.TenantTypeMigrationGrpc.class
 })
 public class IssueApiConfiguration {
+  @Bean
+  ru.taska.issuestorage.TenantTypeMigrationStore tenantTypeMigrationStore(
+      ConnectionFactory factory, tools.jackson.databind.ObjectMapper json) {
+    return new ru.taska.issuestorage.TenantTypeMigrationStore(
+        new TenantTransactionExecutor(factory), json, Clock.systemUTC());
+  }
+
+  @Bean
+  ru.taska.issuestorage.TenantTypeMigrationApi tenantTypeMigrationApi(
+      ru.taska.issuestorage.TenantTypeMigrationStore store,
+      TenantDecisionFacts facts,
+      ManagedDomainReads reads,
+      RpcContextSecurity security) {
+    return new ru.taska.issuestorage.TenantTypeMigrationApi(store, facts, reads, security);
+  }
+
   @Bean
   TenantDecisionFacts issueDecisionFacts(
       ConnectionFactory factory, ManagedDomainReads reads, RpcTrustBackend identity) {
@@ -38,6 +55,11 @@ public class IssueApiConfiguration {
         reads,
         identity,
         Map.ofEntries(
+            Map.entry(
+                "getProjectTaskQuota",
+                storageBinding(
+                    ru.taska.api.b2b.v1.ProjectQuotaReadServiceGrpc.getGetProjectTaskQuotaMethod()
+                        .getFullMethodName())),
             Map.entry(
                 "storageQuotaInspect",
                 storageBinding(
@@ -66,9 +88,26 @@ public class IssueApiConfiguration {
   }
 
   @Bean
+  ru.taska.issuestorage.IssueQuotaGuard issueQuotaGuard(
+      ConnectionFactory factory, ManagedDomainReads reads) {
+    return new ru.taska.issuestorage.IssueQuotaGuard(new TenantTransactionExecutor(factory), reads);
+  }
+
+  @Bean
   PrimaryIssueAccess primaryIssueAccess(
-      TenantDecisionFacts facts, ManagedDomainReads reads, RpcContextSecurity security) {
-    return new PrimaryIssueAccess(facts, reads, security);
+      TenantDecisionFacts facts,
+      ManagedDomainReads reads,
+      RpcContextSecurity security,
+      ru.taska.config.props.IssueProperties properties,
+      ru.taska.issuestorage.IssueQuotaGuard quotas) {
+    return new PrimaryIssueAccess(
+        facts,
+        reads,
+        security,
+        properties.allowedRoles().manageWorklogRoles().stream()
+            .map(Enum::name)
+            .collect(java.util.stream.Collectors.toSet()),
+        quotas);
   }
 
   @Bean
@@ -86,9 +125,10 @@ public class IssueApiConfiguration {
       ManagedDomainReads reads,
       RpcContextSecurity security,
       TenantIssueStore issues,
-      ru.taska.issuestorage.AttachmentLifecyclePolicy lifecycle) {
+      ru.taska.issuestorage.AttachmentLifecyclePolicy lifecycle,
+      ru.taska.issuestorage.IssueQuotaGuard quotas) {
     return new ru.taska.issuestorage.PrimaryAttachmentPolicy(
-        facts, reads, security, issues, lifecycle);
+        facts, reads, security, issues, lifecycle, quotas);
   }
 
   @Bean
@@ -151,7 +191,31 @@ public class IssueApiConfiguration {
   }
 
   @Bean
+  ru.taska.issuestorage.TenantIssueQueries tenantIssueQueries(TenantIssueStore store, TenantIssueAccess access) {
+    return new ru.taska.issuestorage.TenantIssueQueries(store, access);
+  }
+
+  @Bean
+  ru.taska.issuestorage.TenantIssueQueryApi tenantIssueQueryApi(
+      ru.taska.issuestorage.TenantIssueQueries queries, TenantIssueAccess access,
+      ru.taska.issuestorage.TenantIssueMetadataApi metadata, ru.taska.config.props.IssueProperties properties) {
+    return new ru.taska.issuestorage.TenantIssueQueryApi(queries, access, metadata, properties);
+  }
+
+  @Bean
   TenantIssueApi tenantIssueApi(TenantIssueStore store, TenantIssueAccess access) {
     return new TenantIssueApi(store, access);
+  }
+
+  @Bean
+  ru.taska.issuestorage.TenantIssueLinkStore tenantIssueLinkStore(
+      ConnectionFactory factory, tools.jackson.databind.ObjectMapper json) {
+    return new ru.taska.issuestorage.TenantIssueLinkStore(new TenantTransactionExecutor(factory), json, Clock.systemUTC());
+  }
+
+  @Bean
+  ru.taska.issuestorage.TenantIssueLinkApi tenantIssueLinkApi(
+      ru.taska.issuestorage.TenantIssueLinkStore store, TenantIssueAccess access) {
+    return new ru.taska.issuestorage.TenantIssueLinkApi(store, access);
   }
 }

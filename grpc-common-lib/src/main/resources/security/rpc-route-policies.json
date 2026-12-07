@@ -974,6 +974,15 @@
       "requestClass": "ru.taska.api.registry.v1.TypeOperationProjectRequest"
     },
     {
+      "rpc": "ru.taska.registry.v1.ProjectTypeOperations/Recover",
+      "audience": "project-service",
+      "scope": "TENANT_PROJECT_ACL_CAPABILITY",
+      "tenantRequired": true,
+      "mutation": true,
+      "action": "recoverProjectTypeOperation",
+      "requestClass": "ru.taska.api.registry.v1.TypeOperationKey"
+    },
+    {
       "rpc": "ru.taska.registry.v1.ProjectTypeOperations/ReleaseWorkflowBindings",
       "audience": "project-service",
       "scope": "TENANT_PROJECT_ACL_CAPABILITY",

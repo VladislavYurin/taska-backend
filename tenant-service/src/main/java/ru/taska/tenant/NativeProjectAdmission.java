@@ -39,6 +39,11 @@ public final class NativeProjectAdmission implements ProjectQuotaStore.Policy {
     this.security = security;
     var b = new HashMap<String, TenantDecisionFacts.Binding>();
     b.put(
+        "getTenantQuotas",
+        new TenantDecisionFacts.Binding(
+            ru.taska.api.b2b.v1.TenantServiceGrpc.getGetTenantQuotasMethod().getFullMethodName(),
+            new RpcContextSecurity.Policy(true, false)));
+    b.put(
         "reserveQuota",
         new TenantDecisionFacts.Binding(
             QuotaAuthorityServiceGrpc.getReserveQuotaMethod().getFullMethodName(),
@@ -127,6 +132,10 @@ public final class NativeProjectAdmission implements ProjectQuotaStore.Policy {
                 return Mono.just(grant(false));
               if (command == ProjectQuotaStore.Command.READ
                   || command == ProjectQuotaStore.Command.RECONCILE) {
+                // Public quota snapshots contain aggregate counts, never project identifiers.
+                if (command == ProjectQuotaStore.Command.READ
+                    && "getTenantQuotas".equals(c.action())
+                    && c.scopes().equals(Set.of("read"))) return Mono.just(grant(false));
                 if (!admin) return Mono.error(denied());
                 return Mono.just(grant(false));
               }

@@ -72,9 +72,9 @@ public class WriteTools implements ToolContributor {
             this::assignIssue),
         tool(
             "add_comment",
-            "Добавить один комментарий (до 10000 символов). Durable idempotency отсутствует: после"
-                + " сетевого обрыва не повторять автоматически; сначала list_comments, затем"
-                + " уточнить намерение при неоднозначности.",
+            "Добавить один комментарий (до 10000 символов). Обязателен idempotency_key: новый UUID"
+                + " для новой команды. Native tenant-storage поддерживает повтор с прежним ключом и"
+                + " аргументами; на legacy после обрыва сначала перечитайте комментарии.",
             false,
             call ->
                 issueWrite(
@@ -84,9 +84,9 @@ public class WriteTools implements ToolContributor {
                     "комментарий добавлен")),
         tool(
             "log_work",
-            "Добавить один worklog за дату, 1..1440 минут, comment до 2000 символов. Durable"
-                + " idempotency отсутствует: после обрыва сначала list_worklogs, автоматический"
-                + " повтор запрещён.",
+            "Добавить один worklog за дату, 1..1440 минут, comment до 2000 символов. Обязателен"
+                + " idempotency_key. Native tenant-storage поддерживает повтор с прежним ключом и"
+                + " аргументами; на legacy после обрыва сначала перечитайте worklogs.",
             false,
             this::logWork),
         tool(
@@ -349,7 +349,9 @@ public class WriteTools implements ToolContributor {
                         call.context(),
                         issue.path(),
                         body == null ? null : mapper.valueToTree(body),
-                        GatewayWriteOptions.none())
+                        operation == GatewayMutation.COMMENT || operation == GatewayMutation.WORKLOG
+                            ? GatewayWriteOptions.create(call.arguments().string("idempotency_key"))
+                            : GatewayWriteOptions.none())
                     .map(
                         data ->
                             new ToolData(

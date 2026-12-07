@@ -57,7 +57,11 @@ public final class TenantIssueApi {
           CountProjectIssuesBatchInternalResponse.newBuilder().setFiltersApplied(true).build());
     return access
         .readMany(ids)
-        .flatMap(batch -> store.execute(s -> s.counts(batch, type, q.getIncludeDeleted())))
+        .flatMap(
+            batch -> {
+              TenantIssueQueries.checkScope(ids, batch);
+              return store.execute(s -> s.counts(batch, type, q.getIncludeDeleted()));
+            })
         .map(
             items ->
                 CountProjectIssuesBatchInternalResponse.newBuilder()
@@ -254,9 +258,7 @@ public final class TenantIssueApi {
                 b.setOriginalEstimateMinutes(issue.getOriginalEstimateMinutes());
               if (issue.hasRemainingEstimateMinutes())
                 b.setRemainingEstimateMinutes(issue.getRemainingEstimateMinutes());
-              // Комментарии, подписки, связи и файлы активируются отдельными задачами.
-              // Нельзя обогащать авторов через глобальный каталог без контекста арендатора
-              // или создавать вымышленные профили удалённых пользователей.
+              // Метаданные и счётчик комментариев обогащаются отдельными scoped-компонентами.
               return GetIssueDetailsResponse.newBuilder()
                   .setIssue(b)
                   .addAllHistory(value.history())

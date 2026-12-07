@@ -15,8 +15,15 @@ import ru.taska.api.common.v1.Header;
 public final class ProvisioningAuthority {
   private final RpcContextSecurity security;
   private final Clock clock;
+  private final ManagedServiceContexts contexts;
 
   public ProvisioningAuthority(RpcContextSecurity security, Clock clock) {
+    this(security, clock, null);
+  }
+
+  public ProvisioningAuthority(
+      RpcContextSecurity security, Clock clock, ManagedServiceContexts contexts) {
+    this.contexts = contexts;
     this.security = security;
     this.clock = clock;
   }
@@ -43,13 +50,21 @@ public final class ProvisioningAuthority {
   }
 
   public <T> Mono<T> execute(UUID tenant, Mono<T> work) {
+    var rpc = TenantProvisioningServiceGrpc.getResumeTenantProvisioningMethod().getFullMethodName();
+    var policy = new RpcContextSecurity.Policy(true, true);
     return Mono.defer(
             () ->
-                security.authorize(
-                    context(tenant, "tenant-service", "provisionTenant", clock),
-                    TenantProvisioningServiceGrpc.getResumeTenantProvisioningMethod()
-                        .getFullMethodName(),
-                    new RpcContextSecurity.Policy(true, true)))
+                contexts == null
+                    ? security.authorize(
+                        context(tenant, "tenant-service", "provisionTenant", clock), rpc, policy)
+                    : contexts.authorize(
+                        "provisioning",
+                        "tenant-service",
+                        rpc,
+                        "provisionTenant",
+                        tenant,
+                        java.util.Set.of("write", "provisioning:write"),
+                        policy))
         .flatMap(verified -> work.contextWrite(verified::install));
   }
 }

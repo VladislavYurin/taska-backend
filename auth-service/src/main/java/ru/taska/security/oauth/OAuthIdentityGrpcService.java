@@ -5,10 +5,10 @@ import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.grpc.server.service.GrpcService;
 import reactor.core.publisher.Mono;
-import ru.taska.exception.DomainException;
-import ru.taska.exception.DomainStatus;
 import ru.taska.api.auth.oauth.v1.*;
 import ru.taska.api.auth.v1.*;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
 import ru.taska.service.AuthService;
 
 @GrpcService
@@ -42,10 +42,21 @@ public class OAuthIdentityGrpcService
 
   @Override
   public Mono<ValidateAccessTokenResponse> claimSignIn(Mono<ClaimOAuthSignInRequest> request) {
-    return request.flatMap(req -> reactor.core.publisher.Mono.when(
-            validator.GrpcRequestValidators.requireNonBlankOrInvalidArgument(req.getHeader().getRequestId(), "header.requestId"),
-            validator.GrpcRequestValidators.requireNonBlankOrInvalidArgument(req.getHeader().getNodeId(), "header.nodeId"))
-            .then(reactor.core.publisher.Mono.defer(() -> flow.claimSignIn(req.getCode(), req.getNonce(), req.getHeader().getRequestId()))))
+    return request
+        .flatMap(
+            req ->
+                reactor.core.publisher.Mono.when(
+                        validator.GrpcRequestValidators.requireNonBlankOrInvalidArgument(
+                            req.getHeader().getRequestId(), "header.requestId"),
+                        validator.GrpcRequestValidators.requireNonBlankOrInvalidArgument(
+                            req.getHeader().getNodeId(), "header.nodeId"))
+                    .then(
+                        reactor.core.publisher.Mono.defer(
+                            () ->
+                                flow.claimSignIn(
+                                    req.getCode(),
+                                    req.getNonce(),
+                                    req.getHeader().getRequestId()))))
         .map(user -> ValidateAccessTokenResponse.newBuilder().setUserContext(user).build())
         .transform(GrpcExceptionHandler.withErrorHandling("oauthClaimSignIn"));
   }
@@ -70,6 +81,24 @@ public class OAuthIdentityGrpcService
     return request
         .flatMap(req -> oauth.exchange(req.getAccessToken()))
         .transform(GrpcExceptionHandler.withErrorHandling("oauthExchange"));
+  }
+
+  @Override
+  public Mono<TenantOAuthGrantBinding> inspectTenantOAuthGrant(
+      Mono<ClaimTenantOAuthGrantRequest> request) {
+    return request
+        .flatMap(
+            req ->
+                store()
+                    .flatMap(
+                        grants ->
+                            grants.inspect(
+                                id(req.getGrantId()),
+                                id(req.getUserId()),
+                                req.getClientId(),
+                                req.getAuthorizationRequestId())))
+        .map(OAuthIdentityGrpcService::binding)
+        .transform(GrpcExceptionHandler.withErrorHandling("oauthTenantGrantInspect"));
   }
 
   @Override
