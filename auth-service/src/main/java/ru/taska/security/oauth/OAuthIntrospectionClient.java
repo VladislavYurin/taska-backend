@@ -80,6 +80,84 @@ public class OAuthIntrospectionClient {
     return properties.enabled();
   }
 
+  public record PendingConsent(String clientId, List<String> scopes) {}
+
+  /** Resolve the account/client/scopes before the one-shot approval is written. */
+  public Mono<PendingConsent> resolveConsent(String state, UUID actor) {
+    if (state == null || !state.matches("[A-Za-z0-9_.~=-]{1,256}"))
+      return Mono.error(consentFailure(DomainStatus.INVALID_ARGUMENT, "VALIDATION_FAILED"));
+    if (!properties.enabled())
+      return Mono.error(consentFailure(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
+    final String digest;
+    try {
+      digest =
+          java.util.HexFormat.of()
+              .formatHex(
+                  java.security.MessageDigest.getInstance("SHA-256")
+                      .digest(state.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    } catch (java.security.NoSuchAlgorithmException impossible) {
+      throw new IllegalStateException(impossible);
+    }
+    return client
+        .post()
+        .uri(properties.grantValidationUri().resolve("/internal/authorizations/resolve"))
+        .headers(
+            h ->
+                h.setBasicAuth(
+                    properties.introspectionClientId(), properties.introspectionSecret()))
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(Map.of("state_sha256", digest))
+        .retrieve()
+        .onStatus(
+            status -> status.value() != 200,
+            response ->
+                Mono.just(consentFailure(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE")))
+        .bodyToMono(JsonNode.class)
+        .timeout(Duration.ofSeconds(2))
+        .map(node -> pendingConsent(node, actor))
+        .switchIfEmpty(
+            Mono.error(consentFailure(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE")))
+        .onErrorMap(
+            e ->
+                e instanceof DomainException
+                    ? e
+                    : consentFailure(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
+  }
+
+  private PendingConsent pendingConsent(JsonNode node, UUID actor) {
+    if (!node.path("active").isBoolean())
+      throw consentFailure(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE");
+    if (!node.path("active").asBoolean())
+      throw consentFailure(DomainStatus.ABORTED, "INVALID_STATE");
+    if (!properties.issuer().toString().equals(node.path("iss").asText(""))
+        || !node.path("expires_at").isIntegralNumber()
+        || node.path("expires_at").asLong() <= Instant.now().getEpochSecond()
+        || !node.path("user_id").isTextual()
+        || !node.path("client_id").isTextual()
+        || node.path("client_id").asText().isBlank()
+        || node.path("client_id").asText().length() > 2048
+        || !node.path("scopes").isArray())
+      throw consentFailure(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE");
+    UUID owner = UUID.fromString(node.path("user_id").asText());
+    if (!owner.equals(actor))
+      throw consentFailure(DomainStatus.PERMISSION_DENIED, "ACCOUNT_MISMATCH");
+    var scopes = new ArrayList<String>();
+    for (var scope : node.path("scopes")) {
+      if (!scope.isTextual()
+          || !java.util.Set.of("read", "write").contains(scope.asText())
+          || scopes.contains(scope.asText()))
+        throw consentFailure(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE");
+      scopes.add(scope.asText());
+    }
+    if (!scopes.contains("read"))
+      throw consentFailure(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE");
+    return new PendingConsent(node.path("client_id").asText(), List.copyOf(scopes));
+  }
+
+  private static DomainException consentFailure(DomainStatus status, String code) {
+    return new DomainException(status, code, Map.of("code", code));
+  }
+
   public Mono<JsonNode> listConnectedApps(UUID owner) {
     return client
         .get()

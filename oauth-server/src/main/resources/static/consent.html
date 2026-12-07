@@ -90,6 +90,7 @@
         </fieldset>
 
         <p class="consent-limit">It never gets more access than you have in Taska.</p>
+        <p class="consent-limit" data-slot="company"></p>
         <p class="consent-offline" data-slot="offline">It can stay connected for up to 30 days without asking you again.</p>
 
         <!--
@@ -105,6 +106,7 @@
         <form id="consent-form" method="post" action="/oauth2/authorize">
           <input type="hidden" name="client_id" value="" data-slot="client-id" />
           <input type="hidden" name="state" value="" data-slot="state" />
+          <input type="hidden" name="tenant_grant" value="" disabled data-slot="tenant-grant" />
           <input type="hidden" name="_csrf" value="" data-slot="csrf" />
           <input type="hidden" name="scope" value="read" disabled data-slot="scope-read" />
           <input type="hidden" name="scope" value="write" disabled data-slot="scope-write" />
@@ -112,6 +114,7 @@
           <div class="consent-actions">
             <button class="secondary-button" type="submit" name="decision" value="deny">Deny</button>
             <button class="primary-button" type="submit" name="decision" value="allow" aria-describedby="consent-destination consent-unverified" data-slot="allow">Allow</button>
+            <button class="primary-button" type="button" data-slot="choose-company" hidden>Choose a company</button>
           </div>
         </form>
 

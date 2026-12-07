@@ -1,12 +1,11 @@
 package ru.taska.oauth;
 
 import io.grpc.*;
-import java.util.UUID;
+import java.time.Instant;
 import java.util.concurrent.TimeUnit;
+import mapper.GrpcErrorDetails;
 import org.springframework.context.annotation.*;
 import org.springframework.security.authentication.*;
-import mapper.GrpcErrorDetails;
-import java.time.Instant;
 import org.springframework.stereotype.Component;
 import ru.taska.api.auth.oauth.v1.*;
 import ru.taska.api.auth.v1.*;
@@ -42,13 +41,19 @@ public class TaskaIdentityClient {
       return user;
     } catch (StatusRuntimeException failure) {
       var details = GrpcErrorDetails.decode(failure.getTrailers());
-      if (failure.getStatus().getCode() == Status.Code.PERMISSION_DENIED && (details.containsKey("lockedUntil") || "ACCOUNT_LOCKED".equals(details.get("reason")))) {
+      if (failure.getStatus().getCode() == Status.Code.PERMISSION_DENIED
+          && (details.containsKey("lockedUntil")
+              || "ACCOUNT_LOCKED".equals(details.get("reason")))) {
         Instant until = null;
-        try { until = Instant.parse(details.get("lockedUntil")); } catch (RuntimeException ignored) { }
+        try {
+          until = Instant.parse(details.get("lockedUntil"));
+        } catch (RuntimeException ignored) { }
         throw new OAuthAccountLockedException(until);
       }
-      if (java.util.Set.of(Status.Code.UNAVAILABLE, Status.Code.DEADLINE_EXCEEDED, Status.Code.INTERNAL)
-          .contains(failure.getStatus().getCode())) throw new AuthenticationServiceException("Identity service is unavailable");
+      if (java.util.Set.of(
+              Status.Code.UNAVAILABLE, Status.Code.DEADLINE_EXCEEDED, Status.Code.INTERNAL)
+          .contains(failure.getStatus().getCode()))
+        throw new AuthenticationServiceException("Identity service is unavailable");
       throw new BadCredentialsException("Authentication failed");
     }
   }
@@ -67,13 +72,32 @@ public class TaskaIdentityClient {
         throw new BadCredentialsException("Authentication failed");
       return user;
     } catch (StatusRuntimeException failure) {
-      if (java.util.Set.of(Status.Code.UNAVAILABLE, Status.Code.DEADLINE_EXCEEDED, Status.Code.INTERNAL)
-          .contains(failure.getStatus().getCode())) throw new AuthenticationServiceException("Identity service is unavailable");
+      if (java.util.Set.of(
+              Status.Code.UNAVAILABLE, Status.Code.DEADLINE_EXCEEDED, Status.Code.INTERNAL)
+          .contains(failure.getStatus().getCode()))
+        throw new AuthenticationServiceException("Identity service is unavailable");
       throw new BadCredentialsException("Authentication failed");
     }
   }
 
   /** TAS-498: consume an approval for this pending authorization; one success per grant. */
+  public TenantOAuthGrantBinding inspectTenantGrant(
+      String grantId, String subject, String clientId, String authorizationRequestId) {
+    return tenantGrant(
+        () ->
+            stub.withDeadlineAfter(properties.auth().timeout().toMillis(), TimeUnit.MILLISECONDS)
+                .inspectTenantOAuthGrant(
+                    ClaimTenantOAuthGrantRequest.newBuilder()
+                        .setHeader(header())
+                        .setGrantId(grantId)
+                        .setUserId(subject)
+                        .setClientId(clientId)
+                        .setAuthorizationRequestId(authorizationRequestId)
+                        .build()),
+        grantId);
+  }
+
+  /** Consume only after explicit Allow. */
   public TenantOAuthGrantBinding claimTenantGrant(
       String grantId, String subject, String clientId, String authorizationRequestId) {
     return tenantGrant(
@@ -115,8 +139,10 @@ public class TaskaIdentityClient {
         throw new TenantGrantRejectedException();
       return binding;
     } catch (StatusRuntimeException failure) {
-      if (java.util.Set.of(Status.Code.UNAVAILABLE, Status.Code.DEADLINE_EXCEEDED, Status.Code.INTERNAL)
-          .contains(failure.getStatus().getCode())) throw new AuthenticationServiceException("Identity service is unavailable");
+      if (java.util.Set.of(
+              Status.Code.UNAVAILABLE, Status.Code.DEADLINE_EXCEEDED, Status.Code.INTERNAL)
+          .contains(failure.getStatus().getCode()))
+        throw new AuthenticationServiceException("Identity service is unavailable");
       throw new TenantGrantRejectedException();
     }
   }
@@ -138,7 +164,16 @@ public class TaskaIdentityClient {
   @Configuration(proxyBeanMethods = false)
   static class Transport {
     @Bean(destroyMethod = "shutdownNow")
-    ManagedChannel identityChannel(OAuthServerProperties properties) {
+    ManagedChannel identityChannel(
+        OAuthServerProperties properties, org.springframework.core.env.Environment env) {
+      if (env.getProperty("taska.oauth.tenant-grants", Boolean.class, false)) {
+        return new ru.taska.security.tenant.FileMtlsRpcChannels(
+                java.nio.file.Path.of(env.getRequiredProperty("taska.rpc.tls.ca-certificate")),
+                java.nio.file.Path.of(env.getRequiredProperty("taska.rpc.tls.certificate")),
+                java.nio.file.Path.of(env.getRequiredProperty("taska.rpc.tls.private-key")),
+                env.getProperty("DEPLOY_ENVIRONMENT", "local"))
+            .create(properties.auth().host(), properties.auth().port(), "auth-service");
+      }
       return ManagedChannelBuilder.forAddress(properties.auth().host(), properties.auth().port())
           .usePlaintext()
           .build();

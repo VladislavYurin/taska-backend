@@ -43,13 +43,20 @@ public class OAuthGrantStore implements OAuth2AuthorizationService {
     transactions.executeWithoutResult(
         status -> {
           delegate.save(saved);
+          String pendingState = saved.getAttribute("state");
+          jdbc.update(
+              "UPDATE oauth2_authorization SET consent_state_sha256=? WHERE id=?",
+              pendingState == null ? null : hash(pendingState),
+              saved.getId());
           var binding = TenantOAuthGrants.binding(saved);
-          // TAS-498: queryable copy of the immutable binding; a different grant can never replace it.
+          // TAS-498: queryable copy of the immutable binding; a different grant can never replace
+          // it.
           if (binding != null
               && jdbc.update(
-                      "UPDATE oauth2_authorization SET integration_grant_id=?,tenant_id=?,grant_version=?"
-                          + " WHERE id=? AND (integration_grant_id IS NULL OR (integration_grant_id=?"
-                          + " AND tenant_id=? AND grant_version=?))",
+                      "UPDATE oauth2_authorization SET"
+                          + " integration_grant_id=?,tenant_id=?,grant_version=? WHERE id=? AND"
+                          + " (integration_grant_id IS NULL OR (integration_grant_id=? AND"
+                          + " tenant_id=? AND grant_version=?))",
                       binding.grant(),
                       binding.tenant(),
                       binding.version(),
@@ -81,6 +88,15 @@ public class OAuthGrantStore implements OAuth2AuthorizationService {
   @Override
   public OAuth2Authorization findByToken(String token, OAuth2TokenType type) {
     return delegate.findByToken(token, type);
+  }
+
+  OAuth2Authorization findPendingByDigest(String digest) {
+    var ids =
+        jdbc.queryForList(
+            "SELECT id FROM oauth2_authorization WHERE consent_state_sha256=? LIMIT 2",
+            String.class,
+            digest);
+    return ids.size() == 1 ? findById(ids.getFirst()) : null;
   }
 
   static boolean pending(OAuth2Authorization authorization) {

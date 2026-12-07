@@ -8,11 +8,12 @@ option java_package = "ru.taska.api.b2b.v1";
 // Additive subset of docs/b2b/contracts/b2b.proto for TAS-498. Blueprint field numbers are preserved.
 message OAuthConsentRequest {
   enum ScopesValue { SCOPES_UNSPECIFIED = 0; SCOPES_read = 1; SCOPES_write = 2; }
-  string client_id = 1;
+  // Legacy assertions only. The server derives these facts from the pending AS request.
+  string client_id = 1 [deprecated = true];
   string tenant_id = 2;
-  repeated ScopesValue scopes = 3;
+  repeated ScopesValue scopes = 3 [deprecated = true];
   string authorization_request_id = 4;
-  bool approved = 5;
+  bool approved = 5 [deprecated = true];
 }
 message OAuthConsentResult {
   string grant_id = 1;

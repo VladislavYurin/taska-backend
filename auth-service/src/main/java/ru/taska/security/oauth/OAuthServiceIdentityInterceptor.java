@@ -25,11 +25,12 @@ public class OAuthServiceIdentityInterceptor implements ServerInterceptor {
     String expected =
         switch (method.substring(prefix.length())) {
           case "AuthenticateCredentials",
-                  "ValidateSubject",
-                  "ClaimSignIn",
-                  "ListSignInProviders",
-                  "ClaimTenantOAuthGrant",
-                  "ValidateTenantOAuthGrant" ->
+              "ValidateSubject",
+              "ClaimSignIn",
+              "ListSignInProviders",
+              "ClaimTenantOAuthGrant",
+              "InspectTenantOAuthGrant",
+              "ValidateTenantOAuthGrant" ->
               properties.identityServiceCredential();
           case "ExchangeToken" -> properties.mcpExchangeCredential();
           default -> "";

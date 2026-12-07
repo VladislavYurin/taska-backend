@@ -24,6 +24,7 @@ public class OAuthBackendController {
   private final HttpSessionCsrfTokenRepository csrf;
   private final TaskaIdentityClient identity;
   private final TenantOAuthGrants tenants;
+  private final TenantConsentNavigation navigation;
   private long registrationWindow;
   private int registrations;
 
@@ -33,7 +34,10 @@ public class OAuthBackendController {
       OAuth2AuthorizationConsentService consents,
       OAuthServerProperties policy,
       JdbcTemplate jdbc,
-      HttpSessionCsrfTokenRepository csrf, TaskaIdentityClient identity, TenantOAuthGrants tenants) {
+      HttpSessionCsrfTokenRepository csrf,
+      TaskaIdentityClient identity,
+      TenantOAuthGrants tenants,
+      TenantConsentNavigation navigation) {
     this.clients = clients;
     this.grants = grants;
     this.consents = consents;
@@ -42,11 +46,13 @@ public class OAuthBackendController {
     this.csrf = csrf;
     this.identity = identity;
     this.tenants = tenants;
+    this.navigation = navigation;
   }
 
   @GetMapping("/oauth/consent")
   public Map<String, Object> consent(
       @RequestParam String state,
+      @RequestParam(name = "tenant_grant", required = false) String tenantGrant,
       Authentication actor,
       HttpServletRequest request,
       jakarta.servlet.http.HttpServletResponse response) {
@@ -61,6 +67,18 @@ public class OAuthBackendController {
     if (client == null || !client.getRedirectUris().contains(original.getRedirectUri())
         || !policy.redirectUris().contains(original.getRedirectUri()))
       throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    if (tenants.enabled() && tenantGrant != null) {
+      if (!tenantGrant.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+      try {
+        identity.inspectTenantGrant(tenantGrant, actor.getName(), client.getClientId(), state);
+      } catch (TaskaIdentityClient.TenantGrantRejectedException denied) {
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+      } catch (
+          org.springframework.security.authentication.AuthenticationServiceException unavailable) {
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+      }
+    }
     CsrfToken token = csrf.loadDeferredToken(request, response).get();
     var user = identity.validate(actor.getName());
     var consent = consents.findById(client.getId(), actor.getName());
@@ -74,7 +92,8 @@ public class OAuthBackendController {
     values.put("client_host", host);
     String metadataHost = client.getClientId().startsWith("https://")
         ? java.net.URI.create(client.getClientId()).getHost() : null;
-    values.put("metadata_host", metadataHost == null ? null : metadataHost.toLowerCase(Locale.ROOT));
+    values.put(
+        "metadata_host", metadataHost == null ? null : metadataHost.toLowerCase(Locale.ROOT));
     values.put("redirect_kind", "http".equals(redirect.getScheme()) ? "loopback" : "web");
     values.put("scopes", new TreeSet<>(original.getScopes()));
     values.put("granted_scopes", consent == null ? Set.of() : new TreeSet<>(consent.getScopes()));
@@ -82,6 +101,11 @@ public class OAuthBackendController {
     values.put("state", state);
     // TAS-498: approval must post tenant_grant, approved for this state by a tenant web session.
     values.put("tenant_required", tenants.enabled());
+    if (tenants.enabled()) {
+      values.put("connect_uri", navigation.connectUri());
+      // The grant authority owns binding, not company display names. Never trust a query name.
+      values.put("tenant_name", null);
+    }
     values.put("submit_uri", "/oauth2/authorize");
     values.put("csrf_parameter", token.getParameterName());
     values.put("csrf_token", token.getToken());
