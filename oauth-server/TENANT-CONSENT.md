@@ -63,6 +63,8 @@ Shared rollout отслеживается отдельно (TAS-553); merge не
 consent assets, полные harness модулей и явные auth IT. Собственные fixture credentials
 и отчёты остаются вне Git; после финального ревью повторяются затронутые E2E.
 
-Browser asset tests: `node --test infra/tests/tenant-consent.test.js` при доступном
+Browser asset tests: `node --test scripts/harness/browser-tests/tenant-consent.test.js` при доступном
 модуле `playwright` и локальном Chrome (`BROWSER_CHANNEL` меняет канал). Они запускают
 собственный HTTP fixture и отдельный browser context, не используют пользовательские cookies.
+
+Сквозной локальный прогон: `python3 scripts/harness/tenant_oauth_consent_e2e.py` с теми же Node/Playwright/Chrome prerequisites и JDK 21. Он запускает собственные gateway, auth, tenant, billing и OAuth AS; проверяет реальный вход, minimal REST approval, ACCOUNT_MISMATCH, отсутствие fork, ручной Allow, сужение scopes, code/refresh и tenant binding, cancel/Deny. UI выбора компании TAS-544 представлен REST-контрактом. Shared stage и внешний MCP client не участвуют. Результат, SHA/JAR fingerprints и ownership-checked cleanup записываются вне Git; повторный cleanup поддерживает `--cleanup <state.json>`.

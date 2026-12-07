@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
-const root = path.resolve(__dirname, '../../oauth-server/src/main/resources/static');
+const root = path.resolve(__dirname, '../../../oauth-server/src/main/resources/static');
 const state = 'pending_A.~=-1', grant = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 let server, browser, context, page, origin, metadata, posts, metadataStatus;
 
