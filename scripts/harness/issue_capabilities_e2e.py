@@ -10,6 +10,14 @@ from attachment_upload_e2e import AttachmentUploadLocal
 from issue_subresources_e2e import KeyedHttp
 
 
+class VersionedHttp(KeyedHttp):
+    def request(self, method, path, body=None, headers=None):
+        if method == 'PATCH':
+            current = self.client.expect('GET', path, 200).json()
+            headers = {'If-Match': str(current['issue']['version']), **(headers or {})}
+        return super().request(method, path, body, headers)
+
+
 class IssueCapabilitiesLocal(AttachmentUploadLocal):
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
@@ -17,7 +25,7 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
                   'readProjectProfiles', ['SERVICE'], ['memberships:read', 'profiles:read'], 'membership')
         self.refresh()
 
-    def state(self, tenant):
+    def domain_state(self, tenant):
         tables = ('issues', 'issue_history', 'outbox_events', 'issue_comments', 'issue_worklogs',
                   'issue_labels', 'issue_watchers', 'issue_links', 'attachment_uploads', 'issue_attachments')
         return self.sql('issue_db', 'SELECT jsonb_build_array(' + ','.join(
@@ -40,12 +48,12 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
                                   {'Idempotency-Key': str(uuid.uuid4())}).json()['id']
             target = client.expect('POST', '/api/v1/projects/' + project + '/issues', 201, body,
                                    {'Idempotency-Key': str(uuid.uuid4())}).json()['id']
-            fixtures.append((tenant, KeyedHttp(client), project, issue, target, workflow))
+            fixtures.append((tenant, VersionedHttp(client), project, issue, target, workflow))
         tenant, owner, project, issue, target, workflow = fixtures[0]
         other_tenant, other, other_project, other_issue, _, _ = fixtures[1]
         # Revoke only our fixture's internal quota edge, retaining the actual user's ACL.
         original_edges = self.snapshot['edges']
-        before_source_failure = self.state(other_tenant)
+        before_source_failure = self.domain_state(other_tenant)
         try:
             with self.lock:
                 self.snapshot['edges'] = [edge for edge in original_edges
@@ -56,7 +64,7 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
             e.require(failure.get('details', {}).get('code') in ('DEPENDENCY_UNAVAILABLE', 'CONTENT_QUOTA_UNAVAILABLE')
                       or failure.get('message') == 'CONTENT_QUOTA_UNAVAILABLE',
                       'Missing quota source lost its dependency failure')
-            e.require(self.state(other_tenant) == before_source_failure, 'Missing source changed state')
+            e.require(self.domain_state(other_tenant) == before_source_failure, 'Missing source changed state')
         finally:
             with self.lock:
                 self.snapshot['edges'] = original_edges
@@ -76,11 +84,11 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
         todo = next(s['id'] for s in workflow['statuses'] if s['statusKey'] == 'TODO')
         transition = next(x['id'] for x in workflow['transitions'] if x['fromStatusId'] == todo)
         owner.expect('PUT', '/api/v1/issues/' + issue + '/transition/' + transition, 200, {})
-        before = self.state(tenant)
+        before = self.domain_state(tenant)
         denied = owner.expect('POST', '/api/v1/projects/' + project + '/issues', 400,
             {'issueType': 'TASK', 'summary': 'Denied at fifty', 'priority': 'MEDIUM', 'description': 'Owned acceptance fixture'}).json()
         e.require(denied['details']['code'] == 'QUOTA_EXCEEDED', 'Exact fifty lost create quota refusal')
-        e.require(self.state(tenant) == before, 'Denied create changed domain state')
+        e.require(self.domain_state(tenant) == before, 'Denied create changed domain state')
         label = owner.expect('POST', '/api/v1/projects/' + project + '/labels', 201,
                              {'name': 'Owned guard label', 'color': '#112233'}).json()['id']
         # Synthetic immutable ledger fixture: not a real materialized file, no shared data.
@@ -97,13 +105,13 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
             ('PUT', path + '/watchers/me', None),
             ('POST', '/api/v1/issues/' + issue + '/links', {'targetIssueId': target, 'linkType': 'BLOCKS'}),
             ('POST', upload_path + 'upload-url', upload_body)]
-        before = self.state(tenant)
+        before = self.domain_state(tenant)
         for method, url, body in mutations:
             result = owner.expect(method, url, 403, body).json()
             e.require(result['details']['code'] == 'READ_ONLY' and result['details']['reason'] == 'OVER_QUOTA',
                       'Quota guard did not return current OVER_QUOTA for ' + method)
         self.probe(owner.client, actor, tenant, project, mode='denyWrite', issue=issue)
-        e.require(self.state(tenant) == before, 'Quota refusals changed issue/history/outbox/metadata/upload state')
+        e.require(self.domain_state(tenant) == before, 'Quota refusals changed issue/history/outbox/metadata/upload state')
         other.expect('PATCH', '/api/v1/issues/' + other_issue, 200, {'summary': 'Independent company allowed'})
         # Existing accepted upload can finish when only the new-upload flag changes.
         self.sql('tenant_db', "INSERT INTO taska.platform_configuration_versions(key,version,value_type,value,effective_at,changed_by,created_at) VALUES('ATTACHMENT_UPLOAD',2,'BOOLEAN','false',now(),'%s',now());" % actor)
