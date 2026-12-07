@@ -47,4 +47,3 @@ Directory/own avatar SHALL проверять текущие actor/membership и
 #### Scenario: Компании A/B и отзыв доступа
 - **WHEN** аккаунт заменяет аватар в A и читает в B либо теряет directory membership
 - **THEN** разрешённые A/B чтения видят одну generation, отозванный/чужой доступ не получает новую ссылку, tenant counters не меняются
-

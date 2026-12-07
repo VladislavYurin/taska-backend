@@ -1,7 +1,7 @@
 ## 1. Независимые границы
 - [x] 1.1 Закрыть classic avatar mutations для PAT/OAuth, выровнять x-pat-scope и причины SESSION_REQUIRED.
 - [x] 1.2 Добавить отдельные типизированные decimal size/MIME guards без изменения storage-lib attachment cap; проверить actual size и сохранность старого current.
-- [ ] 1.3 Реализовать account manifest/generation, pinned copy, atomic replace/delete, durable expiry/cleanup и recovery.
+- [x] 1.3 Реализовать account manifest/generation, pinned copy, atomic replace/delete, durable expiry/cleanup и recovery.
 ## 2. Policy и контракт чтения
 - [x] 2.1 Получить решение TAS-550 и согласованно обновить flag-off confirm/recovery сценарии.
 - [ ] 2.2 Подключить current AVATAR_UPLOAD/identity, avatarUpload capability в profile, unavailable fail-closed, выдачу downloadUrl после ACL с сохранением формата клиента и потребителей proto/OpenAPI.
