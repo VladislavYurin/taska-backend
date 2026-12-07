@@ -25,6 +25,7 @@ import java.util.UUID;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.ContentStorageQuota;
 import ru.taska.api.b2b.v1.Entitlement;
 import ru.taska.api.b2b.v1.QuotaLimit;
 import ru.taska.api.b2b.v1.QuotaUsage;
@@ -177,7 +178,7 @@ public final class StorageQuotaStore implements StorageQuotaProtocol.Authority, 
                         var claims = RpcContextBridge.details(c).getContext();
                         var insert =
                             db.sql(
-                                    """
+"""
 INSERT INTO taska.quota_reservations(id,tenant_id,resource,scope_id,operation_id,resource_owner,resource_id,request_hash,amount,state,entitlement_version,expires_at,created_at,storage_project_id,storage_issue_id,storage_policy_version,storage_max_attachment_bytes,storage_actor_id,storage_credential_kind,storage_grant_id,storage_bypassed_limit)
 VALUES(:id,:t,'STORAGE_BYTES',:t,:op,'issue-service',:resource,:hash,:amount,'ACTIVE',:ent,:expires,:now,:project,:issue,:policy,:maximum,:actor,:credential,:grant,:bypass)
 """)
@@ -605,6 +606,49 @@ VALUES(:id,:t,'STORAGE_BYTES',:t,:op,'issue-service',:resource,:hash,:amount,'AC
             });
   }
 
+  /**
+   * Read-only admission observation: no counter refresh, locks or callback to issue policy. Safe
+   * even when the caller already owns a storage reservation lock.
+   */
+  Mono<ContentStorageQuota> contentSnapshot(UUID tenant) {
+    return VerifiedTenantContext.current()
+        .doOnNext(c -> ContentQuotaAuthority.check(c, tenant))
+        .then(terms(tenant))
+        .flatMap(
+            terms ->
+                tx.execute(
+                    db ->
+                        db.sql(
+                                """
+                                SELECT COALESCE((SELECT sum(CASE WHEN effect_kind='COMMIT' THEN amount ELSE -amount END)
+                                  FROM taska.quota_effects WHERE tenant_id=:t AND resource='STORAGE_BYTES'),0) used,
+                                  COALESCE((SELECT sum(amount) FROM taska.quota_reservations
+                                  WHERE tenant_id=:t AND resource='STORAGE_BYTES' AND state='ACTIVE'),0) reserved
+                                """)
+                            .bind("t", tenant)
+                            .map(
+                                (r, m) -> {
+                                  long used = exact(r.get("used", BigDecimal.class));
+                                  long reserved = exact(r.get("reserved", BigDecimal.class));
+                                  add(used, reserved);
+                                  var usage =
+                                      QuotaUsage.newBuilder()
+                                          .setKind(QuotaUsage.KindValue.KIND_STORAGE_BYTES)
+                                          .setUsed(Long.toString(used))
+                                          .setReserved(Long.toString(reserved))
+                                          .setUnlimited(terms.limit().getUnlimited())
+                                          .setVersion(Long.toString(terms.version()));
+                                  if (terms.limit().hasLimit())
+                                    usage.setLimit(terms.limit().getLimit());
+                                  return ContentStorageQuota.newBuilder()
+                                      .setTenantId(tenant.toString())
+                                      .setEntitlementVersion(Long.toString(terms.version()))
+                                      .setStorage(usage)
+                                      .build();
+                                })
+                            .one()));
+  }
+
   /** Independent storage cause for the lifecycle aggregator; never replaces other restrictions. */
   public Mono<Set<RestrictionCode>> restrictions(UUID tenant) {
     return current(tenant)
@@ -626,7 +670,7 @@ VALUES(:id,:t,'STORAGE_BYTES',:t,:op,'issue-service',:resource,:hash,:amount,'AC
         .rowsUpdated()
         .then(
             db.sql(
-                    """
+"""
 SELECT COALESCE((SELECT sum(CASE WHEN effect_kind='COMMIT' THEN amount ELSE -amount END) FROM taska.quota_effects WHERE tenant_id=:t AND resource='STORAGE_BYTES'),0) used,
 COALESCE((SELECT sum(amount) FROM taska.quota_reservations WHERE tenant_id=:t AND resource='STORAGE_BYTES' AND state='ACTIVE'),0) reserved
 """)

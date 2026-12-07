@@ -88,18 +88,26 @@ public class IssueApiConfiguration {
   }
 
   @Bean
+  ru.taska.issuestorage.IssueQuotaGuard issueQuotaGuard(
+      ConnectionFactory factory, ManagedDomainReads reads) {
+    return new ru.taska.issuestorage.IssueQuotaGuard(new TenantTransactionExecutor(factory), reads);
+  }
+
+  @Bean
   PrimaryIssueAccess primaryIssueAccess(
       TenantDecisionFacts facts,
       ManagedDomainReads reads,
       RpcContextSecurity security,
-      ru.taska.config.props.IssueProperties properties) {
+      ru.taska.config.props.IssueProperties properties,
+      ru.taska.issuestorage.IssueQuotaGuard quotas) {
     return new PrimaryIssueAccess(
         facts,
         reads,
         security,
         properties.allowedRoles().manageWorklogRoles().stream()
             .map(Enum::name)
-            .collect(java.util.stream.Collectors.toSet()));
+            .collect(java.util.stream.Collectors.toSet()),
+        quotas);
   }
 
   @Bean
@@ -117,9 +125,10 @@ public class IssueApiConfiguration {
       ManagedDomainReads reads,
       RpcContextSecurity security,
       TenantIssueStore issues,
-      ru.taska.issuestorage.AttachmentLifecyclePolicy lifecycle) {
+      ru.taska.issuestorage.AttachmentLifecyclePolicy lifecycle,
+      ru.taska.issuestorage.IssueQuotaGuard quotas) {
     return new ru.taska.issuestorage.PrimaryAttachmentPolicy(
-        facts, reads, security, issues, lifecycle);
+        facts, reads, security, issues, lifecycle, quotas);
   }
 
   @Bean

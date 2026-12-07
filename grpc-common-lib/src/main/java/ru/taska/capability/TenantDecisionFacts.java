@@ -52,6 +52,23 @@ public final class TenantDecisionFacts {
       PlanKind plan,
       PlatformConfigurationSnapshotCache.Lease configuration,
       Instant until) {
+    public Frame withRestrictions(Set<RestrictionCode> additional) {
+      var reasons = new java.util.HashSet<>(membership.getIndependentRestrictionsList());
+      reasons.addAll(additional);
+      return new Frame(
+          context,
+          actor,
+          membership.toBuilder()
+              .clearIndependentRestrictions()
+              .addAllIndependentRestrictions(reasons)
+              .build(),
+          lifecycle,
+          entitlement,
+          plan,
+          configuration,
+          until);
+    }
+
     public boolean companyAdmin() {
       return membership.getRole() == Membership.RoleValue.ROLE_TENANT_ADMIN;
     }

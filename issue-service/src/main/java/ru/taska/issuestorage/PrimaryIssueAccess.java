@@ -51,6 +51,7 @@ public final class PrimaryIssueAccess implements TenantIssueAccess {
   private final ManagedDomainReads reads;
   private final ProjectAccessClient projects;
   private final SignedQuotaClient projectRpc, workflowRpc;
+  private final IssueQuotaGuard quotas;
 
   public PrimaryIssueAccess(
       TenantDecisionFacts facts, ManagedDomainReads reads, RpcContextSecurity security) {
@@ -62,6 +63,16 @@ public final class PrimaryIssueAccess implements TenantIssueAccess {
       ManagedDomainReads reads,
       RpcContextSecurity security,
       Set<String> manageWorklogRoles) {
+    this(facts, reads, security, manageWorklogRoles, null);
+  }
+
+  public PrimaryIssueAccess(
+      TenantDecisionFacts facts,
+      ManagedDomainReads reads,
+      RpcContextSecurity security,
+      Set<String> manageWorklogRoles,
+      IssueQuotaGuard quotas) {
+    this.quotas = quotas;
     this.manageWorklogRoles = Set.copyOf(manageWorklogRoles);
     this.facts = facts;
     this.reads = reads;
@@ -124,6 +135,27 @@ public final class PrimaryIssueAccess implements TenantIssueAccess {
                                   write && access.getProjectArchived()
                                       ? Set.of(ErrorCode.ERROR_CODE_INVALID_STATE)
                                       : Set.of())
+                              .flatMap(
+                                  d -> {
+                                    if (!write) return Mono.just(d);
+                                    if (quotas == null)
+                                      return Mono.error(
+                                          fail(
+                                              DomainStatus.UNAVAILABLE,
+                                              "CONTENT_QUOTA_UNAVAILABLE"));
+                                    return quotas
+                                        .current(frame)
+                                        .flatMap(
+                                            current ->
+                                                facts.decision(
+                                                    current,
+                                                    action,
+                                                    target,
+                                                    role,
+                                                    access.getProjectArchived()
+                                                        ? Set.of(ErrorCode.ERROR_CODE_INVALID_STATE)
+                                                        : Set.of()));
+                                  })
                               .map(
                                   d ->
                                       new Permit(
@@ -146,31 +178,71 @@ public final class PrimaryIssueAccess implements TenantIssueAccess {
   @Override
   public Mono<Set<UUID>> directoryMembers(List<UUID> ids) {
     if (ids.isEmpty()) return Mono.just(Set.of());
-    return VerifiedTenantContext.current().flatMap(c -> reactor.core.publisher.Flux.fromIterable(ids)
-        .distinct().buffer(100).concatMap(batch -> reads.memberships(UUID.fromString(c.tenantId()), batch)
-            .flatMapMany(result -> {
-              if (result.getItemsCount() != batch.size()) return reactor.core.publisher.Flux.error(fail(DomainStatus.UNAVAILABLE, "INVALID_DIRECTORY_AUTHORITY"));
-              return reactor.core.publisher.Flux.fromIterable(result.getItemsList()).filter(item ->
-                  item.getFound() && item.hasMembership()
-                    && (item.getMembership().getState() == Membership.StateValue.STATE_ACTIVE
-                        || item.getMembership().getState() == Membership.StateValue.STATE_SUSPENDED))
-                  .map(item -> UUID.fromString(item.getUserId()));
-            })).collect(java.util.stream.Collectors.toUnmodifiableSet()));
+    return VerifiedTenantContext.current()
+        .flatMap(
+            c ->
+                reactor.core.publisher.Flux.fromIterable(ids)
+                    .distinct()
+                    .buffer(100)
+                    .concatMap(
+                        batch ->
+                            reads
+                                .memberships(UUID.fromString(c.tenantId()), batch)
+                                .flatMapMany(
+                                    result -> {
+                                      if (result.getItemsCount() != batch.size())
+                                        return reactor.core.publisher.Flux.error(
+                                            fail(
+                                                DomainStatus.UNAVAILABLE,
+                                                "INVALID_DIRECTORY_AUTHORITY"));
+                                      return reactor.core.publisher.Flux.fromIterable(
+                                              result.getItemsList())
+                                          .filter(
+                                              item ->
+                                                  item.getFound()
+                                                      && item.hasMembership()
+                                                      && (item.getMembership().getState()
+                                                              == Membership.StateValue.STATE_ACTIVE
+                                                          || item.getMembership().getState()
+                                                              == Membership.StateValue
+                                                                  .STATE_SUSPENDED))
+                                          .map(item -> UUID.fromString(item.getUserId()));
+                                    }))
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet()));
   }
 
   @Override
   public Mono<List<UUID>> visibleProjects() {
-    return VerifiedTenantContext.current().flatMap(parent -> call(
-        projectRpc, ProjectServiceGrpc.getListMyProjectsMethod().getFullMethodName(),
-        "listMyProjects", c -> ru.taska.api.project.v1.ListMyProjectsRequest.newBuilder()
-            .setContext(c).setHeader(c.getHeader()).setBody(
-                ru.taska.api.project.v1.ListMyProjectsRequestBody.newBuilder().setUserId(parent.actorId()).setIncludeArchived(true)).build(),
-        (q, a) -> ReactorProjectServiceGrpc.newReactorStub(reads.channel("project-service"))
-            .withInterceptors(a).withDeadlineAfter(5, java.util.concurrent.TimeUnit.SECONDS).listMyProjects(q)))
-        .map(page -> {
-          if (!page.hasIncludesArchived() || !page.getIncludesArchived()) throw fail(DomainStatus.UNAVAILABLE, "FULL_PROJECT_SCOPE_UNAVAILABLE");
-          return page.getProjectResponseList().stream().map(p -> UUID.fromString(p.getId())).distinct().toList();
-        });
+    return VerifiedTenantContext.current()
+        .flatMap(
+            parent ->
+                call(
+                    projectRpc,
+                    ProjectServiceGrpc.getListMyProjectsMethod().getFullMethodName(),
+                    "listMyProjects",
+                    c ->
+                        ru.taska.api.project.v1.ListMyProjectsRequest.newBuilder()
+                            .setContext(c)
+                            .setHeader(c.getHeader())
+                            .setBody(
+                                ru.taska.api.project.v1.ListMyProjectsRequestBody.newBuilder()
+                                    .setUserId(parent.actorId())
+                                    .setIncludeArchived(true))
+                            .build(),
+                    (q, a) ->
+                        ReactorProjectServiceGrpc.newReactorStub(reads.channel("project-service"))
+                            .withInterceptors(a)
+                            .withDeadlineAfter(5, java.util.concurrent.TimeUnit.SECONDS)
+                            .listMyProjects(q)))
+        .map(
+            page -> {
+              if (!page.hasIncludesArchived() || !page.getIncludesArchived())
+                throw fail(DomainStatus.UNAVAILABLE, "FULL_PROJECT_SCOPE_UNAVAILABLE");
+              return page.getProjectResponseList().stream()
+                  .map(p -> UUID.fromString(p.getId()))
+                  .distinct()
+                  .toList();
+            });
   }
 
   public Mono<ReadBatch> readMany(List<UUID> ids) {
