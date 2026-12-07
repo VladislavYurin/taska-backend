@@ -98,7 +98,7 @@ public class NativeDeliveryWorker {
                                       : Mono.just(true);
                               return slot.flatMap(
                                   ready -> {
-                                    if (!ready) return store.finish(j, "RETRY", "TEMPORARY").then();
+                                    if (!ready) return store.postponeTelegram(j);
                                     return Mono.defer(
                                             () -> {
                                               if (!Instant.now().isBefore(m.until()))

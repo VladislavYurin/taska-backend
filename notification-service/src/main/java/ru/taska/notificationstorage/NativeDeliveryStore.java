@@ -326,6 +326,33 @@ public final class NativeDeliveryStore {
         .map(n -> n == 1);
   }
 
+  /** Capacity waiting is not a failed transport attempt and must not consume its retry budget. */
+  public Mono<Void> postponeTelegram(Job j) {
+    if (!j.channel.equals("TELEGRAM"))
+      return Mono.error(new IllegalArgumentException("Telegram capacity required"));
+    return execute(
+        j.queue,
+        j.tenant,
+        db -> {
+          var s =
+              db.sql(
+                      "UPDATE taska."
+                          + j.queue.table
+                          + " SET lease_until=NULL,attempts=GREATEST(0,attempts-1),next_attempt_at=GREATEST(clock_timestamp()+interval"
+                          + " '1 second',COALESCE((SELECT next_send_at FROM"
+                          + " taska.notification_channel_throttle WHERE scope_key='PLATFORM' AND"
+                          + " purpose='BOT_API' AND channel='TELEGRAM'),clock_timestamp()+interval"
+                          + " '1 second')),updated_at=clock_timestamp() WHERE id=:id AND"
+                          + " lease_epoch=:epoch AND status='ACCEPTED' AND"
+                          + " lease_until>clock_timestamp()"
+                          + (j.queue.tenant ? " AND tenant_id=:tenant" : ""))
+                  .bind("id", j.id)
+                  .bind("epoch", j.epoch);
+          if (j.queue.tenant) s = s.bind("tenant", j.tenant);
+          return s.fetch().rowsUpdated().then();
+        });
+  }
+
   public Mono<Void> telegramBackoff(long seconds) {
     return global
         .sql(

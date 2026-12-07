@@ -687,4 +687,35 @@ class NativeDeliveryIntegrationTest {
     assertEquals(2L, deliveries.destination(USER).block(WAIT).bindingVersion());
     assertFalse(deliveries.destination(USER).block(WAIT).ready());
   }
+
+  @Test
+  void botCapacityWaitDoesNotExhaustTransportBudget() {
+    store.ensureContact(contact(USER, 1)).block(WAIT);
+    sql(
+        "UPDATE taska.account_notification_settings SET"
+            + " telegram_enabled=true,telegram_chat_id=123,telegram_bot_username='TaskaTestBot'"
+            + " WHERE user_id='"
+            + USER
+            + "'");
+    enqueue(A, UUID.randomUUID(), true);
+    var j =
+        claim(A, NativeDeliveryStore.Queue.TENANT).stream()
+            .filter(x -> x.channel().equals("TELEGRAM"))
+            .findFirst()
+            .orElseThrow();
+    assertTrue(deliveries.telegramSlot().block(WAIT));
+    deliveries.telegramBackoff(86400).block(WAIT);
+    run(A, worker.attempt(j));
+    assertEquals("ACCEPTED", status(j));
+    assertEquals(
+        0,
+        operator
+            .sql("SELECT attempts FROM taska.notification_delivery_requests WHERE id=:id")
+            .bind("id", j.id())
+            .map((r, m) -> r.get("attempts", Integer.class))
+            .one()
+            .block(WAIT));
+    verifyNoInteractions(transport);
+    assertTrue(claim(A, NativeDeliveryStore.Queue.TENANT).isEmpty());
+  }
 }

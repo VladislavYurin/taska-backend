@@ -30,7 +30,8 @@ Dependency failure даёт retry без send. Mandatory email не зависи
 notice для нового owner остаётся обязанностью billing producer и следующих billing задач.
 
 EMAIL и TELEGRAM завершаются независимо. Global Bot API throttle использует явный
-platform budget, не tenant fallback. Control replies не используют ordinary switches.
+platform budget, не tenant fallback. Ожидание Bot API capacity сохраняет accepted operation
+и не расходует бюджет transport attempts; provider retry-after сохраняется в platform throttle. Control replies не используют ordinary switches.
 Business email/Telegram содержит минимальный текст и явный tenant ID; данные issue и
 скрытый inbox не загружаются ради rendering. Account security использует отдельный текст.
 
