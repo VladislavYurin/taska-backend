@@ -1,0 +1,329 @@
+package ru.taska.notificationstorage;
+
+import java.time.*;
+import java.util.*;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.*;
+import ru.taska.api.b2b.v1.*;
+import ru.taska.capability.CapabilityFacts.Flag;
+import ru.taska.config.props.TelegramProperties;
+import ru.taska.security.tenant.*;
+
+/** Current authority before every attempt. External sends are outside all database transactions. */
+@Service
+@Profile("tenant-storage")
+public class NativeDeliveryWorker {
+  private final NativeDeliveryStore store;
+  private final NativeNotificationStore inbox;
+  private final NativeNotificationPolicy policy;
+  private final NativeDeliveryTransport transport;
+  private final NativePrivateDeliverySource privateSource;
+  private final TelegramProperties telegram;
+
+  public NativeDeliveryWorker(
+      NativeDeliveryStore store,
+      NativeNotificationStore inbox,
+      NativeNotificationPolicy policy,
+      NativeDeliveryTransport transport,
+      NativePrivateDeliverySource privateSource,
+      TelegramProperties telegram) {
+    this.store = store;
+    this.inbox = inbox;
+    this.policy = policy;
+    this.transport = transport;
+    this.privateSource = privateSource;
+    this.telegram = telegram;
+  }
+
+  public Mono<Integer> run(boolean tenant) {
+    return authority(
+            tenant,
+            "notification-service",
+            tenant ? "runTenantNotificationDelivery" : "runAccountNotificationDelivery",
+            "NOTIFICATION_DELIVERY",
+            Set.of("notifications:deliver"))
+        .flatMap(
+            scope ->
+                Flux.fromIterable(
+                        tenant
+                            ? List.of(
+                                NativeDeliveryStore.Queue.TENANT,
+                                NativeDeliveryStore.Queue.INVITATION)
+                            : List.of(
+                                NativeDeliveryStore.Queue.ACCOUNT,
+                                NativeDeliveryStore.Queue.PRIVATE_ACCOUNT))
+                    .concatMap(
+                        q ->
+                            store
+                                .claim(q, scope.tenant())
+                                .flatMap(
+                                    jobs ->
+                                        Flux.fromIterable(jobs)
+                                            .concatMap(
+                                                j ->
+                                                    authority(
+                                                            tenant,
+                                                            "notification-service",
+                                                            tenant
+                                                                ? "runTenantNotificationDelivery"
+                                                                : "runAccountNotificationDelivery",
+                                                            "NOTIFICATION_DELIVERY",
+                                                            Set.of("notifications:deliver"))
+                                                        .then(attempt(j)))
+                                            .then(Mono.just(jobs.size()))))
+                    .reduce(0, Integer::sum));
+  }
+
+  // Package-visible for real PostgreSQL/fake transport tests under an explicitly minted test
+  // context.
+  Mono<Void> attempt(NativeDeliveryStore.Job j) {
+    return Mono.defer(
+        () -> {
+          if (j.expires() != null && !Instant.now().isBefore(j.expires()))
+            return cancel(j, "EXPIRED");
+          return message(j)
+              .flatMap(
+                  m -> {
+                    if (!Instant.now().isBefore(m.until()))
+                      return Mono.error(NativeNotificationPolicy.unavailable());
+                    return store
+                        .accept(j, m.until())
+                        .flatMap(
+                            accepted -> {
+                              if (!accepted) return Mono.empty();
+                              Mono<Boolean> slot =
+                                  j.channel().equals("TELEGRAM")
+                                      ? store.telegramSlot()
+                                      : Mono.just(true);
+                              return slot.flatMap(
+                                  ready -> {
+                                    if (!ready) return store.finish(j, "RETRY", "TEMPORARY").then();
+                                    return Mono.defer(
+                                            () -> {
+                                              if (!Instant.now().isBefore(m.until()))
+                                                return Mono.error(
+                                                    NativeNotificationPolicy.unavailable());
+                                              return transport.send(m);
+                                            })
+                                        .then(store.finish(j, "DELIVERED", null))
+                                        .then();
+                                  });
+                            });
+                  })
+              .onErrorResume(Suppressed.class, e -> cancel(j, e.code))
+              .onErrorResume(
+                  ru.taska.service.DeliveryFailure.class,
+                  e -> {
+                    Mono<Void> throttle =
+                        j.channel().equals("TELEGRAM")
+                            ? store.telegramBackoff(e.retryAfter())
+                            : Mono.empty();
+                    return throttle
+                        .then(
+                            store.finish(
+                                j,
+                                e.permanent() ? "FAILED" : "RETRY",
+                                e.permanent() ? "PERMANENT" : "TEMPORARY"))
+                        .then();
+                  })
+              .onErrorResume(e -> store.finish(j, "RETRY", "TEMPORARY").then());
+        });
+  }
+
+  private Mono<Void> cancel(NativeDeliveryStore.Job j, String code) {
+    return store.finish(j, "CANCELLED", code).then();
+  }
+
+  private Mono<NativeDeliveryTransport.Message> message(NativeDeliveryStore.Job j) {
+    Instant until = Instant.now().plusSeconds(5);
+    if (j.queue().privateSource) return privateMessage(j, until);
+    if (j.purpose().equals("TELEGRAM_CONTROL")) {
+      if (!telegram.isEnabled()
+          || !Objects.equals(j.bot(), telegram.getBotUsername())
+          || j.replyChat() == null) return Mono.error(suppressed("DESTINATION_CHANGED"));
+      return Mono.just(
+          new NativeDeliveryTransport.Message(
+              j.id(),
+              null,
+              "TELEGRAM",
+              null,
+              j.replyChat(),
+              "Taska",
+              Objects.toString(j.replyText(), ""),
+              until));
+    }
+    Mono<Boolean> access =
+        j.queue() == NativeDeliveryStore.Queue.ACCOUNT
+            ? Mono.just(true)
+            : j.purpose().equals("MANDATORY")
+                ? policy.owner(j.tenant(), j.user())
+                : policy
+                    .recipients(j.tenant(), j.project(), List.of(j.user()))
+                    .map(users -> users.contains(j.user()));
+    return access.flatMap(
+        ok -> {
+          if (!ok) return Mono.error(suppressed("ACCESS_REVOKED"));
+          return policy
+              .contact(j.user())
+              .flatMap(
+                  c -> {
+                    if (!c.getFound()
+                        || j.queue() != NativeDeliveryStore.Queue.ACCOUNT && !c.getActive())
+                      return Mono.error(suppressed("ACCESS_REVOKED"));
+                    if (!NativeNotificationPolicy.positive(c.getContactVersion())
+                        || Long.parseLong(c.getContactVersion()) != j.contactVersion())
+                      return Mono.error(suppressed("DESTINATION_CHANGED"));
+                    return inbox
+                        .ensureContact(c)
+                        .then(store.destination(j.user()))
+                        .switchIfEmpty(Mono.error(NativeNotificationPolicy.unavailable()))
+                        .flatMap(
+                            d -> {
+                              if (j.channel().equals("TELEGRAM")
+                                  && (!telegram.isEnabled()
+                                      || !d.ready()
+                                      || d.chat() == null
+                                      || !Objects.equals(j.bindingVersion(), d.bindingVersion())
+                                      || !Objects.equals(d.bot(), telegram.getBotUsername())))
+                                return Mono.error(suppressed("DESTINATION_CHANGED"));
+                              return ordinaryEnabled(j)
+                                  .thenReturn(
+                                      new NativeDeliveryTransport.Message(
+                                          j.id(),
+                                          j.tenant(),
+                                          j.channel(),
+                                          c.getEmail(),
+                                          d.chat(),
+                                          j.purpose().equals("MANDATORY")
+                                              ? "Финансовое уведомление Taska"
+                                              : j.queue() == NativeDeliveryStore.Queue.ACCOUNT
+                                                  ? "Безопасность аккаунта Taska"
+                                                  : "Новое уведомление Taska",
+                                          j.tenant() == null
+                                              ? "Откройте настройки безопасности аккаунта в Taska"
+                                                  + " для проверки изменений."
+                                              : "Откройте уведомления в Taska. Компания: "
+                                                  + j.tenant()
+                                                  + ".",
+                                          until));
+                            });
+                  });
+        });
+  }
+
+  private Mono<Void> ordinaryEnabled(NativeDeliveryStore.Job j) {
+    if (j.accepted() || !j.purpose().equals("ORDINARY")) return Mono.empty();
+    return policy
+        .flags()
+        .flatMap(
+            flags ->
+                store
+                    .preferences(j)
+                    .flatMap(
+                        p -> {
+                          boolean on =
+                              j.channel().equals("EMAIL")
+                                  ? Boolean.TRUE.equals(flags.flags().get(Flag.EMAIL)) && p.email()
+                                  : Boolean.TRUE.equals(flags.flags().get(Flag.TELEGRAM))
+                                      && p.telegram();
+                          if (!Instant.now().isBefore(flags.validUntil()))
+                            return Mono.error(NativeNotificationPolicy.unavailable());
+                          return on ? Mono.empty() : Mono.error(suppressed("CHANNEL_DISABLED"));
+                        }));
+  }
+
+  private Mono<NativeDeliveryTransport.Message> privateMessage(
+      NativeDeliveryStore.Job j, Instant until) {
+    return privateSource
+        .prepare(j)
+        .switchIfEmpty(Mono.error(NativeNotificationPolicy.unavailable()))
+        .flatMap(
+            p -> {
+              if (!p.getDeliveryId().equals(j.id().toString())
+                  || !p.getEventId().equals(j.event().toString())
+                  || !p.getIdentityId().equals(j.identity().toString())
+                  || !p.getSecretRef().equals(j.secretRef().toString())
+                  || !p.getPurpose().name().equals(j.purpose())
+                  || !Objects.equals(
+                      p.hasTenantId() ? p.getTenantId() : null,
+                      j.tenant() == null ? null : j.tenant().toString()))
+                return Mono.error(NativeNotificationPolicy.unavailable());
+              if (!p.getActive()) return Mono.error(suppressed("SOURCE_REVOKED"));
+              Instant expiry = Instant.parse(p.getExpiresAt()),
+                  lease = Instant.parse(p.getValidUntil());
+              Instant deadline = Collections.min(List.of(until, expiry, j.expires(), lease));
+              if (!Instant.now().isBefore(expiry) || !Instant.now().isBefore(j.expires()))
+                return Mono.error(suppressed("EXPIRED"));
+              if (!Instant.now().isBefore(deadline)
+                  || lease.isAfter(Instant.now().plusSeconds(5))
+                  || p.getEmail().isBlank()
+                  || p.getEmail().length() > 320
+                  || p.getEmail().contains("\r")
+                  || p.getEmail().contains("\n")
+                  || p.getSecret().isBlank()
+                  || p.getSecret().length() > 4096)
+                return Mono.error(NativeNotificationPolicy.unavailable());
+              String title =
+                  switch (p.getPurpose()) {
+                    case TENANT_INVITATION -> "Приглашение в компанию Taska";
+                    case OWNER_CONFIRMATION -> "Подтверждение действия владельца Taska";
+                    case ACCOUNT_RECOVERY -> "Восстановление аккаунта Taska";
+                    case ACCOUNT_CONFIRMATION -> "Подтверждение аккаунта Taska";
+                    case ADMIN_LOGIN -> "Подтверждение входа Taska";
+                    default -> throw NativeNotificationPolicy.unavailable();
+                  };
+              return Mono.just(
+                  new NativeDeliveryTransport.Message(
+                      j.id(),
+                      j.tenant(),
+                      "EMAIL",
+                      p.getEmail(),
+                      null,
+                      title,
+                      "Код или токен подтверждения: "
+                          + p.getSecret()
+                          + "\nСрок действия: "
+                          + expiry
+                          + (j.tenant() == null ? "" : "\nКомпания: " + j.tenant()),
+                      deadline));
+            });
+  }
+
+  static record Scope(UUID tenant, Instant until) {}
+
+  static Mono<Scope> authority(
+      boolean tenant, String issuer, String action, String purpose, Set<String> scopes) {
+    return VerifiedTenantContext.current()
+        .onErrorMap(e -> NativeDeliveryStore.denied())
+        .map(
+            c -> {
+              var claims = RpcContextBridge.details(c).getContext();
+              if (c.actorId() != null
+                  || tenant != (c.tenantId() != null)
+                  || !c.action().equals(action)
+                  || !c.scopes().equals(scopes)
+                  || claims.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_SERVICE
+                  || !claims.getIssuerService().equals(issuer)
+                  || !claims.getServiceIdentity().equals(issuer)
+                  || !claims.getServicePurpose().equals(purpose))
+                throw NativeDeliveryStore.denied();
+              Instant until = Instant.parse(claims.getExpiresAt());
+              if (!Instant.now().isBefore(until)) throw NativeDeliveryStore.denied();
+              return new Scope(tenant ? UUID.fromString(c.tenantId()) : null, until);
+            });
+  }
+
+  private static final class Suppressed extends RuntimeException {
+    final String code;
+
+    Suppressed(String code) {
+      super(code, null, false, false);
+      this.code = code;
+    }
+  }
+
+  private static Suppressed suppressed(String code) {
+    return new Suppressed(code);
+  }
+}

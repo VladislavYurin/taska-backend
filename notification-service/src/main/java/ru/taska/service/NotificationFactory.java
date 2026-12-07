@@ -1,5 +1,11 @@
 package ru.taska.service;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -9,13 +15,6 @@ import ru.taska.event.IssueInfo;
 import ru.taska.event.TaskaEvent;
 import ru.taska.mapper.NotificationMapper;
 import tools.jackson.databind.JsonNode;
-
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.UUID;
 
 /**
  * Фабрика уведомлений: по доменному событию строит список сущностей
@@ -93,8 +92,11 @@ public class NotificationFactory {
             }
         };
 
-        log.debug("NotificationFactory.create: created {} notifications for eventType={}, eventId={}",
-                notifications.size(), type, eventId);
+    log.debug(
+        "NotificationFactory.create: created {} notifications for eventType={}, eventId={}",
+        notifications.size(),
+        type,
+        eventId);
 
         notifications.forEach(n -> n.setTenantId(event.tenantId()));
         return notifications;
@@ -114,8 +116,9 @@ public class NotificationFactory {
         UUID projectId = extractUuid(payload, "projectId");
         if (projectId == null) return List.of();
         UUID actor = extractUuid(payload, "actorUserId");
-        String name = payload.hasNonNull("projectName") ? payload.get("projectName").asString() : "";
-        if (name.isBlank()) name = payload.hasNonNull("projectKey") ? payload.get("projectKey").asString() : "Project";
+    String name = payload.hasNonNull("projectName") ? payload.get("projectName").asString() : "";
+    if (name.isBlank())
+      name = payload.hasNonNull("projectKey") ? payload.get("projectKey").asString() : "Project";
         final String displayName = name;
         return resolveRecipients(actor, extractUuidList(payload, "memberIds"), List.of()).stream()
                 .map(user -> notificationMapper.toProjectArchived(event, user, projectId, displayName)).toList();
@@ -128,7 +131,7 @@ public class NotificationFactory {
 
         // assigneeId == null — исполнитель снят с задачи, уведомляем только watchers
         if (assigneeId == null) {
-            log.info("IssueAssigned event without assigneeId (assignee removed), eventId={}", eventId);
+      log.info("IssueAssigned event without assigneeId (assignee removed), eventId={}", eventId);
         }
 
         IssueInfo issueInfo = extractIssueInfo(payload);
@@ -397,7 +400,7 @@ public class NotificationFactory {
         try {
             return UUID.fromString(payload.get(fieldName).asText());
         } catch (IllegalArgumentException e) {
-            log.warn("Invalid UUID in payload field={} value={}", fieldName, payload.get(fieldName), e);
+      log.warn("Invalid UUID in payload field={}", fieldName);
             return null;
         }
     }
@@ -409,7 +412,7 @@ public class NotificationFactory {
         try {
             return payload.get(fieldName).asText();
         } catch (IllegalArgumentException e) {
-            log.warn("Invalid String in payload field={} value={}", fieldName, payload.get(fieldName), e);
+      log.warn("Invalid String in payload field={}", fieldName);
             return null;
         }
     }
@@ -594,7 +597,7 @@ public class NotificationFactory {
             try {
                 result.add(UUID.fromString(item.asString()));
             } catch (IllegalArgumentException e) {
-                log.warn("Invalid UUID in list field={} value={}", field, item.asString());
+        log.warn("Invalid UUID in list field={}", field);
             }
         }
         return result;

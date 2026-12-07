@@ -107,7 +107,7 @@ class NativeNotificationStorageIntegrationTest {
   void reset() {
     sql(
         "TRUNCATE"
-            + " taska.notifications,taska.processed_events,taska.notification_preferences,taska.notification_delivery_requests,taska.account_notification_settings,taska.account_processed_events,taska.account_notifications,taska.account_message_deliveries,taska.telegram_link_requests,taska.telegram_updates"
+            + " taska.email_delivery_attempts,taska.invitation_email_deliveries,taska.account_private_deliveries,taska.notification_channel_throttle,taska.notifications,taska.processed_events,taska.notification_preferences,taska.notification_delivery_requests,taska.account_notification_settings,taska.account_processed_events,taska.account_notifications,taska.account_message_deliveries,taska.telegram_link_requests,taska.telegram_updates"
             + " CASCADE");
   }
 
@@ -196,7 +196,7 @@ class NativeNotificationStorageIntegrationTest {
                 .safeNotificationRuntime(pool, false)
                 .afterPropertiesSet());
     assertEquals(
-        4L,
+        6L,
         operator
             .sql(
                 "SELECT count(*) n FROM pg_class WHERE relnamespace='taska'::regnamespace AND"

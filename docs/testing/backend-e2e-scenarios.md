@@ -985,3 +985,13 @@ concurrent replay и changed-body conflict, current contact вместо payload
 обязательный owner inbox при ordinary off/email failure, global security и Telegram binding.
 [Контракт и границы](../../notification-service/TENANT-INBOX.md). Отправка SMTP/Telegram
 и broker bridge TAS-326 отдельно; общий стенд и native rollout TAS-553 не затрагиваются.
+
+
+### Native delivery — TAS-326
+
+`python3 scripts/harness/notification_delivery_e2e.py` запускает owned local applications,
+current mTLS authorities и собственный fake SMTP. Проверяет signed worker, current project
+revocation перед send, accepted-before-off retry, стабильный SMTP Message-ID и отсутствие
+нового inbox. Успешные private invitation/recovery producers принадлежат следующим задачам;
+здесь их queue/lease/TTL/identity contract проверяют PostgreSQL tests с fake source.
+Общий стенд и Telegram provider не используются. См. [контракт](../../notification-service/TENANT-DELIVERY.md).

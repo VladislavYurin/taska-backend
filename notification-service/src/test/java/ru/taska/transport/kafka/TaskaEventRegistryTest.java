@@ -94,4 +94,22 @@ class TaskaEventRegistryTest {
                 .schemaVersion(TaskaEventContract.SCHEMA_VERSION)
                 .build();
     }
+
+  @org.junit.jupiter.api.Test
+  void malformedListenerFailureHasNoPayloadOrCause() {
+    var handler = org.mockito.Mockito.mock(ru.taska.service.NotificationEventHandler.class);
+    var ack = org.mockito.Mockito.mock(org.springframework.kafka.support.Acknowledgment.class);
+    var listener =
+        new TaskaEventsKafkaListener(
+            new tools.jackson.databind.ObjectMapper(),
+            handler,
+            new TaskaEventRegistry("issue.events", "project.events", "user.events"));
+    var error =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            IllegalStateException.class,
+            () -> listener.onMessage("{SECRET_PRIVATE_TOKEN_SMTP_BODY", ack, "issue.events"));
+    org.junit.jupiter.api.Assertions.assertNull(error.getCause());
+    org.junit.jupiter.api.Assertions.assertFalse(error.toString().contains("SECRET_PRIVATE"));
+    org.mockito.Mockito.verifyNoInteractions(ack, handler);
+  }
 }

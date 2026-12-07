@@ -1,0 +1,102 @@
+"""TAS-326: owned native workers through signed mTLS RPC and a private fake SMTP server.
+
+Includes TAS-325 inbox regression. No shared stage, real mailbox or Telegram API calls.
+Private producer success is tested with PostgreSQL/fake source integration, not claimed here.
+"""
+import json
+import uuid
+from pathlib import Path
+import e2e as e
+import trusted_rpc_e2e as t
+from notification_inbox_e2e import NotificationInboxLocal
+
+class NotificationDeliveryLocal(NotificationInboxLocal):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.observed_events = []
+
+    def compose(self, *args, timeout=600, input_text=None):
+        if self.compose_file.exists() and args and args[0] in ('create', 'up'):
+            config = json.loads(self.compose_file.read_text())
+            if 'fake-smtp' not in config['services']:
+                config['services']['fake-smtp'] = {
+                    'image': 'python:3.13-alpine', 'command': ['python', '/fixture/fake_smtp.py'],
+                    'volumes': [str(self.root / 'scripts/harness/fake_notification_smtp.py') + ':/fixture/fake_smtp.py:ro'],
+                    'ports': ['127.0.0.1::8025'], 'labels': {e.LABEL: self.state['ownerNonce']}, 'networks': ['default']}
+                self.compose_file.write_text(json.dumps(config))
+            if args[0] == 'up' and 'fake-smtp' not in args:
+                args = (*args, 'fake-smtp')
+        return super().compose(*args, timeout=timeout, input_text=input_text)
+
+    def configure_service(self, name, env, props):
+        super().configure_service(name, env, props)
+        if name == 'notification-service':
+            props.update({'spring.mail.host': 'fake-smtp', 'spring.mail.port': '2525',
+                          'spring.mail.properties.mail.smtp.auth': 'false',
+                          'spring.mail.properties.mail.smtp.starttls.enable': 'false',
+                          'notification.email.from': 'owned@harness.invalid',
+                          'notification.native-delivery.scheduler-enabled': 'false'})
+
+    def prepare_extra_databases(self):
+        super().prepare_extra_databases()
+        for purpose in ('NOTIFICATION_DELIVERY', 'outbox'):
+            for method, action, mode in (('RunTenant', 'runTenantNotificationDelivery', 'BOUND'), ('RunAccount', 'runAccountNotificationDelivery', 'NONE')):
+                self.edge('notification-service', 'notification-service', 'ru.taska.b2b.v1.NotificationDeliveryService/' + method,
+                          action, ['SERVICE'], ['notifications:deliver'], purpose, mode)
+        self.refresh()
+
+    def publish(self, event, **params):
+        self.observed_events.append(event)
+        return super().publish(event, **params)
+
+    def run_worker(self, tenant, **params):
+        return self.probe('runTenant', 'notification-service', tenant=tenant,
+                          purpose=params.pop('purpose', 'NOTIFICATION_DELIVERY'), **params)
+
+    def scenarios(self):
+        report = super().scenarios()
+        original = self.observed_events[1]
+        # B remains an active project member after inherited ACL/contact regression cases.
+        tenant = original['tenantId']
+        project = original['payload']['projectId']
+        user = original['payload']['reporterId']
+        owner = self.sql('tenant_db', "SELECT owner_id FROM taska.tenants WHERE id='%s';" % tenant).strip()
+        self.flag(owner, 'EMAIL', True, 101)
+        self.sql('notification_db', "INSERT INTO taska.notification_preferences(tenant_id,user_id,email_enabled,in_app_enabled,telegram_enabled) VALUES('%s','%s',true,true,false) ON CONFLICT(tenant_id,user_id) DO UPDATE SET email_enabled=true,in_app_enabled=true,telegram_enabled=false;UPDATE taska.notification_delivery_requests SET status='CANCELLED' WHERE status IN ('PENDING','ACCEPTED');UPDATE taska.account_message_deliveries SET status='CANCELLED' WHERE status IN ('PENDING','ACCEPTED');" % (tenant, user))
+        control = e.Http('http://' + self.compose('port', 'fake-smtp', '8025').strip())
+        control.expect('POST', '/', 200, {'fail': 1})
+        event = self.event(tenant, project, user)
+        before = int(self.sql('notification_db', 'SELECT count(*) FROM taska.notifications;').strip())
+        admitted = self.publish(event)
+        e.require(admitted['deliveries'] == 1, 'Expected one email admission')
+        self.run_worker(tenant)
+        query = "SELECT id,status FROM taska.notification_delivery_requests WHERE tenant_id='%s' AND source_event_id='%s';" % (tenant, event['id'])
+        delivery_id, status = self.sql('notification_db', query).strip().split('|')
+        e.require(status == 'ACCEPTED', 'SMTP failure was not an accepted retry')
+        first = control.expect('GET', '/', 200).json()
+        e.require(len(first['attempts']) == 1 and not first['accepted'], 'Fake failure counted as sent')
+        self.flag(owner, 'EMAIL', False, 102)
+        self.sql('notification_db', "UPDATE taska.notification_delivery_requests SET next_attempt_at=now()-interval '1 second' WHERE id='%s';" % delivery_id)
+        self.run_worker(tenant)
+        e.require(self.sql('notification_db', query).strip().endswith('|DELIVERED'), 'Accepted retry was disabled by ordinary flag')
+        after = control.expect('GET', '/', 200).json()
+        e.require(len(after['attempts']) == 2 and len(after['accepted']) == 1 and after['attempts'][0]['messageId'] == after['attempts'][1]['messageId'], 'SMTP retry lost stable identity')
+        e.require(int(self.sql('notification_db', 'SELECT count(*) FROM taska.notifications;').strip()) == before + 1, 'Retry duplicated inbox')
+        report['signedWorkerSmtpRetryAndStableMessageId'] = 'PASS'
+        self.run_worker(tenant)
+        e.require(control.expect('GET', '/', 200).json() == after, 'Completed delivery sent again')
+        self.flag(owner, 'EMAIL', True, 103)
+        blocked = self.event(tenant, project, user)
+        self.publish(blocked)
+        self.sql('project_db', "DELETE FROM taska.project_members WHERE tenant_id='%s' AND project_id='%s' AND user_id='%s';" % (tenant, project, user))
+        self.run_worker(tenant)
+        e.require(self.sql('notification_db', "SELECT status FROM taska.notification_delivery_requests WHERE tenant_id='%s' AND source_event_id='%s';" % (tenant, blocked['id'])).strip() == 'CANCELLED', 'Revoked project recipient was not suppressed')
+        e.require(control.expect('GET', '/', 200).json() == after, 'Revoked recipient received SMTP')
+        report['currentProjectRevocationAtSend'] = 'PASS'
+        denied = self.run_worker(tenant, purpose='outbox')
+        e.require(denied.get('status') in ('PERMISSION_DENIED', 'UNAUTHENTICATED'), 'Wrong worker purpose accepted')
+        report['workerPurposeBoundary'] = 'PASS'
+        return report
+
+if __name__ == '__main__':
+    t.main(description=__doc__, scenario='notification-delivery', local_cls=NotificationDeliveryLocal)

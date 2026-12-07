@@ -1,0 +1,106 @@
+# Native delivery (TAS-326)
+
+Профиль `tenant-storage` дополняет [admission/inbox TAS-325](TENANT-INBOX.md).
+Внешний контракт REST не меняется. Private RPC —
+[notification-native.proto](../grpc-common-lib/src/main/proto/v1/notification-native.proto).
+
+## Очереди и состояния
+
+`notification_delivery_requests` остаётся canonical tenant channel queue вместо второй
+копии `notification_deliveries`. Append-only native migration 0002 добавляет lease и
+attempt metadata. `invitation_email_deliveries` и `email_delivery_attempts` защищены FORCE
+RLS. Account security/control находятся в `account_message_deliveries`, private account
+commands — отдельно в `account_private_deliveries`.
+
+Claim ограничен 10 записями за очередь и компанию, использует SKIP LOCKED и двухминутный
+lease. Каждый reclaim повышает `lease_epoch`. Acceptance/completion требуют текущие
+id/tenant/epoch/state, непросроченный lease и короткий current authority grant.
+Network send выполняется вне SQL transactions. Stale completion ничего не меняет.
+После восьми попыток — FAILED; backoff 30 секунд с удвоением, максимум час.
+В SQL сохраняются только закрытые error codes, без exception text, email и SMTP body.
+
+PENDING означает durable request. Перед первым ordinary acceptance проверяются
+current switches и per-tenant preferences; preference lock и destination version fence
+находятся в одной acceptance transaction. ACCEPTED фиксирует конкретную операцию:
+ordinary switch off не отменяет её retry. Membership/project ACL либо current owner,
+контакт и Telegram binding version проверяются на каждой попытке. Изменённый адрес
+или binding не становится новым назначением старой очереди; доступ отозван — CANCELLED.
+Dependency failure даёт retry без send. Mandatory email не зависит от ordinary flags;
+его retry не создаёт новый inbox. Former owner получает CANCELLED; создание актуального
+notice для нового owner остаётся обязанностью billing producer и следующих billing задач.
+
+EMAIL и TELEGRAM завершаются независимо. Global Bot API throttle использует явный
+platform budget, не tenant fallback. Control replies не используют ordinary switches.
+Business email/Telegram содержит минимальный текст и явный tenant ID; данные issue и
+скрытый inbox не загружаются ради rendering. Account security использует отдельный текст.
+
+SMTP/Telegram имеют bounded network timeout. SMTP Message-ID стабилен по delivery UUID.
+При crash после фактического send до SQL completion возможна повторная внешняя отправка:
+это at-least-once, а не гарантия exactly-once. Lease/CAS обеспечивают единственный durable
+результат попытки. Реальная доставка в mailbox и Telegram provider этим контрактом не
+подтверждается фактом создания inbox/request.
+
+## Identity и запуск
+
+Каждый private RPC требует mTLS/message-bound JWS и current managed trust edge:
+
+| Method | Identity / purpose | Scope/action |
+| --- | --- | --- |
+| RunTenant | notification-service / NOTIFICATION_DELIVERY | Tenant, ровно notifications:deliver, runTenantNotificationDelivery |
+| RunAccount | notification-service / NOTIFICATION_DELIVERY | Global, ровно notifications:deliver, runAccountNotificationDelivery |
+| EnqueueTenantPrivate | tenant-service / NOTIFICATION_INGEST | Tenant, ровно notifications:publish, enqueueTenantPrivateDelivery |
+| EnqueueAccountPrivate | auth-service / NOTIFICATION_INGEST | Global, ровно notifications:publish, enqueueAccountPrivateDelivery |
+| PrivateDeliverySourceService.Prepare на producer | notification-service / NOTIFICATION_DELIVERY | Тот же tenant либо global, ровно notifications:prepare, preparePrivateNotificationDelivery |
+
+Worker не использует пользовательский assertion из исходного события. Scheduler получает
+свежий managed SERVICE context для каждого scope. Он включается явным
+`notification.native-delivery.scheduler-enabled=true`; список компаний —
+`notification.native-delivery.tenants=<uuid>,<uuid>` (уникальные canonical UUID, максимум100).
+Без списка tenant обхода нет. Отдельный account проход имеет явный global purpose.
+Poll interval — `notification.native-delivery.poll-interval`, default1s.
+Native raw Kafka auto-start остаётся выключенным. Подпись producer в ingress — источник
+полномочия; JSON producerService и raw DLT не заменяют её. Replay использует исходные
+tenant/eventId через тот же signed ingress; receipt/hash conflict правила TAS-325 сохраняются.
+
+## Private producer contract
+
+Enqueue содержит только eventId, identityId приглашения/challenge, opaque UUID `secretRef`,
+purpose и expiry (в будущем, не более30 дней). Ключ включает tenant/producer/event/purpose/
+identity; идентичный повтор возвращает frozen receipt, изменённый payload даёт конфликт.
+Одинаковый email в разных компаниях не объединяет invitations. Токен/email не кладутся в
+общий domain event, receipt или delivery queue.
+
+Допустимые tenant purposes: TENANT_INVITATION, OWNER_CONFIRMATION. Global purposes:
+ACCOUNT_RECOVERY, ACCOUNT_CONFIRMATION, ADMIN_LOGIN. Перед каждой отправкой worker вызывает
+producer Prepare: producer обязан проверить exact SERVICE identity/purpose/scope,
+current owned invitation/challenge, recipient/contact, membership/lifecycle/owner где применимо,
+one-time состояние и TTL. Prepare не погашает invitation/challenge: SMTP retry должен снова
+получать ту же действительную операцию, а погашение выполняет пользовательский confirm. Он возвращает те же delivery/event/identity/handle/purpose/tenant,
+active, expiry и короткий validUntil <=5 секунд, затем email и secret только по private RPC.
+Несовпадение любого identity field закрывает отправку. active=false/expiry терминальны.
+Private secret держится только в памяти transport и не попадает в logs/SQL/errors.
+
+Реализация producer для создания/отзыва invitation — TAS-335/339, для recovery — TAS-327,
+для login — TAS-328. Эти задачи используют опубликованный queue/source contract и closed
+purpose template; пока Prepare отсутствует/недоступен, worker делает bounded retry и не
+отправляет письмо по данным события. Успешный private source проверяется с fake source
+в PostgreSQL integration tests; его будущая реальная producer реализация здесь не заявлена.
+
+## Проверки и rollout
+
+```sh
+python3 scripts/harness.py check --module notification-service
+python3 scripts/harness/notification_delivery_e2e.py
+```
+
+Integration tests используют настоящую PostgreSQL/FORCE RLS и fake source/transport:
+A/B invitations, concurrent claim/reclaim, stale completion, TTL, source identity conflict,
+contact/owner/project revoke, accepted-before-off, budgets и независимость каналов.
+Owned E2E поднимает собранные приложения с mTLS/current primaries и собственный fake SMTP;
+проверяет retry со стабильным Message-ID, отсутствие повторного inbox, current ACL перед send
+и неверный worker purpose. SMTP receiver возвращает только IDs/counts, без addresses/body.
+Telegram network и реальный private producer flow здесь не проверяются.
+
+Shared native rollout TAS-553 остаётся открытым. Merge в develop сам по себе не включает
+native profile/scheduler или trust edges на общем стенде. Classic схема/доставка сохраняются.
+Rollback выключает native scheduler и сохраняет БД/receipts; подключать classic к native БД нельзя.
