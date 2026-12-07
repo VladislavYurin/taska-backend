@@ -648,6 +648,25 @@ class TenantProvisioningIntegrationTest {
     assertEquals(
         created.getOperation(),
         read(created, OWNER, null, CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL));
+    var wrongScope =
+        TrustedTenantContext.newBuilder()
+            .setActorUserId(OWNER.toString())
+            .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL)
+            .setSessionId(UUID.randomUUID().toString())
+            .setAction("getTenantOperation")
+            .addScopes("account:read")
+            .build();
+    assertThrows(
+        DomainException.class,
+        () ->
+            RegistryTestContext.withClaims(
+                    wrongScope,
+                    registry.getOperation(
+                        GetTenantOperationRpcRequest.newBuilder()
+                            .setTenantId(created.getTenant().getId())
+                            .setOperationId(created.getOperation().getId())
+                            .build()))
+                .block(WAIT));
     assertEquals(
         created.getOperation(),
         read(created, OWNER, tenant, CredentialKind.CREDENTIAL_KIND_WEB_TENANT));

@@ -1,0 +1,536 @@
+package ru.taska.service;
+
+import com.google.protobuf.Message;
+import io.grpc.*;
+import io.grpc.stub.MetadataUtils;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.*;
+import ru.taska.config.props.GrpcClientProperties;
+import ru.taska.domain.GatewayContext;
+import ru.taska.security.tenant.*;
+
+/** Thin signed adapters; the existing owning services retain all mutation and ACL decisions. */
+@Service
+public class TenantManagementClient implements AutoCloseable {
+  private final ObjectProvider<RpcContextSecurity> security;
+  private final ObjectProvider<ManagedRpcTrust> trust;
+  private final ObjectProvider<TrustedRpcChannels> channels;
+  private final GrpcClientProperties properties;
+  private final String tenantHost, billingHost;
+  private final int tenantPort, billingPort;
+  private final Map<String, ManagedChannel> opened = new ConcurrentHashMap<>();
+
+  public TenantManagementClient(
+      ObjectProvider<RpcContextSecurity> security,
+      ObjectProvider<ManagedRpcTrust> trust,
+      ObjectProvider<TrustedRpcChannels> channels,
+      GrpcClientProperties properties,
+      @Value("${taska.rpc.trust.tenant-host:tenant-service}") String tenantHost,
+      @Value("${taska.rpc.trust.tenant-port:9099}") int tenantPort,
+      @Value("${taska.rpc.trust.billing-host:billing-service}") String billingHost,
+      @Value("${taska.rpc.trust.billing-port:9100}") int billingPort) {
+    this.security = security;
+    this.trust = trust;
+    this.channels = channels;
+    this.properties = properties;
+    this.tenantHost = tenantHost;
+    this.tenantPort = tenantPort;
+    this.billingHost = billingHost;
+    this.billingPort = billingPort;
+  }
+
+  private RpcContextSecurity guard() {
+    var result = security.getIfAvailable();
+    if (result == null)
+      throw Status.UNAVAILABLE.withDescription("Tenant RPC trust unavailable").asRuntimeException();
+    return result;
+  }
+
+  private Channel channel(String audience) {
+    return opened.computeIfAbsent(
+        audience,
+        name -> {
+          var factory = channels.getIfAvailable();
+          if (factory == null) throw Status.UNAVAILABLE.asRuntimeException();
+          return switch (name) {
+            case "tenant-service" -> factory.create(tenantHost, tenantPort, name);
+            case "billing-service" -> factory.create(billingHost, billingPort, name);
+            case "auth-service" ->
+                factory.create(
+                    properties.authService().host(), properties.authService().port(), name);
+            case "project-service" ->
+                factory.create(
+                    properties.projectService().host(), properties.projectService().port(), name);
+            case "issue-service" ->
+                factory.create(
+                    properties.issueService().host(), properties.issueService().port(), name);
+            default -> throw new IllegalArgumentException("Unsupported RPC audience");
+          };
+        });
+  }
+
+  private static VerifiedTenantContext parent(GatewayContext c) {
+    if (c.verified() == null) throw Status.UNAVAILABLE.asRuntimeException();
+    return c.verified();
+  }
+
+  private static void global(GatewayContext c) {
+    var p = parent(c);
+    var claims = RpcContextBridge.details(p).getContext();
+    if (p.tenantId() != null
+        || claims.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+        || !claims.hasSessionId()) throw denied("SESSION_REQUIRED");
+  }
+
+  private static void tenant(GatewayContext c, UUID tenant, boolean ownGlobal) {
+    var p = parent(c);
+    if (p.tenantId() == null && ownGlobal) {
+      global(c);
+      return;
+    }
+    if (p.tenantId() == null) throw denied("TENANT_REQUIRED");
+    if (!tenant.toString().equals(p.tenantId())) throw denied("TENANT_MISMATCH");
+  }
+
+  private static Set<String> scopes(GatewayContext c, boolean write, String globalScope) {
+    var p = parent(c);
+    if (p.tenantId() == null) return Set.of(globalScope);
+    if (!write) return Set.of("read");
+    return p.scopes().contains("read") ? Set.of("read", "write") : Set.of("write");
+  }
+
+  private <Q extends Message, R extends Message> Mono<R> call(
+      GatewayContext c,
+      String audience,
+      String action,
+      String rpc,
+      Set<String> scopes,
+      boolean tenantRequired,
+      boolean write,
+      Function<RequestContext, Q> request,
+      BiFunction<Q, ClientInterceptor, Mono<R>> invoke) {
+    return Mono.defer(
+            () -> {
+              var g = guard();
+              var p = parent(c);
+              if (!p.scopes().containsAll(scopes)) return Mono.error(denied("SCOPE_DENIED"));
+              var q = request.apply(g.delegate(p, audience, action, scopes));
+              return signed(
+                  g, p, q, rpc, new RpcContextSecurity.Policy(tenantRequired, write), invoke);
+            })
+        .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+  }
+
+  private <Q extends Message, R extends Message> Mono<R> signed(
+      RpcContextSecurity g,
+      VerifiedTenantContext p,
+      Q q,
+      String rpc,
+      RpcContextSecurity.Policy policy,
+      BiFunction<Q, ClientInterceptor, Mono<R>> invoke) {
+    return g.sign(p, q, rpc, policy)
+        .flatMap(
+            assertion -> {
+              var headers = new Metadata();
+              headers.put(
+                  Metadata.Key.of("x-taska-context", Metadata.ASCII_STRING_MARSHALLER), assertion);
+              return invoke.apply(q, MetadataUtils.newAttachHeadersInterceptor(headers));
+            });
+  }
+
+  private ReactorTenantServiceGrpc.ReactorTenantServiceStub tenants(ClientInterceptor auth) {
+    return ReactorTenantServiceGrpc.newReactorStub(channel("tenant-service"))
+        .withDeadlineAfter(10, TimeUnit.SECONDS)
+        .withInterceptors(auth);
+  }
+
+  private ReactorAuthSessionServiceGrpc.ReactorAuthSessionServiceStub sessions() {
+    return ReactorAuthSessionServiceGrpc.newReactorStub(channel("auth-service"))
+        .withDeadlineAfter(10, TimeUnit.SECONDS);
+  }
+
+  public Mono<AccessSession> createSession(
+      UUID tenant, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          global(c);
+          return call(
+                  c,
+                  "auth-service",
+                  "createTenantSession",
+                  AuthSessionServiceGrpc.getCreateTenantSessionMethod().getFullMethodName(),
+                  Set.of("tenants:select"),
+                  false,
+                  true,
+                  ctx ->
+                      CreateTenantSessionRpcRequest.newBuilder()
+                          .setContext(ctx)
+                          .setMutation(mutation)
+                          .setPayload(
+                              TenantSelectionRequest.newBuilder().setTenantId(tenant.toString()))
+                          .build(),
+                  (q, a) -> sessions().withInterceptors(a).createTenantSession(q))
+              .map(
+                  r -> {
+                    if (!r.hasTenantId() || !r.getTenantId().equals(tenant.toString()))
+                      throw Status.UNAVAILABLE.asRuntimeException();
+                    return r;
+                  });
+        });
+  }
+
+  public Mono<com.google.protobuf.Empty> revokeSession(
+      UUID id, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          global(c);
+          return call(
+              c,
+              "auth-service",
+              "revokeTenantSession",
+              AuthSessionServiceGrpc.getRevokeTenantSessionMethod().getFullMethodName(),
+              Set.of("tenants:select"),
+              false,
+              true,
+              ctx ->
+                  RevokeTenantSessionRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setMutation(mutation)
+                      .setSessionId(id.toString())
+                      .build(),
+              (q, a) -> sessions().withInterceptors(a).revokeTenantSession(q));
+        });
+  }
+
+  public Mono<AccessSession> refresh(String token, MutationOptions mutation) {
+    return Mono.defer(
+            () -> {
+              guard();
+              return sessions()
+                  .refreshWebSession(
+                      RefreshWebSessionRpcRequest.newBuilder()
+                          .setMutation(mutation)
+                          .setPayload(RefreshSessionRequest.newBuilder().setRefreshToken(token))
+                          .build());
+            })
+        .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+  }
+
+  public Mono<CreateTenantResponse> createTenant(
+      String name, UUID plan, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          global(c);
+          return call(
+              c,
+              "tenant-service",
+              "createTenant",
+              TenantServiceGrpc.getCreateTenantMethod().getFullMethodName(),
+              Set.of("tenants:create"),
+              false,
+              true,
+              ctx ->
+                  CreateTenantRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setMutation(mutation)
+                      .setPayload(
+                          CreateTenantRequest.newBuilder()
+                              .setName(name)
+                              .setPlanVersionId(plan.toString()))
+                      .build(),
+              (q, a) -> tenants(a).createTenant(q));
+        });
+  }
+
+  public Mono<Tenant> cancel(
+      UUID id, boolean confirmed, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, true);
+          return call(
+              c,
+              "tenant-service",
+              "cancelTenantCreation",
+              TenantServiceGrpc.getCancelTenantCreationMethod().getFullMethodName(),
+              scopes(c, true, "tenants:create"),
+              false,
+              true,
+              ctx ->
+                  CancelTenantCreationRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setMutation(mutation)
+                      .setPayload(ConfirmedAction.newBuilder().setConfirmed(confirmed))
+                      .build(),
+              (q, a) -> tenants(a).cancelTenantCreation(q));
+        });
+  }
+
+  public Mono<Operation> operation(UUID id, UUID operation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, true);
+          return call(
+              c,
+              "tenant-service",
+              "getTenantOperation",
+              TenantServiceGrpc.getGetTenantOperationMethod().getFullMethodName(),
+              scopes(c, false, "tenants:select"),
+              false,
+              false,
+              ctx ->
+                  GetTenantOperationRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setOperationId(operation.toString())
+                      .build(),
+              (q, a) -> tenants(a).getTenantOperation(q));
+        });
+  }
+
+  public Mono<Membership> role(
+      UUID id,
+      UUID user,
+      ChangeMemberRoleRequest.RoleValue role,
+      MutationOptions mutation,
+      GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "tenant-service",
+              "setTenantMemberRole",
+              TenantServiceGrpc.getSetTenantMemberRoleMethod().getFullMethodName(),
+              scopes(c, true, ""),
+              true,
+              true,
+              ctx ->
+                  SetTenantMemberRoleRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setUserId(user.toString())
+                      .setMutation(mutation)
+                      .setPayload(ChangeMemberRoleRequest.newBuilder().setRole(role))
+                      .build(),
+              (q, a) -> tenants(a).setTenantMemberRole(q));
+        });
+  }
+
+  public Mono<Membership> state(
+      UUID id,
+      UUID user,
+      ChangeMemberStateRequest.StateValue state,
+      MutationOptions mutation,
+      GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "tenant-service",
+              "setTenantMemberState",
+              TenantServiceGrpc.getSetTenantMemberStateMethod().getFullMethodName(),
+              scopes(c, true, ""),
+              true,
+              true,
+              ctx ->
+                  SetTenantMemberStateRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setUserId(user.toString())
+                      .setMutation(mutation)
+                      .setPayload(ChangeMemberStateRequest.newBuilder().setState(state))
+                      .build(),
+              (q, a) -> tenants(a).setTenantMemberState(q));
+        });
+  }
+
+  public Mono<Operation> remove(UUID id, UUID user, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "tenant-service",
+              "removeTenantMember",
+              TenantServiceGrpc.getRemoveTenantMemberMethod().getFullMethodName(),
+              scopes(c, true, ""),
+              true,
+              true,
+              ctx ->
+                  RemoveTenantMemberRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setUserId(user.toString())
+                      .setMutation(mutation)
+                      .build(),
+              (q, a) -> tenants(a).removeTenantMember(q));
+        });
+  }
+
+  public Mono<Operation> leave(
+      UUID id, boolean confirmed, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "tenant-service",
+              "leaveTenant",
+              TenantServiceGrpc.getLeaveTenantMethod().getFullMethodName(),
+              scopes(c, true, ""),
+              true,
+              true,
+              ctx ->
+                  LeaveTenantRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setMutation(mutation)
+                      .setPayload(ConfirmedAction.newBuilder().setConfirmed(confirmed))
+                      .build(),
+              (q, a) -> tenants(a).leaveTenant(q));
+        });
+  }
+
+  public Mono<QuotaSnapshot> quotas(UUID id, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "tenant-service",
+              "getTenantQuotas",
+              TenantServiceGrpc.getGetTenantQuotasMethod().getFullMethodName(),
+              Set.of("read"),
+              true,
+              false,
+              ctx ->
+                  GetTenantQuotasRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .build(),
+              (q, a) -> tenants(a).getTenantQuotas(q));
+        });
+  }
+
+  public Mono<QuotaUsage> projectQuota(UUID id, UUID project, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "issue-service",
+              "getProjectTaskQuota",
+              ProjectQuotaReadServiceGrpc.getGetProjectTaskQuotaMethod().getFullMethodName(),
+              Set.of("read"),
+              true,
+              false,
+              ctx ->
+                  GetProjectTaskQuotaRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setProjectId(project.toString())
+                      .build(),
+              (q, a) ->
+                  ReactorProjectQuotaReadServiceGrpc.newReactorStub(channel("issue-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(a)
+                      .getProjectTaskQuota(q));
+        });
+  }
+
+  public Mono<Entitlement> entitlement(UUID id, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "getEntitlement",
+              BillingServiceGrpc.getGetEntitlementMethod().getFullMethodName(),
+              Set.of("read"),
+              true,
+              false,
+              ctx ->
+                  GetEntitlementRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .build(),
+              (q, a) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(a)
+                      .getEntitlement(q));
+        });
+  }
+
+  public Mono<PlanVersionPage> plans(String cursor, int limit) {
+    return Mono.defer(
+            () -> {
+              if (limit < 1
+                  || limit > 100
+                  || (cursor != null && (cursor.isEmpty() || cursor.length() > 2048)))
+                return Mono.error(
+                    new ru.taska.exception.DomainException(
+                        ru.taska.exception.DomainStatus.INVALID_ARGUMENT,
+                        "VALIDATION_FAILED",
+                        Map.of("code", "VALIDATION_FAILED")));
+              var g = guard();
+              var managed = trust.getIfAvailable();
+              if (managed == null) return Mono.error(Status.UNAVAILABLE.asRuntimeException());
+              var rpc = BillingServiceGrpc.getListBillingPlansMethod().getFullMethodName();
+              var policy = new RpcContextSecurity.Policy(false, false);
+              var page = PageRequest.newBuilder().setLimit(limit);
+              if (cursor != null) page.setCursor(cursor);
+              return new ManagedServiceContexts("api-gateway", managed, g)
+                  .authorize(
+                      "billing",
+                      "billing-service",
+                      rpc,
+                      "listBillingPlans",
+                      null,
+                      Set.of("read"),
+                      policy)
+                  .flatMap(
+                      p ->
+                          signed(
+                              g,
+                              p,
+                              ListBillingPlansRpcRequest.newBuilder()
+                                  .setContext(RpcContextBridge.details(p))
+                                  .setPage(page)
+                                  .build(),
+                              rpc,
+                              policy,
+                              (q, a) ->
+                                  ReactorBillingServiceGrpc.newReactorStub(
+                                          channel("billing-service"))
+                                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                                      .withInterceptors(a)
+                                      .listBillingPlans(q)));
+            })
+        .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+  }
+
+  private static StatusRuntimeException denied(String code) {
+    return Status.PERMISSION_DENIED
+        .withDescription(code)
+        .asRuntimeException(mapper.GrpcErrorDetails.encode(Map.of("code", code)));
+  }
+
+  @Override
+  public void close() {
+    opened.values().forEach(ManagedChannel::shutdownNow);
+  }
+}

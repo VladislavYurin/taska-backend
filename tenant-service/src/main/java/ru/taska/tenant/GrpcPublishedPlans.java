@@ -24,9 +24,19 @@ public final class GrpcPublishedPlans implements RegistryDependencies.PublishedP
   private final ReactorBillingServiceStub billing;
   private final RpcContextSecurity security;
   private final Clock clock;
+  private final ru.taska.security.tenant.ManagedServiceContexts contexts;
 
   public GrpcPublishedPlans(
       ReactorBillingServiceStub billing, RpcContextSecurity security, Clock clock) {
+    this(billing, security, clock, null);
+  }
+
+  public GrpcPublishedPlans(
+      ReactorBillingServiceStub billing,
+      RpcContextSecurity security,
+      Clock clock,
+      ru.taska.security.tenant.ManagedServiceContexts contexts) {
+    this.contexts = contexts;
     this.billing = billing;
     this.security = security;
     this.clock = clock;
@@ -54,26 +64,42 @@ public final class GrpcPublishedPlans implements RegistryDependencies.PublishedP
                           .setExpiresAt(now.plusSeconds(30).toString())
                           .setAssertionId(UUID.randomUUID().toString()))
                   .build();
-          var request =
-              ResolvePublishedPlanRpcRequest.newBuilder()
-                  .setContext(context)
-                  .setPlanVersionId(plan.toString())
-                  .build();
           String rpc = BillingServiceGrpc.getResolvePublishedPlanMethod().getFullMethodName();
           var policy = new RpcContextSecurity.Policy(false, false);
-          return security
-              .authorize(context, rpc, policy)
-              .flatMap(v -> security.sign(v, request, rpc, policy))
+          var authority =
+              contexts == null
+                  ? security.authorize(context, rpc, policy)
+                  : contexts.authorize(
+                      "billing",
+                      "billing-service",
+                      rpc,
+                      "resolvePublishedPlan",
+                      null,
+                      java.util.Set.of("read", "catalog:resolve"),
+                      policy);
+          return authority
               .flatMap(
-                  assertion -> {
-                    var headers = new Metadata();
-                    headers.put(
-                        Metadata.Key.of("x-taska-context", Metadata.ASCII_STRING_MARSHALLER),
-                        assertion);
-                    return billing
-                        .withDeadlineAfter(5, TimeUnit.SECONDS)
-                        .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers))
-                        .resolvePublishedPlan(request);
+                  v -> {
+                    var request =
+                        ResolvePublishedPlanRpcRequest.newBuilder()
+                            .setContext(ru.taska.security.tenant.RpcContextBridge.details(v))
+                            .setPlanVersionId(plan.toString())
+                            .build();
+                    return security
+                        .sign(v, request, rpc, policy)
+                        .flatMap(
+                            assertion -> {
+                              var headers = new Metadata();
+                              headers.put(
+                                  Metadata.Key.of(
+                                      "x-taska-context", Metadata.ASCII_STRING_MARSHALLER),
+                                  assertion);
+                              return billing
+                                  .withDeadlineAfter(5, TimeUnit.SECONDS)
+                                  .withInterceptors(
+                                      MetadataUtils.newAttachHeadersInterceptor(headers))
+                                  .resolvePublishedPlan(request);
+                            });
                   })
               .onErrorMap(
                   e ->

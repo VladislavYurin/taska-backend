@@ -28,6 +28,9 @@ class ProjectDeletionLocal(AttachmentLifecycleLocal):
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
         kinds, scopes = ['WEB_TENANT', 'USER_PAT'], ['read', 'write']
+        # Shared operation route first asks the tenant owner, then project owner on NOT_FOUND.
+        self.edge('api-gateway', 'tenant-service', 'ru.taska.b2b.v1.TenantService/GetTenantOperation',
+                  'getTenantOperation', kinds, ['read'])
         for method, action in [('DeleteProject', 'deleteProject'), ('GetDeletion', 'getProjectDeletion')]:
             self.edge('api-gateway', 'project-service', 'ru.taska.b2b.v1.ProjectDeletionService/' + method, action, kinds, scopes)
         edges = [('project-service', 'project-service', 'ProjectDeletionService', 'RecoverDeletion', 'recoverProjectDeletion'),

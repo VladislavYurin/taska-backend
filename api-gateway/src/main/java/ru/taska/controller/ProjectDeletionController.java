@@ -5,7 +5,6 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -94,15 +93,6 @@ public class ProjectDeletionController {
                               c));
             })
         .map(op -> ResponseEntity.accepted().body(response(op)));
-  }
-
-  @GetMapping("/api/v1/tenants/{tenantId}/operations/{operationId}")
-  public Mono<ResponseEntity<Map<String, Object>>> get(
-      @PathVariable UUID tenantId, @PathVariable UUID operationId, ServerWebExchange exchange) {
-    exchange.getResponse().getHeaders().setCacheControl("no-store");
-    return executor
-        .execute(exchange, EndpointSecurity.PROTECTED, c -> client.get(tenantId, operationId, c))
-        .map(op -> ResponseEntity.ok(response(op)));
   }
 
   private static Map<String, Object> response(Operation op) {

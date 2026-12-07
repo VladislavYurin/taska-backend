@@ -2,6 +2,7 @@ package ru.taska.filter;
 
 import io.grpc.Status;
 import java.util.Map;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import mapper.GrpcErrorDetails;
@@ -139,13 +140,6 @@ public class GatewayContextFactory {
       if (deletion.matches())
         return new TenantTarget(canonicalTenantId(deletion.group(1)), "deleteProject");
     }
-    if ("GET".equals(method)) {
-      var operation =
-          java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/operations/[^/]+$")
-              .matcher(path);
-      if (operation.matches())
-        return new TenantTarget(canonicalTenantId(operation.group(1)), "getProjectDeletion");
-    }
     if ("PUT".equals(method) || "DELETE".equals(method)) {
       var pause = java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/pause$").matcher(path);
       if (pause.matches())
@@ -175,12 +169,34 @@ public class GatewayContextFactory {
     }
   }
 
+  private static io.grpc.StatusRuntimeException denied(String code) {
+    return Status.PERMISSION_DENIED
+        .withDescription(code)
+        .asRuntimeException(GrpcErrorDetails.encode(Map.of("code", code)));
+  }
+
   private static boolean sameTenant(String bound, String supplied) {
     return canonicalTenantId(bound).equals(canonicalTenantId(supplied));
   }
 
   private Mono<GatewayContext> resolveTrustedUserContext(
       ServerWebExchange exchange, String requestId) {
+    return resolveTrustedUserContext(exchange, requestId, null);
+  }
+
+  /**
+   * A separate primary admin check for the PROJECT_DELETE fallback; never derives authority from
+   * URL.
+   */
+  public Mono<GatewayContext> projectOperationContext(
+      ServerWebExchange exchange, UUID tenant, String requestId) {
+    if (!trustedEnabled) return Mono.error(Status.UNAVAILABLE.asRuntimeException());
+    return resolveTrustedUserContext(
+        exchange, requestId, new TenantTarget(tenant.toString(), "getProjectDeletion"));
+  }
+
+  private Mono<GatewayContext> resolveTrustedUserContext(
+      ServerWebExchange exchange, String requestId, TenantTarget explicitTarget) {
     return Mono.defer(
         () -> {
           var stub = credentialStubs.getIfAvailable();
@@ -198,7 +214,7 @@ public class GatewayContextFactory {
           String token = bearerTokenExtractor.extract(exchange, requestId);
           String path = EndpointAccessPolicy.canonicalPath(exchange.getRequest());
           String method = exchange.getRequest().getMethod().name();
-          var target = tenantTarget(path, method);
+          var target = explicitTarget != null ? explicitTarget : tenantTarget(path, method);
           boolean tenantList = isTenantListPath(path, method);
           var credentialRequest =
               ru.taska.api.b2b.v1.ResolveGatewayCredentialRequest.newBuilder().setCredential(token);
@@ -217,11 +233,11 @@ public class GatewayContextFactory {
                             || binding.getCredentialKind()
                                 != ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
                             || !binding.getScopesList().contains("tenants:select")))
-                      return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
+                      return Mono.error(denied("SCOPE_DENIED"));
                     if (target != null
                         && (!binding.hasTenantId()
                             || !sameTenant(binding.getTenantId(), target.id())))
-                      return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
+                      return Mono.error(denied("TENANT_MISMATCH"));
                     if (target != null
                         && !binding
                             .getScopesList()
@@ -229,16 +245,14 @@ public class GatewayContextFactory {
                                 java.util.Set.of("getTenant", "getProjectDeletion")
                                         .contains(target.action())
                                     ? "read"
-                                    : "write"))
-                      return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
+                                    : "write")) return Mono.error(denied("SCOPE_DENIED"));
                     var suppliedTenants =
                         exchange.getRequest().getHeaders().getOrEmpty("X-Tenant-Id");
-                    if (suppliedTenants.size() > 1)
-                      return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
+                    if (suppliedTenants.size() > 1) return Mono.error(denied("TENANT_MISMATCH"));
                     String selected = exchange.getRequest().getHeaders().getFirst("X-Tenant-Id");
                     if (selected != null
                         && (!binding.hasTenantId() || !sameTenant(binding.getTenantId(), selected)))
-                      return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
+                      return Mono.error(denied("TENANT_MISMATCH"));
                     // A URL tenant is a target assertion, never an authority source.
                     var matcher =
                         java.util.regex.Pattern.compile(
@@ -247,7 +261,7 @@ public class GatewayContextFactory {
                     if (matcher.find()
                         && binding.hasTenantId()
                         && !sameTenant(binding.getTenantId(), matcher.group(1)))
-                      return Mono.error(Status.PERMISSION_DENIED.asRuntimeException());
+                      return Mono.error(denied("TENANT_MISMATCH"));
                     var channel =
                         markerVerifier.resolve(
                             exchange.getRequest(),

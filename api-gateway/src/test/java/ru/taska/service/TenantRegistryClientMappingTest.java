@@ -71,6 +71,29 @@ class TenantRegistryClientMappingTest {
   }
 
   @Test
+  void creationFieldsSurviveCommandsAndListProjection() {
+    var id = "00000000-0000-0000-0000-000000000001";
+    var operation = "00000000-0000-0000-0000-000000000002";
+    var plan = "00000000-0000-0000-0000-000000000003";
+    var value =
+        tenant(id)
+            .setCreationOperationId(operation)
+            .setPlanVersionId(plan)
+            .setCreationKind(Tenant.CreationKindValue.CREATION_KIND_FREE)
+            .build();
+    var command = TenantRegistryClient.toRestTenant(value);
+    var listed =
+        TenantRegistryClient.toRestPage(TenantPage.newBuilder().addItems(value).build(), 50)
+            .getItems()
+            .getFirst();
+    assertEquals(command, listed);
+    assertEquals(java.util.UUID.fromString(operation), command.getCreationOperationId());
+    assertEquals(java.util.UUID.fromString(plan), command.getPlanVersionId());
+    assertEquals("FREE", command.getCreationKind().getValue());
+    assertNull(TenantRegistryClient.toRestTenant(tenant(id).build()).getCreationOperationId());
+  }
+
+  @Test
   void malformedMembershipIsRejectedAsInvalidUpstreamResponse() {
     for (var invalid :
         new CallerMembership[] {

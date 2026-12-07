@@ -20,8 +20,10 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 @Profile("tenant-storage")
-@org.springframework.context.annotation.Import(
-    ru.taska.issuestorage.StorageQuotaOwnerGrpcService.class)
+@org.springframework.context.annotation.Import({
+  ru.taska.issuestorage.StorageQuotaOwnerGrpcService.class,
+  ru.taska.issuestorage.ProjectQuotaGrpcService.class
+})
 public class TenantStorageConfiguration {
   @Bean
   public liquibase.integration.spring.SpringLiquibase issueTenantLiquibase(
@@ -90,6 +92,30 @@ SELECT current_user='taska_issue_app' AND NOT
       org.springframework.beans.factory.ObjectProvider<ru.taska.issuestorage.IssueProjectCleanup>
           cleanups) {
     return (c, use, project) -> {
+      if (use == ru.taska.issuestorage.LifetimeTaskQuota.Use.READ_TENANT) {
+        var claims = ru.taska.security.tenant.RpcContextBridge.details(c).getContext();
+        boolean allowed =
+            c.tenantId() != null
+                && c.actorId() == null
+                && project == null
+                && "getTenantTaskQuotaSummary".equals(c.action())
+                && c.scopes().equals(java.util.Set.of("read"))
+                && claims.getCredentialKind()
+                    == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_SERVICE
+                && "tenant-service".equals(claims.getIssuerService())
+                && "issue-service".equals(claims.getAudienceService())
+                && "tenant-service".equals(claims.getServiceIdentity())
+                && "billing".equals(claims.getServicePurpose());
+        return allowed
+            ? reactor.core.publisher.Mono.just(
+                new ru.taska.issuestorage.LifetimeTaskQuota.Grant(false))
+            : reactor.core.publisher.Mono.error(
+                new ru.taska.exception.DomainException(
+                    ru.taska.exception.DomainStatus.PERMISSION_DENIED,
+                    "SCOPE_DENIED",
+                    java.util.Map.of("code", "SCOPE_DENIED")));
+      }
+
       if (use == ru.taska.issuestorage.LifetimeTaskQuota.Use.RETIRE) {
         var cleanup = cleanups.getIfAvailable();
         if (cleanup != null && project != null) return cleanup.retirement(c, project);

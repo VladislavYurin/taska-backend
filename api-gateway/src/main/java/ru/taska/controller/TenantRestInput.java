@@ -1,0 +1,111 @@
+package ru.taska.controller;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.MutationOptions;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Bounded strict JSON and unchanged mutation receipts at the public REST boundary. */
+final class TenantRestInput {
+  private static final JsonMapper JSON =
+      JsonMapper.builder()
+          .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+          .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+          .build();
+
+  static Mono<JsonNode> body(ServerWebExchange exchange, Set<String> fields) {
+    return DataBufferUtils.join(exchange.getRequest().getBody(), 16 * 1024)
+        .onErrorMap(
+            org.springframework.core.io.buffer.DataBufferLimitException.class,
+            e -> new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE))
+        .map(
+            buffer -> {
+              byte[] bytes = new byte[buffer.readableByteCount()];
+              try {
+                buffer.read(bytes);
+              } finally {
+                DataBufferUtils.release(buffer);
+              }
+              final JsonNode value;
+              try {
+                value = JSON.readTree(bytes);
+              } catch (RuntimeException error) {
+                throw invalid("body");
+              }
+              if (value == null || !value.isObject() || value.size() != fields.size())
+                throw invalid("body");
+              for (String field : value.propertyNames())
+                if (!fields.contains(field)) throw invalid(field);
+              return value;
+            })
+        .switchIfEmpty(Mono.error(invalid("body")));
+  }
+
+  static String text(JsonNode body, String field, int maximum) {
+    var value = body.get(field);
+    if (value == null
+        || !value.isTextual()
+        || value.asString().isBlank()
+        || value.asString().length() > maximum) throw invalid(field);
+    return value.asString();
+  }
+
+  static boolean confirmed(JsonNode body) {
+    if (!body.has("confirmed") || !body.get("confirmed").isBoolean()) throw invalid("confirmed");
+    return body.get("confirmed").asBoolean();
+  }
+
+  static UUID uuid(String raw, String field) {
+    try {
+      var id = UUID.fromString(raw);
+      if (!id.toString().equals(raw)) throw invalid(field);
+      return id;
+    } catch (IllegalArgumentException error) {
+      throw invalid(field);
+    }
+  }
+
+  static MutationOptions mutation(ServerWebExchange exchange, boolean version) {
+    var keys = exchange.getRequest().getHeaders().getOrEmpty("Idempotency-Key");
+    if (keys.size() != 1) throw invalid("Idempotency-Key");
+    var result =
+        MutationOptions.newBuilder()
+            .setIdempotencyKey(uuid(keys.getFirst(), "Idempotency-Key").toString());
+    if (version) {
+      var versions = exchange.getRequest().getHeaders().getOrEmpty("If-Match");
+      if (versions.isEmpty())
+        throw new DomainException(
+            DomainStatus.FAILED_PRECONDITION,
+            "VERSION_CONFLICT",
+            Map.of("code", "VERSION_CONFLICT"));
+      if (versions.size() != 1 || !versions.getFirst().matches("\"(?:0|[1-9][0-9]{0,18})\""))
+        throw invalid("If-Match");
+      String raw = versions.getFirst().substring(1, versions.getFirst().length() - 1);
+      try {
+        Long.parseLong(raw);
+      } catch (NumberFormatException e) {
+        throw invalid("If-Match");
+      }
+      result.setExpectedVersion(raw);
+    }
+    return result.build();
+  }
+
+  static DomainException invalid(String field) {
+    return new DomainException(
+        DomainStatus.INVALID_ARGUMENT,
+        "VALIDATION_FAILED",
+        Map.of("code", "VALIDATION_FAILED", "field", field));
+  }
+}

@@ -69,15 +69,22 @@ public final class GatewayCredentialResolver {
   }
 
   private static DomainException rejected() {
-    return new DomainException(DomainStatus.UNAUTHENTICATED, "AUTHENTICATION_REQUIRED");
+    return new DomainException(
+        DomainStatus.UNAUTHENTICATED,
+        "AUTHENTICATION_REQUIRED",
+        java.util.Map.of("code", "AUTHENTICATION_REQUIRED"));
   }
 
   private static DomainException tenantMismatch() {
-    return new DomainException(DomainStatus.PERMISSION_DENIED, "TENANT_MISMATCH");
+    return new DomainException(
+        DomainStatus.PERMISSION_DENIED,
+        "TENANT_MISMATCH",
+        java.util.Map.of("code", "TENANT_MISMATCH"));
   }
 
   private static DomainException scopeDenied() {
-    return new DomainException(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED");
+    return new DomainException(
+        DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED", java.util.Map.of("code", "SCOPE_DENIED"));
   }
 
   private static UUID id(String value) {
@@ -234,11 +241,15 @@ public final class GatewayCredentialResolver {
                           if (!"GLOBAL_ADMIN".equals(facts.globalRole()))
                             return Mono.error(
                                 new DomainException(
-                                    DomainStatus.PERMISSION_DENIED, "ADMIN_GRANT_REQUIRED"));
+                                    DomainStatus.PERMISSION_DENIED,
+                                    "ADMIN_GRANT_REQUIRED",
+                                    java.util.Map.of("code", "ADMIN_GRANT_REQUIRED")));
                           if (!"ADMIN_EMAIL_MFA".equals(facts.assurance()))
                             return Mono.error(
                                 new DomainException(
-                                    DomainStatus.PERMISSION_DENIED, "MFA_REQUIRED"));
+                                    DomainStatus.PERMISSION_DENIED,
+                                    "MFA_REQUIRED",
+                                    java.util.Map.of("code", "MFA_REQUIRED")));
                           var adminScope =
                               AdminScope.newBuilder()
                                   .setKind(AdminScope.KindValue.KIND_TENANT_SET)
@@ -287,7 +298,11 @@ public final class GatewayCredentialResolver {
             e ->
                 e instanceof org.springframework.dao.DataAccessException
                     || e instanceof io.r2dbc.spi.R2dbcException,
-            e -> new DomainException(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
+            e ->
+                new DomainException(
+                    DomainStatus.UNAVAILABLE,
+                    "DEPENDENCY_UNAVAILABLE",
+                    java.util.Map.of("code", "DEPENDENCY_UNAVAILABLE")));
   }
 
   private Mono<Long> membership(UUID tenant, UUID user, Long expected) {
@@ -296,12 +311,20 @@ public final class GatewayCredentialResolver {
         .timeout(Duration.ofSeconds(5))
         .onErrorMap(
             e -> !(e instanceof DomainException),
-            e -> new DomainException(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"))
+            e ->
+                new DomainException(
+                    DomainStatus.UNAVAILABLE,
+                    "DEPENDENCY_UNAVAILABLE",
+                    java.util.Map.of("code", "DEPENDENCY_UNAVAILABLE")))
         .switchIfEmpty(Mono.error(rejected()))
         .flatMap(
             g ->
                 g < 1 || (expected != null && !expected.equals(g))
-                    ? Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "TOKEN_REVOKED"))
+                    ? Mono.error(
+                        new DomainException(
+                            DomainStatus.UNAUTHENTICATED,
+                            "TOKEN_REVOKED",
+                            java.util.Map.of("code", "TOKEN_REVOKED")))
                     : Mono.just(g));
   }
 

@@ -127,7 +127,9 @@ public final class TenantProvisioning {
                     if (!"getTenantOperation".equals(v.action())
                         || v.actorId() == null
                         || !c.hasSessionId()
-                        || !v.scopes().contains("read")
+                        || !(global
+                            ? v.scopes().contains("tenants:select") || v.scopes().contains("read")
+                            : v.scopes().contains("read"))
                         || (!global && !scoped))
                       return Mono.error(fail(DomainStatus.PERMISSION_DENIED, "SESSION_REQUIRED"));
                     // Global sessions may inspect only their own accepted creation. They never mint

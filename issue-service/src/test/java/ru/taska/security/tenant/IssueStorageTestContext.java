@@ -3,13 +3,23 @@ package ru.taska.security.tenant;
 import java.util.Set;
 import java.util.UUID;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.TrustedTenantContext;
-import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.capability.TypeOperationAuthority;
 
 /** Only the test artifact can mint this authority; production must verify TAS-306 assertions. */
 public final class IssueStorageTestContext {
+  public static VerifiedTenantContext verified(TrustedTenantContext claims) {
+    return new VerifiedTenantContext(
+        claims.hasActorUserId() ? claims.getActorUserId() : null,
+        claims.hasTenantId() ? claims.getTenantId() : null,
+        UUID.randomUUID().toString(),
+        claims.getAction(),
+        Set.copyOf(claims.getScopesList()),
+        RequestContext.newBuilder().setContext(claims).build().toByteArray());
+  }
+
   /** Только тестовая authority: рабочий transport обязан проверить managed mTLS/JWS. */
   public static <T> Mono<T> recovering(UUID tenant, Mono<T> work) {
     var claims = TrustedTenantContext.newBuilder()
