@@ -479,4 +479,63 @@ class PasswordRecoveryStoreIntegrationTest {
     assertEquals("ARGON2", current);
     assertTrue(argon.matches("PreservedKdf1!", hash(user)));
   }
+
+  @Test
+  void staggeredSameKeyCompletionsAllReplayOneCommittedResult() {
+    var delivery = request(user);
+    UUID key = UUID.randomUUID();
+    var requests = new java.util.ArrayList<Mono<String>>();
+    for (int i = 0; i < 24; i++)
+      requests.add(
+          store
+              .complete(delivery.proof(), "Staggered1!", key, "192.0.2.2")
+              .thenReturn("OK")
+              .delaySubscription(Duration.ofMillis(i * 2L))
+              .subscribeOn(reactor.core.scheduler.Schedulers.parallel()));
+    var results = Flux.merge(requests).collectList().block(WAIT);
+    assertEquals(24, results.size());
+    assertTrue(results.stream().allMatch("OK"::equals));
+    assertEquals(2, count("SELECT auth_version FROM taska.users WHERE id='" + user + "'"));
+    assertEquals(2, count("SELECT password_version FROM taska.users WHERE id='" + user + "'"));
+    assertEquals(
+        1,
+        count("SELECT count(*) FROM taska.password_recovery_outbox WHERE kind='PASSWORD_CHANGED'"));
+  }
+
+  @Test
+  void invalidAndBlockedProofsDoNotHashPasswordOrClearAdministrativeBlock() {
+    var delivery = request(user);
+    String previous = hash(user);
+    var hashes = org.mockito.Mockito.mock(ru.taska.security.PasswordHashService.class);
+    var guarded =
+        new PasswordRecoveryStore(
+            db,
+            tx,
+            secrets,
+            new PasswordValidator(new PasswordPolicyProperties(8, 128, true, true, true)),
+            hashes,
+            clock);
+    String unknown = "pr1." + UUID.randomUUID() + "." + "A".repeat(43);
+    rejected(
+        "CONFIRMATION_EXPIRED",
+        guarded.complete(unknown, "Candidate1!", UUID.randomUUID(), "192.0.2.3"));
+    // Status alone must fence the proof, even for an administrative writer without generation bump.
+    sql("UPDATE taska.users SET status='BLOCKED' WHERE id='" + user + "'");
+    rejected(
+        "CONFIRMATION_EXPIRED",
+        guarded.complete(delivery.proof(), "Candidate1!", UUID.randomUUID(), "192.0.2.3"));
+    guarded.request(user + "@example.invalid", "192.0.2.3", UUID.randomUUID()).block(WAIT);
+    org.mockito.Mockito.verifyNoInteractions(hashes);
+    assertEquals(previous, hash(user));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.users WHERE id='"
+                + user
+                + "' AND status='BLOCKED' AND password_version=1"));
+    assertEquals(1, count("SELECT count(*) FROM taska.password_recovery_tokens"));
+    assertEquals(
+        0,
+        count("SELECT count(*) FROM taska.password_recovery_outbox WHERE kind='PASSWORD_CHANGED'"));
+  }
 }

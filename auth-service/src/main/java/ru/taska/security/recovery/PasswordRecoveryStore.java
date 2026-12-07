@@ -272,28 +272,51 @@ public final class PasswordRecoveryStore {
               || password.length() > 512)
             return Mono.error(error(DomainStatus.INVALID_ARGUMENT, "VALIDATION_FAILED"));
           Instant now = now();
+          // Admission commits independently, including rejected proofs and retries.
           return bucket("complete-ip", ip, 30, Duration.ofMinutes(1), now)
               .flatMap(
                   admitted ->
                       admitted
-                          ? replay(key, "COMPLETE", raw, password, now)
+                          ? preflight(key, raw, password)
                           : Mono.error(error(DomainStatus.RESOURCE_EXHAUSTED, "RATE_LIMITED")))
               .flatMap(
-                  done -> {
-                    if (done) return Mono.empty();
-                    return token(raw)
-                        .flatMap(
-                            observed ->
-                                db.sql("SELECT * FROM taska.users WHERE id=:id")
-                                    .bind("id", observed.get("user_id"))
-                                    .fetch()
-                                    .one()
-                                    .filter(user -> live(observed, user, now))
-                                    .switchIfEmpty(Mono.error(invalid()))
-                                    .then(encodePassword((UUID) observed.get("user_id"), password))
-                                    .flatMap(hash -> finish(observed, hash, key, raw, password)));
+                  check -> {
+                    if (check.completed()) return Mono.empty();
+                    // No SQL lock/transaction is retained while BCrypt/Argon2 consumes CPU.
+                    var observed = check.token();
+                    return encodePassword((UUID) observed.get("user_id"), password)
+                        .flatMap(hash -> finish(observed, hash, key, raw, password));
                   });
         });
+  }
+
+  private record RecoveryCheck(Map<String, Object> token, boolean completed) {
+    @Override
+    public String toString() {
+      return "RecoveryCheck[redacted]";
+    }
+  }
+
+  private Mono<RecoveryCheck> preflight(UUID key, String raw, String password) {
+    // Receipt and proof must be observed under the SAME key lock: otherwise a successful
+    // commit between two READ COMMITTED reads can look like a used proof without its receipt.
+    return keyLock(key)
+        .then(replay(key, "COMPLETE", raw, password, now()))
+        .flatMap(
+            done -> {
+              if (done) return Mono.just(new RecoveryCheck(null, true));
+              return token(raw)
+                  .flatMap(
+                      observed ->
+                          db.sql("SELECT * FROM taska.users WHERE id=:id")
+                              .bind("id", observed.get("user_id"))
+                              .fetch()
+                              .one()
+                              .filter(user -> live(observed, user, now()))
+                              .switchIfEmpty(Mono.error(invalid()))
+                              .map(user -> new RecoveryCheck(observed, false)));
+            })
+        .as(tx::transactional);
   }
 
   private record Encoded(String hash, HashingAlgorithm algorithm) {
@@ -385,16 +408,16 @@ public final class PasswordRecoveryStore {
         .bind("user", userId)
         .bind("hash", hash.hash())
         .bind("algorithm", hash.algorithm().name())
-        .bind("now",time(now))
+        .bind("now", time(now))
         .fetch()
         .rowsUpdated()
         .then(
             db.sql(
                     "UPDATE taska.users SET"
-                        + " auth_version=:v,password_version=:pv,status='ACTIVE',locked_until=NULL,updated_at=:now WHERE"
-                        + " id=:user")
+                        + " auth_version=:v,password_version=:pv,status='ACTIVE',locked_until=NULL,updated_at=:now"
+                        + " WHERE id=:user")
                 .bind("v", generation)
-                    .bind("pv",Math.addExact(number(user,"password_version"),1L))
+                .bind("pv", Math.addExact(number(user, "password_version"), 1L))
                 .bind("user", userId)
                 .bind("now", time(now))
                 .fetch()
