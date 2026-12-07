@@ -149,6 +149,8 @@ class NotificationInboxLocal(ProjectAclLocal):
             clients.append(client); projects.append(project)
         a, b = [item[0] for item in owners]
         first, second = clients
+        # Named scope for the worker scenario; independent of publish call order/replays.
+        self.notification_fixture = {'tenant_b': b, 'project_b': projects[1], 'recipient': member}
         prefs = '/api/v1/users/me/notification-preferences'
         inbox = '/api/v1/notifications'
         for client in clients:

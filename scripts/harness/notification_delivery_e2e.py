@@ -11,10 +11,6 @@ import trusted_rpc_e2e as t
 from notification_inbox_e2e import NotificationInboxLocal
 
 class NotificationDeliveryLocal(NotificationInboxLocal):
-    def __init__(self, *args):
-        super().__init__(*args)
-        self.observed_events = []
-
     def compose(self, *args, timeout=600, input_text=None):
         if self.compose_file.exists() and args and args[0] in ('create', 'up'):
             config = json.loads(self.compose_file.read_text())
@@ -45,21 +41,16 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
                           action, ['SERVICE'], ['notifications:deliver'], purpose, mode)
         self.refresh()
 
-    def publish(self, event, **params):
-        self.observed_events.append(event)
-        return super().publish(event, **params)
-
     def run_worker(self, tenant, **params):
         return self.probe('runTenant', 'notification-service', tenant=tenant,
                           purpose=params.pop('purpose', 'NOTIFICATION_DELIVERY'), **params)
 
     def scenarios(self):
         report = super().scenarios()
-        original = self.observed_events[1]
-        # B remains an active project member after inherited ACL/contact regression cases.
-        tenant = original['tenantId']
-        project = original['payload']['projectId']
-        user = original['payload']['reporterId']
+        # Named B scope remains active after the inherited A revocation scenarios.
+        tenant = self.notification_fixture['tenant_b']
+        project = self.notification_fixture['project_b']
+        user = self.notification_fixture['recipient']
         owner = self.sql('tenant_db', "SELECT owner_id FROM taska.tenants WHERE id='%s';" % tenant).strip()
         self.flag(owner, 'EMAIL', True, 101)
         self.flag(owner, 'INBOX', True, 101)
