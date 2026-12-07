@@ -2,22 +2,38 @@ package ru.taska.storage.versioned;
 
 import java.security.MessageDigest;
 import java.time.Duration;
-import java.util.*;
-import reactor.core.publisher.*;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.Objects;
+import java.util.function.Predicate;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
-import ru.taska.exception.*;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
 import software.amazon.awssdk.core.async.AsyncResponseTransformer;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
-import software.amazon.awssdk.services.s3.model.*;
+import software.amazon.awssdk.services.s3.model.BucketVersioningStatus;
+import software.amazon.awssdk.services.s3.model.DeleteMarkerEntry;
+import software.amazon.awssdk.services.s3.model.ObjectVersion;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 
 /** Additive pinned-version API. Legacy avatar consumers retain their own lifecycle and limits. */
 public final class S3VersionedObjects implements VersionedObjects {
   private final S3AsyncClient client;
   private final String bucket;
   private final Duration timeout;
+  private final Predicate<String> ownerKey;
 
   public S3VersionedObjects(S3AsyncClient client, String bucket, Duration timeout) {
+    this(client, bucket, timeout, key -> key.startsWith("tenant/"));
+  }
+
+  /** Отдельный владелец может задать собственный namespace без изменения политики вложений. */
+  public S3VersionedObjects(S3AsyncClient client, String bucket, Duration timeout,
+      Predicate<String> ownerKey) {
     this.client = Objects.requireNonNull(client);
+    this.ownerKey = Objects.requireNonNull(ownerKey);
     if (bucket == null
         || bucket.isBlank()
         || timeout == null
@@ -99,11 +115,13 @@ public final class S3VersionedObjects implements VersionedObjects {
   @Override
   public Mono<Void> deleteVersion(String key, String version) {
     valid(key, version);
-    return requireVersioning()
-        .then(
-            io(
-                Mono.fromFuture(
-                    () -> client.deleteObject(b -> b.bucket(bucket).key(key).versionId(version)))))
+    return requireVersioning().then(deleteListedVersion(key, version));
+  }
+
+  private Mono<Void> deleteListedVersion(String key, String version) {
+    if (version == null || version.isBlank())
+      return Mono.error(fail(DomainStatus.UNAVAILABLE, "OBJECT_DELETION_UNCONFIRMED"));
+    return io(Mono.fromFuture(() -> client.deleteObject(b -> b.bucket(bucket).key(key).versionId(version))))
         .then(absent(key, version))
         .flatMap(
             gone ->
@@ -129,7 +147,7 @@ public final class S3VersionedObjects implements VersionedObjects {
               for (DeleteMarkerEntry v : page.deleteMarkers())
                 if (key.equals(v.key())) ids.add(v.versionId());
               return Flux.fromIterable(ids)
-                  .concatMap(id -> deleteVersion(key, id))
+                  .concatMap(id -> deleteListedVersion(key, id))
                   .then(page.isTruncated() ? Mono.just(false) : absent(key, null));
             });
   }
@@ -179,16 +197,16 @@ public final class S3VersionedObjects implements VersionedObjects {
                     : fail(DomainStatus.UNAVAILABLE, "OBJECT_STORE_UNAVAILABLE"));
   }
 
-  private static void valid(String key, String version) {
+  private void valid(String key, String version) {
     validKey(key);
     if (version == null || version.isBlank() || "null".equals(version))
       throw fail(DomainStatus.INVALID_ARGUMENT, "PINNED_OBJECT_VERSION_REQUIRED");
   }
 
-  private static void validKey(String key) {
+  private void validKey(String key) {
     if (key == null
         || key.isBlank()
-        || !key.startsWith("tenant/")
+        || !ownerKey.test(key)
         || key.contains("..")
         || key.startsWith("/")
         || key.contains("\\"))

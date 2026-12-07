@@ -3,16 +3,23 @@ package ru.taska.service;
 import com.google.protobuf.Timestamp;
 import io.grpc.Status;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
-import ru.taska.api.auth.profile.v1.*;
+import ru.taska.api.auth.profile.v1.AvatarResponse;
+import ru.taska.api.auth.profile.v1.AvatarUploadAvailability;
+import ru.taska.api.auth.profile.v1.GetUserProfileRequest;
+import ru.taska.api.auth.profile.v1.GetUserProfileResponse;
+import ru.taska.api.auth.profile.v1.ReactorProfileServiceGrpc;
 import ru.taska.config.props.GrpcClientProperties;
-import ru.taska.domain.*;
+import ru.taska.domain.GatewayContext;
+import ru.taska.domain.GatewayTokenKind;
+import ru.taska.domain.GatewayUserContext;
+import ru.taska.domain.GatewayUserStatus;
+import ru.taska.domain.GlobalRole;
 import ru.taska.mapper.AuthMapper;
 import ru.taska.mapper.UserProfileMapper;
 import ru.taska.service.impl.UserServiceImpl;
@@ -24,7 +31,9 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 
 class UserServiceImplTest {
     private final ReactorProfileServiceGrpc.ReactorProfileServiceStub stub = Mockito.mock(ReactorProfileServiceGrpc.ReactorProfileServiceStub.class);
@@ -41,7 +50,7 @@ class UserServiceImplTest {
         Mockito.when(properties.authService()).thenReturn(authProperties);
         Mockito.when(authProperties.deadlineDuration()).thenReturn(Duration.ofSeconds(2));
         Mockito.when(stub.withDeadlineAfter(anyLong(), any(TimeUnit.class))).thenReturn(stub);
-        service = new UserServiceImpl(new AuthMapper(), new GrpcUserProfileServiceClient(stub, new UserProfileMapper(), properties));
+        service = new UserServiceImpl(new AuthMapper(), new GrpcUserProfileServiceClient(stub, new UserProfileMapper(), properties), new UserProfileMapper());
     }
 
     @Test
@@ -80,6 +89,27 @@ class UserServiceImplTest {
         Mockito.when(stub.getUserProfile(any(GetUserProfileRequest.class)))
                 .thenReturn(Mono.just(GetUserProfileResponse.getDefaultInstance()));
         assertCoreProfile(false);
+    }
+
+    @Test
+    void avatarCapabilityKeepsExistingImageAndDoesNotAdvertisePatWrites() {
+        var id = UUID.randomUUID().toString();
+        var avatar = AvatarResponse.newBuilder().setId(id).setDownloadUrl("https://storage/avatar");
+        var upload = AvatarUploadAvailability.newBuilder().setAllowed(true)
+                .setMaxSizeBytes(2_000_000).addContentTypes("image/png");
+        Mockito.when(stub.getUserProfile(any(GetUserProfileRequest.class)))
+                .thenReturn(Mono.just(GetUserProfileResponse.newBuilder().setAvatar(avatar)
+                        .setAvatarUpload(upload).build()));
+        var actor = context.userContext();
+        var pat = new GatewayContext("request", "gateway", GatewayUserContext.builder()
+                .userId(actor.userId()).email(actor.email()).displayName(actor.displayName())
+                .status(actor.status()).globalRole(actor.globalRole()).tokenKind(GatewayTokenKind.PAT).build());
+        StepVerifier.create(service.getMyInfo(pat)).assertNext(result -> {
+            assertThat(result.getAvatar().getId()).isEqualTo(id);
+            assertThat(result.getAvatar().getDownloadUrl()).isEqualTo("https://storage/avatar");
+            assertThat(result.getAvatarUpload().getAllowed()).isFalse();
+            assertThat(result.getAvatarUpload().getMaxSizeBytes()).isEqualTo(2_000_000);
+        }).verifyComplete();
     }
 
     @ParameterizedTest

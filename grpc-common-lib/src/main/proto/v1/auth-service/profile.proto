@@ -51,7 +51,7 @@ message DeleteMyAvatarRequestBody {
 
 /**
  * Запрос на подтверждение загрузки аватара.
- * После успешного вызова старый аватар пользователя удаляется из хранилища и базы данных.
+ * После замены прежний файл удаляется фоновой задачей.
  */
 message ConfirmAvatarUploadRequest {
   // TAS-316: untrusted until verified by the message-bound mTLS/JWS interceptor.
@@ -236,6 +236,16 @@ message GetUserProfileResponse {
    * Данные об аватаре пользователя. Может отсутствовать, если аватар не установлен.
    */
   optional AvatarResponse avatar = 1;
+  AvatarUploadAvailability avatar_upload = 2;
+  bool avatar_unavailable = 3;
+}
+
+message AvatarUploadAvailability {
+  bool allowed = 1;
+  repeated string disabled_flags = 2;
+  int64 max_size_bytes = 3;
+  repeated string content_types = 4;
+  bool unavailable = 5;
 }
 
 /**

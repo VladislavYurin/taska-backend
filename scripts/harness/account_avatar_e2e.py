@@ -1,0 +1,187 @@
+"""TAS-366: собственный native-контур для аватара с реальным Root и versioned S3."""
+import base64
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import zipfile
+
+import e2e as e
+import trusted_rpc_e2e as t
+from account_profile_e2e import AccountProfileLocal, profile_store
+
+
+class AccountAvatarLocal(AccountProfileLocal):
+    profile = '/api/v1/users/me'
+    avatar = profile + '/avatar'
+    bucket = 'e2e-avatars'
+    png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uUAAAAASUVORK5CYII=')
+
+    def prepare_extra_databases(self):
+        super().prepare_extra_databases()
+        for method, action in (('CreateAvatarUploadUrl', 'createAvatarUploadUrl'),
+                               ('ConfirmAvatarUpload', 'confirmAvatarUpload'),
+                               ('DeleteMyAvatar', 'deleteMyAvatar')):
+            rpc = 'ru.taska.profile.v1.ProfileService/' + method
+            self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_TENANT', 'USER_PAT'], ['read', 'write'])
+            self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_GLOBAL'],
+                      ['account:read', 'account:write'], mode='NONE')
+        self.refresh()
+        compose = json.loads(self.compose_file.read_text())
+        compose['services']['storage']['ports'] = ['127.0.0.1::9000']
+        e.private_json(self.compose_file, compose)
+        self.compose('up', '-d', '--no-deps', 'storage', timeout=180)
+        self.storage = 'http://' + self.compose('port', 'storage', '9000').strip()
+        auth_props = self.material / 'auth-service/application.properties'
+        auth_props.write_text(auth_props.read_text() + 'storage.public-url=' + self.storage
+                              + '\nstorage.bucket=' + self.bucket + '\ntaska.avatar.cleanup-delay=PT1S\n')
+        # Используем тот же SDK, который упакован в auth-service.
+        libraries = self.material / 'avatar-s3-libs'
+        libraries.mkdir(mode=0o700)
+        with zipfile.ZipFile(self.dir / 'jars/auth-service.jar') as archive:
+            for entry in archive.namelist():
+                if entry.startswith('BOOT-INF/lib/') and entry.endswith('.jar'):
+                    (libraries / entry.rsplit('/', 1)[1]).write_bytes(archive.read(entry))
+        params = self.material / 'avatar-s3.json'
+        env = compose['services']['auth-service']['environment']
+        e.private_json(params, {'endpoint': self.storage, 'bucket': self.bucket,
+                                'access': env['STORAGE_ACCESS_KEY'], 'secret': env['STORAGE_SECRET_KEY']})
+        e.run_command(['java', '--class-path', str(libraries / '*'),
+                       str(self.root / 'scripts/harness/AttachmentS3Fixture.java'), str(params)], self.root, 90,
+                      diagnostic_path=self.dir / 'avatar-storage-diagnostic.json')
+
+    def set_upload_flag(self, actor, value, version):
+        self.sql('tenant_db', """
+            INSERT INTO taska.platform_configuration_versions(key,version,value_type,value,effective_at,changed_by,created_at)
+            SELECT key,%d,value_type,'%s'::jsonb,now(),'%s',now()
+            FROM taska.platform_configuration_definitions WHERE key='AVATAR_UPLOAD'
+            """ % (version, str(value).lower(), actor))
+
+    def s3(self, method, url, status, content=None):
+        parsed = urllib.parse.urlsplit(url)
+        expected = urllib.parse.urlsplit(self.storage)
+        e.require((parsed.scheme, parsed.netloc) == (expected.scheme, expected.netloc)
+                  and parsed.path.startswith('/' + self.bucket + '/'), 'Чужой URL хранилища')
+        headers = {'Content-Type': 'image/png'} if content is not None else {}
+        request = urllib.request.Request(url, data=content, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=15) as result:
+                e.require(result.status in status, 'Неожиданный статус операции S3')
+                return result.read(2_000_001)
+        except urllib.error.HTTPError as error:
+            e.require(error.code in status, 'Операция S3 вернула HTTP %s' % error.code)
+            return None
+        except (urllib.error.URLError, TimeoutError):
+            raise e.Failure('Недоступен собственный endpoint S3') from None
+
+    def upload(self, client, content):
+        ticket = client.expect('POST', self.avatar + '/upload-url', 200,
+                               {'fileName': 'owned.png', 'contentType': 'image/png',
+                                'sizeBytes': len(content)}).json()
+        e.require(0 < ticket['expiresIn'] <= 300, 'Недопустимый срок PUT')
+        self.s3('PUT', ticket['uploadUrl'], (200,), content)
+        return {'objectKey': ticket['objectKey'], 'fileName': 'owned.png', 'contentType': 'image/png'}
+
+    def wait_upload_policy(self, client):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            response = client.request('GET', self.profile)
+            if response.status == 200:
+                capability = response.json().get('avatarUpload')
+                if capability and not capability['unavailable']:
+                    return capability
+            time.sleep(0.5)
+        raise e.Blocked('Источник политики аватара не стал доступен')
+
+    def scenarios(self):
+        actor, clients = self.seed()
+        tenant, owner = clients[0]
+        _, other = clients[1]
+        global_web = self.global_client(actor)
+        for company, client in clients:
+            self.sql('billing_db', """
+                INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode)
+                SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p
+                WHERE id='00000000-0000-8000-8000-000000000001'
+                """ % company)
+            self.ready_profile(client)
+        quota = self.sql('tenant_db', 'SELECT count(*) FROM taska.quota_reservations')
+        self.ready_profile(global_web)
+        capability = self.wait_upload_policy(owner)
+        e.require(capability['allowed'] and capability['maxSizeBytes'] == 2_000_000, 'Политика аватара не опубликована')
+        payload = self.upload(owner, self.png)
+        first = owner.expect('POST', self.avatar + '/confirm', 200, payload).json()
+        e.require(self.s3('GET', first['downloadUrl'], (200,)) == self.png, 'Ссылка не читает опубликованный файл')
+        for client in (other, global_web):
+            e.require(client.expect('GET', self.profile, 200).json()['avatar']['id'] == first['id'],
+                      'В разных контекстах опубликованы разные аватары')
+        limit = owner.expect('POST', self.avatar + '/upload-url', 400,
+                             {'fileName': 'too-large.png', 'contentType': 'image/png', 'sizeBytes': 2_000_001}).json()
+        e.require(limit['details']['maxSizeBytes'] == '2000000', 'Ответ не содержит лимит аватара')
+        invalid = self.upload(owner, b'not an image')
+        owner.expect('POST', self.avatar + '/confirm', 400, invalid)
+        e.require(owner.expect('GET', self.profile, 200).json()['avatar']['id'] == first['id'],
+                  'Невалидный файл заменил текущий аватар')
+        pending = self.upload(other, self.png)
+        self.set_upload_flag(actor, False, 2)
+        for request in (payload, pending):
+            refusal = owner.expect('POST', self.avatar + '/confirm', 403, request).json()
+            e.require(refusal['details']['code'] == 'CAPABILITY_DISABLED'
+                      and refusal['details']['disabledFlags'] == 'AVATAR_UPLOAD', 'Confirm не вернул причину AVATAR_UPLOAD')
+        profile = owner.expect('GET', self.profile, 200).json()
+        e.require(profile['avatar']['id'] == first['id'] and not profile['avatarUpload']['allowed']
+                  and profile['avatarUpload']['disabledFlags'] == ['AVATAR_UPLOAD'], 'Off изменил профиль')
+        self.set_upload_flag(actor, True, 3)
+        expired_id = uuid.UUID(invalid['objectKey'].split('/')[-2])
+        self.sql('auth_db', """
+            UPDATE taska.avatar_object_manifest
+            SET put_until=now()-interval '10 minutes',expires_at=now()-interval '2 minutes'
+            WHERE id='%s'
+            """ % expired_id)
+        owner.expect('POST', self.avatar + '/confirm', 404, invalid)
+        # Отказ в собственной БД после S3 copy. Повтор продолжает уже сохранённое намерение.
+        pending_id = uuid.UUID(pending['objectKey'].split('/')[-2])
+        self.sql('auth_db', "ALTER TABLE taska.user_avatars ADD CONSTRAINT fixture_avatar_fault CHECK (id <> '%s')" % pending_id)
+        try:
+            other.expect('POST', self.avatar + '/confirm', 500, pending)
+            e.require(self.sql('auth_db', "SELECT staging_version IS NOT NULL FROM taska.avatar_object_manifest WHERE id='%s'"
+                               % pending_id).strip() == 't', 'Версия не пережила отказ транзакции')
+            e.require(owner.expect('GET', self.profile, 200).json()['avatar']['id'] == first['id'],
+                      'Отказ транзакции потерял предыдущий аватар')
+        finally:
+            self.sql('auth_db', 'ALTER TABLE taska.user_avatars DROP CONSTRAINT fixture_avatar_fault')
+        second = other.expect('POST', self.avatar + '/confirm', 200, pending).json()
+        e.require(second['id'] != first['id'], 'Действующий intent не заменил аватар')
+        repeated = owner.expect('POST', self.avatar + '/confirm', 200, pending).json()
+        e.require(repeated['id'] == second['id'], 'Повтор подтвердил другой объект')
+        self.flag(actor, 'FREE_PERSONAL_API_TOKENS', True, 2)
+        token = owner.expect('POST', '/api/v1/account/tenant-tokens', 201,
+                             {'tenantId': tenant, 'name': 'Owned avatar probe', 'scopes': ['write'], 'expiresInDays': 30},
+                             {'Idempotency-Key': str(uuid.uuid4())}).json()
+        pat = e.Http(self.state['origin'], token['secret'])
+        denied = pat.expect('DELETE', self.avatar, 403).json()
+        e.require(denied['details']['reason'] == 'SESSION_REQUIRED', 'PAT изменяет аватар')
+        foreign = dict(pending, objectKey='global/users/' + str(uuid.uuid4()) + '/avatars/' + str(uuid.uuid4()) + '/staging')
+        owner.expect('POST', self.avatar + '/confirm', 404, foreign)
+        global_web.expect('DELETE', self.avatar, 204)
+        owner.expect('POST', self.avatar + '/confirm', 404, pending)
+        e.require(other.expect('GET', self.profile, 200).json()['avatar'] is None, 'Удалённый аватар восстановлен')
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if self.sql('auth_db', 'SELECT count(*) FROM taska.avatar_object_cleanup').strip() == '0':
+                break
+            time.sleep(0.5)
+        else:
+            raise e.Failure('Фоновая очистка не завершилась')
+        self.s3('GET', second['downloadUrl'], (404,))
+        e.require(quota == self.sql('tenant_db', 'SELECT count(*) FROM taska.quota_reservations'),
+                  'Аватар использовал tenant reservation')
+        return {'browserUpload': 'PASS', 'crossTenantProfile': 'PASS', 'flagOffAndReplay': 'PASS',
+                'validationAndCopyRecovery': 'PASS',
+                'sessionAndIntentBoundary': 'PASS', 'deleteAndCleanup': 'PASS', 'noTenantQuota': 'PASS'}
+
+
+if __name__ == '__main__':
+    t.main(local_cls=AccountAvatarLocal, scenario='account-avatar', store_factory=profile_store)

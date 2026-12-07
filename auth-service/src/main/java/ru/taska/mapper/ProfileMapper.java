@@ -3,6 +3,8 @@ package ru.taska.mapper;
 import com.google.protobuf.Timestamp;
 import org.springframework.stereotype.Component;
 import ru.taska.api.auth.profile.v1.AvatarResponse;
+import ru.taska.api.auth.profile.v1.AvatarUploadAvailability;
+import ru.taska.avatar.AvatarLimits;
 import ru.taska.api.auth.profile.v1.ConfirmAvatarUploadResponse;
 import ru.taska.api.auth.profile.v1.CreateAvatarUploadUrlResponse;
 import ru.taska.api.auth.profile.v1.GetAvatarDownloadUrlResponse;
@@ -15,20 +17,9 @@ import ru.taska.entity.UserAvatar;
 import ru.taska.storage.dto.PresignedUploadResult;
 
 import java.util.Objects;
-import java.util.UUID;
 
 @Component
 public class ProfileMapper {
-
-    public UserAvatar toUserAvatar(UUID userId, String objectKey, String fileName, String contentType, long sizeBytes) {
-        UserAvatar avatar = new UserAvatar();
-        avatar.setUserId(userId);
-        avatar.setObjectKey(objectKey);
-        avatar.setFileName(fileName);
-        avatar.setContentType(contentType);
-        avatar.setSizeBytes(sizeBytes);
-        return avatar;
-    }
 
     public ConfirmAvatarUploadResponse toConfirmAvatarUploadResponse(AvatarDto dto) {
         return ConfirmAvatarUploadResponse.newBuilder()
@@ -41,6 +32,7 @@ public class ProfileMapper {
                 .id(avatar.getId())
                 .userId(avatar.getUserId())
                 .objectKey(avatar.getObjectKey())
+                .objectVersion(avatar.getObjectVersion())
                 .fileName(avatar.getFileName())
                 .contentType(avatar.getContentType())
                 .sizeBytes(avatar.getSizeBytes())
@@ -50,7 +42,14 @@ public class ProfileMapper {
     }
 
     public GetUserProfileResponse toProto(UserProfileDto dto) {
-        GetUserProfileResponse.Builder builder = GetUserProfileResponse.newBuilder();
+        GetUserProfileResponse.Builder builder = GetUserProfileResponse.newBuilder()
+                .setAvatarUnavailable(dto.isAvatarUnavailable());
+        if (dto.getAvatarUpload() != null) {
+            var policy = dto.getAvatarUpload();
+            builder.setAvatarUpload(AvatarUploadAvailability.newBuilder().setAllowed(policy.allowed())
+                    .addAllDisabledFlags(policy.disabledFlags()).setUnavailable(policy.unavailable())
+                    .setMaxSizeBytes(dto.getMaxAvatarBytes()).addAllContentTypes(AvatarLimits.CONTENT_TYPES));
+        }
         if (dto.getAvatar() != null) {
             builder.setAvatar(toProto(dto.getAvatar()));
         }

@@ -5,8 +5,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import ru.taska.domain.GatewayContext;
+import ru.taska.domain.GatewayTokenKind;
+import ru.taska.domain.dto.AvatarUploadAvailabilityDto;
 import ru.taska.domain.dto.ValidateAccessTokenResponseDto;
 import ru.taska.mapper.AuthMapper;
+import ru.taska.mapper.UserProfileMapper;
 import ru.taska.service.UserService;
 import ru.taska.transport.grpc.GrpcUserProfileServiceClient;
 
@@ -17,6 +20,7 @@ public class UserServiceImpl implements UserService {
 
     private final AuthMapper authMapper;
     private final GrpcUserProfileServiceClient profileClient;
+    private final UserProfileMapper profileMapper;
 
     /**
      * Извлекает информацию о текущем пользователе из уже верифицированного контекста безопасности.
@@ -34,9 +38,17 @@ public class UserServiceImpl implements UserService {
         return Mono.defer(() -> {
             var response = authMapper.toValidateAccessTokenRestResponse(context.userContext());
             response.setAvatarUnavailable(false);
-            return Mono.defer(() -> profileClient.getUserProfileAvatar(context))
-                    .map(avatar -> {
-                        response.setAvatar(avatar);
+            return Mono.defer(() -> profileClient.getUserProfile(context))
+                    .map(profile -> {
+                        response.setAvatarUnavailable(profile.getAvatarUnavailable());
+                        if (profile.hasAvatar()) response.setAvatar(profileMapper.toAvatarDto(profile.getAvatar()));
+                        if (profile.hasAvatarUpload()) {
+                            var upload = profile.getAvatarUpload();
+                            response.setAvatarUpload(new AvatarUploadAvailabilityDto()
+                                    .allowed(context.userContext().tokenKind() == GatewayTokenKind.JWT && upload.getAllowed())
+                                    .disabledFlags(upload.getDisabledFlagsList()).maxSizeBytes(upload.getMaxSizeBytes())
+                                    .contentTypes(upload.getContentTypesList()).unavailable(upload.getUnavailable()));
+                        }
                         return response;
                     })
                     .defaultIfEmpty(response)

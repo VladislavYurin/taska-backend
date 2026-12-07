@@ -60,7 +60,7 @@ class UserProfileControllerTest {
     private static final String FILE_NAME = "avatar.png";
     private static final String CONTENT_TYPE = "image/png";
     private static final long SIZE_BYTES = 120000;
-    private static final long MAX_SIZE_BYTES = 2097152; // storage.max-file-size-bytes в auth-service
+    private static final long MAX_SIZE_BYTES = 2_000_000;
     private static final long EXPIRES_IN = 300;
     private static final String UPLOAD_URL = "https://s3.example.com/upload?X-Amz-Algorithm=...";
     private static final String DOWNLOAD_URL = "https://s3.example.com/download?X-Amz-Algorithm=...";
@@ -302,7 +302,9 @@ class UserProfileControllerTest {
                 .expectStatus().isBadRequest()
                 .expectHeader().exists("X-Request-Id")
                 .expectBody()
-                .jsonPath("$.code").isEqualTo("INVALID_ARGUMENT");
+                .jsonPath("$.code").isEqualTo("INVALID_ARGUMENT")
+                .jsonPath("$.details.reason").isEqualTo("AVATAR_SIZE_INVALID")
+                .jsonPath("$.details.maxSizeBytes").isEqualTo("2000000");
     }
 
     @Test
