@@ -209,6 +209,7 @@ class TenantIssueStorageIntegrationTest {
     catalogLimit.set(50);
     billingReads.set(0);
     restrictions.set(java.util.List.of());
+    sql("TRUNCATE taska.type_migration_fences,taska.type_migration_receipts");
     sql(
         "TRUNCATE"
             + " taska.task_lifetime_quota_state,taska.task_quota_outbox,taska.issue_authorization_audit,taska.project_cleanup_receipts,taska.project_cleanup_uploads,taska.storage_manifest_versions,taska.storage_quota_outbox");
@@ -290,6 +291,29 @@ class TenantIssueStorageIntegrationTest {
             .block(WAIT);
     assertNotNull(waiting);
     assertFalse(loser.isDone());
+  }
+
+  @Test
+  void typeMigrationFenceRejectsCreateWithoutNumberQuotaHistoryOrOutboxEffects() {
+    create(A,"before-fence");
+    UUID operation=UUID.randomUUID(), generation=UUID.randomUUID();
+    operator.sql("INSERT INTO taska.type_migration_receipts(tenant_id,operation_id,project_id,source_code,source_generation,command_hash,actor_user_id,actor_auth_version,membership_version,operation_fence,state,moved_count) VALUES(:t,:o,:p,'TASK',:g,repeat('0',64),:a,1,1,1,'APPLIED',0)")
+        .bind("t",A).bind("o",operation).bind("p",PROJECT).bind("g",generation).bind("a",ACTOR).then().block(WAIT);
+    operator.sql("INSERT INTO taska.type_migration_fences(tenant_id,project_id,issue_type,operation_id,generation,active) VALUES(:t,:p,'TASK',:o,:g,true)")
+        .bind("t",A).bind("p",PROJECT).bind("o",operation).bind("g",generation).then().block(WAIT);
+    assertEquals(DomainStatus.ABORTED,assertThrows(DomainException.class,()->create(A,"blocked-fence")).getStatus());
+    for(String table:List.of("issues","issue_history","outbox_events","idempotency_keys")) assertEquals(1L,count(table),table);
+    assertEquals(1L,lifetime(A,PROJECT));
+    assertEquals(1,create(B,"other-tenant").number());
+    as(A,ACTOR,"createIssue",tx.execute(db -> TypeMigrationFence.requireFree(db,A,PROJECT,List.of("BUG")))).block(WAIT);
+    operator.sql("UPDATE taska.type_migration_fences SET active=false WHERE tenant_id=:t AND operation_id=:o")
+        .bind("t",A).bind("o",operation).then().block(WAIT);
+    assertEquals(2,create(A,"blocked-fence").number());
+    assertEquals(2L,lifetime(A,PROJECT));
+    assertThrows(Exception.class,()->operator.sql("UPDATE taska.type_migration_fences SET active=true WHERE tenant_id=:t AND operation_id=:o")
+        .bind("t",A).bind("o",operation).then().block(WAIT));
+    assertThrows(Exception.class,()->operator.sql("UPDATE taska.type_migration_receipts SET moved_count=1 WHERE tenant_id=:t AND operation_id=:o")
+        .bind("t",A).bind("o",operation).then().block(WAIT));
   }
 
   @Test
@@ -723,6 +747,7 @@ class TenantIssueStorageIntegrationTest {
                     "project_labels",
                     "project_cleanup_receipts",
                     "project_cleanup_uploads",
+                    "type_migration_receipts", "type_migration_fences",
                     "issue_resource_identities",
                     "issue_comments",
                     "issue_worklogs",
@@ -749,7 +774,7 @@ class TenantIssueStorageIntegrationTest {
                 .safeIssueRuntime(factory(pg.getUsername(), pg.getPassword()))
                 .afterPropertiesSet());
     assertEquals(
-        12L,
+        13L,
         operator
             .sql("SELECT count(*) n FROM issue_liquibase.databasechangelog")
             .map((r, m) -> r.get("n", Long.class))

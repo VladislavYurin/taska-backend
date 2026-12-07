@@ -12,7 +12,64 @@ An ACTIVE tenant administrator/owner has effective `ADMIN` on every project in t
 
 Explicit project grants carry `root_membership_version`. Suspension/removal/reactivation or a Root role-generation change invalidates older grants; re-adding an ACTIVE same-company member records the new generation. Existing unversioned foundation grants are not assigned a guessed generation. Member/stats enrichment omits inactive or stale grants and uses a bounded private Auth profile read after primary membership checks. Profile DTOs retain optional fields; this narrow path supplies display name/email and does not activate the global native directory.
 
-Context includes the real type registry, workflow graph and project labels. A downstream failure fails the aggregate instead of fabricating empty facets. The private workflow/labels reads independently validate the delegated caller's current project access. Ordinary workflow CRUD, archive/restore and issue/label CRUD remain separate TAS-342, TAS-341 and TAS-343 work; type mutation activation is separate TAS-493 work.
+Context includes the real type registry, workflow graph and project labels. A downstream failure fails the aggregate instead of fabricating empty facets. The private workflow/labels reads independently validate the delegated caller's current project access. Ordinary workflow CRUD, archive/restore and issue/label CRUD are supplied by TAS-342, TAS-341 and TAS-343.
+
+## Native типы и capabilities — TAS-493
+
+Активированы metadata/reorder, создание с workflow binding и удаление с переносом
+issue. Публичный REST сохраняет [контракт TAS-433](../docs/tas-433-issue-type-deletion.md).
+Domain guard проверяет текущие primary credential facts, членство, project ACL,
+финансовые ограничения и configuration flags. TENANT_ADMIN получает эффективную
+роль ADMIN, но не финансовый bypass. Выключение configuration flags не запрещает
+чтение/использование существующего графа. Проверенный административный bypass
+сохраняет аудит и фактический usage; финансовый READ_ONLY допускает необратимое
+удаление проекта, а не archive.
+
+Реестр ограничен 5000 типами в соответствии с границей native читателя workflow;
+это техническое ограничение целостности, не тарифный paywall. Создание сверх
+границы возвращает `ISSUE_TYPE_REGISTRY_LIMIT` без intent или изменения реестра.
+
+Короткая project-транзакция сохраняет actor-bound intent, поколения типов и
+исходные actor/membership/grant generations. Workflow и issue RPC получают только
+ключ операции и читают команду у владельца. Создание публикует registry generation
+после APPLIED binding; удаление — после APPLIED issue receipt. Сеть не удерживает
+SQL-транзакции новых lifecycle handlers. После remote commit сбой завершения
+возвращает 503 PENDING с `operationId`; перенос обратно не выполняется.
+
+Gate остаётся активным до ACK освобождения issue fences и workflow pin.
+Необратимое удаление проекта требует свободный gate и не может удалить источник
+восстановления незавершённой операции. Терминальные receipts и workflow closures
+не переоткрываются; поздние Apply/Reserve не создают новую операцию.
+
+`taska.projects.type-recovery-tenants` — явный список UUID компаний, по умолчанию
+пустой, максимум 100. `taska.projects.type-recovery-interval` по умолчанию `30s`.
+Один проход компании выбирает максимум 20 операций старше 60 секунд и обновляет
+отметку попытки для ротации. Новый managed context использует purpose
+`provisioning`, identity `project-service`, scopes `read,write,type:recover`.
+Worker не имеет права нового Apply/Reserve: он отменяет неизвестное начало либо
+доводит прежний APPLIED receipt вперёд, включая отзыв исходного членства.
+
+Требуемые managed edges для этого purpose/identity:
+
+- project-service → project-service: `ProjectTypeOperations/Recover`;
+- project-service → workflow-service: `WorkflowCreatedTypeBinding/Cancel`,
+  `IssueTypeWorkflowReservation/Release`;
+- workflow-service → project-service: `ProjectIssueTypeCreationJournal/Get`,
+  `IssueTypeDeletionJournal/GetIntent`;
+- project-service → issue-service: `IssueTypeIssueMigration/Cancel`;
+- issue-service → project-service: `IssueTypeDeletionJournal/GetIntent`.
+
+У всех edges сохраняются tenant binding и отдельный `type:recover`; issuer
+меняется при делегировании, service identity остаётся `project-service`.
+Чтение журнала проверяет сохранённый tenant/project/operation и исходные поколения,
+а не подставляет текущего пользователя. Пропущенное grant generation старого
+intent не получает выдуманный backfill: такой proof отклоняется.
+
+Нужна согласованная выкладка project/workflow/issue с новыми миграциями и managed
+edges. Прежние native экземпляры, не соблюдающие fences, не должны оставаться
+writers этого контура. Legacy профиль не заменяется; stage этим изменением
+автоматически не активируется. Приёмка и границы доказательства —
+[owned E2E](../docs/testing/project-workflow-capabilities.md).
 
 ## Creation and recovery
 

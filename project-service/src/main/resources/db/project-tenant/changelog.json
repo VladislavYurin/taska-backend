@@ -452,6 +452,20 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "project-type-capabilities-0013",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "db/project-tenant/0013-type-capabilities.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

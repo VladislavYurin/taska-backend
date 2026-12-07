@@ -901,6 +901,16 @@ source head/tree, revisions JAR и cleanup. Результат отдельно�
 в ignored target; описание сценария не является отчётом PASS. Протокол и
 активация: [PROJECT-DELETION.md](../../project-service/PROJECT-DELETION.md).
 
+## Дополнительная приёмка capabilities проектов и workflow (TAS-493)
+
+`python3 scripts/harness/project_workflow_capabilities_e2e.py` проверяет финансовые
+отказы через REST и прямые RPC, сохранность данных и квот, effective project ADMIN,
+FREE без отдельного paywall, configuration flags без запрета прежнего графа,
+проверенную административную MFA/bypass с аудитом, archive без освобождения usage
+и project delete в READ_ONLY с однократным release. Это предметное дополнение к
+проектным/workflow сценариям и E2E-49, без заявления полного публичного покрытия.
+[Условия, проверяемые операции и cleanup](project-workflow-capabilities.md).
+
 
 ## E2E-50. Нативные поиск и доска с ACL компаний (TAS-344)
 

@@ -27,9 +27,26 @@ import ru.taska.security.tenant.RpcTrustBackend;
   TenantIssueGrpc.class,
   ru.taska.issuestorage.TenantAttachmentGrpc.class,
   ru.taska.issuestorage.AttachmentAdmissionGrpc.class,
-  ru.taska.issuestorage.IssueProjectCleanup.class
+  ru.taska.issuestorage.IssueProjectCleanup.class,
+  ru.taska.issuestorage.TenantTypeMigrationGrpc.class
 })
 public class IssueApiConfiguration {
+  @Bean
+  ru.taska.issuestorage.TenantTypeMigrationStore tenantTypeMigrationStore(
+      ConnectionFactory factory, tools.jackson.databind.ObjectMapper json) {
+    return new ru.taska.issuestorage.TenantTypeMigrationStore(
+        new TenantTransactionExecutor(factory), json, Clock.systemUTC());
+  }
+
+  @Bean
+  ru.taska.issuestorage.TenantTypeMigrationApi tenantTypeMigrationApi(
+      ru.taska.issuestorage.TenantTypeMigrationStore store,
+      TenantDecisionFacts facts,
+      ManagedDomainReads reads,
+      RpcContextSecurity security) {
+    return new ru.taska.issuestorage.TenantTypeMigrationApi(store, facts, reads, security);
+  }
+
   @Bean
   TenantDecisionFacts issueDecisionFacts(
       ConnectionFactory factory, ManagedDomainReads reads, RpcTrustBackend identity) {
