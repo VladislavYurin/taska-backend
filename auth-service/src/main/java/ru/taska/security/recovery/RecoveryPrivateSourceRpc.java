@@ -13,18 +13,30 @@ public class RecoveryPrivateSourceRpc
   private final PasswordRecoveryStore store;
   private final ru.taska.security.account.EmailChangeStore email;
 
+  private final ru.taska.security.account.AccountDeletionStore deletion;
+
   @org.springframework.beans.factory.annotation.Autowired
   public RecoveryPrivateSourceRpc(
-      PasswordRecoveryStore store, ru.taska.security.account.EmailChangeStore email) {
+      PasswordRecoveryStore store,
+      ru.taska.security.account.EmailChangeStore email,
+      ru.taska.security.account.AccountDeletionStore deletion) {
     this.store = store;
     this.email = email;
+    this.deletion = deletion;
   }
 
   public RecoveryPrivateSourceRpc(PasswordRecoveryStore store) {
-    this(store, null);
+    this(store, null, null);
+  }
+
+  public RecoveryPrivateSourceRpc(
+      PasswordRecoveryStore store, ru.taska.security.account.EmailChangeStore email) {
+    this(store, email, null);
   }
 
   private Mono<PreparedPrivateDelivery> prepareSource(PreparePrivateDeliveryRequest q) {
+    if (deletion != null && q.getPurpose() == PrivateDeliveryPurpose.DELETE_ACCOUNT)
+      return deletion.prepare(q);
     return email != null
             && (q.getPurpose() == PrivateDeliveryPurpose.CHANGE_EMAIL
                 || q.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)

@@ -1,0 +1,88 @@
+# Удаление глобального аккаунта — TAS-461
+
+Канонический [REST](../api-gateway/src/main/resources/static/openapi.yml) и
+внутренний [protobuf](../grpc-common-lib/src/main/proto/v1/account-deletion.proto).
+
+| Операция | REST | Успех |
+|---|---|---|
+| getAccountDeletionPrerequisites | GET /api/v1/account/deletion-prerequisites | 200 |
+| createAccountDeletionChallenge | POST /api/v1/account/deletion-challenges | 201 |
+| deleteAccount | POST /api/v1/account/deletion | 202 |
+
+Все операции требуют собственный WEB_GLOBAL/WEB_TENANT bearer. Gateway передаёт
+его только в закрытом service-signed RPC к auth, который самостоятельно проверяет
+текущую сессию. PAT/OAuth не дают self-service удаления. HTTP не принимает чужой
+actor/userId или внутренний context. Ответы имеют Cache-Control: no-store.
+
+Prerequisites учитывают весь registry и все членства: полные decimal counts,
+образцы до 1000 ID/имён и hasMore. Сначала ownership: PROVISIONING,
+AWAITING_PAYMENT, ACTIVE, AUTO_CLOSED и DELETING блокируют. Согласно TAS-557,
+DELETING ждёт DELETED после cleanup; OWNER_CANCELLED/DELETED не блокируют.
+Затем проверяется последний ACTIVE TENANT_ADMIN с исключением закрытых
+offboarding. Чужие pause/platform block/dispute не блокируют личную операцию.
+Пустой аккаунт получает 200 с нулевыми counts. channels содержит verified EMAIL
+и доступную прежнюю глобальную TELEGRAM binding. Без привязки Telegram start
+даёт 409 INVALID_STATE без email fallback.
+
+DELETE_ACCOUNT — отдельный purpose с account/auth/contact/password и destination
+versions. Код: 8 цифр, 10 минут, 5 ошибочных попыток. Start: не чаще 60 секунд,
+5/min/IP, 10/hour/account; новый challenge отменяет прежний. Код хранится как
+keyed proof и восстанавливается только в памяти private source; outbox содержит
+opaque references. Ошибочный код — 400 VALIDATION_FAILED с violations.code;
+пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED; чужой/использованный/заменённый
+challenge — 404. Повтор ошибочного code с тем же key/body не расходует попытку.
+Для POST обязателен UUID Idempotency-Key.
+
+Auth атомарно потребляет код и создаёт account_deletion_operations/ACCEPTED.
+Вне auth-транзакции tenant-service сохраняет account_offboarding fence после
+полного recheck. Writers создания компании, членств и передачи ownership берут
+user guards в UUID-порядке до tenant locks. Surviving admin count исключает
+закрытые offboarding и target; повтор close также проверяет весь набор.
+
+Перед tombstone auth перепроверяет текущую сессию/версии. Telegram primary lease
+не превышает 5 секунд: если он истёк в ожидании user lock, транзакция откатывается,
+binding перечитывается вне SQL. Один commit сохраняет users.account_deleted_at,
+BLOCKED, auth_version++, отзыв web/tenant/refresh сессий и access_closed_at.
+DB guard запрещает снимать tombstone или активировать такой аккаунт через unblock.
+
+Сохраняются membership_snapshot_version и steps; отмена guard сохраняет монотонные
+fence/version, старый release не открывает следующую операцию. После закрытия
+доступа internal state — REMOVING_MEMBERSHIPS.
+
+202 возвращается только после commit. Публичный RUNNING означает закрытый доступ и ещё
+незавершённую физическую очистку TAS-494/496/520. Durable operation/fence — точка
+передачи работы. Данные действующих компаний не удаляются этой командой.
+D253: активные копии ≤30 дней, backups ≤35 дней от capture; финансовые архивы и
+legal holds имеют отдельные правила. Операторские документы — TAS-482,
+rollout общего стенда — TAS-553. Ответ не подтверждает физическое стирание.
+
+После отсутствия ответа или 408/5xx/504 клиент повторяет **исходный bearer/body**
+с прежним либо новым ключом. До 24 часов exact hash/HMAC ранее проверенного
+запроса возвращает/продолжает ту же операцию после отзыва сессии, не ослабляя
+обычный credential resolver. Изменённый body (включая другой code) с прежним
+ключом получает 409 IDEMPOTENCY_CONFLICT; для новой попытки нужен новый ключ.
+Неопределённый ответ другого сервиса оставляет ACCEPTED без слепого TTL release.
+Известный отказ до tombstone сохраняет failureCode и снимает только собственный
+fence. Фоновое восстановление продолжает ACCEPTED и незавершённый release FAILED.
+
+Нужны native sessions, внешний AccountSecurityKeys key ring и managed mTLS/JWS.
+ACCOUNT_SECURITY edges: api-gateway→auth (read/write), auth→tenant (offboard),
+auth→notification (channels), auth→auth (dispatch). Private доставка использует
+прежние NOTIFICATION_INGEST/NOTIFICATION_DELIVERY edges. Опция
+taska.b2b.account-security.dispatch-enabled включает dispatch/recovery.
+Worker сверяет source, binding/bot version перед send и сохраняет общий Telegram
+rate limit. Ordinary opt-out не блокирует private code; смена/отвязка отменяет
+старое назначение без fallback. Код, bearer и raw destination не журналируются.
+
+[Матрица](../docs/agents/verification.md) выбирает module checks и явные IT.
+AccountDeletionStoreIntegrationTest покрывает PostgreSQL transitions/receipts/
+rollback/recovery/retention. TenantMembershipIntegrationTest — полный набор,
+RLS и admin races; прежние registry/ownership tests проверяют writers.
+NativeDeliveryIntegrationTest использует PostgreSQL и fake transport для Telegram.
+HTTP/RPC tests проверяют authority, shape и ошибки, включая mutation deadline 504.
+
+Owned E2E: `python3 scripts/harness/account_deletion_e2e.py` — REST→signed mTLS→
+auth/tenant PostgreSQL→private SMTP, concurrent retry, access closure и сохранность
+данных компаний. Унаследованы email-change/recovery/notification/plan-terms
+регрессии. Контейнеры/фикстуры собственные, cleanup проверяется отдельно.
+Runner не доказывает внешнюю доставку Telegram или физическую очистку.

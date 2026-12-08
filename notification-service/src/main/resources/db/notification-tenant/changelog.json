@@ -111,6 +111,21 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "notification-account-deletion-0004",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0004-account-deletion-purpose.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }
