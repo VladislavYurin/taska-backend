@@ -25,6 +25,10 @@ final class TenantRestInput {
           .build();
 
   static Mono<JsonNode> body(ServerWebExchange exchange, Set<String> fields) {
+    return body(exchange, fields, Set.of());
+  }
+
+  static Mono<JsonNode> body(ServerWebExchange exchange, Set<String> fields, Set<String> optional) {
     return DataBufferUtils.join(exchange.getRequest().getBody(), 16 * 1024)
         .onErrorMap(
             org.springframework.core.io.buffer.DataBufferLimitException.class,
@@ -43,10 +47,13 @@ final class TenantRestInput {
               } catch (RuntimeException error) {
                 throw invalid("body");
               }
-              if (value == null || !value.isObject() || value.size() != fields.size())
-                throw invalid("body");
+              if (value == null
+                  || !value.isObject()
+                  || value.size() < fields.size()
+                  || value.size() > fields.size() + optional.size()) throw invalid("body");
               for (String field : value.propertyNames())
-                if (!fields.contains(field)) throw invalid(field);
+                if (!fields.contains(field) && !optional.contains(field)) throw invalid(field);
+              for (String field : fields) if (!value.has(field)) throw invalid(field);
               return value;
             })
         .switchIfEmpty(Mono.error(invalid("body")));

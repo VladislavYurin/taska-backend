@@ -265,7 +265,10 @@ public class NativeDeliveryWorker {
                   || p.getEmail().length() > 320
                   || p.getEmail().contains("\r")
                   || p.getEmail().contains("\n")
-                  || p.getSecret().isBlank()
+                  || (p.getSecret().isBlank()
+                      && p.getPurpose() != PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)
+                  || (p.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY
+                      && (!p.getSecret().isEmpty() || !p.getActionUrl().isEmpty()))
                   || p.getSecret().length() > 4096)
                 return Mono.error(NativeNotificationPolicy.unavailable());
               String title =
@@ -274,6 +277,8 @@ public class NativeDeliveryWorker {
                     case OWNER_CONFIRMATION -> "Подтверждение действия владельца Taska";
                     case ACCOUNT_RECOVERY -> "Восстановление аккаунта Taska";
                     case ACCOUNT_CONFIRMATION -> "Подтверждение аккаунта Taska";
+                    case CHANGE_EMAIL -> "Подтверждение нового email Taska";
+                    case EMAIL_CHANGE_SECURITY -> "Email аккаунта Taska изменён";
                     case ADMIN_LOGIN -> "Подтверждение входа Taska";
                     default -> throw NativeNotificationPolicy.unavailable();
                   };
@@ -285,9 +290,12 @@ public class NativeDeliveryWorker {
                       p.getEmail(),
                       null,
                       title,
-                      (p.getActionUrl().isBlank()
-                              ? "Код или токен подтверждения: " + p.getSecret()
-                              : "Для восстановления пароля откройте ссылку: " + recoveryUrl(p))
+                      (p.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY
+                              ? "Email аккаунта Taska изменён. Если это сделали не вы, обратитесь в"
+                                    + " поддержку и проверьте безопасность аккаунта."
+                              : p.getActionUrl().isBlank()
+                                  ? "Код или токен подтверждения: " + p.getSecret()
+                                  : "Для восстановления пароля откройте ссылку: " + recoveryUrl(p))
                           + "\nСрок действия: "
                           + expiry
                           + (j.tenant() == null ? "" : "\nКомпания: " + j.tenant()),

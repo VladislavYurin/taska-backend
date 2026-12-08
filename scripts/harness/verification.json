@@ -241,7 +241,8 @@
           "TenantCapabilitiesControllerTest",
           "TrustedRpcConfigurationTest",
           "ManagedRpcStartupTest",
-          "PasswordRecoveryHttpTest"
+          "PasswordRecoveryHttpTest",
+          "AccountEmailChangeHttpTest"
         ],
         "noTestsReason": null
       },
@@ -289,7 +290,10 @@
           "RpcTrustControlBoundaryTest",
           "PasswordRecoveryStoreIntegrationTest",
           "PasswordRecoveryBoundaryTest",
-          "RecoverySecretsTest"
+          "RecoverySecretsTest",
+          "EmailChangeStoreIntegrationTest",
+          "AccountEmailChangeBoundaryTest",
+          "AccountSecurityKeysTest"
         ],
         "noTestsReason": null
       },
@@ -441,7 +445,9 @@
         "directory": "notification-service/target/surefire-reports",
         "selectors": [
           "*",
-          "TrustedNotificationScopeIntegrationTest"
+          "TrustedNotificationScopeIntegrationTest",
+          "NativeDeliveryIntegrationTest",
+          "NotificationChannelsIntegrationTest"
         ],
         "noTestsReason": null
       },

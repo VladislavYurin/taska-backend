@@ -1,0 +1,41 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+import "v1/tenant-registry.proto";
+import "google/protobuf/empty.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+message StartEmailChangeRequest {
+ RequestContext context = 100;
+ string new_email = 1;
+ string current_password = 2;
+ MutationOptions mutation = 3;
+ string client_address = 4; // trusted gateway, never public JSON
+}
+message ConfirmEmailChangeRequest {
+ RequestContext context = 100;
+ string challenge_id = 1;
+ string code = 2;
+ MutationOptions mutation = 3;
+}
+message ResendEmailChangeRequest {
+ RequestContext context = 100;
+ string challenge_id = 1;
+ MutationOptions mutation = 2;
+}
+message EmailChangeChallenge {
+ string challenge_id = 1;
+ string purpose = 2;
+ string expires_at = 3;
+ string delivery = 4;
+ string masked_destination = 5;
+ int32 retry_after_seconds = 6;
+}
+message RunEmailChangeOutboxRequest { RequestContext context = 100; }
+message EmailChangeOutboxResult { int32 dispatched = 1; }
+service AccountEmailChangeService {
+ rpc Start(StartEmailChangeRequest) returns (EmailChangeChallenge);
+ rpc Confirm(ConfirmEmailChangeRequest) returns (google.protobuf.Empty);
+ rpc Resend(ResendEmailChangeRequest) returns (EmailChangeChallenge);
+ rpc RunOutbox(RunEmailChangeOutboxRequest) returns (EmailChangeOutboxResult);
+}

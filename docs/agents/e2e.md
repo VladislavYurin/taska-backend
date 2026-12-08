@@ -248,3 +248,16 @@ password-recovery regressions. Live admission verifies the future inbox clock an
 frozen email retry. A separate historical-receipt fixture verifies due application,
 READ_ONLY and unchanged counters; mutable-clock PG tests cover the full calendar.
 See [plan terms](../../billing-service/PLAN-TERMS.md). No shared native activation.
+
+## Подтверждённая смена email (TAS-479)
+
+`python3 scripts/harness/account_email_change_e2e.py` запускает owned local контур
+с REST, mTLS/JWS, PostgreSQL и fake SMTP. Код извлекается только из nonce-защищённого
+почтового ящика. Проверяются fresh SOCIAL session fixture без пароля, code attempts и
+повтор ошибки, resend без продления срока, смена кода, параллельный same-key confirm,
+сохранение identity/сессий/memberships, отказ старого recovery proof и однократное
+уведомление прежнего адреса без кода/ссылки. Это не внешняя OAuth-provider проверка.
+Включены регрессии plan terms/recovery/native notifications. Password re-auth, GA,
+occupied email, expiry/versions/concurrent uniqueness покрывают PostgreSQL/RPC/HTTP
+тесты, их не следует выдавать за отдельные E2E сценарии. Общий стенд не переключается.
+После прерывания: `python3 scripts/harness/account_email_change_e2e.py --cleanup /absolute/path/to/state.json`.

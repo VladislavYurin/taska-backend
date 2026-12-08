@@ -27,6 +27,165 @@ servers:
     description: Current host
 
 paths:
+  /api/v1/account/email-changes:
+    post:
+      operationId: requestAccountEmailChange
+      summary: requestAccountEmailChange
+      tags: [Account]
+      x-pat-scope: session
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas: [TAS-479]
+      description: >-
+        Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
+        Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
+        Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
+        пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
+        Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний/исчерпанный resend — 429 RATE_LIMITED.
+        Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
+        Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailChangeStartRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmailChangeChallenge'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+        '504':
+          $ref: '#/components/responses/ErrorResponse'
+  /api/v1/account/email-changes/confirm:
+    post:
+      operationId: confirmAccountEmailChange
+      summary: confirmAccountEmailChange
+      tags: [Account]
+      x-pat-scope: session
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas: [TAS-479]
+      description: >-
+        Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
+        Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
+        Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
+        пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
+        Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний/исчерпанный resend — 429 RATE_LIMITED.
+        Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
+        Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailChangeCompleteRequest'
+      responses:
+        '204':
+          description: Success
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+        '504':
+          $ref: '#/components/responses/ErrorResponse'
+  /api/v1/account/email-changes/{challengeId}/resend:
+    post:
+      operationId: resendAccountEmailChange
+      summary: resendAccountEmailChange
+      tags: [Account]
+      x-pat-scope: session
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas: [TAS-479]
+      description: >-
+        Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
+        Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
+        Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
+        пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
+        Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний/исчерпанный resend — 429 RATE_LIMITED.
+        Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
+        Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      - name: challengeId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmailChangeChallenge'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+        '504':
+          $ref: '#/components/responses/ErrorResponse'
   /api/v1/auth/password-recovery:
     post:
       operationId: requestPasswordRecovery
@@ -6442,6 +6601,36 @@ components:
             $ref: '#/components/schemas/RestErrorResponse'
 
   schemas:
+    EmailChangeStartRequest:
+      type: object
+      additionalProperties: false
+      required: [newEmail]
+      properties:
+        newEmail: {type: string, format: email, maxLength: 320}
+        currentPassword:
+          type: string
+          minLength: 1
+          maxLength: 512
+          writeOnly: true
+          description: Обязательно при наличии PASSWORD credential, включая social session.
+    EmailChangeCompleteRequest:
+      type: object
+      additionalProperties: false
+      required: [challengeId, code]
+      properties:
+        challengeId: {type: string, format: uuid}
+        code: {type: string, minLength: 8, maxLength: 8, pattern: '^[0-9]{8}$', writeOnly: true}
+    EmailChangeChallenge:
+      type: object
+      additionalProperties: false
+      required: [challengeId, purpose, expiresAt, delivery, maskedDestination, retryAfterSeconds]
+      properties:
+        challengeId: {type: string, format: uuid}
+        purpose: {type: string, enum: [CHANGE_EMAIL]}
+        expiresAt: {type: string, format: date-time}
+        delivery: {type: string, enum: [EMAIL]}
+        maskedDestination: {type: string, minLength: 1, maxLength: 323}
+        retryAfterSeconds: {type: integer, minimum: 0, maximum: 60}
     TenantOAuthConsentRequestDto:
       type: object
       additionalProperties: false
@@ -9522,11 +9711,24 @@ components:
           format: int64
           minimum: 0
 
+    FieldViolation:
+      type: object
+      additionalProperties: false
+      required: [field, code, message]
+      properties:
+        field: {type: string, minLength: 1, maxLength: 200}
+        code: {type: string, minLength: 1, maxLength: 64}
+        message: {type: string, minLength: 1, maxLength: 300}
     RestErrorResponse:
       description: Ошибка API; details содержит необязательные машиночитаемые параметры ошибки.
       type: object
       required: [code, message]
       properties:
+        violations:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/FieldViolation'
         quota:
           $ref: '#/components/schemas/QuotaErrorDto'
         code:

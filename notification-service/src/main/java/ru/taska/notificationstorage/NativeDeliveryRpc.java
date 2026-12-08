@@ -70,7 +70,9 @@ public class NativeDeliveryRpc
                       : Set.of(
                               PrivateDeliveryPurpose.ACCOUNT_RECOVERY,
                               PrivateDeliveryPurpose.ACCOUNT_CONFIRMATION,
-                              PrivateDeliveryPurpose.ADMIN_LOGIN)
+                              PrivateDeliveryPurpose.ADMIN_LOGIN,
+                              PrivateDeliveryPurpose.CHANGE_EMAIL,
+                              PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)
                           .contains(r.getPurpose());
               if (!valid) throw invalid();
               String producer = tenant ? "tenant-service" : "auth-service";
