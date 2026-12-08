@@ -511,6 +511,39 @@ class NativeDeliveryIntegrationTest {
   }
 
   @Test
+  void changedEmailCodeAndSecretlessOldAddressNoticeUseSeparatePrivatePurposes() {
+    for (var purpose :
+        List.of(
+            PrivateDeliveryPurpose.CHANGE_EMAIL, PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)) {
+      var request = privateRequest(UUID.randomUUID()).toBuilder().setPurpose(purpose).build();
+      producer(null, rpc().enqueue(request, false));
+      var job = claim(null, NativeDeliveryStore.Queue.PRIVATE_ACCOUNT).getFirst();
+      org.mockito.Mockito.doAnswer(
+              i -> {
+                var prepared = prepared(i.getArgument(0)).toBuilder();
+                if (purpose == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)
+                  prepared.clearSecret().setEmail("old@example.test");
+                else prepared.setSecret("12345678").setEmail("new@example.test");
+                return Mono.just(prepared.build());
+              })
+          .when(source)
+          .prepare(any());
+      run(null, worker.attempt(job));
+      assertEquals("DELIVERED", status(job));
+    }
+    var messages = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport, times(2)).send(messages.capture());
+    assertEquals("new@example.test", messages.getAllValues().get(0).email());
+    assertTrue(messages.getAllValues().get(0).body().contains("12345678"));
+    var old = messages.getAllValues().get(1);
+    assertEquals("old@example.test", old.email());
+    assertFalse(old.body().contains("12345678"));
+    assertFalse(old.body().contains("new@example.test"));
+    assertFalse(old.body().contains("https://"));
+    assertEquals(0, count("account_notifications"));
+  }
+
+  @Test
   void wrongIdentityPurposeScopeAndMissingTenantAreDenied() {
     var r = privateRequest(UUID.randomUUID());
     for (var bad :
@@ -836,7 +869,7 @@ class NativeDeliveryIntegrationTest {
                 .createStatement()
                 .executeQuery("SELECT count(*) FROM notification_liquibase.databasechangelog")) {
           assertTrue(result.next());
-          assertEquals(2, result.getInt(1));
+          assertEquals(3, result.getInt(1));
         }
       }
 

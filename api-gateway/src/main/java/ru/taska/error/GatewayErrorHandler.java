@@ -108,6 +108,15 @@ public class GatewayErrorHandler {
       errorResponse.setTitle(httpStatus.getReasonPhrase());
     }
     errorResponse.setDetails(details.isEmpty() ? null : details);
+    String field = details.get("field");
+    if (problem
+        && "VALIDATION_FAILED".equals(code)
+        && field != null
+        && field.matches("[A-Za-z][A-Za-z0-9._-]{0,199}"))
+      errorResponse.setViolations(
+          java.util.List.of(
+              new ru.taska.domain.dto.FieldViolation(field, "INVALID_VALUE", "Invalid value")));
+
     if ("TASK_LIFETIME".equals(details.get("quotaKind"))) {
       try {
         long limit = Long.parseLong(details.getOrDefault("quotaLimit", "-1"));

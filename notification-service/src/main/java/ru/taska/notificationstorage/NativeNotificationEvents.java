@@ -400,7 +400,9 @@ public class NativeNotificationEvents implements NotificationEventHandler {
                                           event.id(),
                                           hash,
                                           contact,
-                                          notification,
+                                          type == EventType.USER_EMAIL_CHANGED
+                                              ? null
+                                              : notification,
                                           until)));
                 }));
   }

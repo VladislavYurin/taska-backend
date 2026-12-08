@@ -62,6 +62,8 @@ enum PrivateDeliveryPurpose {
   ACCOUNT_RECOVERY = 3;
   ACCOUNT_CONFIRMATION = 4;
   ADMIN_LOGIN = 5;
+  CHANGE_EMAIL = 6;
+  EMAIL_CHANGE_SECURITY = 7;
 }
 message EnqueuePrivateDeliveryRequest {
   RequestContext context = 100;

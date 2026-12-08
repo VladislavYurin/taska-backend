@@ -16,6 +16,7 @@ final class RestErrorContract {
           "/api/v1/auth/password-recovery(?:/complete)?",
           "/api/v1/auth/web-sessions(?:/refresh)?",
           "/api/v1/account/tenant-tokens",
+          "/api/v1/account/email-changes(?:/.*)?",
           "/api/v1/auth/tenant-oauth-consents");
 
   static boolean isUploadDependencyError(ServerWebExchange exchange, io.grpc.Status.Code status) {

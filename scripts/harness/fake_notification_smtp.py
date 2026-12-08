@@ -42,6 +42,7 @@ class SMTP(socketserver.StreamRequestHandler):
                         if mailbox_key:
                             part = message.get_body(preferencelist=('plain',)) if message.is_multipart() else message
                             mailbox.append({'messageId': entry['messageId'], 'to': str(message.get('To', '')),
+                                            'subject': str(message.get('Subject', '')),
                                             'body': part.get_content() if part else ''})
                             del mailbox[:-100]
                 self.wfile.write(b'451 temporary owned fixture\r\n' if fail else b'250 accepted\r\n')

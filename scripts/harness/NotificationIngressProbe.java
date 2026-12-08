@@ -177,6 +177,27 @@ public final class NotificationIngressProbe implements AutoCloseable {
         throw new IllegalStateException("Owner mismatch");
       return Map.of("verified", true);
     }
+    if (mode.equals("emailChangeOutbox")) {
+      String rpc = AccountEmailChangeServiceGrpc.getRunOutboxMethod().getFullMethodName();
+      var c =
+          context(
+              "auth-service",
+              rpc,
+              "runEmailChangeOutbox",
+              false,
+              "account-security:dispatch",
+              purpose);
+      var q =
+          RunEmailChangeOutboxRequest.newBuilder().setContext(RpcContextBridge.details(c)).build();
+      var result =
+          AccountEmailChangeServiceGrpc.newBlockingStub(target)
+              .withDeadlineAfter(25, TimeUnit.SECONDS)
+              .withInterceptors(
+                  MetadataUtils.newAttachHeadersInterceptor(
+                      headers(c, q, rpc, new RpcContextSecurity.Policy(false, false))))
+              .runOutbox(q);
+      return Map.of("dispatched", result.getDispatched());
+    }
     if (mode.equals("recoveryOutbox")) {
       String rpc = PasswordRecoveryServiceGrpc.getRunOutboxMethod().getFullMethodName();
       var c =

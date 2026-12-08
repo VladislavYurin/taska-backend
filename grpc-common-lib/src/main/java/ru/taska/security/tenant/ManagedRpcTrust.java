@@ -97,6 +97,7 @@ public final class ManagedRpcTrust implements RpcContextSecurity.Keys {
           "admin",
           "membership",
           "ACCOUNT_RECOVERY",
+          "ACCOUNT_SECURITY",
           "NOTIFICATION_DELIVERY",
           "NOTIFICATION_CONTACT",
           "NOTIFICATION_INGEST",

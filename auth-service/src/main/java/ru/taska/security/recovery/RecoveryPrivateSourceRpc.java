@@ -11,9 +11,25 @@ import ru.taska.security.tenant.RpcContextBridge;
 public class RecoveryPrivateSourceRpc
     extends ReactorPrivateDeliverySourceServiceGrpc.PrivateDeliverySourceServiceImplBase {
   private final PasswordRecoveryStore store;
+  private final ru.taska.security.account.EmailChangeStore email;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public RecoveryPrivateSourceRpc(
+      PasswordRecoveryStore store, ru.taska.security.account.EmailChangeStore email) {
+    this.store = store;
+    this.email = email;
+  }
 
   public RecoveryPrivateSourceRpc(PasswordRecoveryStore store) {
-    this.store = store;
+    this(store, null);
+  }
+
+  private Mono<PreparedPrivateDelivery> prepareSource(PreparePrivateDeliveryRequest q) {
+    return email != null
+            && (q.getPurpose() == PrivateDeliveryPurpose.CHANGE_EMAIL
+                || q.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)
+        ? email.prepare(q)
+        : store.prepare(q);
   }
 
   @Override
@@ -27,6 +43,6 @@ public class RecoveryPrivateSourceRpc
                             "NOTIFICATION_DELIVERY",
                             "preparePrivateNotificationDelivery",
                             "notifications:prepare")
-                        .then(Mono.defer(() -> store.prepare(q))))));
+                        .then(Mono.defer(() -> prepareSource(q))))));
   }
 }

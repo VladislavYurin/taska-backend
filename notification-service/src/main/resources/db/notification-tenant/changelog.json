@@ -96,6 +96,21 @@
         ],
         "runInTransaction": true
       }
+    },
+    {
+      "changeSet": {
+        "id": "notification-tenant-0003",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0003-email-change-purpose.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

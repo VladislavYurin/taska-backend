@@ -21,6 +21,7 @@ Harness объединяет инструкции, доступные инстр
 
 | Область | Владелец и точки входа | При изменении проверить |
 |---|---|---|
+| Смена email | [Email change](../../auth-service/EMAIL-CHANGE.md), auth/gateway/notification | Собственная web session/re-auth, contact version, bounded code/resend, single consume/receipt, прежний канал без секретов |
 | Восстановление пароля | [Global recovery](../../auth-service/PASSWORD-RECOVERY.md), `auth-service` / gateway | Purpose/TTL/current versions, atomic revoke, lost-response receipt, private delivery и owner-only passwordSet |
 | Внешний REST | `api-gateway`; [OpenAPI](../../api-gateway/src/main/resources/static/openapi.yml) | YAML/JSON parity, валидация, ошибки, ACL, downstream mapping |
 | Capabilities и причины | [Common evaluator](../security/capabilities.md), `grpc-common-lib` | Current role/grant/ACL, exact recovery allowlist, flags, no user-token admin bypass and retained integrity/audit |

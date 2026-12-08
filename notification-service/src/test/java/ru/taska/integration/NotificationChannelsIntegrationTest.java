@@ -54,6 +54,43 @@ class NotificationChannelsIntegrationTest extends AbstractIT {
     private UUID user;
 
     @Test
+    void versionedEmailChangedInvalidatesQueuedOldMailBeforePreferencesRead() {
+      var n =
+          notifications
+              .save(
+                  Notification.builder()
+                      .userId(user)
+                      .notificationType(NotificationType.ISSUE_CREATED)
+                      .title("Owned notice")
+                      .body("Safe text")
+                      .sourceEventId(UUID.randomUUID())
+                      .createdAt(Instant.now())
+                      .build())
+              .block(WAIT);
+      queue.enqueue(n).block(WAIT);
+      var payload = mapper.createObjectNode().put("userId", user.toString()).put("contactVersion", 2);
+      var event =
+          TaskaEvent.builder()
+              .id(UUID.randomUUID())
+              .aggregateId(user)
+              .aggregateType("User")
+              .eventType("UserEmailChanged")
+              .occurredAt(Instant.now())
+              .payload(payload)
+              .build();
+      handler.handle(event).then(handler.handle(event)).block(WAIT);
+      assertThat(text("SELECT status FROM taska.notification_deliveries")).isEqualTo("CANCELLED");
+      assertThat(count("taska.notifications")).isEqualTo(1);
+      queue.dispatchEmail().block(WAIT);
+      verify(mail, never()).send(any(MimeMessage.class));
+      assertThat(settings.get(user, "new@example.test").block(WAIT).email())
+          .isEqualTo("new@example.test");
+      settings.invalidateEmail(user, 1).block(WAIT);
+      assertThat(settings.get(user, "new@example.test").block(WAIT).email())
+          .isEqualTo("new@example.test");
+    }
+
+        @Test
     void archivedProjectNotificationTypeIsAcceptedByDatabase() {
         var saved=notifications.save(Notification.builder().userId(user).notificationType(NotificationType.PROJECT_ARCHIVED)
                 .title("Project archived").body("Business project was archived").projectId(UUID.randomUUID())
