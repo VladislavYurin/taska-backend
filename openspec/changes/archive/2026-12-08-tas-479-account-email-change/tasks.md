@@ -11,8 +11,8 @@
 
 ## 3. Интеграция и ревью
 
-- [ ] 3.1 Выполнить harness plan/doctor, нужные module/IT checks, owned signed local E2E с почтовой фикстурой и recovery regression; сверить свежие reports без необоснованного PASS.
-- [ ] 3.2 Создать отдельный PR TAS-479, исправить актуальные CI/AI/manual замечания, повторить затронутые E2E после final review и подтвердить отсутствие блокирующих замечаний.
+- [x] 3.1 Выполнить harness plan/doctor, нужные module/IT checks, owned signed local E2E с почтовой фикстурой и recovery regression; сверить свежие reports без необоснованного PASS.
+- [x] 3.2 Создать отдельный PR TAS-479, исправить актуальные CI/AI/manual замечания, повторить затронутые E2E после final review и подтвердить отсутствие блокирующих замечаний.
 
 ## Workflow follow-up
 

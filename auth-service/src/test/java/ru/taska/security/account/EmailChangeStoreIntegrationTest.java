@@ -537,4 +537,25 @@ class EmailChangeStoreIntegrationTest {
     assertEquals(
         0, count("SELECT count(*) FROM taska.email_change_outbox WHERE secret_ref IS NOT NULL"));
   }
+
+  @Test
+  void overlongBcryptReauthIsAFieldValidationWithoutSupersedingPending() {
+    var challenge = start();
+    for (String candidate : List.of("x".repeat(73), "\u0416".repeat(37))) {
+      var error =
+          fails(
+              "VALIDATION_FAILED",
+              store.start(
+                  user,
+                  session,
+                  "other@example.invalid",
+                  candidate,
+                  "127.0.0.4",
+                  UUID.randomUUID()));
+      assertEquals("currentPassword", error.getDetails().get("field"));
+      assertTrue(
+          prepared(challenge.getChallengeId(), PrivateDeliveryPurpose.CHANGE_EMAIL).getActive());
+      assertEquals(user + "@example.invalid", user().get("email"));
+    }
+  }
 }
