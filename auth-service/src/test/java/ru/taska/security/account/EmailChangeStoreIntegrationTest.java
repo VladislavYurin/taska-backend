@@ -453,4 +453,63 @@ class EmailChangeStoreIntegrationTest {
             user, session, "new@example.invalid", "Previous1!", "127.0.0.1", UUID.randomUUID()));
     assertEquals(0, count("SELECT count(*) FROM taska.email_change_challenges"));
   }
+
+  @Test
+  void socialReauthAgesWhileWaitingForUserLockAndIsRejectedBeforeIssue() throws Exception {
+    instant.updateAndGet(i -> i.plusSeconds(298));
+    var held = new java.util.concurrent.CountDownLatch(1);
+    var release = reactor.core.publisher.Sinks.<Void>one();
+    var blocker =
+        db.sql("SELECT id FROM taska.users WHERE id=:u FOR UPDATE")
+            .bind("u", other)
+            .fetch()
+            .one()
+            .doOnNext(ignored -> held.countDown())
+            .then(release.asMono())
+            .as(tx::transactional)
+            .toFuture();
+    java.util.concurrent.CompletableFuture<EmailChangeChallenge> pending = null;
+    try {
+      assertTrue(held.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      pending =
+          store
+              .start(
+                  other, otherSession, "locked@example.invalid", "", "127.0.0.2", UUID.randomUUID())
+              .toFuture();
+      long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+      while (count(
+              "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE"
+                  + " '%session_created%'")
+          == 0) {
+        if (System.nanoTime() > deadline) fail("Email command never reached the account lock");
+        Thread.sleep(10);
+      }
+      instant.updateAndGet(i -> i.plusSeconds(2));
+      release.tryEmitEmpty();
+      blocker.get(5, java.util.concurrent.TimeUnit.SECONDS);
+      fails("VALIDATION_FAILED", Mono.fromFuture(pending));
+      assertEquals(0, count("SELECT count(*) FROM taska.email_change_challenges"));
+    } finally {
+      release.tryEmitEmpty();
+      if (pending != null && !pending.isDone()) pending.cancel(true);
+    }
+  }
+
+  @Test
+  void cleanupRetainsOldAddressThroughEntireSecurityDeliveryWindow() {
+    var c = start();
+    String code = prepared(c.getChallengeId(), PrivateDeliveryPurpose.CHANGE_EMAIL).getSecret();
+    instant.updateAndGet(i -> i.plusSeconds(599));
+    confirm(c, code, UUID.randomUUID());
+    instant.updateAndGet(i -> i.plus(Duration.ofDays(7)).minusSeconds(1));
+    store.cleanup().block(WAIT);
+    assertTrue(
+        prepared(c.getChallengeId(), PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY).getActive());
+    assertEquals(1, count("SELECT count(*) FROM taska.email_change_challenges"));
+    instant.set(Instant.parse(c.getExpiresAt()).plus(Duration.ofDays(8)).plusSeconds(1));
+    store.cleanup().block(WAIT);
+    assertEquals(0, count("SELECT count(*) FROM taska.email_change_challenges"));
+    assertEquals(
+        0, count("SELECT count(*) FROM taska.email_change_outbox WHERE secret_ref IS NOT NULL"));
+  }
 }
