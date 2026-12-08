@@ -109,6 +109,9 @@ class AccountEmailChangeLocal(PlanTermsLocal):
         e.require(len([m for m in self.mailbox() if old in m['to'] and 'Email аккаунта' in m['subject']]) == 1, 'Retry duplicated security notice')
         event = self.sql('auth_db', "SELECT payload::text FROM taska.outbox_events WHERE aggregate_id='%s' AND event_type='UserEmailChanged';" % user)
         e.require('contactVersion' in event and '@' not in event and code not in event and second not in event, 'Lifecycle outbox exposed private material')
+
+        same = self.sql('auth_db', "SELECT count(*) FROM taska.email_change_outbox o JOIN taska.outbox_events e ON e.id=o.id WHERE o.user_id='%s' AND o.kind='EMAIL_CHANGED' AND (o.event_json::jsonb->>'occurredAt')::timestamptz=e.created_at;" % user).strip()
+        e.require(same == '1', 'Native and Kafka lifecycle envelopes disagree on occurrence time')
         report['emailChangeWebReauthResendAndPrivateCode'] = 'PASS'
         report['emailChangeSingleConsumeLostResponseAndStableIdentity'] = 'PASS'
         report['emailChangeOldAddressSecretlessNoticeAndStaleRecovery'] = 'PASS'

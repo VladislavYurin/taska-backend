@@ -4137,6 +4137,8 @@ components:
       - DEPENDENCY_UNAVAILABLE
       - POLICY_NOT_CONFIGURED
       - VALIDATION_FAILED
+      - EMAIL_IN_USE
+      - OPERATOR_REQUIRED
       - ACCOUNT_MISMATCH
     RestrictionCode:
       type: string

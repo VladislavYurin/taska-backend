@@ -639,9 +639,10 @@ public final class EmailChangeStore {
             ru.taska.event.TaskaEventContract.SCHEMA_VERSION);
     return db.sql(
             "SELECT"
-                + " set_config('taska.email_change_event_id',:event,true),set_config('taska.email_change_request_id',:key,true)")
+                + " set_config('taska.email_change_event_id',:event,true),set_config('taska.email_change_request_id',:key,true),set_config('taska.email_change_occurred_at',:occurred,true)")
         .bind("event", event.toString())
         .bind("key", key.toString())
+        .bind("occurred", now.toString())
         .fetch()
         .all()
         .then()
@@ -653,7 +654,7 @@ public final class EmailChangeStore {
         .then(
             db.sql(
                     "SELECT"
-                        + " set_config('taska.email_change_event_id','',true),set_config('taska.email_change_request_id','',true)")
+                        + " set_config('taska.email_change_event_id','',true),set_config('taska.email_change_request_id','',true),set_config('taska.email_change_occurred_at','',true)")
                 .fetch()
                 .all()
                 .then())

@@ -211,6 +211,31 @@ class EmailChangeStoreIntegrationTest {
     assertFalse(payload.contains("@"));
     assertFalse(payload.contains(p.getSecret()));
     assertTrue(payload.contains("contactVersion"));
+    var eventRow =
+        db.sql(
+                "SELECT e.*,o.event_json FROM taska.outbox_events e JOIN taska.email_change_outbox"
+                    + " o ON o.id=e.id WHERE e.aggregate_id=:u")
+            .bind("u", user)
+            .fetch()
+            .one()
+            .block(WAIT);
+    var json = tools.jackson.databind.json.JsonMapper.builder().build();
+    var kafka =
+        new ru.taska.mapper.OutboxEventMapper(json)
+            .toTaskaEvent(
+                ru.taska.entity.OutboxEvent.builder()
+                    .id((UUID) eventRow.get("id"))
+                    .aggregateType((String) eventRow.get("aggregate_type"))
+                    .aggregateId(user)
+                    .eventType((String) eventRow.get("event_type"))
+                    .requestId((String) eventRow.get("request_id"))
+                    .payload(json.readTree(payload))
+                    .createdAt(((java.time.OffsetDateTime) eventRow.get("created_at")).toInstant())
+                    .build());
+    assertEquals(
+        kafka,
+        json.readValue((String) eventRow.get("event_json"), ru.taska.event.TaskaEvent.class));
+
     fails(
         "RESOURCE_NOT_FOUND",
         store.confirm(

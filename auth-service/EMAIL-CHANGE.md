@@ -34,6 +34,7 @@ legacy signup; исторические дубликаты останавлив�
 При rotation сохранять прежние ключи минимум до конца receipt TTL (24 часа).
 
 Outbox содержит только opaque refs либо non-PII USER_EMAIL_CHANGED/contactVersion.
+Native ingress и Kafka outbox используют один canonical envelope, включая eventId и occurredAt.
 Private source подтверждает event/ref/purpose/revision и current versions, секрет существует
 только в памяти защищённого RPC и transport. После confirm отдельный EMAIL_CHANGE_SECURITY
 направляется на прежний зафиксированный email без кода/ссылки/нового адреса. Обычные

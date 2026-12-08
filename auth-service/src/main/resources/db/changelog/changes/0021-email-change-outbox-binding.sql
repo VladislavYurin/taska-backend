@@ -12,10 +12,11 @@ BEGIN
             INSERT INTO taska.outbox_events(aggregate_type,aggregate_id,event_type,payload,request_id)
             VALUES ('user',NEW.id,'UserEmailChanged',jsonb_build_object('userId',NEW.id,'email',NEW.email),'TAS-391-email-change');
         ELSE
-            INSERT INTO taska.outbox_events(id,aggregate_type,aggregate_id,event_type,payload,request_id)
+            INSERT INTO taska.outbox_events(id,aggregate_type,aggregate_id,event_type,payload,request_id,created_at)
             VALUES (bound_id::uuid,'User',NEW.id,'UserEmailChanged',
                 jsonb_build_object('userId',NEW.id,'contactVersion',NEW.contact_version),
-                current_setting('taska.email_change_request_id',true));
+                current_setting('taska.email_change_request_id',true),
+                current_setting('taska.email_change_occurred_at',true)::timestamptz);
         END IF;
     END IF;
     RETURN NEW;
