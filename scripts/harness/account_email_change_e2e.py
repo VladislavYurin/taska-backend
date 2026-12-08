@@ -39,7 +39,7 @@ class AccountEmailChangeLocal(PlanTermsLocal):
         self.refresh()
 
     def email_dispatch(self):
-        self.probe('emailChangeOutbox', 'auth-service', purpose='ACCOUNT_SECURITY')
+        self.probe('emailChangeOutbox', 'auth-service', targetService='auth-service', purpose='ACCOUNT_SECURITY')
         self.probe('runAccount', 'notification-service', purpose='NOTIFICATION_DELIVERY')
 
     def email_code(self, email):
