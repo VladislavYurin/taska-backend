@@ -620,6 +620,21 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "tenant-account-offboarding-0020",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0020-account-offboarding.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

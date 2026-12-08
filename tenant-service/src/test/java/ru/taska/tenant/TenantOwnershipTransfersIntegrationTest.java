@@ -482,4 +482,65 @@ class TenantOwnershipTransfersIntegrationTest {
             .one()
             .block(WAIT));
   }
+
+  void closeTargetAdmission() {
+    TenantMembershipIntegrationTest.operator
+        .sql(
+            "INSERT INTO taska.account_offboarding(user_id,operation_id,state)"
+                + " VALUES(:u,:o,'ADMISSION_CLOSED')")
+        .bind("u", SHARED)
+        .bind("o", UUID.randomUUID())
+        .fetch()
+        .rowsUpdated()
+        .block(WAIT);
+  }
+
+  @Test
+  void closedAccountCannotBeAdmittedAsNewOwner() {
+    closeTargetAdmission();
+    var failure =
+        assertThrows(
+            DomainException.class, () -> run(request(SHARED, UUID.randomUUID().toString(), 1)));
+    assertEquals("INVALID_STATE", failure.getMessage());
+    assertEquals(0, count("tenant_ownership_audit"));
+    org.mockito.Mockito.verify(billing, org.mockito.Mockito.never()).prepare(any(), any());
+  }
+
+  @Test
+  void targetClosingAdmissionDuringBillingCannotCommitRootOwnership() {
+    doAnswer(
+            invocation ->
+                TenantMembershipIntegrationTest.operator
+                    .sql(
+                        "INSERT INTO taska.account_offboarding(user_id,operation_id,state)"
+                            + " VALUES(:u,:o,'ADMISSION_CLOSED')")
+                    .bind("u", SHARED)
+                    .bind("o", UUID.randomUUID())
+                    .fetch()
+                    .rowsUpdated()
+                    .thenReturn(
+                        OwnershipTransferFence.newBuilder()
+                            .setTenantId(A.toString())
+                            .setOperationId(invocation.<UUID>getArgument(1).toString())
+                            .setOldOwnerId(OWNER.toString())
+                            .setOldOwnerVersion("1")
+                            .setEntitlementVersion("1")
+                            .setValidUntil(Instant.now().plusSeconds(20).toString())
+                            .build()))
+        .when(billing)
+        .prepare(any(), any());
+    var failure =
+        assertThrows(
+            DomainException.class, () -> run(request(SHARED, UUID.randomUUID().toString(), 1)));
+    assertEquals("INVALID_STATE", failure.getMessage());
+    assertEquals(0, count("tenant_ownership_audit"));
+    assertEquals(
+        OWNER,
+        TenantMembershipIntegrationTest.operator
+            .sql("SELECT owner_id FROM taska.tenants WHERE id=:t")
+            .bind("t", A)
+            .map((r, m) -> r.get("owner_id", UUID.class))
+            .one()
+            .block(WAIT));
+  }
 }

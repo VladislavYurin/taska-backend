@@ -380,10 +380,14 @@ public final class NativeDeliveryStore {
                           + q.table
                           + "("
                           + (q.tenant ? "tenant_id," : "")
-                          + "producer_service,source_event_id,identity_id,secret_ref,purpose,payload_hash,expires_at)"
+                          + "producer_service,source_event_id,identity_id,secret_ref,purpose,payload_hash,expires_at"
+                          + (q == Queue.PRIVATE_ACCOUNT ? ",channel" : "")
+                          + ")"
                           + " VALUES("
                           + (q.tenant ? ":t," : "")
-                          + ":p,:e,:identity,:ref,:purpose,:hash,:expires) ON CONFLICT DO NOTHING")
+                          + ":p,:e,:identity,:ref,:purpose,:hash,:expires"
+                          + (q == Queue.PRIVATE_ACCOUNT ? ",:channel" : "")
+                          + ") ON CONFLICT DO NOTHING")
                   .bind("p", producer)
                   .bind("e", UUID.fromString(r.getEventId()))
                   .bind("identity", UUID.fromString(r.getIdentityId()))
@@ -391,6 +395,8 @@ public final class NativeDeliveryStore {
                   .bind("purpose", r.getPurpose().name())
                   .bind("hash", hash)
                   .bind("expires", at(Instant.parse(r.getExpiresAt())));
+          if (q == Queue.PRIVATE_ACCOUNT)
+            s = s.bind("channel", r.getChannel().isEmpty() ? "EMAIL" : r.getChannel());
           if (q.tenant) s = s.bind("t", tenant);
           var read =
               db.sql(
@@ -437,7 +443,9 @@ public final class NativeDeliveryStore {
         p ? null : r.get("user_id", UUID.class),
         t ? r.get("project_id", UUID.class) : null,
         t ? r.get("issue_id", UUID.class) : null,
-        p ? "EMAIL" : r.get("channel", String.class),
+        q == Queue.PRIVATE_ACCOUNT
+            ? r.get("channel", String.class)
+            : p ? "EMAIL" : r.get("channel", String.class),
         r.get("purpose", String.class),
         !p && r.get("contact_version", Long.class) != null
             ? r.get("contact_version", Long.class)

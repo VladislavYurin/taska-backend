@@ -1854,121 +1854,169 @@ paths:
           $ref: '#/components/responses/Problem'
         '504':
           $ref: '#/components/responses/Problem'
-  /api/v1/account/deletion-prerequisites:
+  "/api/v1/account/deletion-prerequisites":
     get:
       operationId: getAccountDeletionPrerequisites
       summary: getAccountDeletionPrerequisites
       tags:
       - Account
+      x-pat-scope: session
       x-policy: WEB_ACCOUNT
       x-implementation-tas:
       - TAS-461
+      description: 'Текущая собственная web-сессия. Проверяются все компании: ownership
+        раньше последнего ACTIVE TENANT_ADMIN. DELETING и AUTO_CLOSED блокируют; OWNER_CANCELLED
+        и DELETED не блокируют. Чужие pause/block/dispute не блокируют личную операцию.'
+      security:
+      - bearerAuth: []
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/DeletionPrerequisites'
+                "$ref": "#/components/schemas/DeletionPrerequisites"
         '400':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '401':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '403':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '404':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
+        '409':
+          "$ref": "#/components/responses/ErrorResponse"
+        '422':
+          "$ref": "#/components/responses/ErrorResponse"
         '429':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '503':
-          $ref: '#/components/responses/Problem'
-      security:
-      - bearerAuth: []
-  /api/v1/account/deletion-challenges:
+          "$ref": "#/components/responses/ErrorResponse"
+        '504':
+          "$ref": "#/components/responses/ErrorResponse"
+  "/api/v1/account/deletion-challenges":
     post:
       operationId: createAccountDeletionChallenge
       summary: createAccountDeletionChallenge
       tags:
       - Account
+      x-pat-scope: session
       x-policy: WEB_ACCOUNT
       x-implementation-tas:
       - TAS-461
+      description: 'Текущая собственная web-сессия. Проверяются все компании: ownership
+        раньше последнего ACTIVE TENANT_ADMIN. DELETING и AUTO_CLOSED блокируют; OWNER_CANCELLED
+        и DELETED не блокируют. Чужие pause/block/dispute не блокируют личную операцию.
+        DELETE_ACCOUNT: 8 цифр, TTL 10 минут, 5 попыток. EMAIL — verified email; TELEGRAM
+        — прежняя глобальная привязка. Без fallback при изменении назначения. Новый
+        challenge отменяет прежний; start не чаще 60 секунд, 5/min/IP, 10/hour/account.
+        Неверный код — 400 с violations.code; пятая ошибка/expiry — 422; чужой/использованный/заменённый
+        challenge — 404.'
+      security:
+      - bearerAuth: []
       responses:
         '201':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ConfirmationChallenge'
+                "$ref": "#/components/schemas/AccountDeletionChallenge"
         '400':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '401':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '403':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '404':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '409':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '422':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '429':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '503':
-          $ref: '#/components/responses/Problem'
-      security:
-      - bearerAuth: []
+          "$ref": "#/components/responses/ErrorResponse"
+        '504':
+          "$ref": "#/components/responses/ErrorResponse"
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/DeletionChallengeRequest'
-  /api/v1/account/deletion:
+              "$ref": "#/components/schemas/DeletionChallengeRequest"
+  "/api/v1/account/deletion":
     post:
       operationId: deleteAccount
       summary: deleteAccount
       tags:
       - Account
+      x-pat-scope: session
       x-policy: WEB_ACCOUNT
       x-implementation-tas:
       - TAS-461
-      - TAS-494
+      description: 'Текущая собственная web-сессия. Проверяются все компании: ownership
+        раньше последнего ACTIVE TENANT_ADMIN. DELETING и AUTO_CLOSED блокируют; OWNER_CANCELLED
+        и DELETED не блокируют. Чужие pause/block/dispute не блокируют личную операцию.
+        DELETE_ACCOUNT: 8 цифр, TTL 10 минут, 5 попыток. EMAIL — verified email; TELEGRAM
+        — прежняя глобальная привязка. Без fallback при изменении назначения. Новый
+        challenge отменяет прежний; start не чаще 60 секунд, 5/min/IP, 10/hour/account.
+        Неверный код — 400 с violations.code; пятая ошибка/expiry — 422; чужой/использованный/заменённый
+        challenge — 404. 202 только после fence, полного recheck и атомарного tombstone/отзыва
+        доступа. RUNNING означает закрытый доступ и продолжающуюся очистку TAS-494/496/520.
+        После отсутствия ответа или 408/5xx/504 повторите исходный bearer/body с прежним
+        либо новым Idempotency-Key: 24 часа возвращается та же операция. Изменённый
+        body не переиспользует receipt. Данные действующих компаний не удаляются. D253:
+        активные копии ≤30 дней, backups ≤35 дней от capture; ответ не подтверждает
+        физическое стирание. Операторские финансовые документы — TAS-482; rollout —
+        TAS-553.'
+      security:
+      - bearerAuth: []
       responses:
         '202':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Operation'
+                "$ref": "#/components/schemas/Operation"
         '400':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '401':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '403':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '404':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '409':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '422':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '429':
-          $ref: '#/components/responses/Problem'
+          "$ref": "#/components/responses/ErrorResponse"
         '503':
-          $ref: '#/components/responses/Problem'
-      security:
-      - bearerAuth: []
+          "$ref": "#/components/responses/ErrorResponse"
+        '504':
+          "$ref": "#/components/responses/ErrorResponse"
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/DeleteAccountRequest'
+              "$ref": "#/components/schemas/DeleteAccountRequest"
   /api/v1/account/tenant-tokens:
     post:
       operationId: createTenantPersonalToken
@@ -5245,6 +5293,35 @@ components:
       - expiresAt
       - delivery
       - maskedDestination
+    AccountDeletionChallenge:
+      type: object
+      additionalProperties: false
+      required:
+      - challengeId
+      - purpose
+      - expiresAt
+      - delivery
+      - maskedDestination
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        purpose:
+          type: string
+          enum:
+          - DELETE_ACCOUNT
+        expiresAt:
+          type: string
+          format: date-time
+        delivery:
+          type: string
+          enum:
+          - EMAIL
+          - TELEGRAM
+        maskedDestination:
+          type: string
+          minLength: 1
+          maxLength: 323
     DeletionPrerequisites:
       type: object
       additionalProperties: false
@@ -5267,14 +5344,94 @@ components:
           type: boolean
         ownedTenantCount:
           type: string
-          pattern: ^(0|[1-9][0-9]{0,18})$
+          pattern: "^(0|[1-9][0-9]{0,18})$"
           maxLength: 19
         lastAdminTenantCount:
           type: string
-          pattern: ^(0|[1-9][0-9]{0,18})$
+          pattern: "^(0|[1-9][0-9]{0,18})$"
           maxLength: 19
         hasMore:
           type: boolean
+        reason:
+          type: string
+          maxLength: 64
+          enum:
+          - ''
+          - OWNER_MEMBERSHIP_PROTECTED
+          - LAST_ADMIN
+          - ACCOUNT_DELETING
+          - INVALID_STATE
+        channels:
+          type: array
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - channel
+            - maskedDestination
+            properties:
+              channel:
+                type: string
+                enum:
+                - EMAIL
+                - TELEGRAM
+              maskedDestination:
+                type: string
+                minLength: 1
+                maxLength: 323
+        ownedTenants:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - id
+            - name
+            - lifecycle
+            - resolutions
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+                maxLength: 128
+              lifecycle:
+                type: string
+                enum:
+                - PROVISIONING
+                - AWAITING_PAYMENT
+                - ACTIVE
+                - AUTO_CLOSED
+                - DELETING
+              resolutions:
+                type: array
+                maxItems: 3
+                items:
+                  type: string
+                  enum:
+                  - TRANSFER
+                  - DELETE
+                  - CANCEL_CREATION
+                  - WAIT_FOR_DELETION
+        lastAdminTenants:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - id
+            - name
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+                maxLength: 128
       required:
       - allowed
       - ownedTenantIds
@@ -5283,8 +5440,14 @@ components:
       - ownedTenantCount
       - lastAdminTenantCount
       - hasMore
-      description: Counts are complete authoritative counts. ID arrays are bounded samples up to1000; hasMore=true
-        if truncated, never interpreted as complete membership universe. Server checks all memberships on execution.
+      - reason
+      - channels
+      - ownedTenants
+      - lastAdminTenants
+      description: 'Текущая собственная web-сессия. Проверяются все компании: ownership
+        раньше последнего ACTIVE TENANT_ADMIN. DELETING и AUTO_CLOSED блокируют; OWNER_CANCELLED
+        и DELETED не блокируют. Чужие pause/block/dispute не блокируют личную операцию.
+        Counts are complete; samples are bounded to 1000.'
     DeletionChallengeRequest:
       type: object
       additionalProperties: false

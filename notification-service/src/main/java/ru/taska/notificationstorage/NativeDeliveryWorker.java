@@ -259,9 +259,13 @@ public class NativeDeliveryWorker {
               Instant deadline = Collections.min(List.of(until, expiry, j.expires(), lease));
               if (!Instant.now().isBefore(expiry) || !Instant.now().isBefore(j.expires()))
                 return Mono.error(suppressed("EXPIRED"));
-              if (!Instant.now().isBefore(deadline)
+              String channel = p.getChannel().isEmpty() ? "EMAIL" : p.getChannel();
+              boolean telegramPrivate = channel.equals("TELEGRAM");
+              if (!channel.equals(j.channel())
+                  || telegramPrivate && p.getPurpose() != PrivateDeliveryPurpose.DELETE_ACCOUNT
+                  || !Instant.now().isBefore(deadline)
                   || lease.isAfter(Instant.now().plusSeconds(5))
-                  || p.getEmail().isBlank()
+                  || !telegramPrivate && p.getEmail().isBlank()
                   || p.getEmail().length() > 320
                   || p.getEmail().contains("\r")
                   || p.getEmail().contains("\n")
@@ -280,8 +284,45 @@ public class NativeDeliveryWorker {
                     case CHANGE_EMAIL -> "Подтверждение нового email Taska";
                     case EMAIL_CHANGE_SECURITY -> "Email аккаунта Taska изменён";
                     case ADMIN_LOGIN -> "Подтверждение входа Taska";
+                    case DELETE_ACCOUNT -> "Подтверждение удаления аккаунта Taska";
                     default -> throw NativeNotificationPolicy.unavailable();
                   };
+              if (telegramPrivate) {
+                UUID user;
+                try {
+                  user = UUID.fromString(p.getUserId());
+                  if (!user.toString().equals(p.getUserId())
+                      || !p.getBindingVersion().matches("[1-9][0-9]*")
+                      || !p.getEmail().isEmpty()) throw new IllegalArgumentException();
+                } catch (RuntimeException e) {
+                  return Mono.error(NativeNotificationPolicy.unavailable());
+                }
+                return store
+                    .destination(user)
+                    .switchIfEmpty(Mono.error(suppressed("DESTINATION_CHANGED")))
+                    .flatMap(
+                        d -> {
+                          if (!telegram.isEnabled()
+                              || !d.ready()
+                              || d.chat() == null
+                              || !Long.toString(d.bindingVersion()).equals(p.getBindingVersion())
+                              || !Objects.equals(d.bot(), telegram.getBotUsername()))
+                            return Mono.error(suppressed("DESTINATION_CHANGED"));
+                          return Mono.just(
+                              new NativeDeliveryTransport.Message(
+                                  j.id(),
+                                  null,
+                                  "TELEGRAM",
+                                  null,
+                                  d.chat(),
+                                  title,
+                                  "Код подтверждения удаления аккаунта: "
+                                      + p.getSecret()
+                                      + "\nСрок действия: "
+                                      + expiry,
+                                  deadline));
+                        });
+              }
               return Mono.just(
                   new NativeDeliveryTransport.Message(
                       j.id(),
@@ -292,7 +333,7 @@ public class NativeDeliveryWorker {
                       title,
                       (p.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY
                               ? "Email аккаунта Taska изменён. Если это сделали не вы, обратитесь в"
-                                    + " поддержку и проверьте безопасность аккаунта."
+                                  + " поддержку и проверьте безопасность аккаунта."
                               : p.getActionUrl().isBlank()
                                   ? "Код или токен подтверждения: " + p.getSecret()
                                   : "Для восстановления пароля откройте ссылку: " + recoveryUrl(p))

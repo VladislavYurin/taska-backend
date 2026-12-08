@@ -92,6 +92,9 @@ public class GatewayErrorHandler {
       else if (httpStatus == HttpStatus.UNAUTHORIZED) code = "AUTHENTICATION_REQUIRED";
       else if (httpStatus == HttpStatus.FORBIDDEN) code = "SCOPE_DENIED";
       if (transportCode != null) httpStatus = restErrorMapper.problemStatus(transportCode, code);
+      if (transportCode == Status.Code.DEADLINE_EXCEEDED
+          && RestErrorContract.isAccountDeletionMutation(exchange))
+        httpStatus = HttpStatus.GATEWAY_TIMEOUT;
     }
     if (problem && !details.containsKey("code")) {
       details = new java.util.LinkedHashMap<>(details);

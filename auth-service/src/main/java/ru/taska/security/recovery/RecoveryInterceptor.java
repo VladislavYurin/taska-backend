@@ -24,6 +24,14 @@ public class RecoveryInterceptor implements ServerInterceptor {
               new RpcContextSecurity.Policy(false, false),
           AccountEmailChangeServiceGrpc.getRunOutboxMethod().getFullMethodName(),
               new RpcContextSecurity.Policy(false, false),
+          AccountDeletionServiceGrpc.getPrerequisitesMethod().getFullMethodName(),
+              new RpcContextSecurity.Policy(false, false),
+          AccountDeletionServiceGrpc.getStartMethod().getFullMethodName(),
+              new RpcContextSecurity.Policy(false, false),
+          AccountDeletionServiceGrpc.getConfirmMethod().getFullMethodName(),
+              new RpcContextSecurity.Policy(false, false),
+          AccountDeletionServiceGrpc.getRunOutboxMethod().getFullMethodName(),
+              new RpcContextSecurity.Policy(false, false),
           PrivateDeliverySourceServiceGrpc.getPrepareMethod().getFullMethodName(),
               new RpcContextSecurity.Policy(false, false));
   private final ServerInterceptor guarded;

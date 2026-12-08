@@ -219,9 +219,15 @@ public final class TenantRegistryService {
                                                           creations.execute(
                                                               tenant,
                                                               db ->
-                                                                  insert(
-                                                                      db, tenant, actor, name, key,
-                                                                      hash, p, admission)));
+                                                                  AccountAdmission.lock(db, actor)
+                                                                      .then(
+                                                                          AccountAdmission.open(
+                                                                              db, actor))
+                                                                      .then(
+                                                                          insert(
+                                                                              db, tenant, actor,
+                                                                              name, key, hash, p,
+                                                                              admission))));
                                             }));
                   });
         });

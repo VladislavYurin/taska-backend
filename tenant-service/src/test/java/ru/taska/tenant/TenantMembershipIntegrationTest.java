@@ -74,8 +74,8 @@ import ru.taska.api.b2b.v1.Operation;
 import ru.taska.api.b2b.v1.PageRequest;
 import ru.taska.api.b2b.v1.QuotaLimit;
 import ru.taska.api.b2b.v1.QuotaUsage;
-import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.RemoveTenantMemberRpcRequest;
+import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.SetTenantMemberRoleRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberStateRpcRequest;
 import ru.taska.api.b2b.v1.Tenant;
@@ -180,7 +180,7 @@ class TenantMembershipIntegrationTest {
     operator
         .sql(
             "TRUNCATE"
-                + " taska.tenant_rename_audit,taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.outbox_events,taska.idempotency_records,taska.membership_audit")
+                + " taska.account_offboarding,taska.tenant_rename_audit,taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.outbox_events,taska.idempotency_records,taska.membership_audit")
         .fetch()
         .rowsUpdated()
         .block(WAIT);
@@ -1097,7 +1097,10 @@ class TenantMembershipIntegrationTest {
             .bind("minutes", minutes)
             .bind("plan", id(501))
             .bind("operation", UUID.randomUUID());
-    insert = closure == null ? insert.bindNull("closure", String.class) : insert.bind("closure", closure);
+    insert =
+        closure == null
+            ? insert.bindNull("closure", String.class)
+            : insert.bind("closure", closure);
     TransactionalOperator.create(new R2dbcTransactionManager(operatorFactory))
         .transactional(
             insert
@@ -1231,7 +1234,8 @@ class TenantMembershipIntegrationTest {
     assertEquals(
         member(Membership.RoleValue.ROLE_TENANT_ADMIN, true, "1"),
         tenantRead(registry, owner, A).block(WAIT).getMembership());
-    var foreign = human(FOREIGN, A, "99", "foreign-read").toBuilder().setAction("getTenant").build();
+    var foreign =
+        human(FOREIGN, A, "99", "foreign-read").toBuilder().setAction("getTenant").build();
     rejects(DomainStatus.NOT_FOUND, tenantRead(registry, foreign, A));
 
     // OWNER is also an ACTIVE member of A; an administrative read still is not a membership view.
@@ -2623,5 +2627,250 @@ class TenantMembershipIntegrationTest {
     String encoded = cursor.encode("scope", 10, NOW, OWNER);
     var peer = new MembershipCursor(KEY, Clock.fixed(NOW.minusSeconds(2), ZoneOffset.UTC));
     assertEquals(new MembershipCursor.Position(10, NOW, OWNER), peer.decode(encoded, "scope"));
+  }
+
+  Mono<tools.jackson.databind.JsonNode> deletionPrerequisites(UUID user, UUID operation) {
+    var work =
+        raw.sql("SELECT set_config('app.account_deletion_actor',:u,true)")
+            .bind("u", user.toString())
+            .fetch()
+            .one()
+            .then(
+                Mono.defer(
+                    () -> {
+                      var q =
+                          raw.sql(
+                                  "SELECT taska."
+                                      + (operation == null
+                                          ? "account_deletion_prerequisites(:u)"
+                                          : "close_account_admission(:u,:o)")
+                                      + "::text AS result")
+                              .bind("u", user);
+                      if (operation != null) q = q.bind("o", operation);
+                      return q.map(
+                              (r, m) ->
+                                  tools.jackson.databind.json.JsonMapper.builder()
+                                      .build()
+                                      .readTree(r.get("result", String.class)))
+                          .one();
+                    }));
+    return TransactionalOperator.create(new R2dbcTransactionManager(pool)).transactional(work);
+  }
+
+  void offboardingSql(String sql) {
+    operator.sql(sql).fetch().rowsUpdated().block(WAIT);
+  }
+
+  @Test
+  void accountDeletionLifecycleOwnerPrecedenceAndEmptyUniverse() {
+    for (String lifecycle :
+        List.of(
+            "PROVISIONING",
+            "AWAITING_PAYMENT",
+            "ACTIVE",
+            "AUTO_CLOSED",
+            "DELETING",
+            "OWNER_CANCELLED",
+            "DELETED")) {
+      offboardingSql("UPDATE taska.tenants SET lifecycle='" + lifecycle + "' WHERE id='" + A + "'");
+      var p = deletionPrerequisites(OWNER, null).block(WAIT);
+      boolean terminal = Set.of("OWNER_CANCELLED", "DELETED").contains(lifecycle);
+      assertEquals(terminal, p.path("allowed").asBoolean());
+      assertEquals(terminal ? "0" : "1", p.path("ownedTenantCount").asString());
+      if (!terminal) assertEquals("OWNER_MEMBERSHIP_PROTECTED", p.path("reason").asString());
+    }
+    var empty = deletionPrerequisites(UUID.randomUUID(), null).block(WAIT);
+    assertTrue(empty.path("allowed").asBoolean());
+    assertEquals("0", empty.path("lastAdminTenantCount").asString());
+    assertFalse(empty.path("hasMore").asBoolean());
+  }
+
+  @Test
+  void accountDeletionCountsWholeRegistryBeyondBoundedSamplesAndInactiveMembership() {
+    UUID subject = UUID.randomUUID();
+    offboardingSql(
+        "WITH inserted AS (INSERT INTO"
+            + " taska.tenants(id,name,owner_id,lifecycle,creation_kind,plan_version_id,creation_actor_id,creation_request_hash,creation_operation_id)"
+            + " SELECT gen_random_uuid(),'bounded', '"
+            + subject
+            + "','DELETING','FREE','"
+            + id(500)
+            + "','"
+            + subject
+            + "',decode(repeat('00',32),'hex'),gen_random_uuid() FROM generate_series(1,1001)"
+            + " RETURNING id,owner_id) INSERT INTO"
+            + " taska.tenant_memberships(tenant_id,user_id,role,status) SELECT"
+            + " id,owner_id,'MEMBER','REMOVED' FROM inserted");
+    var p = deletionPrerequisites(subject, null).block(WAIT);
+    assertEquals("1001", p.path("ownedTenantCount").asString());
+    assertEquals(1000, p.path("ownedTenantIds").size());
+    assertEquals(1000, p.path("ownedTenants").size());
+    assertTrue(p.path("hasMore").asBoolean());
+    assertFalse(p.path("allowed").asBoolean());
+    assertEquals("OWNER_MEMBERSHIP_PROTECTED", p.path("reason").asString());
+  }
+
+  void twoDeletionAdmins() {
+    offboardingSql(
+        "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('"
+            + A
+            + "','"
+            + OWNER_B
+            + "','MEMBER','SUSPENDED')");
+    offboardingSql("UPDATE taska.tenants SET owner_id='" + OWNER_B + "' WHERE id='" + A + "'");
+    offboardingSql(
+        "UPDATE taska.tenant_memberships SET status='REMOVED' WHERE tenant_id='"
+            + A
+            + "' AND user_id NOT IN ('"
+            + ADMIN
+            + "','"
+            + SHARED
+            + "')");
+    offboardingSql(
+        "UPDATE taska.tenant_memberships SET role='TENANT_ADMIN',status='ACTIVE' WHERE tenant_id='"
+            + A
+            + "' AND user_id IN ('"
+            + ADMIN
+            + "','"
+            + SHARED
+            + "')");
+  }
+
+  @Test
+  void concurrentAccountClosuresCannotLoseTheLastActiveAdmin() {
+    twoDeletionAdmins();
+    var pair =
+        Mono.zip(
+                deletionPrerequisites(ADMIN, UUID.randomUUID()),
+                deletionPrerequisites(SHARED, UUID.randomUUID()))
+            .block(WAIT);
+    int admitted =
+        (pair.getT1().path("allowed").asBoolean() ? 1 : 0)
+            + (pair.getT2().path("allowed").asBoolean() ? 1 : 0);
+    assertEquals(1, admitted);
+    var denied = pair.getT1().path("allowed").asBoolean() ? pair.getT2() : pair.getT1();
+    assertEquals("LAST_ADMIN", denied.path("reason").asString());
+    assertEquals(
+        1L,
+        operator
+            .sql("SELECT count(*) AS n FROM taska.account_offboarding")
+            .map((r, m) -> r.get("n", Long.class))
+            .one()
+            .block(WAIT));
+  }
+
+  @Test
+  void offboardedAdminIsExcludedFromLeaveAndPromotionCannotReopenAdmission() {
+    offboardingSql(
+        "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('"
+            + A
+            + "','"
+            + OWNER_B
+            + "','MEMBER','SUSPENDED')");
+    offboardingSql("UPDATE taska.tenants SET owner_id='" + OWNER_B + "' WHERE id='" + A + "'");
+    assertTrue(
+        deletionPrerequisites(ADMIN, UUID.randomUUID()).block(WAIT).path("allowed").asBoolean());
+    var last =
+        assertThrows(
+            DomainException.class,
+            () ->
+                leave(writer(OWNER, A, "1", "leaveTenant"), "1", UUID.randomUUID().toString())
+                    .block(WAIT));
+    assertEquals("LAST_ADMIN", last.getMessage());
+    assertTrue(
+        deletionPrerequisites(SHARED, UUID.randomUUID()).block(WAIT).path("allowed").asBoolean());
+    var promotion =
+        assertThrows(
+            DomainException.class,
+            () ->
+                role(
+                        writer(OWNER, A, "1", "setTenantMemberRole"),
+                        SHARED,
+                        "ROLE_TENANT_ADMIN",
+                        "3",
+                        UUID.randomUUID().toString())
+                    .block(WAIT));
+    assertEquals("INVALID_STATE", promotion.getMessage());
+    assertEquals(
+        "MEMBER",
+        operator
+            .sql(
+                "SELECT role FROM taska.tenant_memberships WHERE tenant_id='"
+                    + A
+                    + "' AND user_id='"
+                    + SHARED
+                    + "'")
+            .map((r, m) -> r.get("role", String.class))
+            .one()
+            .block(WAIT));
+  }
+
+  @Test
+  void accountAdmissionIsScopedIdempotentAndRuntimeCannotReadGlobalTable() {
+    UUID operation = UUID.randomUUID();
+    assertTrue(deletionPrerequisites(SHARED, operation).block(WAIT).path("allowed").asBoolean());
+    assertTrue(deletionPrerequisites(SHARED, operation).block(WAIT).path("allowed").asBoolean());
+    assertFalse(deletionPrerequisites(SHARED, null).block(WAIT).path("allowed").asBoolean());
+    assertThrows(
+        Exception.class,
+        () ->
+            raw.sql("SELECT * FROM taska.account_offboarding")
+                .fetch()
+                .all()
+                .collectList()
+                .block(WAIT));
+    assertThrows(
+        Exception.class,
+        () ->
+            raw.sql("SELECT taska.account_deletion_prerequisites(:u)")
+                .bind("u", SHARED)
+                .fetch()
+                .one()
+                .block(WAIT));
+    var release =
+        raw.sql("SELECT set_config('app.account_deletion_actor',:u,true)")
+            .bind("u", SHARED.toString())
+            .fetch()
+            .one()
+            .then(
+                raw.sql("SELECT taska.release_account_admission(:u,:o)")
+                    .bind("u", SHARED)
+                    .bind("o", UUID.randomUUID())
+                    .fetch()
+                    .one());
+    TransactionalOperator.create(new R2dbcTransactionManager(pool))
+        .transactional(release)
+        .block(WAIT);
+    assertFalse(deletionPrerequisites(SHARED, null).block(WAIT).path("allowed").asBoolean());
+  }
+
+  void releaseDeletionFence(UUID user, UUID operation) {
+    var work =
+        raw.sql("SELECT set_config('app.account_deletion_actor',:u,true)")
+            .bind("u", user.toString())
+            .fetch()
+            .one()
+            .then(
+                raw.sql("SELECT taska.release_account_admission(:u,:o)")
+                    .bind("u", user)
+                    .bind("o", operation)
+                    .fetch()
+                    .one());
+    TransactionalOperator.create(new R2dbcTransactionManager(pool)).transactional(work).block(WAIT);
+  }
+
+  @Test
+  void cancelledGuardKeepsMonotonicFenceAndOldReleaseCannotOpenNextOperation() {
+    UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+    var initial = deletionPrerequisites(SHARED, first).block(WAIT);
+    assertEquals("1", initial.path("offboardingFence").asString());
+    releaseDeletionFence(SHARED, first);
+    assertTrue(deletionPrerequisites(SHARED, null).block(WAIT).path("allowed").asBoolean());
+    var next = deletionPrerequisites(SHARED, second).block(WAIT);
+    assertEquals("2", next.path("offboardingFence").asString());
+    assertEquals("3", next.path("offboardingVersion").asString());
+    releaseDeletionFence(SHARED, first);
+    assertFalse(deletionPrerequisites(SHARED, null).block(WAIT).path("allowed").asBoolean());
+    assertEquals(next, deletionPrerequisites(SHARED, second).block(WAIT));
   }
 }

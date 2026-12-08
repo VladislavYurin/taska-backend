@@ -242,7 +242,8 @@
           "TrustedRpcConfigurationTest",
           "ManagedRpcStartupTest",
           "PasswordRecoveryHttpTest",
-          "AccountEmailChangeHttpTest"
+          "AccountEmailChangeHttpTest",
+          "AccountDeletionHttpTest"
         ],
         "noTestsReason": null
       },
@@ -293,7 +294,9 @@
           "RecoverySecretsTest",
           "EmailChangeStoreIntegrationTest",
           "AccountEmailChangeBoundaryTest",
-          "AccountSecurityKeysTest"
+          "AccountSecurityKeysTest",
+          "AccountDeletionStoreIntegrationTest",
+          "AccountDeletionBoundaryTest"
         ],
         "noTestsReason": null
       },
