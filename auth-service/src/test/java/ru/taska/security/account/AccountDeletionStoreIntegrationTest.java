@@ -531,4 +531,32 @@ class AccountDeletionStoreIntegrationTest {
                 + " NULL"));
     fails("RESOURCE_NOT_FOUND", () -> confirm(c, proof, UUID.randomUUID()));
   }
+
+  @Test
+  void receiptInsertFailureRollsBackIntentAndCodeConsumption() {
+    var challenge = start();
+    String proof = code(challenge);
+    UUID key = UUID.randomUUID();
+    sql(
+        "CREATE FUNCTION taska.owned_receipt_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+            + " RAISE EXCEPTION 'owned_receipt_failure'; END; $$;");
+    sql(
+        "CREATE TRIGGER owned_receipt_failure BEFORE INSERT ON"
+            + " taska.account_deletion_confirm_receipts FOR EACH ROW EXECUTE FUNCTION"
+            + " taska.owned_receipt_failure()");
+    try {
+      assertThrows(Exception.class, () -> confirm(challenge, proof, key));
+      assertEquals(0, count("SELECT count(*) FROM taska.account_deletion_operations"));
+      assertEquals(
+          0,
+          count(
+              "SELECT count(*) FROM taska.account_deletion_challenges WHERE used_at IS NOT NULL"));
+      verify(remote, never()).close(any(), any());
+    } finally {
+      sql("DROP TRIGGER owned_receipt_failure ON taska.account_deletion_confirm_receipts");
+      sql("DROP FUNCTION taska.owned_receipt_failure()");
+    }
+    assertNotNull(confirm(challenge, proof, key));
+    assertEquals(1, count("SELECT count(*) FROM taska.account_deletion_operations"));
+  }
 }

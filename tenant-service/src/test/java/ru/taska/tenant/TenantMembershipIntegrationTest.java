@@ -2873,4 +2873,28 @@ class TenantMembershipIntegrationTest {
     assertFalse(deletionPrerequisites(SHARED, null).block(WAIT).path("allowed").asBoolean());
     assertEquals(next, deletionPrerequisites(SHARED, second).block(WAIT));
   }
+
+  @Test
+  void repeatedCloseRechecksNewOwnershipBeforeReturningFence() {
+    UUID operation = UUID.randomUUID();
+    assertTrue(deletionPrerequisites(SHARED, operation).block(WAIT).path("allowed").asBoolean());
+    // Out-of-band repair fixture deliberately bypasses application admission writers.
+    offboardingSql(
+        "UPDATE taska.tenant_memberships SET role='TENANT_ADMIN',version=version+1 WHERE"
+            + " tenant_id='"
+            + A
+            + "' AND user_id='"
+            + SHARED
+            + "'");
+    offboardingSql(
+        "UPDATE taska.tenants SET owner_id='"
+            + SHARED
+            + "',owner_version=owner_version+1,version=version+1 WHERE id='"
+            + A
+            + "'");
+    var repeated = deletionPrerequisites(SHARED, operation).block(WAIT);
+    assertFalse(repeated.path("allowed").asBoolean());
+    assertEquals("OWNER_MEMBERSHIP_PROTECTED", repeated.path("reason").asString());
+    assertFalse(repeated.has("offboardingFence"));
+  }
 }

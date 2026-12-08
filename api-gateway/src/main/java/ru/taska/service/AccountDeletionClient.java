@@ -23,22 +23,32 @@ public class AccountDeletionClient {
     return r;
   }
 
-  private static <T> Mono<T> deadline(Mono<T> work) {
+  private static <T> Mono<T> remoteErrors(Mono<T> work) {
     return work.onErrorMap(
-        java.util.concurrent.TimeoutException.class,
-        e ->
-            io.grpc.Status.DEADLINE_EXCEEDED
-                .withDescription("Account deletion outcome unknown")
-                .asRuntimeException(
-                    mapper.GrpcErrorDetails.encode(
-                        java.util.Map.of("code", "DEPENDENCY_UNAVAILABLE", "outcome", "UNKNOWN"))));
+            java.util.concurrent.TimeoutException.class,
+            e ->
+                io.grpc.Status.DEADLINE_EXCEEDED
+                    .withDescription("Account deletion outcome unknown")
+                    .asRuntimeException(
+                        mapper.GrpcErrorDetails.encode(
+                            java.util.Map.of(
+                                "code", "DEPENDENCY_UNAVAILABLE", "outcome", "UNKNOWN"))))
+        .onErrorMap(
+            e -> io.grpc.Status.fromThrowable(e).getCode() == io.grpc.Status.Code.UNIMPLEMENTED,
+            e ->
+                io.grpc.Status.UNAVAILABLE
+                    .withDescription("Account deletion unavailable")
+                    .asRuntimeException(
+                        mapper.GrpcErrorDetails.encode(
+                            java.util.Map.of(
+                                "code", "DEPENDENCY_UNAVAILABLE", "outcome", "UNKNOWN"))));
   }
 
   public Mono<AccountDeletionPrerequisites> prerequisites(String bearer) {
     return Mono.defer(
         () -> {
           var r = reads();
-          return deadline(
+          return remoteErrors(
               r.service(
                   "ACCOUNT_SECURITY",
                   "auth-service",
@@ -64,7 +74,7 @@ public class AccountDeletionClient {
     return Mono.defer(
         () -> {
           var r = reads();
-          return deadline(
+          return remoteErrors(
               r.service(
                   "ACCOUNT_SECURITY",
                   "auth-service",
@@ -93,7 +103,7 @@ public class AccountDeletionClient {
     return Mono.defer(
         () -> {
           var r = reads();
-          return deadline(
+          return remoteErrors(
               r.service(
                   "ACCOUNT_SECURITY",
                   "auth-service",

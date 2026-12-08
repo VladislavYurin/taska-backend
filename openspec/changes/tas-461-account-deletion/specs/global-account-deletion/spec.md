@@ -36,6 +36,10 @@ Challenge SHALL иметь purpose DELETE_ACCOUNT, account/auth/contact versions
 - **WHEN** email/contact version или Telegram binding изменились после старта
 - **THEN** прежний код/назначение не разрешают удаление и не перенаправляются
 
+#### Scenario: Повтор ошибки и новая попытка
+- **WHEN** повторены неверный code с тем же key/body либо изменён code при прежнем ключе
+- **THEN** точный повтор возвращает прежний failure без расхода попытки; изменённое тело даёт 409 IDEMPOTENCY_CONFLICT и требует нового ключа
+
 ### Requirement: Глобальный fence и последний администратор
 Tenant-service SHALL владеть durable account_offboarding и общими user admission guards. Writers членства, создания компании и назначения владельца SHALL брать guards по стабильному UUID порядку до tenant lock. Admission close SHALL в одной транзакции заблокировать все текущие компании по стабильному порядку, повторно проверить ownership и surviving ACTIVE admins свежим READ COMMITTED чтением, затем сохранить fence.
 

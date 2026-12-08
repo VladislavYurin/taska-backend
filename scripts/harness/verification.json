@@ -243,7 +243,8 @@
           "ManagedRpcStartupTest",
           "PasswordRecoveryHttpTest",
           "AccountEmailChangeHttpTest",
-          "AccountDeletionHttpTest"
+          "AccountDeletionHttpTest",
+          "AccountDeletionClientTest"
         ],
         "noTestsReason": null
       },

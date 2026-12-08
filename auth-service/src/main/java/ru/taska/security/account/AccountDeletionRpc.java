@@ -30,6 +30,15 @@ public class AccountDeletionRpc
                             java.util.Map.of(
                                 "code", "DEPENDENCY_UNAVAILABLE", "outcome", "UNKNOWN"))))
         .onErrorMap(
+            e -> io.grpc.Status.fromThrowable(e).getCode() == io.grpc.Status.Code.UNIMPLEMENTED,
+            e ->
+                io.grpc.Status.UNAVAILABLE
+                    .withDescription("Account deletion unavailable")
+                    .asRuntimeException(
+                        mapper.GrpcErrorDetails.encode(
+                            java.util.Map.of(
+                                "code", "DEPENDENCY_UNAVAILABLE", "outcome", "UNKNOWN"))))
+        .onErrorMap(
             ru.taska.exception.DomainException.class,
             mapper.GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(mapper.GrpcExceptionMapper::toGrpcStatus);

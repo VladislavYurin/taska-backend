@@ -16,6 +16,38 @@ class AccountDeletionBoundaryTest {
   final AccountDeletionOutbox outbox = mock(AccountDeletionOutbox.class);
   final AccountDeletionRpc rpc = new AccountDeletionRpc(store, outbox);
 
+  @Test
+  void absentDownstreamRpcIsTemporaryUnavailable() throws Exception {
+    var c =
+        TrustedTenantContext.newBuilder()
+            .setCredentialKind(CredentialKind.CREDENTIAL_KIND_SERVICE)
+            .setIssuerService("api-gateway")
+            .setServiceIdentity("api-gateway")
+            .setServicePurpose("ACCOUNT_SECURITY")
+            .setAction("getAccountDeletionPrerequisites")
+            .addScopes("account-security:read")
+            .build();
+    when(store.prerequisites("owned"))
+        .thenReturn(Mono.error(Status.UNIMPLEMENTED.asRuntimeException()));
+    var failure =
+        assertThrows(
+            StatusRuntimeException.class,
+            () ->
+                inbound(
+                        c,
+                        () ->
+                            rpc.prerequisites(
+                                Mono.just(
+                                    AccountDeletionReadRequest.newBuilder()
+                                        .setBearer("owned")
+                                        .build())))
+                    .block());
+    assertEquals(Status.Code.UNAVAILABLE, failure.getStatus().getCode());
+    assertEquals(
+        "DEPENDENCY_UNAVAILABLE",
+        mapper.GrpcErrorDetails.decode(failure.getTrailers()).get("code"));
+  }
+
   <T> Mono<T> inbound(TrustedTenantContext claims, Supplier<Mono<T>> action) throws Exception {
     var c =
         new VerifiedTenantContext(
