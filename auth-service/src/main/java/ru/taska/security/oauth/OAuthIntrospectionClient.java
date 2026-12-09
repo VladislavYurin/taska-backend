@@ -186,6 +186,19 @@ public class OAuthIntrospectionClient {
               .queryParam("tenantId", tenant)
               .build()
               .toUri();
+    return revokeAt(uri);
+  }
+
+  public Mono<Void> revokeConnectedAppWithoutTenant(UUID owner, String appId) {
+    if (!enabled()) return Mono.error(unavailable());
+    var uri = org.springframework.web.util.UriComponentsBuilder.fromUri(appsUri(owner, appId))
+        .pathSegment("without-tenant")
+        .build()
+        .toUri();
+    return revokeAt(uri);
+  }
+
+  private Mono<Void> revokeAt(java.net.URI uri) {
     return client
         .delete()
         .uri(uri)

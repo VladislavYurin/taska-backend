@@ -11,6 +11,7 @@ import ru.taska.api.issue.v1.WorklogResponse;
 import ru.taska.domain.aggregate.WorklogPage;
 import ru.taska.domain.dto.UserSummary;
 import ru.taska.domain.entity.Worklog;
+import ru.taska.config.props.IssueProperties;
 import ru.taska.mapper.WorklogMapper;
 
 import java.time.Instant;
@@ -22,7 +23,7 @@ import java.util.UUID;
 @DisplayName("WorklogMapper Unit Tests")
 class WorklogMapperTest {
 
-    private final WorklogMapper worklogMapper = new WorklogMapper();
+    private final WorklogMapper worklogMapper = new WorklogMapper(new IssueProperties(null, null, null, null, null, null, null, 3));
 
     private Worklog baseWorklog() {
         return Worklog.builder()
@@ -138,6 +139,8 @@ class WorklogMapperTest {
         ListIssueWorklogsResponse response = worklogMapper.toListResponse(new WorklogPage(List.of(), 2, 20, 3, Map.of()));
 
         Assertions.assertThat(response.getWorklogsList()).isEmpty();
+        Assertions.assertThat(response.hasMaxFutureDays()).isTrue();
+        Assertions.assertThat(response.getMaxFutureDays()).isEqualTo(3);
     }
 
     @Test

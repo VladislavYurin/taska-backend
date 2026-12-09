@@ -119,22 +119,22 @@ class WriteToolsSdkIntegrationTest {
                               WriteToolsTest.KEY)))
                   .isError())
           .isFalse();
-      assertThat(
-              client
-                  .callTool(
-                      new McpSchema.CallToolRequest(
-                          "log_work",
-                          Map.of(
-                              "issue_key",
-                              "TAS-1",
-                              "spent_minutes",
-                              30,
-                              "work_date",
-                              "2026-10-20",
-                              "idempotency_key",
-                              WriteToolsTest.KEY)))
-                  .isError())
-          .isFalse();
+      GATEWAY.versionedWorklogs.set(true);
+      var worklog =
+          client.callTool(
+              new McpSchema.CallToolRequest(
+                  "log_work",
+                  Map.of(
+                      "issue_key",
+                      "TAS-1",
+                      "spent_minutes",
+                      30,
+                      "work_date",
+                      "2026-10-20",
+                      "idempotency_key",
+                      WriteToolsTest.KEY)));
+      assertThat(worklog.isError()).isFalse();
+      assertThat(content(worklog).path("data").path("version").asInt()).isEqualTo(1);
       assertThat(GATEWAY.comments).hasValue(1);
       assertThat(GATEWAY.worklogs).hasValue(1);
       assertThat(GATEWAY.calls)

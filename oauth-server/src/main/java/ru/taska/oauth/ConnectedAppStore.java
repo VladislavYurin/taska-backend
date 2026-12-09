@@ -3,7 +3,9 @@ package ru.taska.oauth;
 import java.net.URI;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.*;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -86,6 +88,13 @@ ORDER BY a.connected_at DESC, a.registered_client_id DESC, a.tenant_id NULLS FIR
     jdbc.update(
         "DELETE FROM oauth2_authorization_consent WHERE principal_name=? AND"
             + " registered_client_id=?",
+        userId,
+        appId);
+  }
+
+  public void revokeWithoutTenant(String userId, String appId) {
+    jdbc.update(
+        "DELETE FROM oauth2_authorization WHERE principal_name=? AND registered_client_id=? AND tenant_id IS NULL",
         userId,
         appId);
   }
