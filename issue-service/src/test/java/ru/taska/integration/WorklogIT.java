@@ -304,7 +304,7 @@ class WorklogIT extends AbstractIT {
         Assertions.assertTrue(second.hasMore());
         var proto = worklogMapper.toListResponse(second);
         Assertions.assertEquals("Former member", proto.getWorklogs(0).getAuthor().getDisplayName());
-        Assertions.assertEquals(second.latestWorkDate().toString(), proto.getLatestWorkDate());
+        Assertions.assertTrue(proto.hasLatestWorkDate());
         Mockito.verify(grpcAuthServiceClient).getUserProfiles(Set.of(OTHER_MEMBER_ID), REQUEST_ID, NODE_ID);
 
         var last = worklogService.listIssueWorklog(REQUEST_ID, NODE_ID, issueId, VIEWER_ID, 2, 2).block();

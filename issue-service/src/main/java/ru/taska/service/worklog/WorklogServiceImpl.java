@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import ru.taska.config.props.IssueProperties;
+import ru.taska.domain.WorklogDatePolicy;
 import ru.taska.domain.entity.Issue;
 import ru.taska.domain.aggregate.WorklogPage;
 import ru.taska.domain.dto.UserSummary;
@@ -19,7 +20,6 @@ import ru.taska.repository.IssueRepository;
 import ru.taska.repository.WorklogRepository;
 import ru.taska.transport.grpc.project.ProjectRoleChecker;
 
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -40,6 +40,7 @@ public class WorklogServiceImpl implements WorklogService {
     private final IssueProperties issueProperties;
     private final WorklogExecutor worklogExecutor;
     private final GrpcAuthServiceClient grpcAuthServiceClient;
+    private final WorklogDatePolicy datePolicy;
 
     @Override
     public Mono<Worklog> addIssueWorklog(
@@ -111,7 +112,7 @@ public class WorklogServiceImpl implements WorklogService {
                             .then(Mono.defer(() -> worklogRepository.findActivePageWithCount(issue.getId(), pageSize, offset)));
                 })
                 .flatMap(result -> getAuthorProfiles(result.items(), requestId, nodeId)
-                        .map(profiles -> new WorklogPage(result.items(), page, pageSize, result.totalCount(), profiles, latestWorkDate())));
+                        .map(profiles -> new WorklogPage(result.items(), page, pageSize, result.totalCount(), profiles)));
     }
 
     private Mono<Map<UUID, UserSummary>> getAuthorProfiles(List<Worklog> items, String requestId, String nodeId) {
@@ -198,7 +199,7 @@ public class WorklogServiceImpl implements WorklogService {
                     "SpentMinutes must be greater than 0"
             ));
         }
-        if (dto.workDate() != null && dto.workDate().isAfter(latestWorkDate())) {
+        if (dto.workDate() != null && dto.workDate().isAfter(datePolicy.latestWorkDate())) {
             return Mono.error(new DomainException(
                     DomainStatus.INVALID_ARGUMENT,
                     "WorkDate is too far in the future",
@@ -206,10 +207,6 @@ public class WorklogServiceImpl implements WorklogService {
             ));
         }
         return Mono.empty();
-    }
-
-    private LocalDate latestWorkDate() {
-        return LocalDate.now().plusDays(issueProperties.maxFutureDays());
     }
 
     /** Проверяет поля при создании: {@code spentMinutes} и {@code workDate} обязательны. */
@@ -228,7 +225,7 @@ public class WorklogServiceImpl implements WorklogService {
             ));
         }
 
-        if (dto.workDate().isAfter(latestWorkDate())) {
+        if (dto.workDate().isAfter(datePolicy.latestWorkDate())) {
             return Mono.error(new DomainException(
                     DomainStatus.INVALID_ARGUMENT,
                     "WorkDate is too far in the future",

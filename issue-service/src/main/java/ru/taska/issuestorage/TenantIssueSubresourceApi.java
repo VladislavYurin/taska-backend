@@ -1,6 +1,5 @@
 package ru.taska.issuestorage;
 
-import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.List;
@@ -28,6 +27,7 @@ import ru.taska.api.issue.v1.UpdateIssueWorklogBody;
 import ru.taska.api.issue.v1.UpdateIssueWorklogResponse;
 import ru.taska.api.issue.v1.WorklogResponse;
 import ru.taska.capability.Action;
+import ru.taska.domain.WorklogDatePolicy;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.issuestorage.TenantIssueSubresourceStore.Change;
@@ -47,18 +47,8 @@ public final class TenantIssueSubresourceApi {
   private final TenantIssueMetadataStore issues;
   private final TenantIssueAccess access;
   private final Authors authors;
-  private final int defaultSize, maxSize, maxFutureDays;
-  private final Clock clock;
-
-  public TenantIssueSubresourceApi(
-      TenantIssueSubresourceStore store,
-      TenantIssueMetadataStore issues,
-      TenantIssueAccess access,
-      Authors authors,
-      int defaultSize,
-      int maxSize) {
-    this(store, issues, access, authors, defaultSize, maxSize, 1, Clock.systemDefaultZone());
-  }
+  private final int defaultSize, maxSize;
+  private final WorklogDatePolicy datePolicy;
 
   public TenantIssueSubresourceApi(
       TenantIssueSubresourceStore store,
@@ -67,10 +57,8 @@ public final class TenantIssueSubresourceApi {
       Authors authors,
       int defaultSize,
       int maxSize,
-      int maxFutureDays,
-      Clock clock) {
-    this.maxFutureDays = maxFutureDays;
-    this.clock = java.util.Objects.requireNonNull(clock);
+      WorklogDatePolicy datePolicy) {
+    this.datePolicy = java.util.Objects.requireNonNull(datePolicy);
     this.store = store;
     this.issues = issues;
     this.access = access;
@@ -103,10 +91,6 @@ public final class TenantIssueSubresourceApi {
             });
   }
 
-  private LocalDate latestWorkDate() {
-    return LocalDate.now(clock).plusDays(maxFutureDays);
-  }
-
   private Mono<Entry> write(String actor, String project, Change change, Action action) {
     return Mono.defer(
         () -> {
@@ -121,7 +105,7 @@ public final class TenantIssueSubresourceApi {
                   || change.text().length() > 10000)) throw invalid("INVALID_COMMENT");
           if (change.kind() == Kind.WORKLOG) {
             if (change.date() != null
-                && change.date().isAfter(latestWorkDate()))
+                && change.date().isAfter(datePolicy.latestWorkDate()))
               throw invalid("INVALID_WORK_DATE");
             if (change.operation() == Operation.UPDATE
                 && change.minutes() == null
@@ -406,8 +390,8 @@ public final class TenantIssueSubresourceApi {
                         profiles -> {
                           var b =
                               ListIssueWorklogsResponse.newBuilder()
-                                  .setMaxFutureDays(maxFutureDays)
-                                  .setLatestWorkDate(latestWorkDate().toString())
+                                  .setMaxFutureDays(datePolicy.maxFutureDays())
+                                  .setLatestWorkDate(datePolicy.latestWorkDate().toString())
                                   .addAllWorklogs(
                                       p.rows().stream().map(e -> worklog(e, profiles)).toList())
                                   .setTotalCount(p.total());

@@ -11,11 +11,13 @@ import ru.taska.api.issue.v1.WorklogResponse;
 import ru.taska.domain.aggregate.WorklogPage;
 import ru.taska.domain.dto.UserSummary;
 import ru.taska.domain.entity.Worklog;
-import ru.taska.config.props.IssueProperties;
+import ru.taska.domain.WorklogDatePolicy;
 import ru.taska.mapper.WorklogMapper;
 
 import java.time.Instant;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -23,8 +25,10 @@ import java.util.UUID;
 @DisplayName("WorklogMapper Unit Tests")
 class WorklogMapperTest {
 
-    private static final LocalDate LATEST_WORK_DATE = LocalDate.of(2026, 12, 12);
-    private final WorklogMapper worklogMapper = new WorklogMapper(new IssueProperties(null, null, null, null, null, null, null, 3));
+    private final WorklogMapper worklogMapper = new WorklogMapper(new WorklogDatePolicy(
+            3,
+            Clock.fixed(Instant.parse("2026-12-01T22:30:00Z"), ZoneId.of("Europe/Moscow"))
+    ));
 
     private Worklog baseWorklog() {
         return Worklog.builder()
@@ -124,7 +128,7 @@ class WorklogMapperTest {
         Worklog second = baseWorklog().toBuilder().id(UUID.randomUUID()).build();
 
         ListIssueWorklogsResponse response = worklogMapper.toListResponse(new WorklogPage(List.of(first, second), 1, 2, 5,
-                Map.of(first.getAuthorUserId(), new UserSummary(first.getAuthorUserId(), "Former author", null)), LATEST_WORK_DATE));
+                Map.of(first.getAuthorUserId(), new UserSummary(first.getAuthorUserId(), "Former author", null))));
 
         Assertions.assertThat(response.getWorklogsList()).hasSize(2);
         Assertions.assertThat(response.getPage()).isEqualTo(1);
@@ -137,18 +141,18 @@ class WorklogMapperTest {
     @Test
     @DisplayName("toListResponse: должен вернуть пустой список, если входной список пуст")
     void shouldReturnEmptyListWhenInputEmpty() {
-        ListIssueWorklogsResponse response = worklogMapper.toListResponse(new WorklogPage(List.of(), 2, 20, 3, Map.of(), LATEST_WORK_DATE));
+        ListIssueWorklogsResponse response = worklogMapper.toListResponse(new WorklogPage(List.of(), 2, 20, 3, Map.of()));
 
         Assertions.assertThat(response.getWorklogsList()).isEmpty();
         Assertions.assertThat(response.hasMaxFutureDays()).isTrue();
         Assertions.assertThat(response.getMaxFutureDays()).isEqualTo(3);
-        Assertions.assertThat(response.getLatestWorkDate()).isEqualTo(LATEST_WORK_DATE.toString());
+        Assertions.assertThat(response.getLatestWorkDate()).isEqualTo("2026-12-05");
     }
 
     @Test
     void missingProfileShouldNotSynthesizeAuthor() {
         var worklog = baseWorklog();
-        var response = worklogMapper.toListResponse(new WorklogPage(List.of(worklog), 0, 20, 1, Map.of(), LATEST_WORK_DATE));
+        var response = worklogMapper.toListResponse(new WorklogPage(List.of(worklog), 0, 20, 1, Map.of()));
         Assertions.assertThat(response.getWorklogs(0).hasAuthor()).isFalse();
         Assertions.assertThat(response.getWorklogs(0).getAuthorUserId()).isEqualTo(worklog.getAuthorUserId().toString());
     }

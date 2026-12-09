@@ -26,11 +26,12 @@ import ru.taska.domain.aggregate.WorklogPage;
 import ru.taska.domain.dto.CreateWorklogDto;
 import ru.taska.domain.dto.UpdateWorklogDto;
 import ru.taska.domain.entity.Worklog;
-import ru.taska.config.props.IssueProperties;
+import ru.taska.domain.WorklogDatePolicy;
 import ru.taska.mapper.WorklogMapper;
 import ru.taska.service.worklog.WorklogService;
 import ru.taska.transport.grpc.GrpcIssueWorklogService;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -51,7 +52,7 @@ class GrpcIssueWorklogServiceTest {
     @Mock
     private WorklogService worklogService;
 
-    private final WorklogMapper worklogMapper = new WorklogMapper(new IssueProperties(null, null, null, null, null, null, null, 3));
+    private final WorklogMapper worklogMapper = new WorklogMapper(new WorklogDatePolicy(3, Clock.systemDefaultZone()));
 
     private GrpcIssueWorklogService grpcIssueWorklogService;
 
@@ -287,7 +288,7 @@ class GrpcIssueWorklogServiceTest {
         Mockito.when(worklogService.listIssueWorklog(
                         Mockito.eq(REQUEST_ID), Mockito.eq(NODE_ID),
                         Mockito.eq(ISSUE_ID), Mockito.eq(ACTOR_ID), Mockito.eq(0), Mockito.eq(20)))
-                .thenReturn(Mono.just(new WorklogPage(List.of(sampleWorklog()), 0, 20, 1, Map.of(), LocalDate.of(2026, 12, 12))));
+                .thenReturn(Mono.just(new WorklogPage(List.of(sampleWorklog()), 0, 20, 1, Map.of())));
 
         StepVerifier.create(grpcIssueWorklogService.listIssueWorklogs(Mono.just(request)))
                 .assertNext(response -> Assertions.assertThat(response.getWorklogsList()).hasSize(1))
