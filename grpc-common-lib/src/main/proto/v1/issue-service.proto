@@ -392,6 +392,7 @@ message ListIssueWorklogsResponse {
   int32 page_size = 3;
   int64 total_count = 4;
   bool has_more = 5;
+  optional int32 max_future_days = 6;
 }
 
 message AssignIssueRequest {

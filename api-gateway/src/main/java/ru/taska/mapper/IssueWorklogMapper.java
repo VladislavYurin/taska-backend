@@ -36,6 +36,7 @@ public class IssueWorklogMapper {
         dto.setSpentMinutes(response.getSpentMinutes());
         dto.setCreatedAt(MappingUtils.toOffsetDateTime(response.getCreatedAt()));
         dto.setWorkDate(LocalDate.parse(response.getWorkDate()));
+        dto.setVersion(response.getVersion());
 
         MappingUtils.setIfPresent(response::hasUpdatedAt, () -> MappingUtils.toOffsetDateTime(response.getUpdatedAt()), dto::setUpdatedAt);
         MappingUtils.setIfPresent(response::hasComment, response::getComment, dto::setComment);
@@ -54,6 +55,7 @@ public class IssueWorklogMapper {
         dto.setPageSize(response.getPageSize());
         dto.setTotalCount(response.getTotalCount());
         dto.setHasMore(response.getHasMore());
+        MappingUtils.setIfPresent(response::hasMaxFutureDays, response::getMaxFutureDays, dto::setMaxFutureDays);
         dto.setItems(response.getWorklogsList().stream()
                 .map(this::toRestIssueWorklog)
                 .toList());

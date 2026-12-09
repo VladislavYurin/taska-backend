@@ -85,9 +85,11 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
         transition = next(x['id'] for x in workflow['transitions'] if x['fromStatusId'] == todo)
         owner.expect('PUT', '/api/v1/issues/' + issue + '/transition/' + transition, 200, {})
         before = self.domain_state(tenant)
-        denied = owner.expect('POST', '/api/v1/projects/' + project + '/issues', 400,
-            {'issueType': 'TASK', 'summary': 'Denied at fifty', 'priority': 'MEDIUM', 'description': 'Owned acceptance fixture'}).json()
-        e.require(denied['details']['code'] == 'QUOTA_EXCEEDED', 'Exact fifty lost create quota refusal')
+        denied = owner.expect('POST', '/api/v1/projects/' + project + '/issues', 422,
+            {'issueType': 'TASK', 'summary': 'Denied at fifty', 'priority': 'MEDIUM', 'description': 'Owned acceptance fixture'})
+        e.require((denied.header('Content-Type') or '').startswith('application/problem+json')
+                  and denied.json()['code'] == 'QUOTA_EXCEEDED'
+                  and denied.json()['details']['quotaKind'] == 'TASK_LIFETIME', 'Exact fifty lost create quota refusal')
         e.require(self.domain_state(tenant) == before, 'Denied create changed domain state')
         label = owner.expect('POST', '/api/v1/projects/' + project + '/labels', 201,
                              {'name': 'Owned guard label', 'color': '#112233'}).json()['id']
@@ -129,6 +131,13 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
         self.sql('issue_db', "UPDATE taska.project_counters SET lifetime_created=51 WHERE tenant_id='%s' AND project_id='%s';" % (tenant, project))
         result = owner.expect('PATCH', '/api/v1/issues/' + issue, 403, {'summary': 'Task excess'}).json()
         e.require(result['details']['reason'] == 'OVER_QUOTA', 'Task excess failed to close content write')
+        before = self.domain_state(tenant)
+        denied = owner.expect('POST', '/api/v1/projects/' + project + '/issues', 403,
+            {'issueType': 'TASK', 'summary': 'Denied above fifty', 'priority': 'MEDIUM', 'description': 'Owned acceptance fixture'})
+        e.require((denied.header('Content-Type') or '').startswith('application/problem+json')
+                  and denied.json()['code'] == 'READ_ONLY'
+                  and denied.json()['details']['reason'] == 'OVER_QUOTA', 'Task excess lost the read-only response')
+        e.require(self.domain_state(tenant) == before, 'Read-only create changed domain state')
         self.sql('auth_db', "UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='%s';UPDATE taska.web_sessions SET assurance='ADMIN_EMAIL_MFA' WHERE user_id='%s';" % (actor, actor))
         self.probe(owner.client, actor, tenant, project, mode='adminWrite', issue=issue)
         e.require(int(self.sql('issue_db', "SELECT count(*) FROM taska.issue_authorization_audit WHERE tenant_id='%s';" % tenant).strip()) > 0, 'Admin quota bypass lost audit')

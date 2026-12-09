@@ -1,20 +1,32 @@
 package ru.taska.controller;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.protobuf.Empty;
-import io.grpc.*;
+import io.grpc.Server;
+import io.grpc.ServerBuilder;
+import io.grpc.Status;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
-import ru.taska.api.auth.v1.*;
-import ru.taska.api.common.v1.*;
-import ru.taska.api.oauth.v1.*;
+import ru.taska.api.auth.v1.ReactorAuthServiceGrpc;
+import ru.taska.api.auth.v1.ValidateAccessTokenRequest;
+import ru.taska.api.auth.v1.ValidateAccessTokenResponse;
+import ru.taska.api.common.v1.AccessTokenKind;
+import ru.taska.api.common.v1.GlobalRoleProto;
+import ru.taska.api.common.v1.UserContext;
+import ru.taska.api.common.v1.UserStatus;
+import ru.taska.api.oauth.v1.ConnectedApp;
+import ru.taska.api.oauth.v1.ListConnectedAppsRequest;
+import ru.taska.api.oauth.v1.ListConnectedAppsResponse;
+import ru.taska.api.oauth.v1.ReactorConnectedAppsServiceGrpc;
+import ru.taska.api.oauth.v1.RevokeConnectedAppRequest;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ConnectedAppsWireIntegrationTest {
@@ -82,6 +94,20 @@ class ConnectedAppsWireIntegrationTest {
         .exchange()
         .expectStatus()
         .isNoContent();
+  }
+
+  @Test
+  void withoutTenantDoesNotFallBackToAllScopesWhenAuthServiceIsOlder() {
+    int before = CALLS.get();
+    String path = "/api/v1/users/me/connected-apps/" + APP + "/without-tenant";
+    http().delete().uri(path).headers(h -> h.setBearerAuth("jwt"))
+        .exchange().expectStatus().isEqualTo(501);
+    for (String token : new String[] {"pat", "delegation"}) {
+      http().delete().uri(path).headers(h -> h.setBearerAuth(token))
+          .exchange().expectStatus().isForbidden()
+          .expectBody().jsonPath("$.details.reason").isEqualTo("SESSION_REQUIRED");
+    }
+    assertThat(CALLS.get()).isEqualTo(before);
   }
 
   @Test

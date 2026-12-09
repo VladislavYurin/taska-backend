@@ -127,7 +127,11 @@ public final class TenantIssueLinkStore {
                                         s.effects(pair, link, "LINK_CREATED").thenReturn(link))))
         .onErrorMap(
             DuplicateKeyException.class,
-            e -> new DomainException(DomainStatus.ALREADY_EXISTS, "ISSUE_LINK_EXISTS"));
+            e ->
+                new DomainException(
+                    DomainStatus.ALREADY_EXISTS,
+                    "ISSUE_LINK_EXISTS",
+                    Map.of("code", "ISSUE_LINK_EXISTS")));
   }
 
   public Mono<Link> delete(
@@ -284,7 +288,11 @@ public final class TenantIssueLinkStore {
               n ->
                   n == 1
                       ? Mono.empty()
-                      : Mono.error(new DomainException(DomainStatus.ABORTED, "VERSION_CONFLICT")))
+                      : Mono.error(
+                          new DomainException(
+                              DomainStatus.ABORTED,
+                              "VERSION_CONFLICT",
+                              Map.of("code", "VERSION_CONFLICT"))))
           .then(
               db.sql(
                       "INSERT INTO"

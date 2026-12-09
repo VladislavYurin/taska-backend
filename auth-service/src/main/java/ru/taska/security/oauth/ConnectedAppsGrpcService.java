@@ -11,7 +11,12 @@ import org.springframework.grpc.server.service.GrpcService;
 import reactor.core.publisher.Mono;
 import ru.taska.api.common.v1.AccessTokenKind;
 import ru.taska.api.common.v1.Header;
-import ru.taska.api.oauth.v1.*;
+import ru.taska.api.oauth.v1.ConnectedApp;
+import ru.taska.api.oauth.v1.ListConnectedAppsRequest;
+import ru.taska.api.oauth.v1.ListConnectedAppsResponse;
+import ru.taska.api.oauth.v1.ReactorConnectedAppsServiceGrpc;
+import ru.taska.api.oauth.v1.RevokeConnectedAppRequest;
+import ru.taska.api.oauth.v1.RevokeConnectedAppWithoutTenantRequest;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.service.AuthService;
@@ -50,6 +55,23 @@ public class ConnectedAppsGrpcService
                                   });
                         }))
         .transform(GrpcExceptionHandler.withErrorHandling("ListConnectedApps"));
+  }
+
+  @Override
+  public Mono<Empty> revokeConnectedAppWithoutTenant(
+      Mono<RevokeConnectedAppWithoutTenantRequest> request) {
+    return request
+        .flatMap(
+            req ->
+                owner(req.getHeader(), req.getSessionAccessToken(), req.getUserId())
+                    .flatMap(
+                        id ->
+                            GrpcRequestValidators.parseUuidOrInvalidArgument(req.getAppId(), "appId")
+                                .flatMap(
+                                    appId ->
+                                        client.revokeConnectedAppWithoutTenant(id, appId.toString()))))
+        .thenReturn(Empty.getDefaultInstance())
+        .transform(GrpcExceptionHandler.withErrorHandling("RevokeConnectedAppWithoutTenant"));
   }
 
   @Override

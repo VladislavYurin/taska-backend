@@ -561,7 +561,7 @@ paths:
       x-pat-scope: session
       operationId: revokeConnectedApp
       summary: Отключить OAuth-приложение
-      description: Только JWT-сессия. Отзывает все grants приложения пользователя и удаляет согласие. Следующий MCP-запрос с его токеном получает 401. Неизвестный и чужой appId — 204. Ответ не кэшируется.
+      description: Только JWT-сессия. Без tenantId отзывает все подключения приложения пользователя и удаляет согласие. С tenantId отзывает подключение указанной компании. Следующий MCP-запрос с отозванным токеном получает 401. Неизвестный и чужой appId дают 204. Ответ не кэшируется.
       tags: [connected-apps]
       security: [{bearerAuth: []}]
       parameters:
@@ -572,7 +572,7 @@ paths:
         - name: tenantId
           in: query
           required: false
-          description: Отозвать только подключение этой компании; без параметра — во всех компаниях.
+          description: Отозвать только подключение этой компании. В доверенном режиме требуется сессия той же компании.
           schema: {type: string, format: uuid}
       responses:
         '204':
@@ -587,6 +587,28 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /api/v1/users/me/connected-apps/{appId}/without-tenant:
+    delete:
+      x-pat-scope: session
+      operationId: revokeConnectedAppWithoutTenant
+      summary: Отозвать подключение приложения без компании
+      description: Требуется JWT-сессия. Отзывает только подключение текущего пользователя без компании. Неизвестный и чужой appId дают 204.
+      tags: [connected-apps]
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '204':
+          description: Подключение без компании отозвано либо отсутствует.
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
   /api/v1/users/me/access-tokens:
@@ -2417,6 +2439,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/IssueResponseDto'
+        '403':
+          description: Недостаточно прав либо создание запрещено режимом READ_ONLY. Для READ_ONLY возвращается Problem с этим кодом.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
+        '422':
+          description: Problem с кодом QUOTA_EXCEEDED. Тип квоты доступен в details.quotaKind.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
         default:
           $ref: '#/components/responses/ErrorResponse'
 
@@ -2518,7 +2552,7 @@ paths:
       summary: Устанавливает новую связь для задачи
       description: >-
         В tenant-storage обе задачи должны быть доступны в одном tenant и проекте.
-        Чужой tenant/project — 404 без записи. Повтор активной связи — 409;
+        Чужой tenant/project — 404 без записи. Повтор активной связи — 409 с details.code ISSUE_LINK_EXISTS;
         RELATES_TO уникальна независимо от направления, BLOCKS/DUPLICATES — по направлению.
         Связь, версии обеих задач, history и outbox сохраняются атомарно.
       operationId: createIssueLink
@@ -3045,6 +3079,7 @@ paths:
     post:
       x-pat-scope: write
       summary: Добавление worklog к задаче
+      description: Дата после текущей даты плюс maxFutureDays отклоняется с details.code INVALID_WORK_DATE. Лимит доступен в ответе списка журнала.
       operationId: addIssueWorklog
       tags:
         - worklogs
@@ -3100,7 +3135,7 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление worklog
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Дата после текущей даты плюс maxFutureDays отклоняется с details.code INVALID_WORK_DATE.
       operationId: updateIssueWorklog
       tags:
         - worklogs
@@ -3167,7 +3202,7 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление worklog
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Удаление выполняется по версии записи, проверка INVALID_WORK_DATE применяется при создании и изменении даты.
       operationId: deleteIssueWorklog
       tags:
         - worklogs
@@ -7378,6 +7413,7 @@ components:
       type: string
       enum:
       - AUTHENTICATION_REQUIRED
+      - ACCOUNT_MISMATCH
       - MFA_REQUIRED
       - TOKEN_REVOKED
       - TENANT_REQUIRED
@@ -10667,7 +10703,7 @@ components:
 
     IssueWorklogResponseDto:
       type: object
-      required: [id, issueId, projectId, authorUserId, spentMinutes, workDate, createdAt]
+      required: [id, issueId, projectId, authorUserId, spentMinutes, workDate, createdAt, version]
       properties:
         id:
           type: string
@@ -10687,6 +10723,11 @@ components:
         spentMinutes:
           type: integer
           format: int32
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Версия для If-Match при изменении или удалении записи.
         workDate:
           type: string
           format: date
@@ -10723,6 +10764,12 @@ components:
           format: int64
           minimum: 0
           description: Общее число активных записей задачи, включая записи за пределами страницы.
+        maxFutureDays:
+          type: integer
+          format: int32
+          minimum: 0
+          default: 1
+          description: Максимальное число дней вперёд по текущей настройке Issue Service.
         hasMore:
           type: boolean
           description: После этой страницы есть другие записи.
