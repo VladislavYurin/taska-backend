@@ -461,6 +461,7 @@ class WorklogServiceImplTest {
     @Test
     @DisplayName("listIssueWorklog: VIEWER должен успешно получить список worklogs")
     void shouldAllowViewerToListWorklogs() {
+        Mockito.when(issueProperties.maxFutureDays()).thenReturn(3);
         Mockito.when(issueRepository.findActiveById(ISSUE_ID)).thenReturn(Mono.just(issue));
         Mockito.when(issueProperties.allowedRoles()).thenReturn(allowedRoles);
         Mockito.when(allowedRoles.listWorklogRoles())
@@ -487,6 +488,7 @@ class WorklogServiceImplTest {
     @Test
     @DisplayName("listIssueWorklog: должен вернуть пустой список если worklogs нет")
     void shouldReturnEmptyListWhenNoWorklogs() {
+        Mockito.when(issueProperties.maxFutureDays()).thenReturn(3);
         Mockito.when(issueRepository.findActiveById(ISSUE_ID)).thenReturn(Mono.just(issue));
         Mockito.when(issueProperties.allowedRoles()).thenReturn(allowedRoles);
         Mockito.when(allowedRoles.listWorklogRoles())
@@ -547,6 +549,7 @@ class WorklogServiceImplTest {
 
     @Test
     void profileFailureShouldKeepPageAndAuthorIds() {
+        Mockito.when(issueProperties.maxFutureDays()).thenReturn(3);
         Mockito.when(issueRepository.findActiveById(ISSUE_ID)).thenReturn(Mono.just(issue));
         Mockito.when(issueProperties.allowedRoles()).thenReturn(allowedRoles);
         Mockito.when(allowedRoles.listWorklogRoles()).thenReturn(Set.of(ProjectRole.MEMBER));

@@ -71,7 +71,8 @@ class AccountDeletionLocal(AccountEmailChangeLocal):
         before = self.sql('tenant_db', "SELECT jsonb_agg(to_jsonb(m) ORDER BY tenant_id,user_id) FROM taska.tenant_memberships m WHERE user_id='%s';" % user).strip()
         p = client.expect('GET', root + 'deletion-prerequisites', 200).json()
         e.require(p['allowed'] and p['policyReady'] and p['ownedTenantCount'] == '0' and p['lastAdminTenantCount'] == '0'
-                  and any(c['channel'] == 'EMAIL' for c in p['channels']), 'Prerequisites did not return global channels/counts')
+                  and [c['channel'] for c in p['channels']] == ['EMAIL'],
+                  'Prerequisites did not return the ready delivery channels and global counts')
         empty = independent_client.expect('GET', root + 'deletion-prerequisites', 200).json()
         e.require(empty['allowed'] and empty['ownedTenantIds'] == [], 'Empty account prerequisites were not successful')
         owner, _, owner_client = self.deletion_user(False)

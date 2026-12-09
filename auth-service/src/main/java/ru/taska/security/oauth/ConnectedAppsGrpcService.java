@@ -103,7 +103,7 @@ public class ConnectedAppsGrpcService
         .transform(GrpcExceptionHandler.withErrorHandling("RevokeConnectedApp"));
   }
 
-  /** TAS-498: an explicit company narrows the revocation to that tenant's connection. */
+  /** Явная компания ограничивает отзыв подключением владельца в этой компании. */
   private static Mono<UUID> tenant(RevokeConnectedAppRequest request) {
     return request.hasTenantId()
         ? GrpcRequestValidators.parseUuidOrInvalidArgument(request.getTenantId(), "tenantId")

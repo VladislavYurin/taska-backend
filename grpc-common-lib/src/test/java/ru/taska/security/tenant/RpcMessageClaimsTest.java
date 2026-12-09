@@ -9,7 +9,9 @@ import org.junit.jupiter.api.Test;
 import ru.taska.api.admin.v1.*;
 import ru.taska.api.b2b.v1.*;
 import ru.taska.api.common.v1.Header;
-import ru.taska.api.oauth.v1.*;
+import ru.taska.api.oauth.v1.ConnectedAppsServiceGrpc;
+import ru.taska.api.oauth.v1.ListConnectedAppsRequest;
+import ru.taska.api.oauth.v1.RevokeConnectedAppRequest;
 
 class RpcMessageClaimsTest {
   @Test
@@ -171,6 +173,31 @@ class RpcMessageClaimsTest {
         () ->
             RpcMessageClaims.validate(
                 request.toBuilder().setUserId(UUID.randomUUID().toString()).build(), rpc, c));
+  }
+
+  @Test
+  void connectedAppTenantSelectsTheOwnersConnectionIndependentlyOfSessionCompany() {
+    var company = context("auth-service", "revokeConnectedApp");
+    var global = company.toBuilder()
+        .setContext(company.getContext().toBuilder()
+            .clearTenantId()
+            .clearMembershipGeneration()
+            .clearScopes()
+            .addScopes("account:write")
+            .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL))
+        .build();
+    var request = RevokeConnectedAppRequest.newBuilder()
+        .setHeader(company.getHeader())
+        .setUserId(company.getContext().getActorUserId())
+        .setTenantId(UUID.randomUUID().toString())
+        .build();
+    String rpc = ConnectedAppsServiceGrpc.getRevokeConnectedAppMethod().getFullMethodName();
+    assertDoesNotThrow(() -> RpcMessageClaims.validate(request, rpc, company));
+    assertDoesNotThrow(() -> RpcMessageClaims.validate(request, rpc, global));
+    assertThrows(
+        StatusRuntimeException.class,
+        () -> RpcMessageClaims.validate(
+            request.toBuilder().setUserId(UUID.randomUUID().toString()).build(), rpc, global));
   }
 
   @Test

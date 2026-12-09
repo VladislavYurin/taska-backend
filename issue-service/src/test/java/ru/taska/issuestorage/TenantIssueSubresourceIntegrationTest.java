@@ -26,6 +26,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import reactor.core.publisher.Mono;
 import ru.taska.api.issue.v1.AddIssueCommentRequestBody;
 import ru.taska.api.issue.v1.ListIssueCommentsRequestBody;
+import ru.taska.api.issue.v1.ListIssueWorklogsBody;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.issuestorage.TenantIssueSubresourceStore.Change;
@@ -504,13 +505,23 @@ class TenantIssueSubresourceIntegrationTest {
   @Test
   void worklogDatesHonorConfiguredBoundaryAndEmptyUpdatePreservesState() {
     var api = api(3, Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), java.time.ZoneOffset.UTC));
+    var list =
+        ListIssueWorklogsBody.newBuilder()
+            .setProjectId(PROJECT.toString())
+            .setIssueId(issue.toString())
+            .setActorUserId(ACTOR.toString())
+            .build();
+    var empty = as(A, ACTOR, "subresource", api.listIssueWorklogs(list)).block(WAIT);
+    assertEquals(0, empty.getWorklogsCount());
+    assertEquals(3, empty.getMaxFutureDays());
+    assertEquals("2026-12-04", empty.getLatestWorkDate());
     var q =
         ru.taska.api.issue.v1.AddIssueWorklogBody.newBuilder()
             .setProjectId(PROJECT.toString())
             .setIssueId(issue.toString())
             .setActorUserId(ACTOR.toString())
             .setSpentMinutes(30)
-            .setWorkDate("2026-12-04")
+            .setWorkDate(empty.getLatestWorkDate())
             .setIdempotencyKey("date-boundary")
             .build();
     var first = as(A, ACTOR, "subresource", api.addIssueWorklog(q)).block(WAIT);

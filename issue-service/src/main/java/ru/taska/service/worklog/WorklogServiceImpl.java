@@ -111,7 +111,7 @@ public class WorklogServiceImpl implements WorklogService {
                             .then(Mono.defer(() -> worklogRepository.findActivePageWithCount(issue.getId(), pageSize, offset)));
                 })
                 .flatMap(result -> getAuthorProfiles(result.items(), requestId, nodeId)
-                        .map(profiles -> new WorklogPage(result.items(), page, pageSize, result.totalCount(), profiles)));
+                        .map(profiles -> new WorklogPage(result.items(), page, pageSize, result.totalCount(), profiles, latestWorkDate())));
     }
 
     private Mono<Map<UUID, UserSummary>> getAuthorProfiles(List<Worklog> items, String requestId, String nodeId) {
@@ -198,8 +198,7 @@ public class WorklogServiceImpl implements WorklogService {
                     "SpentMinutes must be greater than 0"
             ));
         }
-        int maxFutureDays = issueProperties.maxFutureDays();
-        if (dto.workDate() != null && dto.workDate().isAfter(LocalDate.now().plusDays(maxFutureDays))) {
+        if (dto.workDate() != null && dto.workDate().isAfter(latestWorkDate())) {
             return Mono.error(new DomainException(
                     DomainStatus.INVALID_ARGUMENT,
                     "WorkDate is too far in the future",
@@ -207,6 +206,10 @@ public class WorklogServiceImpl implements WorklogService {
             ));
         }
         return Mono.empty();
+    }
+
+    private LocalDate latestWorkDate() {
+        return LocalDate.now().plusDays(issueProperties.maxFutureDays());
     }
 
     /** Проверяет поля при создании: {@code spentMinutes} и {@code workDate} обязательны. */
@@ -225,8 +228,7 @@ public class WorklogServiceImpl implements WorklogService {
             ));
         }
 
-        int maxFutureDays = issueProperties.maxFutureDays();
-        if (dto.workDate().isAfter(LocalDate.now().plusDays(maxFutureDays))) {
+        if (dto.workDate().isAfter(latestWorkDate())) {
             return Mono.error(new DomainException(
                     DomainStatus.INVALID_ARGUMENT,
                     "WorkDate is too far in the future",

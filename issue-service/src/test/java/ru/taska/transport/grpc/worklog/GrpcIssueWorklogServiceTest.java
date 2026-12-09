@@ -287,7 +287,7 @@ class GrpcIssueWorklogServiceTest {
         Mockito.when(worklogService.listIssueWorklog(
                         Mockito.eq(REQUEST_ID), Mockito.eq(NODE_ID),
                         Mockito.eq(ISSUE_ID), Mockito.eq(ACTOR_ID), Mockito.eq(0), Mockito.eq(20)))
-                .thenReturn(Mono.just(new WorklogPage(List.of(sampleWorklog()), 0, 20, 1, Map.of())));
+                .thenReturn(Mono.just(new WorklogPage(List.of(sampleWorklog()), 0, 20, 1, Map.of(), LocalDate.of(2026, 12, 12))));
 
         StepVerifier.create(grpcIssueWorklogService.listIssueWorklogs(Mono.just(request)))
                 .assertNext(response -> Assertions.assertThat(response.getWorklogsList()).hasSize(1))

@@ -98,9 +98,13 @@ public final class TenantIssueSubresourceApi {
                               ? access.authorize(action, p, i)
                               : Mono.error(
                                   new DomainException(
-                                      DomainStatus.NOT_FOUND, "Ресурс не найден",
+                                      DomainStatus.NOT_FOUND, "Resource not found",
                                       Map.of("code", "RESOURCE_NOT_FOUND"))));
             });
+  }
+
+  private LocalDate latestWorkDate() {
+    return LocalDate.now(clock).plusDays(maxFutureDays);
   }
 
   private Mono<Entry> write(String actor, String project, Change change, Action action) {
@@ -117,7 +121,7 @@ public final class TenantIssueSubresourceApi {
                   || change.text().length() > 10000)) throw invalid("INVALID_COMMENT");
           if (change.kind() == Kind.WORKLOG) {
             if (change.date() != null
-                && change.date().isAfter(LocalDate.now(clock).plusDays(maxFutureDays)))
+                && change.date().isAfter(latestWorkDate()))
               throw invalid("INVALID_WORK_DATE");
             if (change.operation() == Operation.UPDATE
                 && change.minutes() == null
@@ -403,6 +407,7 @@ public final class TenantIssueSubresourceApi {
                           var b =
                               ListIssueWorklogsResponse.newBuilder()
                                   .setMaxFutureDays(maxFutureDays)
+                                  .setLatestWorkDate(latestWorkDate().toString())
                                   .addAllWorklogs(
                                       p.rows().stream().map(e -> worklog(e, profiles)).toList())
                                   .setTotalCount(p.total());

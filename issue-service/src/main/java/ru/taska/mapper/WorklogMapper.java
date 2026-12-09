@@ -31,6 +31,7 @@ public class WorklogMapper {
         return ListIssueWorklogsResponse.newBuilder()
                 .setPage(page.page()).setPageSize(page.pageSize())
                 .setMaxFutureDays(properties.maxFutureDays())
+                .setLatestWorkDate(page.latestWorkDate().toString())
                 .setTotalCount(page.totalCount()).setHasMore(page.hasMore())
                 .addAllWorklogs(page.items().stream().map(worklog -> {
                     var builder = toWorklogProto(worklog).toBuilder();

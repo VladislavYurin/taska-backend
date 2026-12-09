@@ -23,6 +23,7 @@ import java.util.UUID;
 @DisplayName("WorklogMapper Unit Tests")
 class WorklogMapperTest {
 
+    private static final LocalDate LATEST_WORK_DATE = LocalDate.of(2026, 12, 12);
     private final WorklogMapper worklogMapper = new WorklogMapper(new IssueProperties(null, null, null, null, null, null, null, 3));
 
     private Worklog baseWorklog() {
@@ -123,7 +124,7 @@ class WorklogMapperTest {
         Worklog second = baseWorklog().toBuilder().id(UUID.randomUUID()).build();
 
         ListIssueWorklogsResponse response = worklogMapper.toListResponse(new WorklogPage(List.of(first, second), 1, 2, 5,
-                Map.of(first.getAuthorUserId(), new UserSummary(first.getAuthorUserId(), "Former author", null))));
+                Map.of(first.getAuthorUserId(), new UserSummary(first.getAuthorUserId(), "Former author", null)), LATEST_WORK_DATE));
 
         Assertions.assertThat(response.getWorklogsList()).hasSize(2);
         Assertions.assertThat(response.getPage()).isEqualTo(1);
@@ -136,17 +137,18 @@ class WorklogMapperTest {
     @Test
     @DisplayName("toListResponse: должен вернуть пустой список, если входной список пуст")
     void shouldReturnEmptyListWhenInputEmpty() {
-        ListIssueWorklogsResponse response = worklogMapper.toListResponse(new WorklogPage(List.of(), 2, 20, 3, Map.of()));
+        ListIssueWorklogsResponse response = worklogMapper.toListResponse(new WorklogPage(List.of(), 2, 20, 3, Map.of(), LATEST_WORK_DATE));
 
         Assertions.assertThat(response.getWorklogsList()).isEmpty();
         Assertions.assertThat(response.hasMaxFutureDays()).isTrue();
         Assertions.assertThat(response.getMaxFutureDays()).isEqualTo(3);
+        Assertions.assertThat(response.getLatestWorkDate()).isEqualTo(LATEST_WORK_DATE.toString());
     }
 
     @Test
     void missingProfileShouldNotSynthesizeAuthor() {
         var worklog = baseWorklog();
-        var response = worklogMapper.toListResponse(new WorklogPage(List.of(worklog), 0, 20, 1, Map.of()));
+        var response = worklogMapper.toListResponse(new WorklogPage(List.of(worklog), 0, 20, 1, Map.of(), LATEST_WORK_DATE));
         Assertions.assertThat(response.getWorklogs(0).hasAuthor()).isFalse();
         Assertions.assertThat(response.getWorklogs(0).getAuthorUserId()).isEqualTo(worklog.getAuthorUserId().toString());
     }

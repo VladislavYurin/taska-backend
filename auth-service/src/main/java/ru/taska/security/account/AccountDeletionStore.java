@@ -249,14 +249,13 @@ public final class AccountDeletionStore {
                                         channels(u)
                                             .map(
                                                 cs -> {
-                                                  boolean ready =
+                                                  var availableChannels =
                                                       configured()
-                                                          && cs.values().stream()
-                                                              .anyMatch(
-                                                                  c ->
-                                                                      cs.ready()
-                                                                          .contains(
-                                                                              c.getChannel()));
+                                                          ? cs.values().stream()
+                                                              .filter(c -> cs.ready().contains(c.getChannel()))
+                                                              .toList()
+                                                          : List.<AccountDeletionChannel>of();
+                                                  boolean ready = !availableChannels.isEmpty();
                                                   p.put("policyReady", ready);
                                                   if (!ready
                                                       && Boolean.TRUE.equals(p.get("allowed"))) {
@@ -265,7 +264,7 @@ public final class AccountDeletionStore {
                                                   }
                                                   p.put(
                                                       "channels",
-                                                      cs.values().stream()
+                                                      availableChannels.stream()
                                                           .map(
                                                               c ->
                                                                   c.getChannel().equals("TELEGRAM")
