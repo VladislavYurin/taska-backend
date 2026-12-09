@@ -56,6 +56,8 @@ message AccountDeletionChannel {
 message AccountDeletionChannels {
  repeated AccountDeletionChannel channels = 1;
  string valid_until = 2; // bounded primary binding lease, at most five seconds
+ bool email_delivery_ready = 3; // configured transport, not a provider health guarantee
+ bool telegram_delivery_ready = 4;
 }
 service AccountDeletionChannelsService {
  rpc Read(AccountDeletionChannelsRequest) returns (AccountDeletionChannels);

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Validate B2B blueprint, not runtime behavior. Needs openapi-spec-validator + PyYAML."""
-import json,re
+import json,re,subprocess
 from pathlib import Path
 import yaml
 from openapi_spec_validator import validate_spec
@@ -14,7 +14,9 @@ for path,methods in spec['paths'].items():
   assert op['x-policy'] and op['x-implementation-tas']
   names={p['name'] for p in op.get('parameters',[]) if p.get('in')=='path'}
   assert names==set(re.findall(r'{([^}]+)}',path)),(path,names)
-  if method!='get': assert any(x.get('$ref','').endswith('/IdempotencyKey') for x in op.get('parameters',[]))
+  if method!='get':
+   parameters=[spec['components']['parameters'][x['$ref'].rsplit('/',1)[1]] if '$ref' in x else x for x in op.get('parameters',[])]
+   assert any(x.get('name')=='Idempotency-Key' and x.get('in')=='header' and x.get('required') for x in parameters),op['operationId']
 assert len(ops)==len(set(ops))
 # Pause/resume are versioned commands; DELETE deliberately has no payload.
 pause_path=spec['paths']['/api/v1/tenants/{tenantId}/pause']
@@ -309,10 +311,31 @@ else:raise AssertionError('new five-day send clock accepted')
 assert dict(wire_clock,decidedAt='2026-11-09T09:30:00Z')['sendDueAt']==wire_clock['sendDueAt']
 billing_scenarios.append('one-frozen-decision-and-send-deadline-no-reset')
 inventory=json.loads((P.parent/'inventory/api-operations.json').read_text())
+source_lines={}
 for r in inventory['operations']:
  assert r['source']['baseline']==inventory['baseline']
  assert r.get('handler'),r
  for src in [r['source']]+[h['source'] for h in r['handler']]:
-  file=P.parents[2]/src['path'];assert file.is_file(),src
-  assert 0<src['line']<=len(file.read_text().splitlines()),src
+  assert re.fullmatch(r'[0-9a-f]{40}',src['baseline']),src
+  # Inventory source lines refer to the declared historical snapshot, not today's checkout.
+  revision_path=src['baseline']+':'+src['path']
+  if revision_path not in source_lines:
+   source_lines[revision_path]=subprocess.check_output(['git','show',revision_path],cwd=P.parents[2],text=True).splitlines()
+  assert 0<src['line']<=len(source_lines[revision_path]),src
 print(json.dumps({'openapiPaths':len(spec['paths']),'openapiOperations':len(ops),'schemas':len(spec['components']['schemas']),'targetRpcs':len(rpc),'schemaCases':len(fixtures),'temporalCases':len(temporal_cases)+1,'billingScenarioCases':len(billing_scenarios),'baselineCounts':inventory['counts']},indent=2))
+
+# TAS-560: published contract and blueprint retain the same account security surface.
+canonical=yaml.safe_load((P.parents[2]/'api-gateway/src/main/resources/static/openapi.yml').read_text())
+validate_spec(canonical)
+for document,catalog,prerequisites,challenge in (
+ (spec,'ErrorCode','DeletionPrerequisites','AccountDeletionChallenge'),
+ (canonical,'CapabilityDenialCode','AccountDeletionPrerequisitesDto','AccountDeletionChallengeDto')):
+ schemas=document['components']['schemas']
+ assert {'EMAIL_IN_USE','OPERATOR_REQUIRED','REAUTHENTICATION_REQUIRED','ACCOUNT_DELETING'} <= set(schemas[catalog]['enum'])
+ email=schemas['EmailChangeChallenge']
+ assert 'resendsRemaining' in email['required']
+ assert email['properties']['resendsRemaining']=={'type':'integer','minimum':0,'maximum':3}
+ assert 'maskedDestination' not in schemas[challenge]['required']
+ assert 'maskedDestination' not in schemas[prerequisites]['properties']['channels']['items']['required']
+
+print('TAS-560 account security contracts: PASS')

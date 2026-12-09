@@ -44,7 +44,8 @@ public final class EmailChangeStore {
           case "RESOURCE_NOT_FOUND" -> DomainStatus.NOT_FOUND;
           case "CONFIRMATION_EXPIRED" -> DomainStatus.FAILED_PRECONDITION;
           case "EMAIL_IN_USE", "IDEMPOTENCY_CONFLICT" -> DomainStatus.ALREADY_EXISTS;
-          case "SESSION_REQUIRED", "OPERATOR_REQUIRED" -> DomainStatus.PERMISSION_DENIED;
+          case "SESSION_REQUIRED", "OPERATOR_REQUIRED", "REAUTHENTICATION_REQUIRED" ->
+              DomainStatus.PERMISSION_DENIED;
           case "RATE_LIMITED" -> DomainStatus.RESOURCE_EXHAUSTED;
           case "DEPENDENCY_UNAVAILABLE" -> DomainStatus.UNAVAILABLE;
           default -> DomainStatus.INVALID_ARGUMENT;
@@ -58,10 +59,14 @@ public final class EmailChangeStore {
   }
 
   private static DomainException invalid(String field) {
+    return invalid(field, "FORMAT");
+  }
+
+  private static DomainException invalid(String field, String violation) {
     return new DomainException(
         DomainStatus.INVALID_ARGUMENT,
         "VALIDATION_FAILED",
-        Map.of("code", "VALIDATION_FAILED", "field", field));
+        Map.of("code", "VALIDATION_FAILED", "field", field, "violation", violation));
   }
 
   private Instant now() {
@@ -146,7 +151,12 @@ public final class EmailChangeStore {
         .subscribeOn(Schedulers.boundedElastic());
   }
 
-  private record Result(String error, String field, EmailChangeChallenge challenge) {
+  private record Result(
+      String error, String field, EmailChangeChallenge challenge, Map<String, String> details) {
+    Result(String error, String field, EmailChangeChallenge challenge) {
+      this(error, field, challenge, Map.of());
+    }
+
     static Result ok() {
       return new Result("", "", EmailChangeChallenge.getDefaultInstance());
     }
@@ -156,7 +166,19 @@ public final class EmailChangeStore {
     }
 
     static Result invalid(String field) {
-      return new Result("VALIDATION_FAILED", field, EmailChangeChallenge.getDefaultInstance());
+      return invalid(field, "MISMATCH");
+    }
+
+    static Result invalid(String field, String violation) {
+      return new Result(
+          "VALIDATION_FAILED",
+          field,
+          EmailChangeChallenge.getDefaultInstance(),
+          Map.of("violation", violation));
+    }
+
+    static Result limited(Map<String, String> details) {
+      return new Result("RATE_LIMITED", "", EmailChangeChallenge.getDefaultInstance(), details);
     }
 
     @Override
@@ -166,9 +188,13 @@ public final class EmailChangeStore {
   }
 
   private <T> Mono<T> unwrap(Result r, java.util.function.Function<EmailChangeChallenge, T> value) {
-    return r.error().isEmpty()
-        ? Mono.just(value.apply(r.challenge()))
-        : Mono.error(r.field().isEmpty() ? error(r.error()) : invalid(r.field()));
+    if (r.error().isEmpty()) return Mono.just(value.apply(r.challenge()));
+    if (r.details().isEmpty())
+      return Mono.error(r.field().isEmpty() ? error(r.error()) : invalid(r.field(), "MISMATCH"));
+    var details = new HashMap<>(r.details());
+    details.put("code", r.error());
+    if (!r.field().isEmpty()) details.put("field", r.field());
+    return Mono.error(new DomainException(error(r.error()).getStatus(), r.error(), details));
   }
 
   private String bodyHash(String kid, String op, UUID actor, String body) {
@@ -195,8 +221,15 @@ public final class EmailChangeStore {
                       .setDelivery(json.path("delivery").asString())
                       .setMaskedDestination(json.path("masked").asString())
                       .setRetryAfterSeconds(json.path("retry").asInt())
+                      .setResendsRemaining(json.path("resendsRemaining").asInt())
                       .build();
-              return new Result(json.path("error").asString(), json.path("field").asString(), c);
+              Map<String, String> details = new HashMap<>();
+              var diagnostic = json.path("details");
+              if (diagnostic.isObject())
+                for (String name : diagnostic.propertyNames())
+                  details.put(name, diagnostic.path(name).asString());
+              return new Result(
+                  json.path("error").asString(), json.path("field").asString(), c, details);
             });
   }
 
@@ -221,7 +254,11 @@ public final class EmailChangeStore {
                 "masked",
                 c.getMaskedDestination(),
                 "retry",
-                c.getRetryAfterSeconds()));
+                c.getRetryAfterSeconds(),
+                "resendsRemaining",
+                c.getResendsRemaining(),
+                "details",
+                result.details()));
     return exec(
             "INSERT INTO"
                 + " taska.email_change_receipts(id,key_id,operation,subject_hash,body_hash,result_json,expires_at)"
@@ -284,6 +321,7 @@ public final class EmailChangeStore {
   }
 
   private static String email(String raw) {
+    if (raw == null || raw.isBlank()) throw invalid("newEmail", "REQUIRED");
     if (raw == null || raw.length() > 320) throw invalid("newEmail");
     String e = raw.strip().toLowerCase(Locale.ROOT);
     if (!e.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")) throw invalid("newEmail");
@@ -346,11 +384,16 @@ public final class EmailChangeStore {
         .setExpiresAt(instant(c, "expires_at").toString())
         .setDelivery("EMAIL")
         .setMaskedDestination(e.substring(0, 1) + "***" + e.substring(at))
-        .setRetryAfterSeconds(
-            (int)
-                Math.max(
-                    0, Duration.between(now(), instant(c, "sent_at").plusSeconds(60)).toSeconds()))
+        .setRetryAfterSeconds(retryAfter(c))
+        .setResendsRemaining(Math.max(0, 3 - (int) n(c, "revision")))
         .build();
+  }
+
+  private int retryAfter(Map<String, Object> c) {
+    Duration remaining = Duration.between(now(), instant(c, "sent_at").plusSeconds(60));
+    return remaining.isNegative() || remaining.isZero()
+        ? 0
+        : Math.toIntExact(remaining.getSeconds() + (remaining.getNano() == 0 ? 0 : 1));
   }
 
   private record Reauthentication(Map<String, Object> user, Map<String, Object> credential) {
@@ -372,7 +415,16 @@ public final class EmailChangeStore {
                                     valid ->
                                         valid
                                             ? Mono.just(new Reauthentication(user, credential))
-                                            : Mono.error(invalid("currentPassword")))));
+                                            : Mono.error(
+                                                credential.isEmpty()
+                                                    ? error("REAUTHENTICATION_REQUIRED")
+                                                    : invalid(
+                                                        "currentPassword",
+                                                        password == null || password.isBlank()
+                                                            ? "REQUIRED"
+                                                            : password.length() > 512
+                                                                ? "FORMAT"
+                                                                : "MISMATCH")))));
   }
 
   private Mono<Result> issueChecked(
@@ -386,16 +438,16 @@ public final class EmailChangeStore {
             fresh -> {
               for (String version : List.of("auth_version", "contact_version", "password_version"))
                 if (n(current, version) != n(check.user(), version))
-                  return Mono.just(Result.invalid("currentPassword"));
+                  return Mono.just(Result.invalid("currentPassword", "REAUTH_REQUIRED"));
               if (!Objects.equals(check.credential().get("secret_hash"), fresh.get("secret_hash")))
-                return Mono.just(Result.invalid("currentPassword"));
+                return Mono.just(Result.invalid("currentPassword", "REAUTH_REQUIRED"));
               // A social proof can age while waiting for the account lock; password work is not
               // repeated.
               Mono<Boolean> currentProof =
                   fresh.isEmpty() ? reauth(current, fresh, password) : Mono.just(true);
               return currentProof.flatMap(
                   valid -> {
-                    if (!valid) return Mono.just(Result.invalid("currentPassword"));
+                    if (!valid) return Mono.just(Result.fail("REAUTHENTICATION_REQUIRED"));
                     return lock("email/" + target)
                         .then(occupied(target))
                         .flatMap(
@@ -507,7 +559,8 @@ public final class EmailChangeStore {
     return Mono.defer(
         () -> {
           keys.require();
-          if (code == null || !code.matches("[0-9]{8}")) throw invalid("code");
+          if (code == null || code.isBlank()) throw invalid("code", "REQUIRED");
+          if (!code.matches("[0-9]{8}")) throw invalid("code");
           return command(
                   actor,
                   session,
@@ -562,9 +615,14 @@ public final class EmailChangeStore {
                               c -> {
                                 Result invalid = inactive(c, u);
                                 if (invalid != null) return Mono.just(invalid);
-                                if (n(c, "revision") >= 3
-                                    || now().isBefore(instant(c, "sent_at").plusSeconds(60)))
-                                  return Mono.just(Result.fail("RATE_LIMITED"));
+                                if (n(c, "revision") >= 3)
+                                  return Mono.just(
+                                      Result.limited(Map.of("reason", "RESEND_LIMIT")));
+                                int retry = retryAfter(c);
+                                if (retry > 0)
+                                  return Mono.just(
+                                      Result.limited(
+                                          Map.of("retryAfterSeconds", Integer.toString(retry))));
                                 var next = new HashMap<>(c);
                                 next.put("revision", (int) n(c, "revision") + 1);
                                 next.put("sent_at", time(now()));

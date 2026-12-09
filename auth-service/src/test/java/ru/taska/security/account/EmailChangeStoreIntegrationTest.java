@@ -305,12 +305,12 @@ class EmailChangeStoreIntegrationTest {
         .block(WAIT);
     instant.updateAndGet(i -> i.plusSeconds(1));
     fails(
-        "VALIDATION_FAILED",
+        "REAUTHENTICATION_REQUIRED",
         store.start(
             other, otherSession, "late@example.invalid", "", "127.0.0.3", UUID.randomUUID()));
     sql("UPDATE taska.web_sessions SET assurance='PASSWORD' WHERE id='" + otherSession + "'");
     fails(
-        "VALIDATION_FAILED",
+        "REAUTHENTICATION_REQUIRED",
         store.start(
             other,
             otherSession,
@@ -341,6 +341,78 @@ class EmailChangeStoreIntegrationTest {
             user, session, UUID.fromString(c.getChallengeId()), first, UUID.randomUUID()));
     assertEquals(1, count("SELECT attempts FROM taska.email_change_challenges"));
     confirm(next, second, UUID.randomUUID());
+  }
+
+  @Test
+  void resendReportsActualCooldownAndExhaustionWithoutChangingState() {
+    var c = start();
+    UUID id = UUID.fromString(c.getChallengeId());
+    assertEquals(3, c.getResendsRemaining());
+    instant.updateAndGet(i -> i.plusMillis(20500));
+    UUID key = UUID.randomUUID();
+    var early =
+        assertThrows(DomainException.class, () -> store.resend(user, session, id, key).block(WAIT));
+    assertEquals("40", early.getDetails().get("retryAfterSeconds"));
+    instant.updateAndGet(i -> i.plusSeconds(40));
+    assertEquals(
+        early.getDetails(),
+        assertThrows(DomainException.class, () -> store.resend(user, session, id, key).block(WAIT))
+            .getDetails());
+    for (int remaining = 2; remaining >= 0; remaining--) {
+      var next = store.resend(user, session, id, UUID.randomUUID()).block(WAIT);
+      assertEquals(remaining, next.getResendsRemaining());
+      assertEquals(c.getExpiresAt(), next.getExpiresAt());
+      instant.updateAndGet(i -> i.plusSeconds(60));
+    }
+    long outbox = count("SELECT count(*) FROM taska.email_change_outbox");
+    for (int i = 0; i < 2; i++) {
+      var exhausted =
+          assertThrows(
+              DomainException.class,
+              () -> store.resend(user, session, id, UUID.randomUUID()).block(WAIT));
+      assertEquals("RESEND_LIMIT", exhausted.getDetails().get("reason"));
+      assertFalse(exhausted.getDetails().containsKey("retryAfterSeconds"));
+    }
+    assertEquals(outbox, count("SELECT count(*) FROM taska.email_change_outbox"));
+    assertEquals(3, count("SELECT revision FROM taska.email_change_challenges"));
+    assertEquals(0, count("SELECT attempts FROM taska.email_change_challenges"));
+  }
+
+  @Test
+  void passwordAndCodeViolationsHaveDistinctSafeReasons() {
+    for (var entry : Map.of("", "REQUIRED", "wrong", "MISMATCH").entrySet()) {
+      var failure =
+          assertThrows(
+              DomainException.class,
+              () ->
+                  store
+                      .start(
+                          user,
+                          session,
+                          "new@example.invalid",
+                          entry.getKey(),
+                          "owned-ip",
+                          UUID.randomUUID())
+                      .block(WAIT));
+      assertEquals(entry.getValue(), failure.getDetails().get("violation"));
+      assertEquals("currentPassword", failure.getDetails().get("field"));
+    }
+    assertEquals(0, count("SELECT count(*) FROM taska.email_change_challenges"));
+    var c = start();
+    String correct = prepared(c.getChallengeId(), PrivateDeliveryPurpose.CHANGE_EMAIL).getSecret();
+    var failure =
+        assertThrows(
+            DomainException.class,
+            () ->
+                store
+                    .confirm(
+                        user,
+                        session,
+                        UUID.fromString(c.getChallengeId()),
+                        correct.equals("00000000") ? "11111111" : "00000000",
+                        UUID.randomUUID())
+                    .block(WAIT));
+    assertEquals("MISMATCH", failure.getDetails().get("violation"));
   }
 
   @Test
@@ -512,7 +584,7 @@ class EmailChangeStoreIntegrationTest {
       instant.updateAndGet(i -> i.plusSeconds(2));
       release.tryEmitEmpty();
       blocker.get(5, java.util.concurrent.TimeUnit.SECONDS);
-      fails("VALIDATION_FAILED", Mono.fromFuture(pending));
+      fails("REAUTHENTICATION_REQUIRED", Mono.fromFuture(pending));
       assertEquals(0, count("SELECT count(*) FROM taska.email_change_challenges"));
     } finally {
       release.tryEmitEmpty();
