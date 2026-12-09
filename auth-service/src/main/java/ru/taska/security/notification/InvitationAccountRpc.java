@@ -1,6 +1,7 @@
 package ru.taska.security.notification;
 
 import java.util.Set;
+import java.util.UUID;
 import mapper.GrpcExceptionMapper;
 import org.springframework.context.annotation.Profile;
 import org.springframework.grpc.server.service.GrpcService;
