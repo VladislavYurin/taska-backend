@@ -263,7 +263,7 @@ class MerchantConfigurationIntegrationTest {
                 false,
                 service.list(ListPlatformFlagsRpcRequest.getDefaultInstance()))
             .block(WAIT);
-    assertEquals(24, flags.getItemsCount());
+    assertEquals(25, flags.getItemsCount());
     assertTrue(
         flags.getItemsList().stream().noneMatch(f -> f.getKey().equals("MERCHANT_CONFIGURATION")));
     assertEquals("1", view.getVersion());
