@@ -105,7 +105,7 @@ public class InvitationRegistrationRpc
           UUID user = UUID.randomUUID();
           return db.sql("""
                   INSERT INTO taska.users(id,email,display_name,status,created_via)
-                  VALUES(:user,:email,:name,'INVITED','INVITATION') ON CONFLICT(email) DO NOTHING RETURNING id
+                  VALUES(:user,:email,:name,'INVITED','INVITATION') ON CONFLICT DO NOTHING RETURNING id
                   """).bind("user", user).bind("email", email).bind("name", name).fetch().one()
               .switchIfEmpty(Mono.error(fail(DomainStatus.UNAUTHENTICATED, "AUTHENTICATION_REQUIRED")))
               .then(db.sql("""
@@ -164,7 +164,8 @@ public class InvitationRegistrationRpc
             """).bind("user", user).bind("session", session).bind("generation", auth.getAccountGeneration())
         .bind("global", global).map((r, m) -> invitee(r)).one()
         .switchIfEmpty(Mono.error(fail(DomainStatus.UNAUTHENTICATED, "AUTHENTICATION_REQUIRED")))
-        .flatMap(found -> email.equals(input.email(found.getEmail())) ? Mono.just(found)
+        .flatMap(found -> email.equals(input.email(found.getEmail()))
+            ? Mono.just(found.toBuilder().setEmail(email).build())
             : Mono.error(fail(DomainStatus.FAILED_PRECONDITION, "INVITATION_EMAIL_MISMATCH")));
   }
 

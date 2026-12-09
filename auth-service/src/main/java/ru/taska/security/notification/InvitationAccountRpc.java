@@ -43,10 +43,10 @@ public class InvitationAccountRpc
               || !"membership".equals(claim.getServicePurpose()))
             return Mono.error(new DomainException(DomainStatus.PERMISSION_DENIED,
                 "INVITATION_AUTHORITY_REQUIRED"));
-          var lookup = db.sql("SELECT id FROM taska.users WHERE lower(email)=:email AND status<>'DELETED'");
+          var lookup = db.sql("SELECT id FROM taska.users WHERE lower(btrim(email))=:email AND status<>'DELETED'");
           if (q.hasInvitationId() && q.hasTokenVersion()) {
             lookup = db.sql("""
-                SELECT u.id FROM taska.users u WHERE lower(u.email)=:email AND u.status<>'DELETED'
+                SELECT u.id FROM taska.users u WHERE lower(btrim(u.email))=:email AND u.status<>'DELETED'
                   AND NOT (u.status='INVITED' AND EXISTS (
                     SELECT 1 FROM taska.tenant_invitation_registration_grants g
                     WHERE g.tenant_id=:tenant AND g.invitation_id=:invite AND g.token_version=:version

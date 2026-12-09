@@ -98,7 +98,7 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
                       ('%s','%s','ARCH','Архивный проект','%s');"""
                  % (tenant, kept, actor, tenant, archived, actor))
         address = 'existing@harness.invalid'
-        existing, signed = self.create_account(address)
+        existing, signed = self.create_account(address.upper())
         stranger, wrong = self.create_account('wrong@harness.invalid')
         invitation, token = self.issue(admin, tenant, address,
             {'projectId': kept, 'role': 'VIEWER'}, {'projectId': archived, 'role': 'MEMBER'})
@@ -118,6 +118,8 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
         e.require('no-store' in next(v for k, v in response.headers.items() if k.lower() == 'cache-control'),
                   'Предпросмотр разрешил сохранять результат')
         public.expect('POST', accept, 401, body, self.headers())
+        public.expect('POST', accept, 401, dict(body, displayName='Другой профиль',
+            password='Aa!9' + secrets.token_hex(18), termsAccepted=True), self.headers())
         wrong_response = wrong.expect('POST', accept, 422, body, self.headers()).json()
         e.require(wrong_response.get('code') == 'INVITATION_EMAIL_MISMATCH', 'Потерян код другого адреса')
         self.restriction(tenant, actor, 'OWNER_PAUSE')
