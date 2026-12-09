@@ -97,7 +97,7 @@ class ManagedRpcTrustTest extends RpcContextFixture {
   }
 
   @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(strings = {"outbox", "STORAGE_CLEANUP"})
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"outbox", "STORAGE_CLEANUP", "ACCOUNT_SECURITY"})
   void servicePurposeIdentityTenantAndScopesCannotBeSubstituted(String purpose) throws Exception {
     fixture.edges.add(
         new ManagedRpcTrust.Edge(

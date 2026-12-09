@@ -166,6 +166,19 @@ public class GrpcUserProfileServiceClient {
         ));
     }
 
+  public Mono<Boolean> getMyPasswordState(GatewayContext context) {
+    return ru.taska.security.tenant.RpcContextBridge.outbound(
+            () ->
+                ru.taska.api.b2b.v1.ReactorPasswordRecoveryServiceGrpc.newReactorStub(
+                        profileServiceStub.getChannel())
+                    .withDeadlineAfter(
+                        properties.authService().deadlineDuration().toMillis(),
+                        TimeUnit.MILLISECONDS)
+                    .getMyPasswordState(
+                        ru.taska.api.b2b.v1.MyPasswordStateRequest.newBuilder().build()))
+        .map(ru.taska.api.b2b.v1.MyPasswordState::getPasswordSet);
+  }
+
     public Mono<GetUserProfileResponse> getUserProfile(GatewayContext context) {
         return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().getUserProfile(GetUserProfileRequest.newBuilder()
                         .setHeader(buildGrpcHeader(context))

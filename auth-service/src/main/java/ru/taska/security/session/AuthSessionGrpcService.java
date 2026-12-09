@@ -77,7 +77,14 @@ public class AuthSessionGrpcService
               UUID key = id(req.getMutation().getIdempotencyKey());
               return auth.authenticateOAuthCredentials(
                       req.getPayload().getEmail(), req.getPayload().getPassword())
-                  .flatMap(user -> sessions.openGlobal(id(user.getUserId()), "PASSWORD", key))
+                  .flatMap(
+                      user ->
+                          user.hasAuthVersion()
+                              ? sessions.openGlobal(
+                                  id(user.getUserId()), "PASSWORD", key, user.getAuthVersion())
+                              : Mono.error(
+                                  new DomainException(
+                                      DomainStatus.UNAUTHENTICATED, "Invalid password proof")))
                   .map(
                       issued ->
                           LoginResult.newBuilder().setAccessSession(response(issued)).build());

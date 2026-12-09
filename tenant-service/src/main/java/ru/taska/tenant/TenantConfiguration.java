@@ -566,6 +566,10 @@ public class TenantConfiguration {
       return new TenantServerInterceptor(
           security,
           Map.ofEntries(
+              Map.entry(
+                  ru.taska.api.b2b.v1.PlanTermsOwnerServiceGrpc.getGetOwnerMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
               java.util.Map.entry(
                   ru.taska.api.b2b.v1.ContentQuotaServiceGrpc.getGetContentStorageQuotaMethod()
                       .getFullMethodName(),
@@ -690,6 +694,18 @@ public class TenantConfiguration {
               java.util.Map.entry(
                   TenantServiceGrpc.getRenameTenantMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
+              java.util.Map.entry(
+                  ru.taska.api.b2b.v1.AccountOffboardingServiceGrpc.getPrerequisitesMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, false)),
+              java.util.Map.entry(
+                  ru.taska.api.b2b.v1.AccountOffboardingServiceGrpc.getCloseAdmissionMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, false)),
+              java.util.Map.entry(
+                  ru.taska.api.b2b.v1.AccountOffboardingServiceGrpc.getReleaseAdmissionMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, false)),
               java.util.Map.entry(
                   TenantServiceGrpc.getGetTenantMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),

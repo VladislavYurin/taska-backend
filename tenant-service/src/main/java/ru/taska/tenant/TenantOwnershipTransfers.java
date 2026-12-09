@@ -113,7 +113,10 @@ public final class TenantOwnershipTransfers {
                             frame ->
                                 tx.execute(
                                     db ->
-                                        TenantCreationLifecycle.lock(db, tenant)
+                                        AccountAdmission.lock(db, command.actor(), target)
+                                            .then(AccountAdmission.open(db, command.actor()))
+                                            .then(AccountAdmission.open(db, target))
+                                            .then(TenantCreationLifecycle.lock(db, tenant))
                                             .flatMap(
                                                 row ->
                                                     authority
@@ -165,7 +168,14 @@ public final class TenantOwnershipTransfers {
                         frame ->
                             tx.execute(
                                 db ->
-                                    TenantCreationLifecycle.lock(db, command.tenant())
+                                    AccountAdmission.lock(
+                                            db,
+                                            command.actor(),
+                                            command.target(),
+                                            (UUID) op.get("old_owner_id"))
+                                        .then(AccountAdmission.open(db, command.actor()))
+                                        .then(AccountAdmission.open(db, command.target()))
+                                        .then(TenantCreationLifecycle.lock(db, command.tenant()))
                                         .flatMap(
                                             row ->
                                                 find(db, command.tenant(), operation)

@@ -57,7 +57,19 @@ public class UserServiceImpl implements UserService {
                         response.setAvatar(null);
                         response.setAvatarUnavailable(true);
                         return Mono.just(response);
-                    });
+                    })
+              .flatMap(
+                  result ->
+                      context.verified() == null
+                          ? Mono.just(result)
+                          : Mono.defer(() -> profileClient.getMyPasswordState(context))
+                              .map(
+                                  set -> {
+                                    result.setPasswordSet(set);
+                                    return result;
+                                  })
+                              .defaultIfEmpty(result)
+                              .onErrorReturn(result));
         });
     }
 }

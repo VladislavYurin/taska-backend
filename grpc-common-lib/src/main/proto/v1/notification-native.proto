@@ -30,6 +30,8 @@ message NotificationAdmission {
   int32 inbox_created = 2;
   int32 delivery_requests_created = 3;
   string accepted_at = 4;
+  optional string mandatory_inbox_id = 5;
+  optional string inbox_created_at = 6;
 }
 message CreateOwnerNoticeRequest {
   RequestContext context = 100;
@@ -43,9 +45,76 @@ message CreateOwnerNoticeRequest {
     PURPOSE_PAYMENT_STATUS = 3;
   }
   PurposeValue purpose = 4;
+  // Billing terms use a stable current-owner command. owner_user_id must be empty.
+  bool resolve_current_owner = 5;
 }
 service NotificationIngressService {
   rpc PublishTenantEvent(NotificationEventRequest) returns (NotificationAdmission);
   rpc PublishAccountEvent(NotificationEventRequest) returns (NotificationAdmission);
   rpc CreateOwnerNotice(CreateOwnerNoticeRequest) returns (NotificationAdmission);
+}
+
+// TAS-326: opaque private handles, never credentials in domain events or queue rows.
+enum PrivateDeliveryPurpose {
+  PRIVATE_DELIVERY_PURPOSE_UNSPECIFIED = 0;
+  TENANT_INVITATION = 1;
+  OWNER_CONFIRMATION = 2;
+  ACCOUNT_RECOVERY = 3;
+  ACCOUNT_CONFIRMATION = 4;
+  ADMIN_LOGIN = 5;
+  CHANGE_EMAIL = 6;
+  EMAIL_CHANGE_SECURITY = 7;
+  DELETE_ACCOUNT = 8;
+}
+message EnqueuePrivateDeliveryRequest {
+  RequestContext context = 100;
+  string event_id = 1;
+  string identity_id = 2; // invitation/challenge identity, not email or account alone
+  string secret_ref = 3; // producer-owned opaque UUID
+  PrivateDeliveryPurpose purpose = 4;
+  string expires_at = 5;
+  string channel = 6; // empty is EMAIL for existing producers
+}
+message PrivateDeliveryReceipt {
+  string delivery_id = 1;
+  string event_id = 2;
+  string accepted_at = 3;
+}
+message RunNotificationDeliveryRequest { RequestContext context = 100; }
+message NotificationDeliveryResult { int32 claimed = 1; }
+service NotificationDeliveryService {
+  rpc EnqueueTenantPrivate(EnqueuePrivateDeliveryRequest) returns (PrivateDeliveryReceipt);
+  rpc EnqueueAccountPrivate(EnqueuePrivateDeliveryRequest) returns (PrivateDeliveryReceipt);
+  rpc RunTenant(RunNotificationDeliveryRequest) returns (NotificationDeliveryResult);
+  rpc RunAccount(RunNotificationDeliveryRequest) returns (NotificationDeliveryResult);
+}
+message PreparePrivateDeliveryRequest {
+  RequestContext context = 100;
+  string delivery_id = 1;
+  string event_id = 2;
+  string identity_id = 3;
+  string secret_ref = 4;
+  PrivateDeliveryPurpose purpose = 5;
+}
+// Producer implements with a current owned invitation/challenge read. active=false is terminal.
+// This RPC is private PII/secret-bearing, and MUST never be logged or copied to events.
+message PreparedPrivateDelivery {
+  string delivery_id = 1;
+  string event_id = 2;
+  string identity_id = 3;
+  string secret_ref = 4;
+  PrivateDeliveryPurpose purpose = 5;
+  optional string tenant_id = 6;
+  bool active = 7;
+  string valid_until = 8; // short authority lease, at most five seconds from preparation
+  string expires_at = 9;
+  string email = 10;
+  string action_url = 12; // optional producer-owned HTTPS recovery link, same private boundary
+  string channel = 13; // empty is EMAIL for existing producers
+  string user_id = 14; // global binding owner for TELEGRAM only
+  string binding_version = 15;
+  string secret = 11; // raw token/code only on this private channel, held in memory
+}
+service PrivateDeliverySourceService {
+  rpc Prepare(PreparePrivateDeliveryRequest) returns (PreparedPrivateDelivery);
 }

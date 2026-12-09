@@ -87,6 +87,13 @@ public class NotificationEventHandlerImpl implements NotificationEventHandler {
                 && event.payload().path("email").isString()) {
       return settings.ensureMissing(event.aggregateId(), event.payload().path("email").asText());
         }
+    if (type == ru.taska.event.EventType.USER_EMAIL_CHANGED
+        && event.aggregateId() != null
+        && event.payload() != null
+        && event.payload().path("contactVersion").isIntegralNumber()
+        && event.payload().path("contactVersion").asLong() > 0)
+      return settings.invalidateEmail(
+          event.aggregateId(), event.payload().path("contactVersion").asLong());
         if ((type != ru.taska.event.EventType.USER_ACTIVATED && type != ru.taska.event.EventType.USER_EMAIL_CHANGED)
                 || event.aggregateId() == null || event.payload() == null
                 || !event.payload().path("email").isString()) return Mono.empty();

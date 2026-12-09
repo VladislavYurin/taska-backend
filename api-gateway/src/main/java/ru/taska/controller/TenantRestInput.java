@@ -25,6 +25,10 @@ final class TenantRestInput {
           .build();
 
   static Mono<JsonNode> body(ServerWebExchange exchange, Set<String> fields) {
+    return body(exchange, fields, Set.of());
+  }
+
+  static Mono<JsonNode> body(ServerWebExchange exchange, Set<String> fields, Set<String> optional) {
     return DataBufferUtils.join(exchange.getRequest().getBody(), 16 * 1024)
         .onErrorMap(
             org.springframework.core.io.buffer.DataBufferLimitException.class,
@@ -43,21 +47,22 @@ final class TenantRestInput {
               } catch (RuntimeException error) {
                 throw invalid("body");
               }
-              if (value == null || !value.isObject() || value.size() != fields.size())
+              if (value == null) throw invalid("body", "REQUIRED");
+              if (!value.isObject() || value.size() > fields.size() + optional.size())
                 throw invalid("body");
               for (String field : value.propertyNames())
-                if (!fields.contains(field)) throw invalid(field);
+                if (!fields.contains(field) && !optional.contains(field)) throw invalid(field);
+              for (String field : fields) if (!value.has(field)) throw invalid(field, "REQUIRED");
               return value;
             })
-        .switchIfEmpty(Mono.error(invalid("body")));
+        .switchIfEmpty(Mono.error(invalid("body", "REQUIRED")));
   }
 
   static String text(JsonNode body, String field, int maximum) {
     var value = body.get(field);
-    if (value == null
-        || !value.isTextual()
-        || value.asString().isBlank()
-        || value.asString().length() > maximum) throw invalid(field);
+    if (value == null || value.isNull() || value.isTextual() && value.asString().isBlank())
+      throw invalid(field, "REQUIRED");
+    if (!value.isTextual() || value.asString().length() > maximum) throw invalid(field);
     return value.asString();
   }
 
@@ -67,6 +72,7 @@ final class TenantRestInput {
   }
 
   static UUID uuid(String raw, String field) {
+    if (raw == null || raw.isBlank()) throw invalid(field, "REQUIRED");
     try {
       var id = UUID.fromString(raw);
       if (!id.toString().equals(raw)) throw invalid(field);
@@ -78,6 +84,7 @@ final class TenantRestInput {
 
   static MutationOptions mutation(ServerWebExchange exchange, boolean version) {
     var keys = exchange.getRequest().getHeaders().getOrEmpty("Idempotency-Key");
+    if (keys.isEmpty()) throw invalid("Idempotency-Key", "REQUIRED");
     if (keys.size() != 1) throw invalid("Idempotency-Key");
     var result =
         MutationOptions.newBuilder()
@@ -103,9 +110,13 @@ final class TenantRestInput {
   }
 
   static DomainException invalid(String field) {
+    return invalid(field, "FORMAT");
+  }
+
+  static DomainException invalid(String field, String violation) {
     return new DomainException(
         DomainStatus.INVALID_ARGUMENT,
         "VALIDATION_FAILED",
-        Map.of("code", "VALIDATION_FAILED", "field", field));
+        Map.of("code", "VALIDATION_FAILED", "field", field, "violation", violation));
   }
 }
