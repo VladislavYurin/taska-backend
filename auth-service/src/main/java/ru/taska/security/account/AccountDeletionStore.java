@@ -22,6 +22,7 @@ public final class AccountDeletionStore {
   private final GatewayCredentialResolver credentials;
   private final AccountDeletionDependencies remote;
   private final Clock clock;
+  private final boolean dispatchEnabled;
 
   public AccountDeletionStore(
       DatabaseClient db,
@@ -29,13 +30,15 @@ public final class AccountDeletionStore {
       AccountSecurityKeys keys,
       GatewayCredentialResolver credentials,
       AccountDeletionDependencies remote,
-      Clock clock) {
+      Clock clock,
+      boolean dispatchEnabled) {
     this.db = db;
     this.tx = tx;
     this.keys = keys;
     this.credentials = credentials;
     this.remote = remote;
     this.clock = clock;
+    this.dispatchEnabled = dispatchEnabled;
   }
 
   static DomainException error(String code) {
@@ -52,7 +55,7 @@ public final class AccountDeletionStore {
               DomainStatus.ALREADY_EXISTS;
           case "CONFIRMATION_EXPIRED" -> DomainStatus.FAILED_PRECONDITION;
           case "RATE_LIMITED" -> DomainStatus.RESOURCE_EXHAUSTED;
-          case "DEPENDENCY_UNAVAILABLE" -> DomainStatus.UNAVAILABLE;
+          case "DEPENDENCY_UNAVAILABLE", "POLICY_NOT_CONFIGURED" -> DomainStatus.UNAVAILABLE;
           default -> DomainStatus.INVALID_ARGUMENT;
         };
     return new DomainException(
@@ -60,14 +63,22 @@ public final class AccountDeletionStore {
         code,
         code.equals("RATE_LIMITED")
             ? Map.of("code", code, "retryAfterSeconds", "60")
-            : Map.of("code", code.equals("ACCOUNT_DELETING") ? "INVALID_STATE" : code));
+            : code.equals("POLICY_NOT_CONFIGURED")
+                ? Map.of("code", code, "outcome", "NOT_APPLIED")
+                : code.equals("DEPENDENCY_UNAVAILABLE")
+                    ? Map.of("code", code, "outcome", "UNKNOWN")
+                    : Map.of("code", code));
   }
 
   static DomainException invalidCode() {
+    return invalidCode("MISMATCH");
+  }
+
+  private static DomainException invalidCode(String violation) {
     return new DomainException(
         DomainStatus.INVALID_ARGUMENT,
         "VALIDATION_FAILED",
-        Map.of("code", "VALIDATION_FAILED", "field", "code"));
+        Map.of("code", "VALIDATION_FAILED", "field", "code", "violation", violation));
   }
 
   static UUID uuid(String s) {
@@ -188,7 +199,17 @@ public final class AccountDeletionStore {
     return i > 0 ? email.substring(0, 1) + "***" + email.substring(i) : "***";
   }
 
-  private Mono<List<AccountDeletionChannel>> channels(Map<String, Object> user) {
+  private record Channels(List<AccountDeletionChannel> values, Set<String> ready) {}
+
+  private boolean configured() {
+    return keys.configured() && dispatchEnabled;
+  }
+
+  private void requirePolicy() {
+    if (!configured()) throw error("POLICY_NOT_CONFIGURED");
+  }
+
+  private Mono<Channels> channels(Map<String, Object> user) {
     return remote
         .channels((UUID) user.get("id"))
         .map(
@@ -204,11 +225,14 @@ public final class AccountDeletionStore {
                       .build());
               for (var c : r.getChannelsList()) {
                 if (!c.getChannel().equals("TELEGRAM")
-                    || !c.getBindingVersion().matches("[1-9][0-9]*")
-                    || c.getMaskedDestination().isBlank()) throw error("DEPENDENCY_UNAVAILABLE");
-                result.add(c);
+                    || !c.getBindingVersion().matches("[1-9][0-9]*"))
+                  throw error("DEPENDENCY_UNAVAILABLE");
+                result.add(c.toBuilder().clearMaskedDestination().build());
               }
-              return result;
+              var ready = new HashSet<String>();
+              if (r.getEmailDeliveryReady()) ready.add("EMAIL");
+              if (r.getTelegramDeliveryReady()) ready.add("TELEGRAM");
+              return new Channels(result, Set.copyOf(ready));
             });
   }
 
@@ -225,16 +249,33 @@ public final class AccountDeletionStore {
                                         channels(u)
                                             .map(
                                                 cs -> {
+                                                  boolean ready =
+                                                      configured()
+                                                          && cs.values().stream()
+                                                              .anyMatch(
+                                                                  c ->
+                                                                      cs.ready()
+                                                                          .contains(
+                                                                              c.getChannel()));
+                                                  p.put("policyReady", ready);
+                                                  if (!ready
+                                                      && Boolean.TRUE.equals(p.get("allowed"))) {
+                                                    p.put("allowed", false);
+                                                    p.put("reason", "POLICY_NOT_CONFIGURED");
+                                                  }
                                                   p.put(
                                                       "channels",
-                                                      cs.stream()
+                                                      cs.values().stream()
                                                           .map(
                                                               c ->
-                                                                  Map.of(
-                                                                      "channel",
-                                                                      c.getChannel(),
-                                                                      "maskedDestination",
-                                                                      c.getMaskedDestination()))
+                                                                  c.getChannel().equals("TELEGRAM")
+                                                                      ? Map.of(
+                                                                          "channel", "TELEGRAM")
+                                                                      : Map.of(
+                                                                          "channel",
+                                                                          c.getChannel(),
+                                                                          "maskedDestination",
+                                                                          c.getMaskedDestination()))
                                                           .toList());
                                                   return AccountDeletionPrerequisites.newBuilder()
                                                       .setJson(JSON.writeValueAsString(p))
@@ -305,7 +346,7 @@ public final class AccountDeletionStore {
   public Mono<AccountDeletionChallenge> start(String bearer, String channel, String ip, UUID key) {
     return Mono.defer(
         () -> {
-          keys.require();
+          requirePolicy();
           if (!Set.of("EMAIL", "TELEGRAM").contains(channel)
               || key == null
               || ip == null
@@ -323,10 +364,12 @@ public final class AccountDeletionStore {
                                       .flatMap(
                                           cs -> {
                                             var selected =
-                                                cs.stream()
+                                                cs.values().stream()
                                                     .filter(c -> c.getChannel().equals(channel))
                                                     .findFirst()
                                                     .orElseThrow(() -> error("INVALID_STATE"));
+                                            if (!cs.ready().contains(channel))
+                                              throw error("POLICY_NOT_CONFIGURED");
                                             return tx.transactional(
                                                 lock("start:" + key)
                                                     .then(own(a, true))
@@ -564,12 +607,24 @@ public final class AccountDeletionStore {
         .thenReturn(result);
   }
 
-  private void operationProof(Map<String, Object> op, String bearer, UUID challenge, String code) {
-    if (!now().isBefore(instant(op, "proof_expires_at"))
-        || !eq(AccountSecurityKeys.sha(bearer), (String) op.get("credential_hash"))
-        || !eq(
-            requestProof(keys, (String) op.get("key_id"), bearer, challenge, code),
-            (String) op.get("request_hash"))) throw error("RESOURCE_NOT_FOUND");
+  private Mono<Void> operationProof(
+      Map<String, Object> op, String bearer, UUID challenge, String code, Actor verified) {
+    if (!now().isBefore(instant(op, "proof_expires_at")))
+      return Mono.error(error("RESOURCE_NOT_FOUND"));
+    if (!eq(AccountSecurityKeys.sha(bearer), (String) op.get("credential_hash")))
+      return (verified == null ? actor(bearer, true) : Mono.just(verified))
+          .onErrorResume(DomainException.class, e -> Mono.error(error("RESOURCE_NOT_FOUND")))
+          .flatMap(
+              a ->
+                  Mono.error(
+                      error(
+                          a.id().equals(op.get("user_id"))
+                              ? "ACCOUNT_DELETING"
+                              : "RESOURCE_NOT_FOUND")));
+    if (!eq(
+        requestProof(keys, (String) op.get("key_id"), bearer, challenge, code),
+        (String) op.get("request_hash"))) return Mono.error(error("ACCOUNT_DELETING"));
+    return Mono.empty();
   }
 
   private Mono<Map<String, Object>> previousOperation(
@@ -579,9 +634,14 @@ public final class AccountDeletionStore {
             Map.of("c", challenge))
         .flatMap(
             op -> {
-              operationProof(op, bearer, challenge, code);
-              return tx.transactional(
-                  confirmKey(key).then(receipt(key, (UUID) op.get("id"))).thenReturn(op));
+              return operationProof(op, bearer, challenge, code, null)
+                  .then(
+                      Mono.defer(
+                          () ->
+                              tx.transactional(
+                                  confirmKey(key)
+                                      .then(receipt(key, (UUID) op.get("id")))
+                                      .thenReturn(op))));
             });
   }
 
@@ -589,27 +649,40 @@ public final class AccountDeletionStore {
       String bearer, UUID challenge, String code, boolean confirmed, UUID key) {
     return Mono.defer(
         () -> {
-          keys.require();
           if (bearer == null || bearer.isBlank() || bearer.length() > 16384)
             throw error("AUTHENTICATION_REQUIRED");
           if (challenge == null || key == null || !confirmed) throw error("VALIDATION_FAILED");
-          if (code == null || !code.matches("[0-9]{8}")) throw invalidCode();
-          return attemptReplay(bearer, challenge, code, key)
-              .flatMap(
-                  i ->
-                      Mono.<Map<String, Object>>error(
-                          i.failure().equals("VALIDATION_FAILED")
-                              ? invalidCode()
-                              : error(i.failure())))
-              .switchIfEmpty(previousOperation(bearer, challenge, code, key))
+          if (code == null || code.isBlank()) throw invalidCode("REQUIRED");
+          if (!code.matches("[0-9]{8}")) throw invalidCode("FORMAT");
+          if (!keys.configured())
+            return row(
+                    "SELECT id FROM taska.account_deletion_operations WHERE challenge_id=:c AND"
+                        + " credential_hash=:h",
+                    Map.of("c", challenge, "h", AccountSecurityKeys.sha(bearer)))
+                .hasElement()
+                .flatMap(
+                    accepted ->
+                        Mono.error(
+                            error(accepted ? "DEPENDENCY_UNAVAILABLE" : "POLICY_NOT_CONFIGURED")));
+          return previousOperation(bearer, challenge, code, key)
+              .switchIfEmpty(
+                  attemptReplay(bearer, challenge, code, key)
+                      .flatMap(
+                          i ->
+                              Mono.<Map<String, Object>>error(
+                                  i.failure().equals("VALIDATION_FAILED")
+                                      ? invalidCode()
+                                      : error(i.failure()))))
               .switchIfEmpty(
                   Mono.defer(
                       () ->
-                          actor(bearer, true)
+                          Mono.fromRunnable(this::requirePolicy)
+                              .then(actor(bearer, true))
                               .flatMap(
                                   a ->
                                       prerequisites(a.id())
                                           .doOnNext(AccountDeletionStore::allowed)
+                                          .then(confirmationPolicy(a, challenge))
                                           .then(createIntent(a, bearer, challenge, code, key))
                                           .flatMap(
                                               result -> {
@@ -645,23 +718,43 @@ public final class AccountDeletionStore {
             .switchIfEmpty(
                 Mono.defer(
                     () ->
-                        existingIntent(bearer, challenge, code, key)
+                        existingIntent(actor, bearer, challenge, code, key)
                             .switchIfEmpty(
                                 Mono.defer(
                                     () -> freshIntent(actor, bearer, challenge, code, key)))))
             .flatMap(result -> recordFailure(actor, bearer, challenge, code, key, result)));
   }
 
-  private Mono<Intent> existingIntent(String bearer, UUID challenge, String code, UUID key) {
+  private Mono<Intent> existingIntent(
+      Actor actor, String bearer, UUID challenge, String code, UUID key) {
     return row(
             "SELECT * FROM taska.account_deletion_operations WHERE challenge_id=:c",
             Map.of("c", challenge))
         .flatMap(
             op -> {
-              operationProof(op, bearer, challenge, code);
-              return receipt(key, (UUID) op.get("id"))
+              return operationProof(op, bearer, challenge, code, actor)
+                  .then(Mono.defer(() -> receipt(key, (UUID) op.get("id"))))
                   .thenReturn(new Intent((UUID) op.get("id"), ""));
             });
+  }
+
+  private Mono<Void> confirmationPolicy(Actor actor, UUID id) {
+    return own(actor, false)
+        .flatMap(
+            user ->
+                channels(user)
+                    .flatMap(
+                        cs ->
+                            row(
+                                    "SELECT channel FROM taska.account_deletion_challenges WHERE"
+                                        + " id=:c AND user_id=:u",
+                                    Map.of("c", id, "u", actor.id()))
+                                .switchIfEmpty(Mono.error(error("RESOURCE_NOT_FOUND")))
+                                .flatMap(
+                                    c ->
+                                        cs.ready().contains(c.get("channel"))
+                                            ? Mono.<Void>empty()
+                                            : Mono.error(error("POLICY_NOT_CONFIGURED")))));
   }
 
   private Mono<Intent> freshIntent(

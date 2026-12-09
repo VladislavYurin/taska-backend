@@ -69,23 +69,26 @@ class AccountEmailChangeLocal(PlanTermsLocal):
         e.Http(self.state['origin']).expect('POST', '/api/v1/auth/password-recovery', 202, {'email': old}, self.mutation_key())
         old_recovery = self.proof(old)
         path = '/api/v1/account/email-changes'
+        required = global_client.expect('POST', path, 400, {}, self.mutation_key()).json()
+        e.require(required['violations'][0]['field'] == 'newEmail' and required['violations'][0]['code'] == 'REQUIRED', 'Missing email lost its validation reason')
         start_key = self.mutation_key()
         challenge = global_client.expect('POST', path, 201, {'newEmail': new}, start_key).json()
         e.require(global_client.expect('POST', path, 201, {'newEmail': new}, start_key).json() == challenge, 'Start replay changed result')
-        e.require(challenge['purpose'] == 'CHANGE_EMAIL' and 'code' not in challenge, 'Invalid public challenge')
+        e.require(challenge['purpose'] == 'CHANGE_EMAIL' and challenge['resendsRemaining'] == 3 and 'code' not in challenge, 'Invalid public challenge')
         e.require(client.expect('GET', '/api/v1/users/me', 200).json()['email'] == old, 'Email changed before confirmation')
         code = self.email_code(new)
         wrong = '00000000' if code != '00000000' else '11111111'
         bad_key = self.mutation_key()
         for _ in range(2):
             bad = client.expect('POST', path + '/confirm', 400, {'challengeId': challenge['challengeId'], 'code': wrong}, bad_key).json()
-            e.require(bad['code'] == 'VALIDATION_FAILED' and bad['violations'][0]['field'] == 'code', 'Wrong code did not give field validation')
+            e.require(bad['code'] == 'VALIDATION_FAILED' and bad['violations'][0]['field'] == 'code' and bad['violations'][0]['code'] == 'MISMATCH', 'Wrong code did not give field validation')
         attempts = self.sql('auth_db', "SELECT attempts FROM taska.email_change_challenges WHERE id='%s';" % challenge['challengeId']).strip()
         e.require(attempts == '1', 'Same-key wrong-code replay burned another attempt')
-        client.expect('POST', path + '/' + challenge['challengeId'] + '/resend', 429, headers=self.mutation_key())
+        early = client.expect('POST', path + '/' + challenge['challengeId'] + '/resend', 429, headers=self.mutation_key())
+        e.require(1 <= int(early.headers.get('Retry-After', '0')) <= 60, 'Cooldown lost its remaining wait')
         self.sql('auth_db', "UPDATE taska.email_change_challenges SET sent_at=sent_at-interval '61 seconds' WHERE id='%s';" % challenge['challengeId'])
         resent = client.expect('POST', path + '/' + challenge['challengeId'] + '/resend', 201, headers=self.mutation_key()).json()
-        e.require(resent['expiresAt'] == challenge['expiresAt'], 'Resend extended deadline')
+        e.require(resent['expiresAt'] == challenge['expiresAt'] and resent['resendsRemaining'] == 2, 'Resend changed deadline or lost remaining budget')
         second = self.email_code(new)
         e.require(second != code, 'Resend did not rotate code')
         client.expect('POST', path + '/confirm', 400, {'challengeId': challenge['challengeId'], 'code': code}, self.mutation_key())
@@ -112,6 +115,17 @@ class AccountEmailChangeLocal(PlanTermsLocal):
 
         same = self.sql('auth_db', "SELECT count(*) FROM taska.email_change_outbox o JOIN taska.outbox_events e ON e.id=o.id WHERE o.user_id='%s' AND o.kind='EMAIL_CHANGED' AND (o.event_json::jsonb->>'occurredAt')::timestamptz=e.created_at;" % user).strip()
         e.require(same == '1', 'Native and Kafka lifecycle envelopes disagree on occurrence time')
+        exhausted = client.expect('POST', path, 201, {'newEmail': 'exhaust-' + user + '@harness.invalid'}, self.mutation_key()).json()
+        for remaining in (2, 1, 0):
+            self.sql('auth_db', "UPDATE taska.email_change_challenges SET sent_at=sent_at-interval '61 seconds' WHERE id='%s';" % exhausted['challengeId'])
+            current = client.expect('POST', path + '/' + exhausted['challengeId'] + '/resend', 201, headers=self.mutation_key()).json()
+            e.require(current['resendsRemaining'] == remaining and current['expiresAt'] == exhausted['expiresAt'], 'Exhaustion changed challenge bounds')
+        failure = client.expect('POST', path + '/' + exhausted['challengeId'] + '/resend', 429, headers=self.mutation_key())
+        e.require(failure.json()['details']['reason'] == 'RESEND_LIMIT' and 'retry-after' not in {k.lower() for k in failure.headers}, 'Resend exhaustion still suggests waiting')
+        self.sql('auth_db', "UPDATE taska.web_sessions SET created_at=created_at-interval '6 minutes' WHERE user_id='%s';" % user)
+        reauth = global_client.expect('POST', path, 403, {'newEmail': 'late-' + user + '@harness.invalid'}, self.mutation_key()).json()
+        e.require(reauth['code'] == 'REAUTHENTICATION_REQUIRED', 'Passwordless reauthentication lost its own denial')
+        report['emailChangeResendBudgetAndPasswordlessReauthentication'] = 'PASS'
         report['emailChangeWebReauthResendAndPrivateCode'] = 'PASS'
         report['emailChangeSingleConsumeLostResponseAndStableIdentity'] = 'PASS'
         report['emailChangeOldAddressSecretlessNoticeAndStaleRecovery'] = 'PASS'

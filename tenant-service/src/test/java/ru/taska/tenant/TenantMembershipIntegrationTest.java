@@ -2679,11 +2679,59 @@ class TenantMembershipIntegrationTest {
       assertEquals(terminal, p.path("allowed").asBoolean());
       assertEquals(terminal ? "0" : "1", p.path("ownedTenantCount").asString());
       if (!terminal) assertEquals("OWNER_MEMBERSHIP_PROTECTED", p.path("reason").asString());
+      assertFalse(p.has("policyReady"), "Root must not claim global delivery readiness");
+      if (Set.of("PROVISIONING", "AWAITING_PAYMENT", "AUTO_CLOSED").contains(lifecycle))
+        assertEquals(0, p.path("ownedTenants").get(0).path("resolutions").size());
     }
     var empty = deletionPrerequisites(UUID.randomUUID(), null).block(WAIT);
     assertTrue(empty.path("allowed").asBoolean());
     assertEquals("0", empty.path("lastAdminTenantCount").asString());
     assertFalse(empty.path("hasMore").asBoolean());
+  }
+
+  @Test
+  void paidCancellationResolutionRequiresPendingCreationWithoutPayment() {
+    UUID subject = UUID.randomUUID(), company = UUID.randomUUID();
+    offboardingSql(
+        "WITH inserted AS (INSERT INTO"
+            + " taska.tenants(id,name,owner_id,lifecycle,creation_kind,plan_version_id,creation_actor_id,creation_request_hash,creation_operation_id,creation_deadline_at)"
+            + " VALUES('"
+            + company
+            + "','Paid deletion gate','"
+            + subject
+            + "','PROVISIONING','PAID','"
+            + id(500)
+            + "','"
+            + subject
+            + "',decode(repeat('00',32),'hex'),gen_random_uuid(),clock_timestamp()+interval '1"
+            + " day') RETURNING id,owner_id) INSERT INTO"
+            + " taska.tenant_memberships(tenant_id,user_id,role,status) SELECT"
+            + " id,owner_id,'TENANT_ADMIN','ACTIVE' FROM inserted");
+    for (String lifecycle : List.of("PROVISIONING", "AWAITING_PAYMENT", "AUTO_CLOSED")) {
+      offboardingSql(
+          "UPDATE taska.tenants SET lifecycle='" + lifecycle + "' WHERE id='" + company + "'");
+      var resolution =
+          deletionPrerequisites(subject, null)
+              .block(WAIT)
+              .path("ownedTenants")
+              .get(0)
+              .path("resolutions");
+      assertEquals(lifecycle.equals("PROVISIONING") ? 0 : 1, resolution.size());
+      if (!lifecycle.equals("PROVISIONING"))
+        assertEquals("CANCEL_CREATION", resolution.get(0).asString());
+    }
+    offboardingSql(
+        "UPDATE taska.tenants SET first_payment_fact_id=gen_random_uuid() WHERE id='"
+            + company
+            + "'");
+    assertEquals(
+        0,
+        deletionPrerequisites(subject, null)
+            .block(WAIT)
+            .path("ownedTenants")
+            .get(0)
+            .path("resolutions")
+            .size());
   }
 
   @Test
@@ -2791,7 +2839,7 @@ class TenantMembershipIntegrationTest {
                         "3",
                         UUID.randomUUID().toString())
                     .block(WAIT));
-    assertEquals("INVALID_STATE", promotion.getMessage());
+    assertEquals("ACCOUNT_DELETING", promotion.getMessage());
     assertEquals(
         "MEMBER",
         operator

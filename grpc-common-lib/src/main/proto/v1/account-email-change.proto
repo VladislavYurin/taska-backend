@@ -30,6 +30,7 @@ message EmailChangeChallenge {
  string delivery = 4;
  string masked_destination = 5;
  int32 retry_after_seconds = 6;
+ int32 resends_remaining = 7;
 }
 message RunEmailChangeOutboxRequest { RequestContext context = 100; }
 message EmailChangeOutboxResult { int32 dispatched = 1; }

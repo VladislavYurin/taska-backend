@@ -15,6 +15,11 @@ from account_profile_e2e import AccountProfileLocal
 
 
 class AccountDeletionLocal(AccountEmailChangeLocal):
+    def configure_service(self, name, env, props):
+        super().configure_service(name, env, props)
+        if name == 'auth-service':
+            props['taska.b2b.account-security.dispatch-enabled'] = 'true'
+
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
         base = 'ru.taska.b2b.v1.'
@@ -65,13 +70,17 @@ class AccountDeletionLocal(AccountEmailChangeLocal):
         independent, _, independent_client = self.deletion_user(False)
         before = self.sql('tenant_db', "SELECT jsonb_agg(to_jsonb(m) ORDER BY tenant_id,user_id) FROM taska.tenant_memberships m WHERE user_id='%s';" % user).strip()
         p = client.expect('GET', root + 'deletion-prerequisites', 200).json()
-        e.require(p['allowed'] and p['ownedTenantCount'] == '0' and p['lastAdminTenantCount'] == '0'
+        e.require(p['allowed'] and p['policyReady'] and p['ownedTenantCount'] == '0' and p['lastAdminTenantCount'] == '0'
                   and any(c['channel'] == 'EMAIL' for c in p['channels']), 'Prerequisites did not return global channels/counts')
         empty = independent_client.expect('GET', root + 'deletion-prerequisites', 200).json()
         e.require(empty['allowed'] and empty['ownedTenantIds'] == [], 'Empty account prerequisites were not successful')
         owner, _, owner_client = self.deletion_user(False)
         owned_tenant = str(uuid.uuid4())
         self.sql('tenant_db', "BEGIN; INSERT INTO taska.tenants(id,name,owner_id,lifecycle,creation_kind,plan_version_id,creation_actor_id,creation_request_hash,creation_operation_id) SELECT '%s','Owned deletion gate','%s','DELETING','FREE',plan_version_id,'%s',decode(repeat('00',32),'hex'),'%s' FROM taska.tenants WHERE id='%s'; INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('%s','%s','TENANT_ADMIN','ACTIVE'); COMMIT;" % (owned_tenant, owner, owner, str(uuid.uuid4()), self.notification_fixture['tenant_b'], owned_tenant, owner))
+        self.sql('tenant_db', "UPDATE taska.tenants SET lifecycle='PROVISIONING' WHERE id='%s';" % owned_tenant)
+        provisioning = owner_client.expect('GET', root + 'deletion-prerequisites', 200).json()
+        e.require(not provisioning['allowed'] and provisioning['ownedTenants'][0]['resolutions'] == [], 'PROVISIONING still suggests an impossible cancellation')
+        self.sql('tenant_db', "UPDATE taska.tenants SET lifecycle='DELETING' WHERE id='%s';" % owned_tenant)
         blocked = owner_client.expect('GET', root + 'deletion-prerequisites', 200).json()
         e.require(not blocked['allowed'] and blocked['reason'] == 'OWNER_MEMBERSHIP_PROTECTED'
                   and blocked['ownedTenants'][0]['resolutions'] == ['WAIT_FOR_DELETION'], 'DELETING did not block the account owner')
@@ -90,7 +99,7 @@ class AccountDeletionLocal(AccountEmailChangeLocal):
         body = {'challengeId': c['challengeId'], 'code': wrong, 'confirmed': True}
         for _ in range(2):
             error = tenant_client.expect('POST', root + 'deletion', 400, body, bad_key).json()
-            e.require(error['code'] == 'VALIDATION_FAILED' and error['violations'][0]['field'] == 'code', 'Wrong code error lost its field')
+            e.require(error['code'] == 'VALIDATION_FAILED' and error['violations'][0]['field'] == 'code' and error['violations'][0]['code'] == 'MISMATCH', 'Wrong code error lost its field')
         e.require(self.sql('auth_db', "SELECT attempts FROM taska.account_deletion_challenges WHERE id='%s';" % c['challengeId']).strip() == '1', 'Same-key retry consumed another attempt')
         body['code'] = code
         confirm_key = self.mutation_key()
@@ -98,6 +107,10 @@ class AccountDeletionLocal(AccountEmailChangeLocal):
             responses = list(pool.map(lambda _: tenant_client.expect('POST', root + 'deletion', 202, body, confirm_key).json(), range(2)))
         e.require(responses[0] == responses[1] and responses[0]['state'] == 'RUNNING', 'Concurrent confirmation did not preserve one access-closed operation')
         e.require(tenant_client.expect('POST', root + 'deletion', 202, body, self.mutation_key()).json() == responses[0], 'New-key retry duplicated deletion operation')
+        altered = dict(body, code=wrong)
+        conflict = tenant_client.expect('POST', root + 'deletion', 409, altered, self.mutation_key()).json()
+        e.require(conflict['code'] == 'ACCOUNT_DELETING', 'Changed proof of accepted deletion looked like a dead challenge')
+        independent_client.expect('POST', root + 'deletion', 404, body, self.mutation_key())
         client.expect('GET', '/api/v1/users/me', 401)
         tenant_client.expect('GET', '/api/v1/users/me', 401)
         independent_client.expect('GET', '/api/v1/users/me', 200)
@@ -125,10 +138,11 @@ class AccountDeletionLocal(AccountEmailChangeLocal):
                 time.sleep(0.1)
             else:
                 raise e.Failure('Owned tenant-lock fixture did not become ready')
-            delayed_client.expect('POST', root + 'deletion', 504, delayed_body, delayed_key)
+            unknown = delayed_client.expect('POST', root + 'deletion', 504, delayed_body, delayed_key).json()
+            e.require(unknown['details']['outcome'] == 'UNKNOWN', 'Ambiguous timeout lost its outcome')
             rejected_start = delayed_client.expect('POST', root + 'deletion-challenges', 409,
                                                    {'channel': 'EMAIL'}, self.mutation_key()).json()
-            e.require(rejected_start['code'] == 'INVALID_STATE', 'Pending deletion exposed an undeclared error code')
+            e.require(rejected_start['code'] == 'ACCOUNT_DELETING', 'Pending deletion exposed an undeclared error code')
             locked.result()
         self.probe('accountDeletionOutbox', 'auth-service', targetService='auth-service', purpose='ACCOUNT_SECURITY')
         recovered = delayed_client.expect('POST', root + 'deletion', 202, delayed_body, delayed_key).json()
