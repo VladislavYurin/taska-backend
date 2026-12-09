@@ -1347,11 +1347,11 @@ paths:
     post:
       operationId: exchangeOAuth
       tags: [oauth]
-      summary: Exchange a one-time code for a session or a name-confirmation step
+      summary: Обмен одноразового OAuth-кода на результат входа
       description: >-
-        A syntactically valid, live code is atomically consumed before provider availability and account checks.
-        Therefore 403 and 503 after claim consume the code. Invalid, expired or already consumed codes give 401.
-        A rejected IP quota (429) does not claim it. Codes issued for target=oauth are rejected with401 STATE_INVALID without consumption; only the private browser-bound ClaimSignIn RPC can redeem them.
+        Действующий одноразовый код атомарно погашается до проверки провайдера и аккаунта.
+        При исчерпании IP-квоты код сохраняется. Коды для target=oauth возвращают STATE_INVALID без погашения.
+        Их принимает только приватный ClaimSignIn RPC с проверкой привязки к браузеру.
       requestBody:
         required: true
         content:
@@ -1359,7 +1359,9 @@ paths:
             schema: {$ref: '#/components/schemas/OAuthExchangeRequestDto'}
       responses:
         '200':
-          description: SIGNED_IN or SIGNUP_REQUIRED with a one-time 15-minute signupToken
+          description: >-
+            SIGNED_IN возвращает сессию, SIGNUP_REQUIRED — одноразовый signupToken на 15 минут.
+            MFA_REQUIRED возвращает mfaChallenge без сессии. Для завершения входа нужно подтвердить код из письма.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OAuthExchangeResponseDto'}
@@ -1369,7 +1371,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '403':
-          description: PERMISSION_DENIED с details.reason ACCOUNT_BLOCKED, ACCOUNT_LOCKED (с details.lockedUntil), SIGNUP_DISABLED или MFA_REQUIRED для администратора при включённых native web-сессиях.
+          description: PERMISSION_DENIED с details.reason ACCOUNT_BLOCKED, ACCOUNT_LOCKED (с details.lockedUntil), SIGNUP_DISABLED.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
@@ -1379,7 +1381,9 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '429':
-          description: RESOURCE_EXHAUSTED with details.retryAfterSeconds (string); the one-time code/signupToken is not consumed
+          description: >-
+            RESOURCE_EXHAUSTED при исчерпании IP-квоты или при ограничении частоты MFA.
+            При MFA_RETRY_LATER OAuth-код уже погашен.
           headers:
             Retry-After: {schema: {type: string, pattern: '^[1-9][0-9]*$'}, description: Seconds until the next attempt}
           content:
