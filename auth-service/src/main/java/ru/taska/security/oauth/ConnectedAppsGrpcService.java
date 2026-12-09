@@ -69,7 +69,9 @@ public class ConnectedAppsGrpcService
                             GrpcRequestValidators.parseUuidOrInvalidArgument(req.getAppId(), "appId")
                                 .flatMap(
                                     appId ->
-                                        client.revokeConnectedAppWithoutTenant(id, appId.toString()))))
+                                        client.enabled()
+                                            ? client.revokeConnectedAppWithoutTenant(id, appId.toString())
+                                            : Mono.empty())))
         .thenReturn(Empty.getDefaultInstance())
         .transform(GrpcExceptionHandler.withErrorHandling("RevokeConnectedAppWithoutTenant"));
   }

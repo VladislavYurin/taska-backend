@@ -124,8 +124,17 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
         owner.expect('DELETE', upload_path + attachment['id'], 403)
         # Resolve only the synthetic storage cause, retaining an independent owner pause.
         self.sql('tenant_db', "INSERT INTO taska.tenant_restrictions(tenant_id,kind,source_id,active,version,reason_code,created_at) VALUES('%s','OWNER_PAUSE','%s',true,1,'OWNED_FIXTURE',now());UPDATE taska.tenants SET restriction_version=restriction_version+1 WHERE id='%s';INSERT INTO taska.quota_effects(tenant_id,operation_id,resource,scope_id,effect_kind,amount,resource_id,owner_version,applied_at) VALUES('%s','%s','STORAGE_BYTES','%s','RELEASE_USAGE',9223372036854770000,'%s',2,now());" % (tenant, tenant, tenant, tenant, operation, tenant, resource))
-        refusal = owner.expect('PATCH', '/api/v1/issues/' + issue, 403, {'summary': 'Still paused'}).json()
-        e.require(refusal['details']['reason'] == 'OWNER_PAUSE', 'Clearing storage removed independent pause')
+        refusal = owner.expect('PATCH', '/api/v1/issues/' + issue, 403, {'summary': 'Still paused'})
+        e.require(refusal.json()['details']['reason'] == 'OWNER_PAUSE'
+                  and (refusal.header('Content-Type') or '').startswith('application/json'),
+                  'Clearing storage removed independent pause or changed the edit contract')
+        before = self.domain_state(tenant)
+        paused = owner.expect('POST', '/api/v1/projects/' + project + '/issues', 403,
+            {'issueType': 'TASK', 'summary': 'Denied while paused', 'priority': 'MEDIUM', 'description': 'Owned acceptance fixture'})
+        e.require((paused.header('Content-Type') or '').startswith('application/problem+json')
+                  and paused.json()['code'] == 'READ_ONLY'
+                  and paused.json()['details']['reason'] == 'OWNER_PAUSE', 'Create did not preserve the pause reason')
+        e.require(self.domain_state(tenant) == before, 'Paused create changed domain state')
         self.sql('tenant_db', "UPDATE taska.tenant_restrictions SET active=false,resolved_at=now(),version=version+1 WHERE tenant_id='%s' AND kind='OWNER_PAUSE';UPDATE taska.tenants SET restriction_version=restriction_version+1 WHERE id='%s';" % (tenant, tenant))
         owner.expect('PATCH', '/api/v1/issues/' + issue, 200, {'summary': 'Storage cause cleared'})
         self.sql('issue_db', "UPDATE taska.project_counters SET lifetime_created=51 WHERE tenant_id='%s' AND project_id='%s';" % (tenant, project))

@@ -32,6 +32,7 @@ class RestErrorContractTest {
     for (String code : new String[] {"QUOTA_EXCEEDED", "READ_ONLY"}) {
       assertThat(RestErrorContract.usesProblemContract(creation, Map.of("code", code))).isTrue();
       assertThat(RestErrorContract.usesProblemContract(changes, Map.of("code", code))).isFalse();
+      assertThat(RestErrorContract.usesProblemContract(creation, Map.of("reason", code))).isFalse();
     }
     assertThat(RestErrorContract.usesProblemContract(creation, Map.of("code", "NOT_FOUND"))).isFalse();
   }
