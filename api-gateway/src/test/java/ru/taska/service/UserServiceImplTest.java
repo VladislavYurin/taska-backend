@@ -24,6 +24,7 @@ import ru.taska.api.auth.profile.v1.GetUserProfileRequest;
 import ru.taska.api.auth.profile.v1.GetUserProfileResponse;
 import ru.taska.api.auth.profile.v1.ReactorProfileServiceGrpc;
 import ru.taska.config.props.GrpcClientProperties;
+import ru.taska.domain.ActionChannel;
 import ru.taska.domain.GatewayContext;
 import ru.taska.domain.GatewayTokenKind;
 import ru.taska.domain.GatewayUserContext;
@@ -156,7 +157,7 @@ class UserServiceImplTest {
             context.userContext(),
             ActionChannel.UI,
             Mockito.mock(ru.taska.security.tenant.VerifiedTenantContext.class));
-    var own = new UserServiceImpl(new AuthMapper(), profile);
+    var own = new UserServiceImpl(new AuthMapper(), profile, new UserProfileMapper());
     StepVerifier.create(own.getMyInfo(nativeContext))
         .assertNext(value -> assertThat(value.getPasswordSet()).isFalse())
         .verifyComplete();
