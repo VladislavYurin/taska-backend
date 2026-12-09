@@ -51,23 +51,27 @@ public class NativeDeliveryRpc
   @Override
   public Mono<TenantInvitationDeliveryState> readTenantInvitationDelivery(
       Mono<ReadTenantInvitationDeliveryRequest> input) {
-    return safe(input.flatMap(
-        request -> NativeDeliveryWorker.authority(
-                true, "tenant-service", "readTenantInvitationDelivery", "NOTIFICATION_INGEST",
-                Set.of("notifications:receipt"))
-            .flatMap(scope -> {
-              try {
-                UUID event = UUID.fromString(request.getEventId());
-                UUID identity = UUID.fromString(request.getIdentityId());
-                UUID ref = UUID.fromString(request.getSecretRef());
-                if (!event.toString().equals(request.getEventId())
-                    || !identity.toString().equals(request.getIdentityId())
-                    || !ref.toString().equals(request.getSecretRef())) throw invalid();
-                return store.invitationDeliveryState(scope.tenant(), event, identity, ref);
-              } catch (IllegalArgumentException error) {
-                return Mono.error(invalid());
-              }
-            })));
+    return safe(input.flatMap(this::invitationDeliveryState));
+  }
+
+  Mono<TenantInvitationDeliveryState> invitationDeliveryState(
+      ReadTenantInvitationDeliveryRequest request) {
+    return NativeDeliveryWorker.authority(
+            true, "tenant-service", "readTenantInvitationDelivery", "NOTIFICATION_INGEST",
+            Set.of("notifications:receipt"))
+        .flatMap(scope -> {
+          try {
+            UUID event = UUID.fromString(request.getEventId());
+            UUID identity = UUID.fromString(request.getIdentityId());
+            UUID ref = UUID.fromString(request.getSecretRef());
+            if (!event.toString().equals(request.getEventId())
+                || !identity.toString().equals(request.getIdentityId())
+                || !ref.toString().equals(request.getSecretRef())) throw invalid();
+            return store.invitationDeliveryState(scope.tenant(), event, identity, ref);
+          } catch (IllegalArgumentException error) {
+            return Mono.error(invalid());
+          }
+        });
   }
 
   @Override

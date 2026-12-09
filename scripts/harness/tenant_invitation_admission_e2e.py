@@ -5,8 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import hashlib
 import json
+from pathlib import Path
 import re
 import secrets
+import tempfile
 import time
 from urllib.parse import urlencode
 import uuid
@@ -228,6 +230,9 @@ class InvitationAdmissionLocal(NotificationDeliveryLocal):
             time.sleep(2)
         self.sql('notification_db', """UPDATE taska.invitation_email_deliveries
                  SET status='DELIVERED',updated_at=expires_at WHERE identity_id='%s';""" % invitation)
+        receipt = self.sql('notification_db', """SELECT status,(updated_at=expires_at)::text
+                         FROM taska.invitation_email_deliveries WHERE identity_id='%s';""" % invitation)
+        e.require(receipt.strip() == 'DELIVERED|true', 'Тестовая квитанция не помечена как поздняя доставка')
         deadline = time.monotonic() + 45
         query = """SELECT (delivery_finished_at IS NOT NULL)::text || '|' || (sent_at IS NULL)::text
                    FROM taska.invitation_private_dispatch WHERE invitation_id='%s';""" % invitation
@@ -265,5 +270,12 @@ class InvitationAdmissionLocal(NotificationDeliveryLocal):
                   'Worker повторно отправил доставленное письмо')
 
 
+def invitation_store(root):
+    checkout = hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
+    directory = Path(tempfile.gettempdir()).resolve() / ('taska-tenant-invitation-' + checkout)
+    return e.StateStore(root, artifact_directory=directory)
+
+
 if __name__ == '__main__':
-    t.main(description=__doc__, scenario='tenant-invitation-admission', local_cls=InvitationAdmissionLocal)
+    t.main(description=__doc__, scenario='tenant-invitation-admission', local_cls=InvitationAdmissionLocal,
+           store_factory=invitation_store)

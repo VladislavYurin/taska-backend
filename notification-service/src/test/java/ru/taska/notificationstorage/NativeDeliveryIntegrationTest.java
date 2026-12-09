@@ -21,6 +21,8 @@ import org.testcontainers.utility.MountableFile;
 import reactor.core.publisher.*;
 import ru.taska.api.b2b.v1.*;
 import ru.taska.api.b2b.v1.NotificationContact;
+import ru.taska.api.b2b.v1.ReadTenantInvitationDeliveryRequest;
+import ru.taska.api.b2b.v1.TenantInvitationDeliveryState;
 import ru.taska.capability.CapabilityFacts.Flag;
 import ru.taska.config.props.TelegramProperties;
 import ru.taska.configuration.PlatformConfigurationSnapshotCache;
@@ -410,6 +412,25 @@ class NativeDeliveryIntegrationTest {
     assertEquals("FAILED", status(job));
     verifyNoInteractions(transport);
     assertTrue(claim(A, NativeDeliveryStore.Queue.INVITATION).isEmpty());
+  }
+
+  @Test
+  void deliveredInvitationReceiptPreservesTimestampAtExpiry() {
+    Instant expires = Instant.now().plusSeconds(120).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+    var request = privateRequest(UUID.randomUUID()).toBuilder().setExpiresAt(expires.toString()).build();
+    producer(A, rpc().enqueue(request, true));
+    sql("UPDATE taska.invitation_email_deliveries SET status='DELIVERED',updated_at=expires_at"
+        + " WHERE source_event_id='" + request.getEventId() + "'");
+    var receiptRequest = ReadTenantInvitationDeliveryRequest.newBuilder()
+        .setEventId(request.getEventId()).setIdentityId(request.getIdentityId())
+        .setSecretRef(request.getSecretRef()).build();
+
+    var receipt = service(A, "tenant-service", "readTenantInvitationDelivery",
+        Set.of("notifications:receipt"), "NOTIFICATION_INGEST",
+        rpc().invitationDeliveryState(receiptRequest)).block(WAIT);
+
+    assertEquals(TenantInvitationDeliveryState.State.DELIVERED, receipt.getState());
+    assertEquals(expires, Instant.parse(receipt.getSentAt()));
   }
 
   EnqueuePrivateDeliveryRequest privateRequest(UUID event) {
