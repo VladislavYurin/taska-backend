@@ -112,25 +112,32 @@ public class InvitationRegistrationRpc
                   INSERT INTO taska.credentials(user_id,credential_type,secret_hash,algo)
                   VALUES(:user,'PASSWORD',:hash,'ARGON2')
                   """).bind("user", created).bind("hash", hash).fetch().rowsUpdated().thenReturn(created))
-              .switchIfEmpty(Mono.defer(() -> resumePendingAccount(email, password)))
+              .switchIfEmpty(Mono.defer(() -> resumePendingAccount(tenant, id, password)))
               .flatMap(account -> db.sql("""
                   UPDATE taska.tenant_invitation_registration_grants
                   SET used_user_id=:user,terms_accepted_at=clock_timestamp()
-                  WHERE tenant_id=:tenant AND id=:id
+                  WHERE tenant_id=:tenant AND id=:id AND used_user_id IS NULL
+                    AND expires_at>clock_timestamp()
                   """).bind("user", account).bind("tenant", tenant).bind("id", id).fetch().rowsUpdated())
-              .thenReturn(grant(id));
+              .flatMap(updated -> updated == 1L ? Mono.just(grant(id))
+                  : Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));
         });
   }
 
-  private Mono<UUID> resumePendingAccount(String email, String password) {
+  /** Новый grant подтверждает адрес получателя, а исходный пароль подтверждает владение аккаунтом. */
+  private Mono<UUID> resumePendingAccount(UUID tenant, UUID grantId, String password) {
     return db.sql("""
-            SELECT u.id FROM taska.users u
-            WHERE lower(btrim(u.email))=:email AND u.status='INVITED' AND u.created_via='INVITATION'
-              AND u.account_deleted_at IS NULL AND EXISTS (
-                SELECT 1 FROM taska.tenant_invitation_registration_grants g
-                WHERE g.used_user_id=u.id AND g.email=:email AND g.activated_at IS NULL)
+            SELECT u.id FROM taska.tenant_invitation_registration_grants requested
+            JOIN taska.users u ON lower(btrim(u.email))=requested.email
+            WHERE requested.tenant_id=:tenant AND requested.id=:grant
+              AND requested.used_user_id IS NULL AND requested.expires_at>clock_timestamp()
+              AND u.status='INVITED' AND u.created_via='INVITATION' AND u.account_deleted_at IS NULL
+              AND EXISTS (SELECT 1 FROM taska.tenant_invitation_registration_grants previous
+                WHERE previous.used_user_id=u.id AND previous.email=requested.email
+                  AND previous.activated_at IS NULL)
             FOR UPDATE OF u
-            """).bind("email", email).map((row, metadata) -> row.get("id", UUID.class)).one()
+            """).bind("tenant", tenant).bind("grant", grantId)
+        .map((row, metadata) -> row.get("id", UUID.class)).one()
         .switchIfEmpty(Mono.error(fail(DomainStatus.UNAUTHENTICATED, "AUTHENTICATION_REQUIRED")))
         .flatMap(user -> verifyRegisteredPassword(user, password).thenReturn(user));
   }

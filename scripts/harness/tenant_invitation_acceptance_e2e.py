@@ -212,7 +212,7 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
         public.expect('POST', preview, 422, fresh, self.headers())
         original = new
         new, new_token = self.issue(external, foreign, 'new@harness.invalid', superseded_token=new_token)
-        details = dict(details, token=new_token)
+        details = dict(details, token=new_token, displayName='Другое имя')
         e.require(public.expect('POST', preview, 200, {'token': new_token}, self.headers())
                   .json()['requiresAccount'] is False,
                   'Замена истёкшего приглашения требует входа в аккаунт INVITED')
@@ -245,11 +245,11 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
                   and fresh_acceptance['grantedProjects'] == [] and fresh_acceptance['skippedProjects'] == [],
                   'Приглашение без проектов не завершило членство')
         e.require(self.sql('auth_db', """
-            SELECT u.status,c.credential_type,(g.terms_accepted_at IS NOT NULL)::text
+            SELECT u.status,c.credential_type,(g.terms_accepted_at IS NOT NULL)::text,u.display_name
             FROM taska.users u JOIN taska.credentials c ON c.user_id=u.id
                 JOIN taska.tenant_invitation_registration_grants g ON g.used_user_id=u.id
-            WHERE g.invitation_id='%s' AND u.id='%s';""" % (new, user)).strip() == 'ACTIVE|PASSWORD|true',
-                  'Новая регистрация не активировала аккаунт и пароль')
+            WHERE g.invitation_id='%s' AND u.id='%s';""" % (new, user)).strip() == 'ACTIVE|PASSWORD|true|Новый участник',
+                  'Продолжение регистрации не активировало аккаунт или изменило прежнее имя')
         e.require(self.sql('auth_db', """
             SELECT count(*) FROM taska.tenant_invitation_registration_grants
             WHERE used_user_id='%s' AND invitation_id IN ('%s','%s');"""
