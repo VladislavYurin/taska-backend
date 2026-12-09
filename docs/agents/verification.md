@@ -249,3 +249,8 @@ CLI закреплён в `.openspec-version`; настройка — [openspec.
 Для native archive/restore проекта использовать `python3 scripts/harness/project_lifecycle_e2e.py`: REST→managed mTLS, current root/project ACL, archive/restore CAS, replay, last ADMIN, admin audit, quota/history. Дополнительно выполнить TenantProjectStorageIntegrationTest и gateway ProjectArchiveControllerTest. После ревью повторить на финальном head.
 
 TAS-480: tenant restrictions требуют tenant-service, billing-service, auth-service, gateway и grpc-common-lib проверок, а также native project/workflow/issue consumers текущего root snapshot. `TenantRegistryIntegrationTest` покрывает независимые причины, current scope, replay/CAS и atomic rollback; `ManagedMembershipSnapshotTest` — fail-closed старого/несогласованного root; `AutopayIntegrationTest` — запрет нового charge при pause/block/offline root и сохранение accepted reconciliation. Owned tier: `python3 scripts/harness/tenant_restrictions_e2e.py`; контракт и rollout — [tenant restrictions](../../tenant-service/RESTRICTIONS.md). Повторить affected E2E на финальном head после review.
+
+TAS-335 требует сборки Gateway, Root, auth, project и notification с общим proto.
+Выполнить `tenant-service.verify` с `PlatformFlagsIntegrationTest` и `SeatQuotaIntegrationTest`,
+а также [E2E-51](../testing/backend-e2e-scenarios.md#e2e-51-выпуск-приглашения-и-резерв-места-в-компании-tas-335)
+с собственным SMTP. После замечаний повторить затронутые проверки на финальной версии.

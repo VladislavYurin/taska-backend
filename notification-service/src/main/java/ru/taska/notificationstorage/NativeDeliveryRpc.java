@@ -1,13 +1,24 @@
 package ru.taska.notificationstorage;
 
-import java.time.*;
-import java.util.*;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import mapper.GrpcExceptionMapper;
 import org.springframework.context.annotation.Profile;
 import org.springframework.grpc.server.service.GrpcService;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
-import ru.taska.exception.*;
+import ru.taska.api.b2b.v1.EnqueuePrivateDeliveryRequest;
+import ru.taska.api.b2b.v1.NotificationDeliveryResult;
+import ru.taska.api.b2b.v1.PrivateDeliveryPurpose;
+import ru.taska.api.b2b.v1.PrivateDeliveryReceipt;
+import ru.taska.api.b2b.v1.ReactorNotificationDeliveryServiceGrpc;
+import ru.taska.api.b2b.v1.ReadTenantInvitationDeliveryRequest;
+import ru.taska.api.b2b.v1.RunNotificationDeliveryRequest;
+import ru.taska.api.b2b.v1.TenantInvitationDeliveryState;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
 import ru.taska.security.tenant.RpcContextBridge;
 
 @GrpcService
@@ -35,6 +46,32 @@ public class NativeDeliveryRpc
   public Mono<PrivateDeliveryReceipt> enqueueAccountPrivate(
       Mono<EnqueuePrivateDeliveryRequest> input) {
     return safe(input.flatMap(r -> enqueue(r, false)));
+  }
+
+  @Override
+  public Mono<TenantInvitationDeliveryState> readTenantInvitationDelivery(
+      Mono<ReadTenantInvitationDeliveryRequest> input) {
+    return safe(input.flatMap(this::invitationDeliveryState));
+  }
+
+  Mono<TenantInvitationDeliveryState> invitationDeliveryState(
+      ReadTenantInvitationDeliveryRequest request) {
+    return NativeDeliveryWorker.authority(
+            true, "tenant-service", "readTenantInvitationDelivery", "NOTIFICATION_INGEST",
+            Set.of("notifications:receipt"))
+        .flatMap(scope -> {
+          try {
+            UUID event = UUID.fromString(request.getEventId());
+            UUID identity = UUID.fromString(request.getIdentityId());
+            UUID ref = UUID.fromString(request.getSecretRef());
+            if (!event.toString().equals(request.getEventId())
+                || !identity.toString().equals(request.getIdentityId())
+                || !ref.toString().equals(request.getSecretRef())) throw invalid();
+            return store.invitationDeliveryState(scope.tenant(), event, identity, ref);
+          } catch (IllegalArgumentException error) {
+            return Mono.error(invalid());
+          }
+        });
   }
 
   @Override

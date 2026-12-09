@@ -686,11 +686,12 @@ paths:
   /api/v1/tenants/{tenantId}/invitations:
     get:
       operationId: listTenantInvitations
-      x-tas-536-deferred-to: TAS-335
-      summary: listTenantInvitations
+      summary: Список приглашений компании
+      description: Все состояния в порядке убывания issuedAt. Страница привязана к компании и действующему администратору.
+      x-pat-scope: read
       tags:
       - Tenant
-      x-policy: TENANT_ADMIN_OR_ADMIN_READ
+      x-policy: TENANT_ADMIN_READ
       x-implementation-tas:
       - TAS-335
       responses:
@@ -725,11 +726,12 @@ paths:
       - $ref: '#/components/parameters/Limit'
     post:
       operationId: createTenantInvitation
-      x-tas-536-deferred-to: TAS-335
-      summary: createTenantInvitation
+      summary: Пригласить участника компании
+      description: Выпуск и резерв одного места выполняются атомарно. Повтор с тем же ключом и полями возвращает то же приглашение. Токен доставляется только почтой.
+      x-pat-scope: write
       tags:
       - Tenant
-      x-policy: TENANT_ADMIN_OR_ADMIN_WRITE
+      x-policy: TENANT_ADMIN_WRITE
       x-implementation-tas:
       - TAS-335
       responses:
@@ -4811,6 +4813,13 @@ components:
           - ACCEPTED
           - REVOKED
           - EXPIRED
+        issuedAt:
+          type: string
+          format: date-time
+        lastSentAt:
+          type: string
+          format: date-time
+          description: Время подтверждённой отправки, если оно доступно.
         expiresAt:
           type: string
           format: date-time
@@ -4833,6 +4842,7 @@ components:
       - email
       - role
       - state
+      - issuedAt
       - expiresAt
       - createdBy
       - projectGrants

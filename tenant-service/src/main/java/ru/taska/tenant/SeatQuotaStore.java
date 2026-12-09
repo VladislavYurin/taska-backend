@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
@@ -121,52 +122,47 @@ public final class SeatQuotaStore {
     return authorized(
         Command.RESERVE,
         (tenant, grant) ->
-            terms(tenant)
-                .flatMap(
-                    terms ->
-                        transactions.execute(
-                            db ->
-                                lock(db, tenant)
-                                    .then(refresh(db, tenant))
-                                    .flatMap(
-                                        counter -> {
-                                          if (terms.version() < counter.entitlement())
-                                            return Mono.error(
-                                                fail(
-                                                    DomainStatus.UNAVAILABLE, "ENTITLEMENT_STALE"));
-                                          return observe(db, tenant, terms.version())
-                                              .then(
-                                                  reservation(db, tenant, operation)
-                                                      .flatMap(
-                                                          previous ->
-                                                              requestHash(db, tenant, operation)
-                                                                  .flatMap(
-                                                                      hash ->
-                                                                          hash.equals(
-                                                                                  hash(
-                                                                                      tenant,
-                                                                                      operation,
-                                                                                      invitation,
-                                                                                      expiry))
-                                                                              ? Mono.just(previous)
-                                                                              : Mono.error(
-                                                                                  fail(
-                                                                                      DomainStatus
-                                                                                          .ALREADY_EXISTS,
-                                                                                      "IDEMPOTENCY_CONFLICT"))))
-                                                      .switchIfEmpty(
-                                                          Mono.defer(
-                                                              () ->
-                                                                  insertReservation(
-                                                                      db,
-                                                                      tenant,
-                                                                      grant,
-                                                                      terms,
-                                                                      counter,
-                                                                      operation,
-                                                                      invitation,
-                                                                      expiry))));
-                                        }))));
+            terms(tenant).flatMap(
+                terms -> transactions.execute(
+                    db -> lock(db, tenant).then(Mono.defer(
+                        () -> reserveLocked(db, tenant, grant, terms, operation, invitation, expiry))))));
+  }
+
+  interface InvitationReservation {
+    Mono<Reservation> reserve(UUID invitation, Instant expiresAt);
+  }
+
+  /** Объединяет проверку приглашения, резерв и запись доставки на одном соединении. */
+  <T> Mono<T> admitInvitation(
+      UUID tenant, BiFunction<DatabaseClient, InvitationReservation, Mono<T>> work) {
+    return terms(tenant).flatMap(
+        terms -> transactions.execute(
+            db -> lock(db, tenant).then(Mono.defer(() -> {
+              // Резерв привязан к UUID приглашения. Ключ запроса хранится с актором
+              // в той же транзакции, чтобы одинаковые ключи разных администраторов были независимы.
+              InvitationReservation reserve =
+                  (invitation, expiry) -> reserveLocked(db, tenant, new Grant(false), terms,
+                      invitation, invitation, expiry.truncatedTo(ChronoUnit.MICROS));
+              return work.apply(db, reserve);
+            }))));
+  }
+
+  private Mono<Reservation> reserveLocked(
+      DatabaseClient db, UUID tenant, Grant grant, Terms terms,
+      UUID operation, UUID invitation, Instant expiry) {
+    return refresh(db, tenant).flatMap(counter -> {
+      if (terms.version() < counter.entitlement())
+        return Mono.error(fail(DomainStatus.UNAVAILABLE, "ENTITLEMENT_STALE"));
+      String expectedHash = hash(tenant, operation, invitation, expiry);
+      return observe(db, tenant, terms.version()).then(
+          reservation(db, tenant, operation)
+              .flatMap(previous -> requestHash(db, tenant, operation).flatMap(recorded ->
+                  recorded.equals(expectedHash)
+                      ? Mono.just(previous)
+                      : Mono.error(fail(DomainStatus.ALREADY_EXISTS, "IDEMPOTENCY_CONFLICT"))))
+              .switchIfEmpty(Mono.defer(() -> insertReservation(
+                  db, tenant, grant, terms, counter, operation, invitation, expiry))));
+    });
   }
 
   private Mono<Reservation> insertReservation(

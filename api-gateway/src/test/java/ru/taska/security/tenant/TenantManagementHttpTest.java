@@ -14,6 +14,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.*;
+import ru.taska.controller.TenantController;
 import ru.taska.controller.TenantManagementController;
 import ru.taska.controller.TenantOperationController;
 import ru.taska.domain.*;
@@ -87,6 +88,7 @@ class TenantManagementHttpTest {
     http =
         WebTestClient.bindToController(
                 new TenantManagementController(executor, client),
+                new TenantController(executor, mock(TenantRegistryClient.class)),
                 new TenantOperationController(executor, contexts, client, projects))
             .webFilter(
                 (exchange, chain) ->
@@ -94,6 +96,29 @@ class TenantManagementHttpTest {
                         .filter(exchange)
                         .onErrorResume(error -> errors.handleError(exchange, error, "trace")))
             .build();
+  }
+
+  @Test
+  void tenantInvitationRouteChecksBodyAndPreservesCurrentAuthorityProblem() {
+    var project = UUID.randomUUID();
+    var key = UUID.randomUUID().toString();
+    var path = "/api/v1/tenants/" + tenant + "/invitations";
+    var problem = new ru.taska.exception.DomainException(
+        ru.taska.exception.DomainStatus.PERMISSION_DENIED, "Требуется администратор",
+        Map.of("code", "SCOPE_DENIED", "reason", "INVITATION_ADMIN_REQUIRED"));
+    when(client.createInvitation(eq(tenant), any(CreateInvitationRequest.class),
+        any(MutationOptions.class), eq(context))).thenReturn(Mono.error(problem));
+
+    http.post().uri(path).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(Map.of("email", "  NEW@harness.invalid  ", "role", "MEMBER",
+            "projectGrants", java.util.List.of(Map.of("projectId", project.toString(), "role", "VIEWER"))))
+        .exchange().expectStatus().isForbidden()
+        .expectBody().jsonPath("$.reasons[0]").isEqualTo("INVITATION_ADMIN_REQUIRED");
+    verify(client).createInvitation(tenant, CreateInvitationRequest.newBuilder()
+            .setEmail("  NEW@harness.invalid  ").setRole(CreateInvitationRequest.RoleValue.ROLE_MEMBER)
+            .addProjectGrants(ProjectGrant.newBuilder().setProjectId(project.toString())
+                .setRole(ProjectGrant.RoleValue.ROLE_VIEWER)).build(),
+        MutationOptions.newBuilder().setIdempotencyKey(key).build(), context);
   }
 
   @Test
