@@ -10728,6 +10728,7 @@ components:
           format: int32
           minimum: 1
           description: Версия для If-Match при изменении или удалении записи. Присутствует в ответах Gateway с поддержкой TAS-558.
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
         workDate:
           type: string
           format: date
@@ -10770,6 +10771,7 @@ components:
           minimum: 0
           default: 1
           description: Максимальное число дней вперёд по текущей настройке Issue Service.
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
         hasMore:
           type: boolean
           description: После этой страницы есть другие записи.
