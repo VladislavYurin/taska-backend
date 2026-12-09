@@ -39,7 +39,12 @@ paths:
       - TAS-461
       description: 'Текущая собственная web-сессия. Проверяются все компании: ownership
         раньше последнего ACTIVE TENANT_ADMIN. DELETING и AUTO_CLOSED блокируют; OWNER_CANCELLED
-        и DELETED не блокируют. Чужие pause/block/dispute не блокируют личную операцию.'
+        и DELETED не блокируют. Чужие pause/block/dispute не блокируют личную операцию. policyReady учитывает ключи account security, dispatch и настройку доступной доставки.
+        До эффектов отсутствие настройки даёт 503 POLICY_NOT_CONFIGURED с details.outcome NOT_APPLIED;
+        неопределённый результат либо принятый intent — DEPENDENCY_UNAVAILABLE с outcome UNKNOWN.
+        Каждый 503 удаления содержит outcome UNKNOWN или NOT_APPLIED. TELEGRAM не содержит maskedDestination;
+        EMAIL содержит маску адреса. PROVISIONING имеет пустые resolutions; CANCEL_CREATION только для PAID
+        AWAITING_PAYMENT/AUTO_CLOSED без первого платежа. ACCOUNT_DELETING означает уже принятое удаление.'
       security:
       - bearerAuth: []
       responses:
@@ -84,7 +89,12 @@ paths:
         — прежняя глобальная привязка. Без fallback при изменении назначения. Новый
         challenge отменяет прежний; start не чаще 60 секунд, 5/min/IP, 10/hour/account.
         Неверный код — 400 с violations.code; пятая ошибка/expiry — 422; чужой/использованный/заменённый
-        challenge — 404.'
+        challenge — 404. policyReady учитывает ключи account security, dispatch и настройку доступной доставки.
+        До эффектов отсутствие настройки даёт 503 POLICY_NOT_CONFIGURED с details.outcome NOT_APPLIED;
+        неопределённый результат либо принятый intent — DEPENDENCY_UNAVAILABLE с outcome UNKNOWN.
+        Каждый 503 удаления содержит outcome UNKNOWN или NOT_APPLIED. TELEGRAM не содержит maskedDestination;
+        EMAIL содержит маску адреса. PROVISIONING имеет пустые resolutions; CANCEL_CREATION только для PAID
+        AWAITING_PAYMENT/AUTO_CLOSED без первого платежа. ACCOUNT_DELETING означает уже принятое удаление.'
       security:
       - bearerAuth: []
       responses:
@@ -145,10 +155,15 @@ paths:
         challenge — 404. 202 только после fence, полного recheck и атомарного tombstone/отзыва
         доступа. RUNNING означает закрытый доступ и продолжающуюся очистку TAS-494/496/520.
         После отсутствия ответа или 408/5xx/504 повторите исходный bearer/body с прежним
-        либо новым Idempotency-Key: 24 часа возвращается та же операция. Изменённый body (включая другой code) с прежним ключом — 409 IDEMPOTENCY_CONFLICT; для новой попытки нужен новый Idempotency-Key. Данные действующих компаний не удаляются. D253:
+        либо новым Idempotency-Key: 24 часа возвращается та же операция. После принятого intent изменённый code с тем же bearer даёт 409 ACCOUNT_DELETING; другой bearer той же проверенной текущей identity также даёт 409 ACCOUNT_DELETING. Чужой/непроверяемый другой bearer — 404 RESOURCE_NOT_FOUND. Для неверной попытки до intent изменённый body с прежним ключом — 409 IDEMPOTENCY_CONFLICT. Данные действующих компаний не удаляются. D253:
         активные копии ≤30 дней, backups ≤35 дней от capture; ответ не подтверждает
         физическое стирание. Операторские финансовые документы — TAS-482; rollout —
-        TAS-553.'
+        TAS-553. policyReady учитывает ключи account security, dispatch и настройку доступной доставки.
+        До эффектов отсутствие настройки даёт 503 POLICY_NOT_CONFIGURED с details.outcome NOT_APPLIED;
+        неопределённый результат либо принятый intent — DEPENDENCY_UNAVAILABLE с outcome UNKNOWN.
+        Каждый 503 удаления содержит outcome UNKNOWN или NOT_APPLIED. TELEGRAM не содержит maskedDestination;
+        EMAIL содержит маску адреса. PROVISIONING имеет пустые resolutions; CANCEL_CREATION только для PAID
+        AWAITING_PAYMENT/AUTO_CLOSED без первого платежа. ACCOUNT_DELETING означает уже принятое удаление.'
       security:
       - bearerAuth: []
       responses:
@@ -200,10 +215,13 @@ paths:
       description: >-
         Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
         Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
+        Аккаунт без PASSWORD с устаревшей/неподходящей сессией получает 403 REAUTHENTICATION_REQUIRED.
         Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        details.violation и violations.code различают REQUIRED (пусто), FORMAT (формат), MISMATCH (пароль/код), REAUTH_REQUIRED (нужен повторный вход).
         TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
         пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
-        Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний/исчерпанный resend — 429 RATE_LIMITED.
+        Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний resend — 429 RATE_LIMITED с точным оставшимся Retry-After (округление вверх до секунды);
+        исчерпанный — 429 RATE_LIMITED с details.reason RESEND_LIMIT без Retry-After. Challenge включает resendsRemaining (0–3).
         Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
         Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
       security:
@@ -239,7 +257,7 @@ paths:
         '422':
           $ref: '#/components/responses/ErrorResponse'
         '429':
-          $ref: '#/components/responses/ErrorResponse'
+          $ref: '#/components/responses/EmailChangeRateLimit'
         '503':
           $ref: '#/components/responses/ErrorResponse'
         '504':
@@ -255,10 +273,13 @@ paths:
       description: >-
         Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
         Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
+        Аккаунт без PASSWORD с устаревшей/неподходящей сессией получает 403 REAUTHENTICATION_REQUIRED.
         Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        details.violation и violations.code различают REQUIRED (пусто), FORMAT (формат), MISMATCH (пароль/код), REAUTH_REQUIRED (нужен повторный вход).
         TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
         пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
-        Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний/исчерпанный resend — 429 RATE_LIMITED.
+        Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний resend — 429 RATE_LIMITED с точным оставшимся Retry-After (округление вверх до секунды);
+        исчерпанный — 429 RATE_LIMITED с details.reason RESEND_LIMIT без Retry-After. Challenge включает resendsRemaining (0–3).
         Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
         Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
       security:
@@ -290,7 +311,7 @@ paths:
         '422':
           $ref: '#/components/responses/ErrorResponse'
         '429':
-          $ref: '#/components/responses/ErrorResponse'
+          $ref: '#/components/responses/EmailChangeRateLimit'
         '503':
           $ref: '#/components/responses/ErrorResponse'
         '504':
@@ -306,10 +327,13 @@ paths:
       description: >-
         Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
         Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
+        Аккаунт без PASSWORD с устаревшей/неподходящей сессией получает 403 REAUTHENTICATION_REQUIRED.
         Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        details.violation и violations.code различают REQUIRED (пусто), FORMAT (формат), MISMATCH (пароль/код), REAUTH_REQUIRED (нужен повторный вход).
         TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
         пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
-        Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний/исчерпанный resend — 429 RATE_LIMITED.
+        Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний resend — 429 RATE_LIMITED с точным оставшимся Retry-After (округление вверх до секунды);
+        исчерпанный — 429 RATE_LIMITED с details.reason RESEND_LIMIT без Retry-After. Challenge включает resendsRemaining (0–3).
         Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
         Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
       security:
@@ -343,7 +367,7 @@ paths:
         '422':
           $ref: '#/components/responses/ErrorResponse'
         '429':
-          $ref: '#/components/responses/ErrorResponse'
+          $ref: '#/components/responses/EmailChangeRateLimit'
         '503':
           $ref: '#/components/responses/ErrorResponse'
         '504':
@@ -2123,7 +2147,7 @@ paths:
           schema:
             type: string
       responses:
-        200:
+        '200':
           description: New response
           headers:
             X-Request-Id:
@@ -6698,6 +6722,16 @@ components:
       description: Версия содержимого ответа для условного запроса через If-None-Match
 
   responses:
+    EmailChangeRateLimit:
+      description: Cooldown or resend budget exhausted. details.reason RESEND_LIMIT has no Retry-After; other rate limits carry the remaining wait.
+      headers:
+        Retry-After:
+          description: Optional wait in seconds, rounded up; absent for RESEND_LIMIT.
+          schema: {type: integer, minimum: 1, maximum: 60}
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/RestErrorResponse'
     ErrorResponse:
       description: Единая схема ошибки гейтвея; формат и коды определяет контракт операции.
       headers:
@@ -6802,6 +6836,7 @@ components:
           maxItems: 1000
         policyReady:
           type: boolean
+          description: Key ring, auth dispatch and at least one configured available delivery channel; not external provider health.
         ownedTenantCount:
           type: string
           pattern: "^(0|[1-9][0-9]{0,18})$"
@@ -6821,6 +6856,7 @@ components:
           - LAST_ADMIN
           - ACCOUNT_DELETING
           - INVALID_STATE
+          - POLICY_NOT_CONFIGURED
         channels:
           type: array
           maxItems: 2
@@ -6829,7 +6865,6 @@ components:
             additionalProperties: false
             required:
             - channel
-            - maskedDestination
             properties:
               channel:
                 type: string
@@ -6948,7 +6983,6 @@ components:
       - purpose
       - expiresAt
       - delivery
-      - maskedDestination
       properties:
         challengeId:
           type: string
@@ -6972,7 +7006,7 @@ components:
     EmailChangeChallenge:
       type: object
       additionalProperties: false
-      required: [challengeId, purpose, expiresAt, delivery, maskedDestination, retryAfterSeconds]
+      required: [challengeId, purpose, expiresAt, delivery, maskedDestination, retryAfterSeconds, resendsRemaining]
       properties:
         challengeId: {type: string, format: uuid}
         purpose: {type: string, enum: [CHANGE_EMAIL]}
@@ -6980,6 +7014,7 @@ components:
         delivery: {type: string, enum: [EMAIL]}
         maskedDestination: {type: string, minLength: 1, maxLength: 323}
         retryAfterSeconds: {type: integer, minimum: 0, maximum: 60}
+        resendsRemaining: {type: integer, minimum: 0, maximum: 3}
     TenantOAuthConsentRequestDto:
       type: object
       additionalProperties: false
@@ -7834,6 +7869,10 @@ components:
         - DEPENDENCY_UNAVAILABLE
         - POLICY_NOT_CONFIGURED
         - VALIDATION_FAILED
+        - EMAIL_IN_USE
+        - OPERATOR_REQUIRED
+        - REAUTHENTICATION_REQUIRED
+        - ACCOUNT_DELETING
     TenantLifecycle:
       type: string
       enum: [PROVISIONING, AWAITING_PAYMENT, ACTIVE, AUTO_CLOSED, OWNER_CANCELLED, DELETING, DELETED]
@@ -10061,6 +10100,7 @@ components:
           minimum: 0
 
     FieldViolation:
+      description: REQUIRED — This field is required; FORMAT — Invalid format; MISMATCH — The value does not match; REAUTH_REQUIRED — Sign in again to continue. Older producers can return INVALID_VALUE. An absent required JSON member identifies that field with REQUIRED, including partially filled objects.
       type: object
       additionalProperties: false
       required: [field, code, message]

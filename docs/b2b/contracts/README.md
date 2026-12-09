@@ -185,6 +185,12 @@ Per-login challenge budget plus account/IP rate limits обязательны; d
 
 Existing REST data routes не переименовываются этой схемой; их DTO остаются baseline, но обязательны target auth/tenant/ACL/flag rules из inventory. Новые additive endpoints зарегистрировать отдельно; generated stubs не редактировать вручную. Blueprint request/response message names и field numbers фиксируются в implementation; удалённые protobuf поля reserved, unknown enum=UNSPECIFIED отвергается, message absence не означает default allow. HTTP v1 изменения login/PAT security объявить явно в rollout, обновить UI/MCP/OAuth adapters совместно, revoke old generations перед открытием tenant data.
 
+Для проверки исторических source anchors нужен commit baseline из
+`docs/b2b/inventory/api-operations.json` в локальной Git object database.
+В CI для этой команды используйте `actions/checkout` с `fetch-depth: 0`;
+shallow checkout без baseline не может подтвердить исторические номера строк.
+Проверка не подменяет их текущим кодом и не выполняет автоматический fetch.
+
 Проверки схем: `validate_contracts.py` валидирует OAS3.0.3, refs/paths/closed DTO/policies, unique operation IDs, соответствие REST↔RPC, 78 positive/negative schema examples, 7 temporal reference cases (DAY deadline overlap и запрет пустого интервала) и 14 billing/SLA reference scenarios (linked coverage, duplicate fact, new payment month, frozen deadline и DST) и source anchors inventory. Proto компилируется вместе с baseline common.proto через protoc4.33.5. Это статические проверки design artifacts, не tests реализации/security/E2E.
 
 ```sh

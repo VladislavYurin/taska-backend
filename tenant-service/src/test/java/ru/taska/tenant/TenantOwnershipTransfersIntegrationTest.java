@@ -501,7 +501,7 @@ class TenantOwnershipTransfersIntegrationTest {
     var failure =
         assertThrows(
             DomainException.class, () -> run(request(SHARED, UUID.randomUUID().toString(), 1)));
-    assertEquals("INVALID_STATE", failure.getMessage());
+    assertEquals("ACCOUNT_DELETING", failure.getMessage());
     assertEquals(0, count("tenant_ownership_audit"));
     org.mockito.Mockito.verify(billing, org.mockito.Mockito.never()).prepare(any(), any());
   }
@@ -532,7 +532,7 @@ class TenantOwnershipTransfersIntegrationTest {
     var failure =
         assertThrows(
             DomainException.class, () -> run(request(SHARED, UUID.randomUUID().toString(), 1)));
-    assertEquals("INVALID_STATE", failure.getMessage());
+    assertEquals("ACCOUNT_DELETING", failure.getMessage());
     assertEquals(0, count("tenant_ownership_audit"));
     assertEquals(
         OWNER,
