@@ -35,6 +35,7 @@ import ru.taska.domain.dto.UpdateIssueWorklogRequestDto;
 import ru.taska.mapper.IssueWorklogMapper;
 import ru.taska.mapper.UserProfileMapper;
 import ru.taska.api.common.v1.UserSummaryResponse;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.time.LocalDate;
@@ -317,7 +318,7 @@ class GrpcIssueWorklogServiceClientTest {
 
         Mockito.when(issueServiceStub.listIssueWorklogs(ArgumentMatchers.any(ListIssueWorklogsRequest.class)))
                 .thenReturn(Mono.just(ListIssueWorklogsResponse.newBuilder()
-                        .setPage(3).setPageSize(2).setTotalCount(10).setHasMore(true)
+                        .setPage(3).setPageSize(2).setTotalCount(10).setHasMore(true).setMaxFutureDays(0)
                         .addWorklogs(worklog().setAuthor(UserSummaryResponse.newBuilder().setId(USER_ID).setDisplayName("Former author")).build())
                         .addWorklogs(worklog().setId(secondWorklogId).setSpentMinutes(30).build())
                         .build()));
@@ -329,6 +330,8 @@ class GrpcIssueWorklogServiceClientTest {
                     Assertions.assertThat(result.getPageSize()).isEqualTo(2);
                     Assertions.assertThat(result.getTotalCount()).isEqualTo(10);
                     Assertions.assertThat(result.getHasMore()).isTrue();
+                    Assertions.assertThat(result.getMaxFutureDays()).isZero();
+                    Assertions.assertThat(result.getItems().get(0).getVersion()).isEqualTo(1);
                     Assertions.assertThat(result.getItems().get(0).getAuthor().getDisplayName()).isEqualTo("Former author");
                     Assertions.assertThat(result.getItems().get(1).getAuthor()).isNull();
                     Assertions.assertThat(result.getItems().get(0).getId()).isEqualTo(UUID.fromString(WORKLOG_ID));
@@ -351,6 +354,23 @@ class GrpcIssueWorklogServiceClientTest {
         Assertions.assertThat(request.getBody().getPageSize()).isEqualTo(2);
 
         Mockito.verify(issueServiceStub).withDeadlineAfter(5000L, TimeUnit.MILLISECONDS);
+    }
+
+    @Test
+    @DisplayName("При ответе старого Issue Service Gateway опускает неизвестные версию и лимит даты")
+    void listIssueWorklogs_legacyResponseOmitsUnknownVersionAndDateLimit() {
+        Mockito.when(issueServiceStub.listIssueWorklogs(ArgumentMatchers.any(ListIssueWorklogsRequest.class)))
+                .thenReturn(Mono.just(ListIssueWorklogsResponse.newBuilder()
+                        .addWorklogs(worklog().clearVersion())
+                        .build()));
+
+        StepVerifier.create(client.listIssueWorklogs(ISSUE_ID, 3, 2, context))
+                .assertNext(result -> {
+                    var json = JsonMapper.builder().build().valueToTree(result);
+                    Assertions.assertThat(json.has("maxFutureDays")).isFalse();
+                    Assertions.assertThat(json.path("items").get(0).has("version")).isFalse();
+                })
+                .verifyComplete();
     }
 
     @Test

@@ -202,7 +202,8 @@ public class WorklogServiceImpl implements WorklogService {
         if (dto.workDate() != null && dto.workDate().isAfter(LocalDate.now().plusDays(maxFutureDays))) {
             return Mono.error(new DomainException(
                     DomainStatus.INVALID_ARGUMENT,
-                    "WorkDate is too far in the future"
+                    "WorkDate is too far in the future",
+                    Map.of("code", "INVALID_WORK_DATE")
             ));
         }
         return Mono.empty();
@@ -228,7 +229,8 @@ public class WorklogServiceImpl implements WorklogService {
         if (dto.workDate().isAfter(LocalDate.now().plusDays(maxFutureDays))) {
             return Mono.error(new DomainException(
                     DomainStatus.INVALID_ARGUMENT,
-                    "WorkDate is too far in the future"
+                    "WorkDate is too far in the future",
+                    Map.of("code", "INVALID_WORK_DATE")
             ));
         }
 

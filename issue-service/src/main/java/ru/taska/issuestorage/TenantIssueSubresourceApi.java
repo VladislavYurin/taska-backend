@@ -98,7 +98,8 @@ public final class TenantIssueSubresourceApi {
                               ? access.authorize(action, p, i)
                               : Mono.error(
                                   new DomainException(
-                                      DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));
+                                      DomainStatus.NOT_FOUND, "Ресурс не найден",
+                                      Map.of("code", "RESOURCE_NOT_FOUND"))));
             });
   }
 
@@ -134,7 +135,8 @@ public final class TenantIssueSubresourceApi {
               .flatMap(p -> store.mutate(p, change))
               .onErrorMap(
                   org.springframework.dao.DuplicateKeyException.class,
-                  e -> new DomainException(DomainStatus.ALREADY_EXISTS, "IDEMPOTENCY_KEY_REUSED"));
+                  e -> new DomainException(DomainStatus.ALREADY_EXISTS, "IDEMPOTENCY_KEY_REUSED",
+                      Map.of("code", "IDEMPOTENCY_KEY_REUSED")));
         });
   }
 
@@ -400,6 +402,7 @@ public final class TenantIssueSubresourceApi {
                         profiles -> {
                           var b =
                               ListIssueWorklogsResponse.newBuilder()
+                                  .setMaxFutureDays(maxFutureDays)
                                   .addAllWorklogs(
                                       p.rows().stream().map(e -> worklog(e, profiles)).toList())
                                   .setTotalCount(p.total());
