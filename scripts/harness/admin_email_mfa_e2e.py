@@ -1,5 +1,6 @@
 """TAS-328: публичный вход, native RPC, PostgreSQL и изолированная доставка SMTP."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import re
 import secrets
 import time
@@ -88,6 +89,18 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
     def sessions(self, actor):
         return int(self.sql('auth_db', "SELECT count(*) FROM taska.web_sessions WHERE user_id='%s'" % actor).strip())
 
+    def require_delivery_route(self, edge, allowed):
+        for service in ('auth-service', 'notification-service'):
+            trust = json.loads(self.compose('exec', '-T', service, 'cat', '/run/trust/trust.json'))
+            e.require((edge in trust['edges']) == allowed,
+                      f'Правило доставки MFA в {service} не соответствует сценарию')
+
+    def private_delivery_count(self, event):
+        return int(self.sql('notification_db', """
+            SELECT count(*) FROM taska.account_private_deliveries
+            WHERE producer_service='auth-service' AND source_event_id='%s' AND purpose='ADMIN_LOGIN'
+            """ % event).strip())
+
     def start_during_delivery_outage(self, client, credentials, headers):
         with self.lock:
             edge = next(x for x in self.snapshot['edges']
@@ -96,6 +109,7 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
             self.snapshot['edges'].remove(edge)
         try:
             self.refresh()
+            self.require_delivery_route(edge, allowed=False)
             challenge = client.expect('POST', self.start, 200, credentials, headers).json()
             challenge_id = str(uuid.UUID(challenge['challengeId']))
             deadline = time.monotonic() + 15
@@ -105,6 +119,9 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
                     WHERE id='%s' AND enqueue_after>clock_timestamp()
                     """ % challenge_id).strip()
                 if event:
+                    event = str(uuid.UUID(event))
+                    e.require(self.private_delivery_count(event) == 0,
+                              'Notification-service принял событие до восстановления разрешения')
                     return challenge, event
                 time.sleep(0.5)
             raise e.Failure('Отказ доверенного канала не оставил доставку на повтор')
@@ -112,6 +129,7 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
             with self.lock:
                 self.snapshot['edges'].append(edge)
             self.refresh()
+            self.require_delivery_route(edge, allowed=True)
 
     def social_sign_in(self, client, mailbox):
         actor = str(uuid.uuid4())
@@ -182,7 +200,8 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
         first_code = self.wait_mail(mailbox, admin_pass['email'], 1)
         actual_event = self.sql('auth_db', "SELECT event_id FROM taska.confirmation_challenges WHERE id='%s'" %
                                  challenge_id).strip()
-        e.require(actual_event == event, 'Повтор доставки после отказа сменил идентификатор события')
+        e.require(actual_event == event and self.private_delivery_count(event) == 1,
+                  'После восстановления разрешения ожидалась одна доставка с исходным идентификатором')
         client.expect('POST', path + '/resend', 429, headers=self.mutation_headers())
         self.sql('auth_db', """
             UPDATE taska.confirmation_challenges SET last_sent_at=now()-interval '61 seconds' WHERE id='%s';
@@ -229,7 +248,12 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
             client.expect('POST', self.mfa + e_id + '/verify', 401, {'code': wrong_code}, self.mutation_headers())
         client.expect('POST', self.mfa + e_id + '/verify', 401, {'code': e_code}, self.mutation_headers())
         client.expect('POST', self.start, 429, exhausted_pass, self.mutation_headers())
-        e.require(self.sessions(exhausted) == 0, 'Исчерпание попыток обошло MFA')
+        exhausted_row = self.sql('auth_db', """
+            SELECT attempts=5 AND max_attempts=5 AND consumed_at IS NULL AND expires_at>clock_timestamp()
+            FROM taska.confirmation_challenges WHERE id='%s'
+            """ % e_id).strip()
+        e.require(exhausted_row == 't' and self.sessions(exhausted) == 0,
+                  'Лимит попыток не сохранился у действующего запроса или была выпущена сессия')
 
         invalidated, invalidated_pass = self.user('owned-mfa-revoked')
         i_challenge = client.expect('POST', self.start, 200, invalidated_pass, self.mutation_headers()).json()
