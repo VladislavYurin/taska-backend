@@ -13,11 +13,6 @@ from tenant_invitation_admission_e2e import InvitationAdmissionLocal, invitation
 
 
 class InvitationAcceptanceLocal(InvitationAdmissionLocal):
-    def configure_service(self, name, env, props):
-        super().configure_service(name, env, props)
-        if name == 'notification-service':
-            props['notification.native-delivery.invitation-join-url'] = 'https://app.harness.invalid/join'
-
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
         self.edge('project-service', 'tenant-service',
@@ -64,7 +59,7 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
         self.run_worker(tenant)
         mailbox = e.Http('http://' + self.compose('port', 'fake-smtp', '8025').strip())
         messages = mailbox.expect('GET', '/messages', 200, headers={'X-Owned-Mailbox-Key': self.mailbox_key}).json()
-        pattern = r'https://app\.harness\.invalid/join\?token=(tki_[A-Za-z0-9_-]{86})\b'
+        pattern = re.escape(self.join_url) + r'\?token=(tki_[A-Za-z0-9_-]{86})\b'
         tokens = [match.group(1) for msg in messages if address in msg['to']
                   for match in re.finditer(pattern, msg['body'])]
         e.require(len(tokens) == 1, 'В тестовом письме отсутствует единственная ссылка принятия')
@@ -185,6 +180,30 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
                   'Новый адрес ошибочно требует аккаунт')
         details = dict(fresh, displayName='Новый участник', password='Aa!9' + secrets.token_hex(18), termsAccepted=True)
         public.expect('POST', accept, 400, dict(details, termsAccepted=False), self.headers())
+        self.sql('tenant_db', """
+            CREATE FUNCTION taska.reject_owned_invitation_acceptance() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER owned_acceptance_rollback BEFORE UPDATE OF state ON taska.tenant_invitations
+            FOR EACH ROW WHEN (NEW.state='ACCEPTED')
+            EXECUTE FUNCTION taska.reject_owned_invitation_acceptance();
+            """)
+        try:
+            response = public.expect('POST', accept, 422, details, self.headers()).json()
+            e.require(response.get('code') == 'INVITATION_EXPIRED', 'Отклонение записи потеряло код истечения')
+            e.require(self.sql('tenant_db', """SELECT i.state,r.state FROM taska.tenant_invitations i
+                JOIN taska.quota_reservations r ON r.id=i.reservation_id WHERE i.id='%s';"""
+                % new).strip() == 'PENDING|ACTIVE', 'Отклонение записи изменило приглашение или резерв')
+            e.require(self.sql('auth_db', """
+                SELECT u.status FROM taska.users u JOIN taska.tenant_invitation_registration_grants g
+                    ON g.used_user_id=u.id WHERE g.invitation_id='%s';""" % new).strip() == 'INVITED',
+                      'Auth активировал пользователя до фиксации членства')
+        finally:
+            self.sql('tenant_db', """
+                DROP TRIGGER owned_acceptance_rollback ON taska.tenant_invitations;
+                DROP FUNCTION taska.reject_owned_invitation_acceptance();
+                """)
+        e.require(public.expect('POST', preview, 200, fresh, self.headers()).json()['requiresAccount'] is False,
+                  'Незавершённая регистрация требует входа в ещё не активированный аккаунт')
         self.sql('auth_db', """
             CREATE FUNCTION taska.fail_owned_invitation_activation() RETURNS trigger LANGUAGE plpgsql
             AS $$ BEGIN RAISE EXCEPTION 'owned activation temporarily unavailable'; END $$;

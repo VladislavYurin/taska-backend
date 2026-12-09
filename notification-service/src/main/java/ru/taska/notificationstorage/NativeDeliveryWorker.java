@@ -257,6 +257,9 @@ public class NativeDeliveryWorker {
 
   private Mono<NativeDeliveryTransport.Message> privateMessage(
       NativeDeliveryStore.Job j, Instant until) {
+    if ("TENANT_INVITATION".equals(j.purpose()) && invitationJoinUrl == null) {
+      return Mono.error(NativeNotificationPolicy.unavailable());
+    }
     return privateSource
         .prepare(j)
         .onErrorMap(
@@ -367,7 +370,7 @@ public class NativeDeliveryWorker {
     if (delivery.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY) {
       return "Email аккаунта Taska изменён. Если это сделали не вы, обратитесь в поддержку и проверьте безопасность аккаунта.";
     }
-    if (delivery.getPurpose() == PrivateDeliveryPurpose.TENANT_INVITATION && invitationJoinUrl != null) {
+    if (delivery.getPurpose() == PrivateDeliveryPurpose.TENANT_INVITATION) {
       try {
         InvitationTokenAddress.parse(delivery.getSecret());
       } catch (IllegalArgumentException error) {

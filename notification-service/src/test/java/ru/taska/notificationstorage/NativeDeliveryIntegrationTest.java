@@ -150,7 +150,8 @@ class NativeDeliveryIntegrationTest {
     tg.setBotUsername("TaskaTestBot");
     tg.setBotToken("fake-only");
     tg.setWebhookSecret("fake-only");
-    worker = new NativeDeliveryWorker(deliveries, store, policy, transport, source, tg, "");
+    worker = new NativeDeliveryWorker(deliveries, store, policy, transport, source, tg,
+        "https://app.example.test/join");
   }
 
   NotificationContact contact(UUID user, long v) {
@@ -415,6 +416,19 @@ class NativeDeliveryIntegrationTest {
   }
 
   @Test
+  void invitationWithoutJoinUrlRemainsPendingWithoutFetchingToken() {
+    producer(A, rpc().enqueue(privateRequest(UUID.randomUUID()), true));
+    var job = claim(A, NativeDeliveryStore.Queue.INVITATION).getFirst();
+    var unconfigured = new NativeDeliveryWorker(
+        deliveries, store, policy, transport, source, new TelegramProperties(), "");
+
+    run(A, unconfigured.attempt(job));
+
+    assertEquals("PENDING", status(job));
+    verifyNoInteractions(source, transport);
+  }
+
+  @Test
   void deliveredInvitationReceiptPreservesTimestampAtExpiry() {
     Instant expires = Instant.now().plusSeconds(120).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
     var request = privateRequest(UUID.randomUUID()).toBuilder().setExpiresAt(expires.toString()).build();
@@ -466,7 +480,9 @@ class NativeDeliveryIntegrationTest {
             .setExpiresAt(j.expires().toString())
             .setValidUntil(Instant.now().plusSeconds(4).toString())
             .setEmail("same@example.test")
-            .setSecret("OWNED_PRIVATE_TOKEN_" + j.tenant());
+            .setSecret("TENANT_INVITATION".equals(j.purpose())
+                ? "tki_" + Base64.getUrlEncoder().withoutPadding().encodeToString(new byte[64])
+                : "OWNED_PRIVATE_TOKEN_" + j.tenant());
     if (j.tenant() != null) b.setTenantId(j.tenant().toString());
     return b.build();
   }
