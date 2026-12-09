@@ -10703,7 +10703,7 @@ components:
 
     IssueWorklogResponseDto:
       type: object
-      required: [id, issueId, projectId, authorUserId, spentMinutes, workDate, createdAt, version]
+      required: [id, issueId, projectId, authorUserId, spentMinutes, workDate, createdAt]
       properties:
         id:
           type: string
@@ -10727,7 +10727,7 @@ components:
           type: integer
           format: int32
           minimum: 1
-          description: Версия для If-Match при изменении или удалении записи.
+          description: Версия для If-Match при изменении или удалении записи. Присутствует в ответах Gateway с поддержкой TAS-558.
         workDate:
           type: string
           format: date
