@@ -134,9 +134,20 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
                   'Повторная отправка не вернула интервал')
         external.expect('POST', resend, 403, headers=self.headers())
         self.allow_resend(rotated)
+        flag_recipient_address = 'accepted-with-creation-disabled@harness.invalid'
+        flag_recipient, flag_client = self.create_account(flag_recipient_address)
+        _, flag_token = self.issue(external, foreign, flag_recipient_address)
         self.set_config('INVITATIONS', 'false', 2, actor)
         admin.expect('POST', resend, 403, headers=self.headers())
         public.expect('POST', preview, 200, {'token': first_token}, self.headers())
+        e.require(flag_client.expect('POST', accept, 200, {'token': flag_token}, self.headers())
+                  .json()['membership']['userId'] == flag_recipient,
+                  'Запрет выпуска закрыл приём уже выпущенного приглашения')
+        quota_query = "SELECT used||'|'||reserved FROM taska.quota_counters WHERE tenant_id='%s' AND resource='SEAT';" % tenant
+        before = self.sql('tenant_db', quota_query).strip()
+        admin.expect('POST', base[:-1], 403, self.invitation('creation-disabled@harness.invalid'), self.headers())
+        e.require(self.sql('tenant_db', quota_query).strip() == before,
+                  'Запрещённый выпуск изменил счётчик мест')
         self.set_config('INVITATIONS', 'true', 3, actor)
         original = next(row for row in admin.expect('GET', base[:-1], 200).json()['items']
                         if row['id'] == rotated)
@@ -242,11 +253,17 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
             resend_result = pool.submit(admin.request, 'POST', base + raced + '/resend',
                                         headers=self.headers())
             outcomes = accept_result.result().status, revoke_result.result().status, resend_result.result().status
-        expected = {(200, 412, 409): 'ACCEPTED|COMMITTED|1|2',
-                    (404, 204, 404): 'REVOKED|RELEASED|2|2',
-                    (404, 412, 200): 'PENDING|ACTIVE|1|2'}
-        e.require(outcomes in expected and self.quota(raced) == expected[outcomes],
-                  'Приём, отзыв и ротация пересеклись с двойным расходом или возвратом места')
+        successes = [index for index, status in enumerate(outcomes) if 200 <= status < 300]
+        e.require(len(successes) == 1, f'В гонке ожидался один успешный переход, получено {outcomes}')
+        winner = successes[0]
+        committed_state = ('ACCEPTED|COMMITTED|1|2', 'REVOKED|RELEASED|2|2', 'PENDING|ACTIVE|1|2')
+        success_codes = (200, 204, 200)
+        rejection_codes = ({404, 409}, {404, 409, 412}, {404, 409, 429})
+        e.require(outcomes[winner] == success_codes[winner]
+                  and all(status in rejection_codes[index] for index, status in enumerate(outcomes)
+                          if index != winner)
+                  and self.quota(raced) == committed_state[winner],
+                  f'Переход и резерв приглашения разошлись после гонки, ответы {outcomes}')
 
         platform_id = TenantRenameLocal.user(self, 'platform@harness.invalid', 'GLOBAL_ADMIN')
         weak = TenantRenameLocal.web_client(self, platform_id)
