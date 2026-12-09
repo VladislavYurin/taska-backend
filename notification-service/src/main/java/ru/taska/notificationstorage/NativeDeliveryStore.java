@@ -6,7 +6,9 @@ import java.util.function.Function;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.*;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.EnqueuePrivateDeliveryRequest;
+import ru.taska.api.b2b.v1.PrivateDeliveryReceipt;
+import ru.taska.api.b2b.v1.TenantInvitationDeliveryState;
 import ru.taska.exception.*;
 import ru.taska.r2dbc.TenantTransactionExecutor;
 import ru.taska.security.tenant.VerifiedTenantContext;
@@ -426,6 +428,26 @@ public final class NativeDeliveryStore {
                           })
                       .one());
         });
+  }
+
+  Mono<TenantInvitationDeliveryState> invitationDeliveryState(
+      UUID tenant, UUID event, UUID invitation, UUID secretRef) {
+    return tenants.execute(db -> db.sql("""
+            SELECT status,updated_at FROM taska.invitation_email_deliveries
+            WHERE tenant_id=:tenant AND producer_service='tenant-service' AND purpose='TENANT_INVITATION'
+              AND source_event_id=:event AND identity_id=:invitation AND secret_ref=:ref
+            """)
+        .bind("tenant", tenant).bind("event", event).bind("invitation", invitation).bind("ref", secretRef)
+        .map((row, metadata) -> {
+          var result = TenantInvitationDeliveryState.newBuilder();
+          return switch (row.get("status", String.class)) {
+            case "DELIVERED" -> result.setState(TenantInvitationDeliveryState.State.DELIVERED)
+                .setSentAt(row.get("updated_at", java.time.OffsetDateTime.class).toInstant().toString()).build();
+            case "FAILED", "CANCELLED" -> result.setState(TenantInvitationDeliveryState.State.TERMINATED).build();
+            default -> result.setState(TenantInvitationDeliveryState.State.PENDING).build();
+          };
+        }).one().switchIfEmpty(Mono.error(
+            new DomainException(DomainStatus.NOT_FOUND, "Квитанция доставки не найдена"))));
   }
 
   private Job job(Queue q, UUID tenant, io.r2dbc.spi.Row r) {

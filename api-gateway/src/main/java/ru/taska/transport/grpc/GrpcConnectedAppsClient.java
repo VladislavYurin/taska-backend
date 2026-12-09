@@ -4,11 +4,16 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
-import ru.taska.api.oauth.v1.*;
+import ru.taska.api.oauth.v1.ConnectedApp;
+import ru.taska.api.oauth.v1.ListConnectedAppsRequest;
+import ru.taska.api.oauth.v1.ReactorConnectedAppsServiceGrpc;
+import ru.taska.api.oauth.v1.RevokeConnectedAppRequest;
+import ru.taska.api.oauth.v1.RevokeConnectedAppWithoutTenantRequest;
 import ru.taska.config.GrpcClientConfig;
 import ru.taska.config.props.GrpcClientProperties;
 import ru.taska.domain.GatewayContext;
-import ru.taska.domain.dto.*;
+import ru.taska.domain.dto.ConnectedAppDto;
+import ru.taska.domain.dto.ConnectedAppsResponseDto;
 import ru.taska.mapper.MappingUtils;
 
 @Component
@@ -51,6 +56,18 @@ public class GrpcConnectedAppsClient {
     if (tenantId != null) request.setTenantId(tenantId.toString());
     return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub()
         .revokeConnectedApp(request.build()))
+        .then();
+  }
+
+  public Mono<Void> revokeWithoutTenant(UUID appId, String session, GatewayContext context) {
+    var request = RevokeConnectedAppWithoutTenantRequest.newBuilder()
+        .setHeader(MappingUtils.buildGrpcHeader(context))
+        .setUserId(context.userContext().userId().toString())
+        .setSessionAccessToken(session)
+        .setAppId(appId.toString())
+        .build();
+    return ru.taska.security.tenant.RpcContextBridge.outbound(
+            () -> dynamicStub().revokeConnectedAppWithoutTenant(request))
         .then();
   }
 

@@ -85,9 +85,11 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
         transition = next(x['id'] for x in workflow['transitions'] if x['fromStatusId'] == todo)
         owner.expect('PUT', '/api/v1/issues/' + issue + '/transition/' + transition, 200, {})
         before = self.domain_state(tenant)
-        denied = owner.expect('POST', '/api/v1/projects/' + project + '/issues', 400,
-            {'issueType': 'TASK', 'summary': 'Denied at fifty', 'priority': 'MEDIUM', 'description': 'Owned acceptance fixture'}).json()
-        e.require(denied['details']['code'] == 'QUOTA_EXCEEDED', 'Exact fifty lost create quota refusal')
+        denied = owner.expect('POST', '/api/v1/projects/' + project + '/issues', 422,
+            {'issueType': 'TASK', 'summary': 'Denied at fifty', 'priority': 'MEDIUM', 'description': 'Owned acceptance fixture'})
+        e.require((denied.header('Content-Type') or '').startswith('application/problem+json')
+                  and denied.json()['code'] == 'QUOTA_EXCEEDED'
+                  and denied.json()['details']['quotaKind'] == 'TASK_LIFETIME', 'Exact fifty lost create quota refusal')
         e.require(self.domain_state(tenant) == before, 'Denied create changed domain state')
         label = owner.expect('POST', '/api/v1/projects/' + project + '/labels', 201,
                              {'name': 'Owned guard label', 'color': '#112233'}).json()['id']
@@ -122,13 +124,29 @@ class IssueCapabilitiesLocal(AttachmentUploadLocal):
         owner.expect('DELETE', upload_path + attachment['id'], 403)
         # Resolve only the synthetic storage cause, retaining an independent owner pause.
         self.sql('tenant_db', "INSERT INTO taska.tenant_restrictions(tenant_id,kind,source_id,active,version,reason_code,created_at) VALUES('%s','OWNER_PAUSE','%s',true,1,'OWNED_FIXTURE',now());UPDATE taska.tenants SET restriction_version=restriction_version+1 WHERE id='%s';INSERT INTO taska.quota_effects(tenant_id,operation_id,resource,scope_id,effect_kind,amount,resource_id,owner_version,applied_at) VALUES('%s','%s','STORAGE_BYTES','%s','RELEASE_USAGE',9223372036854770000,'%s',2,now());" % (tenant, tenant, tenant, tenant, operation, tenant, resource))
-        refusal = owner.expect('PATCH', '/api/v1/issues/' + issue, 403, {'summary': 'Still paused'}).json()
-        e.require(refusal['details']['reason'] == 'OWNER_PAUSE', 'Clearing storage removed independent pause')
+        refusal = owner.expect('PATCH', '/api/v1/issues/' + issue, 403, {'summary': 'Still paused'})
+        e.require(refusal.json()['details']['reason'] == 'OWNER_PAUSE'
+                  and (refusal.header('Content-Type') or '').startswith('application/json'),
+                  'Clearing storage removed independent pause or changed the edit contract')
+        before = self.domain_state(tenant)
+        paused = owner.expect('POST', '/api/v1/projects/' + project + '/issues', 403,
+            {'issueType': 'TASK', 'summary': 'Denied while paused', 'priority': 'MEDIUM', 'description': 'Owned acceptance fixture'})
+        e.require((paused.header('Content-Type') or '').startswith('application/problem+json')
+                  and paused.json()['code'] == 'READ_ONLY'
+                  and paused.json()['details']['reason'] == 'OWNER_PAUSE', 'Create did not preserve the pause reason')
+        e.require(self.domain_state(tenant) == before, 'Paused create changed domain state')
         self.sql('tenant_db', "UPDATE taska.tenant_restrictions SET active=false,resolved_at=now(),version=version+1 WHERE tenant_id='%s' AND kind='OWNER_PAUSE';UPDATE taska.tenants SET restriction_version=restriction_version+1 WHERE id='%s';" % (tenant, tenant))
         owner.expect('PATCH', '/api/v1/issues/' + issue, 200, {'summary': 'Storage cause cleared'})
         self.sql('issue_db', "UPDATE taska.project_counters SET lifetime_created=51 WHERE tenant_id='%s' AND project_id='%s';" % (tenant, project))
         result = owner.expect('PATCH', '/api/v1/issues/' + issue, 403, {'summary': 'Task excess'}).json()
         e.require(result['details']['reason'] == 'OVER_QUOTA', 'Task excess failed to close content write')
+        before = self.domain_state(tenant)
+        denied = owner.expect('POST', '/api/v1/projects/' + project + '/issues', 403,
+            {'issueType': 'TASK', 'summary': 'Denied above fifty', 'priority': 'MEDIUM', 'description': 'Owned acceptance fixture'})
+        e.require((denied.header('Content-Type') or '').startswith('application/problem+json')
+                  and denied.json()['code'] == 'READ_ONLY'
+                  and denied.json()['details']['reason'] == 'OVER_QUOTA', 'Task excess lost the read-only response')
+        e.require(self.domain_state(tenant) == before, 'Read-only create changed domain state')
         self.sql('auth_db', "UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='%s';UPDATE taska.web_sessions SET assurance='ADMIN_EMAIL_MFA' WHERE user_id='%s';" % (actor, actor))
         self.probe(owner.client, actor, tenant, project, mode='adminWrite', issue=issue)
         e.require(int(self.sql('issue_db', "SELECT count(*) FROM taska.issue_authorization_audit WHERE tenant_id='%s';" % tenant).strip()) > 0, 'Admin quota bypass lost audit')

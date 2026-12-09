@@ -1,9 +1,16 @@
 package ru.taska.oauth;
 
 import java.time.Instant;
-import java.util.*;
+import java.util.List;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
 
 /** Service-authenticated owner-scoped app management; tokens are never returned. */
 @RestController
@@ -27,6 +34,12 @@ public class ConnectedAppController {
       @PathVariable String appId,
       @RequestParam(required = false) UUID tenantId) {
     store.revoke(userId.toString(), appId, tenantId);
+  }
+
+  @DeleteMapping("/{appId}/without-tenant")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void revokeWithoutTenant(@PathVariable UUID userId, @PathVariable UUID appId) {
+    store.revokeWithoutTenant(userId.toString(), appId.toString());
   }
 
   public record App(

@@ -28,6 +28,8 @@ public class NotificationIngressInterceptor implements ServerInterceptor {
               new RpcContextSecurity.Policy(true, false),
           NotificationDeliveryServiceGrpc.getEnqueueAccountPrivateMethod().getFullMethodName(),
               new RpcContextSecurity.Policy(false, false),
+          NotificationDeliveryServiceGrpc.getReadTenantInvitationDeliveryMethod().getFullMethodName(),
+              new RpcContextSecurity.Policy(true, false),
           NotificationDeliveryServiceGrpc.getRunTenantMethod().getFullMethodName(),
               new RpcContextSecurity.Policy(true, false),
           ru.taska.api.b2b.v1.AccountDeletionChannelsServiceGrpc.getReadMethod()

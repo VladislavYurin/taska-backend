@@ -80,11 +80,29 @@ message PrivateDeliveryReceipt {
   string event_id = 2;
   string accepted_at = 3;
 }
+// Квитанция отправки не содержит адрес и секрет получателя.
+message ReadTenantInvitationDeliveryRequest {
+  RequestContext context = 100;
+  string event_id = 1;
+  string identity_id = 2;
+  string secret_ref = 3;
+}
+message TenantInvitationDeliveryState {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    PENDING = 1;
+    DELIVERED = 2;
+    TERMINATED = 3;
+  }
+  State state = 1;
+  optional string sent_at = 2;
+}
 message RunNotificationDeliveryRequest { RequestContext context = 100; }
 message NotificationDeliveryResult { int32 claimed = 1; }
 service NotificationDeliveryService {
   rpc EnqueueTenantPrivate(EnqueuePrivateDeliveryRequest) returns (PrivateDeliveryReceipt);
   rpc EnqueueAccountPrivate(EnqueuePrivateDeliveryRequest) returns (PrivateDeliveryReceipt);
+  rpc ReadTenantInvitationDelivery(ReadTenantInvitationDeliveryRequest) returns (TenantInvitationDeliveryState);
   rpc RunTenant(RunNotificationDeliveryRequest) returns (NotificationDeliveryResult);
   rpc RunAccount(RunNotificationDeliveryRequest) returns (NotificationDeliveryResult);
 }

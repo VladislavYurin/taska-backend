@@ -632,6 +632,15 @@
       "requestClass": "ru.taska.api.oauth.v1.RevokeConnectedAppRequest"
     },
     {
+      "rpc": "ru.taska.oauth.v1.ConnectedAppsService/RevokeConnectedAppWithoutTenant",
+      "audience": "auth-service",
+      "scope": "GLOBAL_SELF_SESSION_FOR_MUTATION",
+      "tenantRequired": false,
+      "mutation": true,
+      "action": "revokeConnectedAppWithoutTenant",
+      "requestClass": "ru.taska.api.oauth.v1.RevokeConnectedAppWithoutTenantRequest"
+    },
+    {
       "rpc": "ru.taska.profile.v1.ProfileService/ConfirmAdminAvatarUpload",
       "audience": "auth-service",
       "scope": "GLOBAL_ADMIN_AVATAR_WEB",

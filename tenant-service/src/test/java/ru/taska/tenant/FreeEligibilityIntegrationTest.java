@@ -217,6 +217,7 @@ class FreeEligibilityIntegrationTest {
   void reset() {
     sql(
         "TRUNCATE"
+            + " taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
             + " taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.free_eligibility_ledger,taska.free_eligibility_dispositions,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.idempotency_records,taska.outbox_events,taska.global_outbox_events");
     emails = new ConcurrentHashMap<>();
     cases = new ConcurrentHashMap<>();
