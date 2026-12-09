@@ -72,6 +72,10 @@ enum ErrorCode {
   ERROR_CODE_POLICY_NOT_CONFIGURED = 30;
   ERROR_CODE_VALIDATION_FAILED = 31;
   ERROR_CODE_ACCOUNT_MISMATCH = 32;
+  ERROR_CODE_EMAIL_IN_USE = 33;
+  ERROR_CODE_OPERATOR_REQUIRED = 34;
+  ERROR_CODE_REAUTHENTICATION_REQUIRED = 35;
+  ERROR_CODE_ACCOUNT_DELETING = 36;
 }
 
 enum RestrictionCode {
@@ -413,6 +417,27 @@ message EmailChangeCompleteRequest {
   string code = 2;
 }
 
+message EmailChangeChallenge {
+  string challenge_id = 1;
+  string purpose = 2;
+  string expires_at = 3;
+  string delivery = 4;
+  string masked_destination = 5;
+  int32 retry_after_seconds = 6;
+  int32 resends_remaining = 7;
+}
+message DeleteProjectIrreversiblyRpcRequest {
+  RequestContext context = 1;
+  string project_id = 2;
+  MutationOptions mutation = 3;
+  bool confirmed = 4;
+  string confirmed_project_key = 5;
+}
+message ResendAccountEmailChangeRpcRequest {
+  RequestContext context = 1;
+  string challenge_id = 2;
+  MutationOptions mutation = 3;
+}
 message ConfirmationChallenge {
   enum PurposeValue { PURPOSE_UNSPECIFIED = 0; PURPOSE_DELETE_TENANT = 1; PURPOSE_DELETE_ACCOUNT = 2; PURPOSE_CHANGE_EMAIL = 3; }
   enum DeliveryValue { DELIVERY_UNSPECIFIED = 0; DELIVERY_EMAIL = 1; DELIVERY_TELEGRAM = 2; }
@@ -605,6 +630,20 @@ message Subscription {
   optional string scheduled_plan_version_id = 8;
   optional string scheduled_effective_at = 9;
   AutopayStateValue autopay_state = 10;
+  optional PlanTermsNotice announced_terms = 11;
+  optional PlanVersion current_terms = 12;
+}
+
+message PlanTermsNotice {
+  enum SourceValue { SOURCE_UNSPECIFIED = 0; SOURCE_CATALOG_NOTICE = 1; }
+  enum StateValue { STATE_UNSPECIFIED = 0; STATE_PENDING_INBOX = 1; STATE_NOTICE_CREATED = 2; }
+  string id = 1;
+  PlanVersion plan = 2;
+  optional string inbox_created_at = 3;
+  optional string effective_at = 4;
+  StateValue state = 5;
+  int64 warning_seconds = 6;
+  SourceValue source = 7;
 }
 
 message SubscriptionPeriod {
@@ -1616,7 +1655,8 @@ service AccountService {
   rpc RequestPasswordRecovery(RequestPasswordRecoveryRpcRequest) returns (DeliveryAcknowledgement);
   rpc CompletePasswordRecovery(CompletePasswordRecoveryRpcRequest) returns (google.protobuf.Empty);
   rpc ChangeAccountPassword(ChangeAccountPasswordRpcRequest) returns (google.protobuf.Empty);
-  rpc RequestAccountEmailChange(RequestAccountEmailChangeRpcRequest) returns (ConfirmationChallenge);
+  rpc RequestAccountEmailChange(RequestAccountEmailChangeRpcRequest) returns (EmailChangeChallenge);
+  rpc ResendAccountEmailChange(ResendAccountEmailChangeRpcRequest) returns (EmailChangeChallenge);
   rpc ConfirmAccountEmailChange(ConfirmAccountEmailChangeRpcRequest) returns (google.protobuf.Empty);
   rpc GetAccountDeletionPrerequisites(GetAccountDeletionPrerequisitesRpcRequest) returns (DeletionPrerequisites);
   rpc CreateAccountDeletionChallenge(CreateAccountDeletionChallengeRpcRequest) returns (ConfirmationChallenge);
@@ -1671,6 +1711,9 @@ service PlatformService {
 
 
 message GetProjectTaskQuotaRpcRequest { RequestContext context = 1; string tenant_id = 2; string project_id = 3; }
+service ProjectLifecycleService {
+  rpc DeleteProjectIrreversibly(DeleteProjectIrreversiblyRpcRequest) returns (Operation);
+}
 service ProjectQuotaReadService { rpc GetProjectTaskQuota(GetProjectTaskQuotaRpcRequest) returns (QuotaUsage); }
 
 enum OccurrencePrecision { OCCURRENCE_PRECISION_UNSPECIFIED = 0; OCCURRENCE_PRECISION_EXACT = 1; OCCURRENCE_PRECISION_DAY = 2; }

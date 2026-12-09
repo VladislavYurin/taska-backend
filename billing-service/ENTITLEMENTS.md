@@ -31,3 +31,8 @@ python3 scripts/harness.py check --module billing-service
 ```
 
 `EntitlementIntegrationTest` is a required nonempty report. Its isolated PostgreSQL/app LOGIN tests cover states, exact UTC expiry, concurrent refresh, future boundaries, D251/reorder, independent restriction preservation, transactional rollback, lazy legacy materialization, immutable/RLS/composite-FK history and real mTLS/JWS user/service RPCs with denied/unavailable cases. These checks do not claim external REST/PSP/Kafka delivery or shared-stage B2B availability.
+
+[Catalog notices](PLAN-TERMS.md) may overlay applied newer same-code terms onto the
+effective entitlement while retaining immutable paid-period snapshots and coverage.
+The next confirmed effective date bounds cache validity; publication alone still
+does not change existing entitlements.

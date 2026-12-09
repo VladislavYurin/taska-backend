@@ -39,6 +39,7 @@ public class JwtServiceImpl implements JwtService {
                         .add("userId", user.getId().toString())
                         .add("email", user.getEmail())
                         .add("global_role",user.getGlobalRole())
+                        .add("password_version", user.getPasswordVersion())
                         .subject(user.getId().toString())    // вместо setSubject()
                         .issuedAt(new Date())                // вместо setIssuedAt()
                         .expiration(new Date(               // вместо setExpiration()

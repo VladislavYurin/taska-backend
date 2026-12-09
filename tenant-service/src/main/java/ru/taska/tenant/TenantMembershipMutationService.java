@@ -236,10 +236,12 @@ public final class TenantMembershipMutationService {
   private record Result(Membership membership, UUID operation, Instant created) {}
 
   private Mono<Result> execute(DatabaseClient db, Command c) {
-    return db.sql("SELECT owner_id,lifecycle FROM taska.tenants WHERE id=:tenant FOR UPDATE")
+    return AccountAdmission.lock(db, c.actor(), c.target())
+        .then(AccountAdmission.open(db, c.actor()))
+        .then(db.sql("SELECT owner_id,lifecycle FROM taska.tenants WHERE id=:tenant FOR UPDATE")
         .bind("tenant", c.tenant())
         .fetch()
-        .one()
+        .one())
         .switchIfEmpty(
             Mono.error(TenantRegistryService.fail(DomainStatus.NOT_FOUND, "TENANT_NOT_FOUND")))
         .flatMap(
@@ -384,14 +386,23 @@ public final class TenantMembershipMutationService {
                 && (!"ACTIVE".equals(newStatus) || !"TENANT_ADMIN".equals(newRole))
             ? db.sql(
                     "SELECT count(*) AS n FROM taska.tenant_memberships WHERE tenant_id=:tenant"
-                        + " AND role='TENANT_ADMIN' AND status='ACTIVE'")
+                        + " AND role='TENANT_ADMIN' AND status='ACTIVE'"
+                        + " AND user_id<>:target AND NOT taska.account_admission_closed(user_id)")
                 .bind("tenant", c.tenant())
+                .bind("target", c.target())
                 .map((r, m) -> r.get("n", Long.class))
                 .one()
             : Mono.just(2L);
-    return adminCount.flatMap(
+    Mono<Void> admission =
+        "ACTIVE".equals(newStatus)
+                && (!"ACTIVE".equals(oldStatus)
+                    || "TENANT_ADMIN".equals(newRole) && !"TENANT_ADMIN".equals(oldRole))
+            ? AccountAdmission.open(db, c.target())
+            : Mono.empty();
+    Mono<Long> guardedAdminCount = admission.then(adminCount);
+    return guardedAdminCount.flatMap(
         count -> {
-          if (count <= 1)
+          if (count < 1)
             return Mono.error(
                 TenantRegistryService.fail(DomainStatus.FAILED_PRECONDITION, "LAST_ADMIN"));
           Instant now = clock.instant();

@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.grpc.server.GlobalServerInterceptor;
 import org.springframework.stereotype.Component;
+import ru.taska.api.b2b.v1.NotificationDeliveryServiceGrpc;
 import ru.taska.api.b2b.v1.NotificationIngressServiceGrpc;
 import ru.taska.security.tenant.*;
 
@@ -22,7 +23,18 @@ public class NotificationIngressInterceptor implements ServerInterceptor {
           NotificationIngressServiceGrpc.getPublishAccountEventMethod().getFullMethodName(),
               new RpcContextSecurity.Policy(false, false),
           NotificationIngressServiceGrpc.getCreateOwnerNoticeMethod().getFullMethodName(),
-              new RpcContextSecurity.Policy(true, false));
+              new RpcContextSecurity.Policy(true, false),
+          NotificationDeliveryServiceGrpc.getEnqueueTenantPrivateMethod().getFullMethodName(),
+              new RpcContextSecurity.Policy(true, false),
+          NotificationDeliveryServiceGrpc.getEnqueueAccountPrivateMethod().getFullMethodName(),
+              new RpcContextSecurity.Policy(false, false),
+          NotificationDeliveryServiceGrpc.getRunTenantMethod().getFullMethodName(),
+              new RpcContextSecurity.Policy(true, false),
+          ru.taska.api.b2b.v1.AccountDeletionChannelsServiceGrpc.getReadMethod()
+                  .getFullMethodName(),
+              new RpcContextSecurity.Policy(false, false),
+          NotificationDeliveryServiceGrpc.getRunAccountMethod().getFullMethodName(),
+              new RpcContextSecurity.Policy(false, false));
 
   public NotificationIngressInterceptor(
       ObjectProvider<RpcContextSecurity> provider,

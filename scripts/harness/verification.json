@@ -240,7 +240,11 @@
           "TrustedGatewayContextTest",
           "TenantCapabilitiesControllerTest",
           "TrustedRpcConfigurationTest",
-          "ManagedRpcStartupTest"
+          "ManagedRpcStartupTest",
+          "PasswordRecoveryHttpTest",
+          "AccountEmailChangeHttpTest",
+          "AccountDeletionHttpTest",
+          "AccountDeletionClientTest"
         ],
         "noTestsReason": null
       },
@@ -285,7 +289,15 @@
           "TenantOAuthGrantBoundaryTest",
           "GatewayCredentialResolverIntegrationTest",
           "AuthRpcTrustIntegrationTest",
-          "RpcTrustControlBoundaryTest"
+          "RpcTrustControlBoundaryTest",
+          "PasswordRecoveryStoreIntegrationTest",
+          "PasswordRecoveryBoundaryTest",
+          "RecoverySecretsTest",
+          "EmailChangeStoreIntegrationTest",
+          "AccountEmailChangeBoundaryTest",
+          "AccountSecurityKeysTest",
+          "AccountDeletionStoreIntegrationTest",
+          "AccountDeletionBoundaryTest"
         ],
         "noTestsReason": null
       },
@@ -437,7 +449,9 @@
         "directory": "notification-service/target/surefire-reports",
         "selectors": [
           "*",
-          "TrustedNotificationScopeIntegrationTest"
+          "TrustedNotificationScopeIntegrationTest",
+          "NativeDeliveryIntegrationTest",
+          "NotificationChannelsIntegrationTest"
         ],
         "noTestsReason": null
       },
@@ -1137,7 +1151,14 @@
           "PaymentReconciliationRpcIntegrationTest",
           "AutopayIntegrationTest",
           "AutopayRpcIntegrationTest",
-          "AutopayConfigurationTest"
+          "AutopayConfigurationTest",
+          "PlanTermsMigrationIntegrationTest",
+          "PlanTermsStoreIntegrationTest",
+          "PlanTermsScanIntegrationTest",
+          "PlanTermsCalendarTest",
+          "PlanTermsSubscriptionReadAuthorityTest",
+          "PlanTermsAuthorityTest",
+          "PlanTermsRpcBoundaryTest"
         ],
         "noTestsReason": null
       },

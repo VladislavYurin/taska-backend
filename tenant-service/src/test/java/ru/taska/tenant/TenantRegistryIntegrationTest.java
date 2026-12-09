@@ -173,7 +173,7 @@ class TenantRegistryIntegrationTest {
     operator
         .sql(
             "TRUNCATE"
-                + " taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.idempotency_records,taska.outbox_events,taska.global_outbox_events,taska.processed_events")
+                + " taska.account_offboarding,taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.idempotency_records,taska.outbox_events,taska.global_outbox_events,taska.processed_events")
         .fetch()
         .rowsUpdated()
         .block(WAIT);
@@ -1446,6 +1446,37 @@ class TenantRegistryIntegrationTest {
     assertEquals(
         0L,
         raw.sql("SELECT count(*) n FROM taska.tenant_restrictions")
+            .map((r, m) -> r.get("n", Long.class))
+            .one()
+            .block(WAIT));
+  }
+
+  @Test
+  void closedAccountCannotCreateCompanyOrInitialMembership() {
+    operator
+        .sql(
+            "INSERT INTO taska.account_offboarding(user_id,operation_id,state)"
+                + " VALUES(:u,:o,'ADMISSION_CLOSED')")
+        .bind("u", OWNER)
+        .bind("o", UUID.randomUUID())
+        .fetch()
+        .rowsUpdated()
+        .block(WAIT);
+    var failure =
+        assertThrows(
+            DomainException.class, () -> create(OWNER, "closed-admission", PAID).block(WAIT));
+    assertEquals("ACCOUNT_DELETING", failure.getMessage());
+    assertEquals(
+        0L,
+        operator
+            .sql("SELECT count(*) AS n FROM taska.tenants")
+            .map((r, m) -> r.get("n", Long.class))
+            .one()
+            .block(WAIT));
+    assertEquals(
+        0L,
+        operator
+            .sql("SELECT count(*) AS n FROM taska.tenant_memberships")
             .map((r, m) -> r.get("n", Long.class))
             .one()
             .block(WAIT));

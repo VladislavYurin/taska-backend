@@ -1,0 +1,123 @@
+package ru.taska.notificationstorage;
+
+import java.time.*;
+import java.util.*;
+import mapper.GrpcExceptionMapper;
+import org.springframework.context.annotation.Profile;
+import org.springframework.grpc.server.service.GrpcService;
+import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.*;
+import ru.taska.exception.*;
+import ru.taska.security.tenant.RpcContextBridge;
+
+@GrpcService
+@Profile("tenant-storage")
+public class NativeDeliveryRpc
+    extends ReactorNotificationDeliveryServiceGrpc.NotificationDeliveryServiceImplBase {
+  private final NativeDeliveryStore store;
+  private final NativeDeliveryWorker worker;
+  private final NativeNotificationEvents hashes;
+
+  public NativeDeliveryRpc(
+      NativeDeliveryStore store, NativeDeliveryWorker worker, NativeNotificationEvents hashes) {
+    this.store = store;
+    this.worker = worker;
+    this.hashes = hashes;
+  }
+
+  @Override
+  public Mono<PrivateDeliveryReceipt> enqueueTenantPrivate(
+      Mono<EnqueuePrivateDeliveryRequest> input) {
+    return safe(input.flatMap(r -> enqueue(r, true)));
+  }
+
+  @Override
+  public Mono<PrivateDeliveryReceipt> enqueueAccountPrivate(
+      Mono<EnqueuePrivateDeliveryRequest> input) {
+    return safe(input.flatMap(r -> enqueue(r, false)));
+  }
+
+  @Override
+  public Mono<NotificationDeliveryResult> runTenant(Mono<RunNotificationDeliveryRequest> input) {
+    return safe(
+        input
+            .flatMap(r -> worker.run(true))
+            .map(n -> NotificationDeliveryResult.newBuilder().setClaimed(n).build()));
+  }
+
+  @Override
+  public Mono<NotificationDeliveryResult> runAccount(Mono<RunNotificationDeliveryRequest> input) {
+    return safe(
+        input
+            .flatMap(r -> worker.run(false))
+            .map(n -> NotificationDeliveryResult.newBuilder().setClaimed(n).build()));
+  }
+
+  Mono<PrivateDeliveryReceipt> enqueue(EnqueuePrivateDeliveryRequest r, boolean tenant) {
+    return Mono.defer(
+            () -> {
+              for (String id : List.of(r.getEventId(), r.getIdentityId(), r.getSecretRef()))
+                if (!UUID.fromString(id).toString().equals(id)) throw invalid();
+              Instant expiry = Instant.parse(r.getExpiresAt());
+              if (!Instant.now().isBefore(expiry)
+                  || expiry.isAfter(Instant.now().plus(Duration.ofDays(30)))) throw invalid();
+              boolean valid =
+                  tenant
+                      ? Set.of(
+                              PrivateDeliveryPurpose.TENANT_INVITATION,
+                              PrivateDeliveryPurpose.OWNER_CONFIRMATION)
+                          .contains(r.getPurpose())
+                      : Set.of(
+                              PrivateDeliveryPurpose.ACCOUNT_RECOVERY,
+                              PrivateDeliveryPurpose.ACCOUNT_CONFIRMATION,
+                              PrivateDeliveryPurpose.ADMIN_LOGIN,
+                              PrivateDeliveryPurpose.CHANGE_EMAIL,
+                              PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY,
+                              PrivateDeliveryPurpose.DELETE_ACCOUNT)
+                          .contains(r.getPurpose());
+              String channel = r.getChannel().isEmpty() ? "EMAIL" : r.getChannel();
+              if (!valid
+                  || !Set.of("EMAIL", "TELEGRAM").contains(channel)
+                  || channel.equals("TELEGRAM")
+                      && r.getPurpose() != PrivateDeliveryPurpose.DELETE_ACCOUNT) throw invalid();
+              String producer = tenant ? "tenant-service" : "auth-service";
+              return NativeDeliveryWorker.authority(
+                      tenant,
+                      producer,
+                      tenant ? "enqueueTenantPrivateDelivery" : "enqueueAccountPrivateDelivery",
+                      "NOTIFICATION_INGEST",
+                      Set.of("notifications:publish"))
+                  .flatMap(
+                      scope ->
+                          store.enqueue(
+                              tenant
+                                  ? NativeDeliveryStore.Queue.INVITATION
+                                  : NativeDeliveryStore.Queue.PRIVATE_ACCOUNT,
+                              scope.tenant(),
+                              producer,
+                              r,
+                              hashes.hash(
+                                  List.of(
+                                      r.getEventId(),
+                                      r.getIdentityId(),
+                                      r.getSecretRef(),
+                                      r.getPurpose().name(),
+                                      r.getExpiresAt()
+                                          + (r.getPurpose() == PrivateDeliveryPurpose.DELETE_ACCOUNT
+                                              ? "\n" + channel
+                                              : "")))));
+            })
+        .onErrorMap(IllegalArgumentException.class, e -> invalid())
+        .onErrorMap(java.time.format.DateTimeParseException.class, e -> invalid());
+  }
+
+  private static DomainException invalid() {
+    return new DomainException(DomainStatus.INVALID_ARGUMENT, "INVALID_PRIVATE_DELIVERY");
+  }
+
+  private <T> Mono<T> safe(Mono<T> m) {
+    return RpcContextBridge.inbound(m)
+        .onErrorMap(NativeNotificationErrors::safe)
+        .onErrorMap(DomainException.class, GrpcExceptionMapper::toStatusRuntimeException);
+  }
+}

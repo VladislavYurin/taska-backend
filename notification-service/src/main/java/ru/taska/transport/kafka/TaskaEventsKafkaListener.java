@@ -43,14 +43,15 @@ public class TaskaEventsKafkaListener {
         TaskaEvent event = null;
         try {
             event = eventRegistry.validate(topic, objectMapper.readValue(message, TaskaEvent.class));
-            log.info("Processing event: topic={}, eventId={}, type={}", topic, event.id(), event.eventType());
+      log.info(
+          "Processing event: topic={}, eventId={}, type={}", topic, event.id(), event.eventType());
             eventHandler.handle(event).block();
             ack.acknowledge();
-            log.info("Event processed and offset committed: topic={}, eventId={}", topic, event.id());
+      log.info("Event processed and offset committed: topic={}, eventId={}", topic, event.id());
         } catch (Exception ex) {
             String eventId = event != null ? String.valueOf(event.id()) : "unknown";
-            log.error("Failed to process event: topic={}, eventId={}, error={}", topic, eventId, ex.getMessage());
-            throw new RuntimeException(ex);
+      log.error("Failed to process event: topic={}, eventId={}", topic, eventId);
+      throw new IllegalStateException("NOTIFICATION_EVENT_PROCESSING_FAILED");
         }
     }
 }

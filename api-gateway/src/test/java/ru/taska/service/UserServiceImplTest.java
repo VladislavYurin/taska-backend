@@ -1,7 +1,16 @@
 package ru.taska.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
+
 import com.google.protobuf.Timestamp;
 import io.grpc.Status;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,21 +34,19 @@ import ru.taska.mapper.UserProfileMapper;
 import ru.taska.service.impl.UserServiceImpl;
 import ru.taska.transport.grpc.GrpcUserProfileServiceClient;
 
-import java.time.Duration;
-import java.time.Instant;
-import java.util.UUID;
-import java.util.concurrent.TimeUnit;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.argThat;
-
 class UserServiceImplTest {
     private final ReactorProfileServiceGrpc.ReactorProfileServiceStub stub = Mockito.mock(ReactorProfileServiceGrpc.ReactorProfileServiceStub.class);
-    private final GatewayContext context = new GatewayContext("request", "gateway", GatewayUserContext.builder()
-            .userId(UUID.randomUUID().toString()).email("user@example.com")
-            .displayName("User").status(GatewayUserStatus.ACTIVE).globalRole(GlobalRole.USER).build());
+  private final GatewayContext context =
+      new GatewayContext(
+          "request",
+          "gateway",
+          GatewayUserContext.builder()
+              .userId(UUID.randomUUID().toString())
+              .email("user@example.com")
+              .displayName("User")
+              .status(GatewayUserStatus.ACTIVE)
+              .globalRole(GlobalRole.USER)
+              .build());
     private final ru.taska.transport.grpc.GrpcNotificationSettingsClient notificationSettings = Mockito.mock(ru.taska.transport.grpc.GrpcNotificationSettingsClient.class);
     private UserServiceImpl service;
 
@@ -64,8 +71,14 @@ class UserServiceImplTest {
     @Test
     void currentUserProfile_includesAvatarAndSendsActorAndTrace() {
         var id = UUID.randomUUID().toString();
-        var avatar = AvatarResponse.newBuilder().setId(id).setContentType("image/png").setSizeBytes(100)
-                .setCreatedAt(Timestamp.newBuilder().setSeconds(1000)).setDownloadUrl("https://storage/avatar").build();
+    var avatar =
+        AvatarResponse.newBuilder()
+            .setId(id)
+            .setContentType("image/png")
+            .setSizeBytes(100)
+            .setCreatedAt(Timestamp.newBuilder().setSeconds(1000))
+            .setDownloadUrl("https://storage/avatar")
+            .build();
         Mockito.when(stub.getUserProfile(any(GetUserProfileRequest.class)))
                 .thenReturn(Mono.just(GetUserProfileResponse.newBuilder().setAvatar(avatar).build()));
         StepVerifier.create(service.getMyInfo(context)).assertNext(result -> {
@@ -129,4 +142,26 @@ class UserServiceImplTest {
             assertThat(result.getDisplayName()).isEqualTo("User");
         }).verifyComplete();
     }
+
+  @Test
+  void ownPasswordMarkerDistinguishesFalseFromUnavailable() {
+    var profile = Mockito.mock(GrpcUserProfileServiceClient.class);
+    Mockito.when(profile.getUserProfile(any())).thenReturn(Mono.empty());
+    Mockito.when(profile.getMyPasswordState(any()))
+        .thenReturn(Mono.just(false), Mono.error(Status.UNAVAILABLE.asRuntimeException()));
+    var nativeContext =
+        new GatewayContext(
+            context.requestId(),
+            context.nodeId(),
+            context.userContext(),
+            ActionChannel.UI,
+            Mockito.mock(ru.taska.security.tenant.VerifiedTenantContext.class));
+    var own = new UserServiceImpl(new AuthMapper(), profile);
+    StepVerifier.create(own.getMyInfo(nativeContext))
+        .assertNext(value -> assertThat(value.getPasswordSet()).isFalse())
+        .verifyComplete();
+    StepVerifier.create(own.getMyInfo(nativeContext))
+        .assertNext(value -> assertThat(value.getPasswordSet()).isNull())
+        .verifyComplete();
+  }
 }

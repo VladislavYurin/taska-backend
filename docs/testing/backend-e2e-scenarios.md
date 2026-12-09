@@ -993,3 +993,58 @@ concurrent replay и changed-body conflict, current contact вместо payload
 обязательный owner inbox при ordinary off/email failure, global security и Telegram binding.
 [Контракт и границы](../../notification-service/TENANT-INBOX.md). Отправка SMTP/Telegram
 и broker bridge TAS-326 отдельно; общий стенд и native rollout TAS-553 не затрагиваются.
+
+
+### Native delivery — TAS-326
+
+`python3 scripts/harness/notification_delivery_e2e.py` запускает owned local applications,
+current mTLS authorities и собственный fake SMTP. Проверяет signed worker, current project
+revocation перед send, accepted-before-off retry, стабильный SMTP Message-ID и отсутствие
+нового inbox. Успешные private invitation/recovery producers принадлежат следующим задачам;
+здесь их queue/lease/TTL/identity contract проверяют PostgreSQL tests с fake source.
+Общий стенд и Telegram provider не используются. См. [контракт](../../notification-service/TENANT-DELIVERY.md).
+
+
+## TAS-327 — global password recovery
+
+Owned local: `python3 scripts/harness/password_recovery_e2e.py` (параметры `--help`).
+[Контракты, ключи и rollout](../../auth-service/PASSWORD-RECOVERY.md).
+
+1. Provider-only identity с ACTIVE memberships A/B и независимая identity C.
+   Native GetMe A/B/global возвращает passwordSet=false. Start для known/unknown
+   возвращает одинаковый202; replay не создаёт второго письма. Closed mailbox
+   отказывает без nonce. Proof извлекается только из собственного email.
+2. Ссылка ведёт на `/reset-password?token=...`. Invite/expired/used proof даёт422.
+   Complete устанавливает первый пароль и возвращает204 без session. Старые
+   A/B/global access отвергнуты, C работает, memberships/роли/profile_version сохранны.
+3. Потерянный ответ: тот же key/body →204, другое тело →409, другой key →422.
+   Новый own GetMe показывает passwordSet=true. Пароль аутентифицирует, security
+   account delivery создан ровно один раз независимо от ordinary flags.
+4. Два concurrent complete с разными key: один204, один422; generation увеличена
+   один раз. Classic JWT и refresh предыдущего поколения перестают работать.
+5. PG regression дополняет E2E: expiry/contact/version source fences, common
+   password policy, temporary lock, key rotation/replay, IP admission, concurrent
+   reset/issuance/rotation. Unit/PG не считаются доказательством внешней доставки.
+
+Общий стенд не переключается; native login/email MFA и MFA recovery остаются
+отдельными задачами. После финального review повторить affected E2E на final head,
+проверить cleanup и сохранить санитизированный отчёт вне Git.
+
+### TAS-483 owned plan terms
+
+`python3 scripts/harness/plan_terms_e2e.py` runs
+`signedPlanTermsOwnerWorkerAndRestBoundary`, `mandatoryInboxClockAndEmailRetry` and
+`historicalReceiptApplyReadOnlyAndLifetimePreservation`, plus inherited owned recovery
+and notification regressions. The final group uses a historical receipt fixture; it
+does not simulate thirty elapsed wall-clock days. See [runtime scope](../../billing-service/PLAN-TERMS.md).
+
+### TAS-461 — удаление глобального аккаунта
+
+`python3 scripts/harness/account_deletion_e2e.py` проверяет собственные REST,
+signed mTLS, PostgreSQL и private SMTP: prerequisites/channels, отказ Telegram
+без привязки, одноразовый код и идемпотентную ошибочную попытку, concurrent confirm,
+повтор с новым ключом после закрытия global/tenant доступа и сохранность чужого
+аккаунта/данных компаний. Унаследованы email-change/recovery/notification/plan-terms
+сценарии. Cleanup проверяется отдельно; наличие runner не означает PASS.
+Telegram provider и физическая очистка не эмулируются как выполненные.
+[Контракт, восстановление и границы](../../auth-service/ACCOUNT-DELETION.md).

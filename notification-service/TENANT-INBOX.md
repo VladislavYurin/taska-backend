@@ -102,8 +102,9 @@ Native migration отказывается от любой существующе
 
 Shared rollout остаётся отдельным решением TAS-553. Слияние кода не включает
 `tenant-storage` на общем стенде. Native Kafka auto-start и legacy delivery/invitation
-schedulers выключены. Broker bridge, dequeue, current destination checks, retries,
-retention/housekeeping и внешняя отправка принадлежат TAS-326. PENDING означает
+schedulers выключены. Dequeue, current destination checks, retries и внешняя отправка описаны в
+[Native delivery TAS-326](TENANT-DELIVERY.md). Raw Kafka/DLT не создаёт authority:
+повтор производится через signed ingress с исходным envelope. PENDING означает
 только durable request, не успешную отправку. Откат runtime сохраняет native БД;
 classic runtime нельзя подключать к ней как к прежней схеме.
 

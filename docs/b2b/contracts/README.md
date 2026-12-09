@@ -106,6 +106,8 @@ REST errors всегда `application/problem+json` с `Problem.code`, `requestI
 
 Все новые HTTP mutations требуют UUID `Idempotency-Key`; request_hash=SHA-256 canonical JSON + operationId + explicit resource IDs, scope `(actorId, credential authority, targetTenantId or GLOBAL, operationId, key)`. Replay повторно проверяет текущий доступ, затем возвращает прежний resource/result; удалённое membership не получает старую private response. Тот же key с другим hash→409. In-progress operation→202 с тем же Operation ID; transient до durable acceptance допускает retry, после acceptance resume одной операции. Нельзя обходить durable uniqueness новым key: payment source references, subscription logical period, invitation reservation, quota resource operation IDs имеют отдельные unique constraints.
 
+Исключение `completePasswordRecovery`: public token proof не содержит actor session. Receipt связывает operation/key/token digest и keyed body digest; тот же token/key/body в течение 24h возвращает 204 даже после consume, не выполняя новый credential transition. Другой body под тем же key →409, consumed token под новым key →422 `CONFIRMATION_EXPIRED`. Пароль/raw token в receipt не хранятся; replay не выдаёт секрет или session. Request также возвращает одинаковый acknowledgement при email suppression/неизвестном аккаунте.
+
 Response-cache TTL 24h (обычные операции), encrypted secret-result cache 60s (login/refresh/PAT). Истечение cache не снимает durable dedupe/ledger uniqueness. Финансовые записи/доказательства/retention по O09; технический TTL не разрешает удалить ledger. Replay секретной выдачи после 60s→409 `INVALID_STATE`, повторная выдача требует нового подтверждённого flow; старый secret не извлекается из digest. Не логировать request bodies auth/confirmation/checkout.
 
 GET lists используют opaque cursor (HMAC, bound actor+tenant+grantGeneration+filters+sort, expires 15min); limit default50, max100. Стабильный порядок `(createdAt,id)` ascending, где сущность не имеет createdAt — `(id)`; nextCursor отсутствует на конце. Cursor другого scope→400, отзыв права→403/404 прежде перечисления. `nextCursor` — ключ продолжения, не bearer authority. Для ключей allowlist сортировки фиксирован контрактом; пользовательский SQL sort expression не принимается. Поиск/агрегаты baseline остаются со своими текущими query DTO, но tenant predicate применяется до pagination/count.
@@ -182,6 +184,12 @@ Per-login challenge budget plus account/IP rate limits обязательны; d
 ## 12. Совместимость, проверки и готовность конфигурации
 
 Existing REST data routes не переименовываются этой схемой; их DTO остаются baseline, но обязательны target auth/tenant/ACL/flag rules из inventory. Новые additive endpoints зарегистрировать отдельно; generated stubs не редактировать вручную. Blueprint request/response message names и field numbers фиксируются в implementation; удалённые protobuf поля reserved, unknown enum=UNSPECIFIED отвергается, message absence не означает default allow. HTTP v1 изменения login/PAT security объявить явно в rollout, обновить UI/MCP/OAuth adapters совместно, revoke old generations перед открытием tenant data.
+
+Для проверки исторических source anchors нужен commit baseline из
+`docs/b2b/inventory/api-operations.json` в локальной Git object database.
+В CI для этой команды используйте `actions/checkout` с `fetch-depth: 0`;
+shallow checkout без baseline не может подтвердить исторические номера строк.
+Проверка не подменяет их текущим кодом и не выполняет автоматический fetch.
 
 Проверки схем: `validate_contracts.py` валидирует OAS3.0.3, refs/paths/closed DTO/policies, unique operation IDs, соответствие REST↔RPC, 78 positive/negative schema examples, 7 temporal reference cases (DAY deadline overlap и запрет пустого интервала) и 14 billing/SLA reference scenarios (linked coverage, duplicate fact, new payment month, frozen deadline и DST) и source anchors inventory. Proto компилируется вместе с baseline common.proto через protoc4.33.5. Это статические проверки design artifacts, не tests реализации/security/E2E.
 

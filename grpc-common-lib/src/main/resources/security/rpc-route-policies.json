@@ -1341,6 +1341,42 @@
       "mutation": false,
       "action": "getProjectDeletion",
       "requestClass": "ru.taska.api.b2b.v1.ProjectDeletionRequest"
+    },
+    {
+      "rpc": "ru.taska.b2b.v1.PasswordRecoveryService/GetMyPasswordState",
+      "audience": "auth-service",
+      "scope": "GLOBAL_SELF_SESSION_FOR_MUTATION",
+      "tenantRequired": false,
+      "mutation": false,
+      "action": "getMyPasswordState",
+      "requestClass": "ru.taska.api.b2b.v1.MyPasswordStateRequest"
+    },
+    {
+      "rpc": "ru.taska.b2b.v1.AccountEmailChangeService/Start",
+      "audience": "auth-service",
+      "scope": "GLOBAL_SELF_SESSION_FOR_MUTATION",
+      "tenantRequired": false,
+      "mutation": true,
+      "action": "requestAccountEmailChange",
+      "requestClass": "ru.taska.api.b2b.v1.StartEmailChangeRequest"
+    },
+    {
+      "rpc": "ru.taska.b2b.v1.AccountEmailChangeService/Confirm",
+      "audience": "auth-service",
+      "scope": "GLOBAL_SELF_SESSION_FOR_MUTATION",
+      "tenantRequired": false,
+      "mutation": true,
+      "action": "confirmAccountEmailChange",
+      "requestClass": "ru.taska.api.b2b.v1.ConfirmEmailChangeRequest"
+    },
+    {
+      "rpc": "ru.taska.b2b.v1.AccountEmailChangeService/Resend",
+      "audience": "auth-service",
+      "scope": "GLOBAL_SELF_SESSION_FOR_MUTATION",
+      "tenantRequired": false,
+      "mutation": true,
+      "action": "resendAccountEmailChange",
+      "requestClass": "ru.taska.api.b2b.v1.ResendEmailChangeRequest"
     }
   ]
 }

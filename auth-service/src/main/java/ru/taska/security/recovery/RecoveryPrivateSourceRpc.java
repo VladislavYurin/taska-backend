@@ -1,0 +1,60 @@
+package ru.taska.security.recovery;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.grpc.server.service.GrpcService;
+import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.*;
+import ru.taska.security.tenant.RpcContextBridge;
+
+@GrpcService
+@ConditionalOnProperty(name = "taska.b2b.sessions.enabled", havingValue = "true")
+public class RecoveryPrivateSourceRpc
+    extends ReactorPrivateDeliverySourceServiceGrpc.PrivateDeliverySourceServiceImplBase {
+  private final PasswordRecoveryStore store;
+  private final ru.taska.security.account.EmailChangeStore email;
+
+  private final ru.taska.security.account.AccountDeletionStore deletion;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public RecoveryPrivateSourceRpc(
+      PasswordRecoveryStore store,
+      ru.taska.security.account.EmailChangeStore email,
+      ru.taska.security.account.AccountDeletionStore deletion) {
+    this.store = store;
+    this.email = email;
+    this.deletion = deletion;
+  }
+
+  public RecoveryPrivateSourceRpc(PasswordRecoveryStore store) {
+    this(store, null, null);
+  }
+
+  public RecoveryPrivateSourceRpc(
+      PasswordRecoveryStore store, ru.taska.security.account.EmailChangeStore email) {
+    this(store, email, null);
+  }
+
+  private Mono<PreparedPrivateDelivery> prepareSource(PreparePrivateDeliveryRequest q) {
+    if (deletion != null && q.getPurpose() == PrivateDeliveryPurpose.DELETE_ACCOUNT)
+      return deletion.prepare(q);
+    return email != null
+            && (q.getPurpose() == PrivateDeliveryPurpose.CHANGE_EMAIL
+                || q.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)
+        ? email.prepare(q)
+        : store.prepare(q);
+  }
+
+  @Override
+  public Mono<PreparedPrivateDelivery> prepare(Mono<PreparePrivateDeliveryRequest> input) {
+    return RecoveryAuthority.errors(
+        RpcContextBridge.inbound(
+            input.flatMap(
+                q ->
+                    RecoveryAuthority.service(
+                            "notification-service",
+                            "NOTIFICATION_DELIVERY",
+                            "preparePrivateNotificationDelivery",
+                            "notifications:prepare")
+                        .then(Mono.defer(() -> prepareSource(q))))));
+  }
+}

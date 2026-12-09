@@ -450,6 +450,31 @@ public class TenantManagementClient implements AutoCloseable {
         });
   }
 
+  public Mono<Subscription> subscription(UUID id, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "getSubscription",
+              BillingServiceGrpc.getGetSubscriptionMethod().getFullMethodName(),
+              Set.of("read"),
+              true,
+              false,
+              ctx ->
+                  GetSubscriptionRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .getSubscription(q));
+        });
+  }
+
   public Mono<Entitlement> entitlement(UUID id, GatewayContext c) {
     return Mono.defer(
         () -> {
@@ -532,5 +557,99 @@ public class TenantManagementClient implements AutoCloseable {
   @Override
   public void close() {
     opened.values().forEach(ManagedChannel::shutdownNow);
+  }
+
+  private void ownAccount(GatewayContext c) {
+    var q = RpcContextBridge.details(parent(c)).getContext();
+    if (!q.hasSessionId()
+        || !Set.of(
+                CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL,
+                CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+            .contains(q.getCredentialKind())) throw denied("SESSION_REQUIRED");
+  }
+
+  public Mono<EmailChangeChallenge> startEmailChange(
+      String email, String password, String ip, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          ownAccount(c);
+          return call(
+              c,
+              "auth-service",
+              "requestAccountEmailChange",
+              AccountEmailChangeServiceGrpc.getStartMethod().getFullMethodName(),
+              scopes(c, true, "account:write"),
+              false,
+              true,
+              ctx ->
+                  StartEmailChangeRequest.newBuilder()
+                      .setContext(ctx)
+                      .setNewEmail(email)
+                      .setCurrentPassword(password)
+                      .setClientAddress(ip)
+                      .setMutation(mutation)
+                      .build(),
+              (q, auth) ->
+                  ReactorAccountEmailChangeServiceGrpc.newReactorStub(channel("auth-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .start(q));
+        });
+  }
+
+  public Mono<Void> confirmEmailChange(
+      String id, String code, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+            () -> {
+              ownAccount(c);
+              return call(
+                  c,
+                  "auth-service",
+                  "confirmAccountEmailChange",
+                  AccountEmailChangeServiceGrpc.getConfirmMethod().getFullMethodName(),
+                  scopes(c, true, "account:write"),
+                  false,
+                  true,
+                  ctx ->
+                      ConfirmEmailChangeRequest.newBuilder()
+                          .setContext(ctx)
+                          .setChallengeId(id)
+                          .setCode(code)
+                          .setMutation(mutation)
+                          .build(),
+                  (q, auth) ->
+                      ReactorAccountEmailChangeServiceGrpc.newReactorStub(channel("auth-service"))
+                          .withDeadlineAfter(10, TimeUnit.SECONDS)
+                          .withInterceptors(auth)
+                          .confirm(q));
+            })
+        .then();
+  }
+
+  public Mono<EmailChangeChallenge> resendEmailChange(
+      String id, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          ownAccount(c);
+          return call(
+              c,
+              "auth-service",
+              "resendAccountEmailChange",
+              AccountEmailChangeServiceGrpc.getResendMethod().getFullMethodName(),
+              scopes(c, true, "account:write"),
+              false,
+              true,
+              ctx ->
+                  ResendEmailChangeRequest.newBuilder()
+                      .setContext(ctx)
+                      .setChallengeId(id)
+                      .setMutation(mutation)
+                      .build(),
+              (q, auth) ->
+                  ReactorAccountEmailChangeServiceGrpc.newReactorStub(channel("auth-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .resend(q));
+        });
   }
 }

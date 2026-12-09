@@ -29,6 +29,7 @@ public enum EventType {
     MEMBER_UPDATED("MemberUpdated"),
     USER_ACTIVATED("UserActivated"),
     USER_EMAIL_CHANGED("UserEmailChanged"),
+  USER_PASSWORD_CHANGED("UserPasswordChanged"),
     UNSUPPORTED("Unsupported"),
     ISSUE_COMMENT_CREATED("CommentCreated"),
     ISSUE_COMMENT_UPDATED("CommentUpdated"),

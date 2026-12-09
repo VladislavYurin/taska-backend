@@ -65,6 +65,18 @@ public class User {
     @Builder.Default
     private long profileVersion = 1;
 
+    /** Credential generation is owned by atomic security transitions, never entity save. */
+    @Column("auth_version")
+    @org.springframework.data.annotation.ReadOnlyProperty
+    @Builder.Default
+    private long authVersion = 1;
+
+    /** Classic JWT recovery generation; administrative unblock retains its existing semantics. */
+    @Column("password_version")
+    @org.springframework.data.annotation.ReadOnlyProperty
+    @Builder.Default
+    private long passwordVersion = 1;
+
     @Column("created_via")
     @Builder.Default
     private UserCreatedVia createdVia = UserCreatedVia.INVITATION;

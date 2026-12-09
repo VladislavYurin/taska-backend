@@ -41,11 +41,11 @@ class AccountProfileLocal(TenantTokensLocal):
                   'listTenantMembers', ['WEB_TENANT'], ['read', 'write'])
         self.refresh()
 
-    def global_client(self, actor):
+    def global_client(self, actor, generation=1):
         web = str(uuid.uuid4())
-        self.sql('auth_db', "INSERT INTO taska.web_sessions(id,user_id,state,assurance,auth_version,created_at,expires_at) VALUES('%s','%s','ACTIVE','PASSWORD',1,now(),now()+interval '1 hour');" % (web, actor))
+        self.sql('auth_db', "INSERT INTO taska.web_sessions(id,user_id,state,assurance,auth_version,created_at,expires_at) VALUES('%s','%s','ACTIVE','PASSWORD',%d,now(),now()+interval '1 hour');" % (web, actor, generation))
         claims = {'sub': actor, 'iss': 'taska-auth', 'aud': ['taska-api'], 'iat': int(time.time()),
-                  'exp': int(time.time()) + 600, 'sid': web, 'kind': 'WEB_GLOBAL', 'account_generation': '1',
+                  'exp': int(time.time()) + 600, 'sid': web, 'kind': 'WEB_GLOBAL', 'account_generation': str(generation),
                   'scopes': ['account:read', 'account:write']}
         b64 = lambda value: base64.urlsafe_b64encode(value).rstrip(b'=')
         data = b64(e.canonical({'alg': 'EdDSA', 'kid': 'owned-access', 'typ': 'JWT'})) + b'.' + b64(e.canonical(claims))

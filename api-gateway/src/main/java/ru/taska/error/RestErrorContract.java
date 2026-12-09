@@ -13,8 +13,11 @@ final class RestErrorContract {
           "/api/v1/tenants(?:/.*)?",
           "/api/v1/admin/tenants/.*",
           "/api/v1/auth/tenant-sessions(?:/.*)?",
+          "/api/v1/auth/password-recovery(?:/complete)?",
           "/api/v1/auth/web-sessions(?:/refresh)?",
           "/api/v1/account/tenant-tokens",
+          "/api/v1/account/email-changes(?:/.*)?",
+          "/api/v1/account/deletion(?:-prerequisites|-challenges)?",
           "/api/v1/auth/tenant-oauth-consents");
 
   static boolean isUploadDependencyError(ServerWebExchange exchange, io.grpc.Status.Code status) {
@@ -27,6 +30,35 @@ final class RestErrorContract {
             .pathWithinApplication()
             .value()
             .matches("/api/v1/projects/[^/]+/issues/[^/]+/attachments/upload-url");
+  }
+
+  static boolean isAccountDeletionMutation(ServerWebExchange exchange) {
+    return exchange.getRequest().getMethod() == org.springframework.http.HttpMethod.POST
+        && exchange
+            .getRequest()
+            .getPath()
+            .pathWithinApplication()
+            .value()
+            .matches("/api/v1/account/deletion(?:-challenges)?");
+  }
+
+  static boolean isAccountDeletion(ServerWebExchange exchange) {
+    return exchange
+        .getRequest()
+        .getPath()
+        .pathWithinApplication()
+        .value()
+        .matches("/api/v1/account/deletion(?:-prerequisites|-challenges)?");
+  }
+
+  static boolean isAccountEmailChangeMutation(ServerWebExchange exchange) {
+    return exchange.getRequest().getMethod() == org.springframework.http.HttpMethod.POST
+        && exchange
+            .getRequest()
+            .getPath()
+            .pathWithinApplication()
+            .value()
+            .matches("/api/v1/account/email-changes(?:/.*)?");
   }
 
   /** Формат ошибки задаёт REST-контракт маршрута, а не способ передачи actor в RPC. */

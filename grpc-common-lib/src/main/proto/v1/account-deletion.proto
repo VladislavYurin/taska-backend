@@ -1,0 +1,64 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+import "v1/tenant-registry.proto";
+import "google/protobuf/empty.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+
+// Bearer is private gateway->auth input; never a domain event or public JSON field.
+message AccountDeletionReadRequest { RequestContext context = 100; string bearer = 1; }
+message AccountDeletionStartRequest {
+ RequestContext context = 100;
+ string bearer = 1;
+ string channel = 2;
+ MutationOptions mutation = 3;
+ string client_address = 4;
+}
+message AccountDeletionConfirmRequest {
+ RequestContext context = 100;
+ string bearer = 1;
+ string challenge_id = 2;
+ string code = 3;
+ bool confirmed = 4;
+ MutationOptions mutation = 5;
+}
+message AccountDeletionPrerequisites { string json = 1; }
+message AccountDeletionChallenge {
+ string challenge_id = 1;
+ string purpose = 2;
+ string expires_at = 3;
+ string delivery = 4;
+ string masked_destination = 5;
+}
+service AccountDeletionService {
+ rpc Prerequisites(AccountDeletionReadRequest) returns (AccountDeletionPrerequisites);
+ rpc Start(AccountDeletionStartRequest) returns (AccountDeletionChallenge);
+ rpc Confirm(AccountDeletionConfirmRequest) returns (Operation);
+ rpc RunOutbox(AccountDeletionReadRequest) returns (google.protobuf.Empty);
+}
+message AccountOffboardingRequest {
+ RequestContext context = 100;
+ string user_id = 1;
+ string operation_id = 2;
+}
+service AccountOffboardingService {
+ rpc Prerequisites(AccountOffboardingRequest) returns (AccountDeletionPrerequisites);
+ rpc CloseAdmission(AccountOffboardingRequest) returns (AccountDeletionPrerequisites);
+ rpc ReleaseAdmission(AccountOffboardingRequest) returns (google.protobuf.Empty);
+}
+message AccountDeletionChannelsRequest { RequestContext context = 100; string user_id = 1; }
+message AccountDeletionChannel {
+ string channel = 1;
+ string masked_destination = 2;
+ string binding_version = 3;
+}
+message AccountDeletionChannels {
+ repeated AccountDeletionChannel channels = 1;
+ string valid_until = 2; // bounded primary binding lease, at most five seconds
+ bool email_delivery_ready = 3; // configured transport, not a provider health guarantee
+ bool telegram_delivery_ready = 4;
+}
+service AccountDeletionChannelsService {
+ rpc Read(AccountDeletionChannelsRequest) returns (AccountDeletionChannels);
+}
