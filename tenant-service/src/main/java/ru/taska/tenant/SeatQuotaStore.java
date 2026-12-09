@@ -138,6 +138,8 @@ public final class SeatQuotaStore {
     return terms(tenant).flatMap(
         terms -> transactions.execute(
             db -> lock(db, tenant).then(Mono.defer(() -> {
+              // Резерв привязан к UUID приглашения. Ключ запроса хранится с актором
+              // в той же транзакции, чтобы одинаковые ключи разных администраторов были независимы.
               InvitationReservation reserve =
                   (invitation, expiry) -> reserveLocked(db, tenant, new Grant(false), terms,
                       invitation, invitation, expiry.truncatedTo(ChronoUnit.MICROS));

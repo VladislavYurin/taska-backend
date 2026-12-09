@@ -165,12 +165,17 @@ class InvitationAdmissionLocal(NotificationDeliveryLocal):
             LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned invitation rollback'; END $$;
             CREATE TRIGGER owned_invitation_rollback BEFORE INSERT ON taska.invitation_private_dispatch
             FOR EACH ROW EXECUTE FUNCTION taska.fail_owned_invitation_dispatch();""")
+        rolled_back = self.invitation('rollback@harness.invalid')
+        rollback_key = self.headers()
         try:
-            admin.expect('POST', path, 500, self.invitation('rollback@harness.invalid'), self.headers())
+            other_admin.expect('POST', other_path, 500, rolled_back, rollback_key)
         finally:
             self.sql('tenant_db', 'DROP TRIGGER owned_invitation_rollback ON taska.invitation_private_dispatch;'
                      'DROP FUNCTION taska.fail_owned_invitation_dispatch();')
         e.require(self.counts() == before, 'Неудачная доставка оставила приглашение или резерв')
+        retried = other_admin.expect('POST', other_path, 201, rolled_back, rollback_key).json()
+        e.require(other_admin.expect('POST', other_path, 201, rolled_back, rollback_key).json() == retried
+                  and self.counts() == '3|1|3|3', 'Повтор после отката не сохранил один резерв')
 
         def last_slot(i):
             return e.Http(admin.origin, admin.token, timeout=45).request(
@@ -182,7 +187,7 @@ class InvitationAdmissionLocal(NotificationDeliveryLocal):
         e.require(next(r.json() for r in outcomes if r.status == 422).get('code') == 'QUOTA_EXCEEDED',
                   'Потерян код квоты')
         e.require((datetime.fromisoformat(newer['expiresAt'].replace("Z", "+00:00")) - datetime.fromisoformat(newer['issuedAt'].replace("Z", "+00:00")))
-                  .total_seconds() == 86400 and self.counts() == '3|1|3|3',
+                  .total_seconds() == 86400 and self.counts() == '4|1|4|4',
                   'Смена TTL или гонка повредила записи')
         page = admin.expect('GET', path + '?limit=1', 200).json()
         e.require(page['items'] == [newer], 'Порядок списка приглашений неверен')
@@ -202,9 +207,34 @@ class InvitationAdmissionLocal(NotificationDeliveryLocal):
             if time.monotonic() >= deadline:
                 raise e.Failure('В списке нет времени подтверждённой отправки')
             time.sleep(2)
+        self.verify_late_receipt(second_scope['id'])
+        self.sql('tenant_db', """UPDATE taska.tenant_memberships SET version=version+1
+                 WHERE tenant_id='%s' AND user_id='%s';""" % (tenant, actor))
+        refreshed, _ = self.member_client(tenant, actor, 2)
+        refreshed.expect('GET', path, 200)
+        stale_cursor = refreshed.expect('GET', path + '?' + query, 400).json()
+        e.require(stale_cursor.get('code') == 'VALIDATION_FAILED',
+                  'Курсор прежней версии участника не вернул ошибку валидации')
         return {'assertions': e.ASSERTIONS - initial_assertions, 'aclAndTenantIsolation': 'PASS',
                 'atomicReservationAndConcurrentRetries': 'PASS', 'flagAndTtl': 'PASS',
                 'pagination': 'PASS', 'privateSmtpDelivery': 'PASS'}
+
+    def verify_late_receipt(self, invitation):
+        queued = "SELECT count(*) FROM taska.invitation_email_deliveries WHERE identity_id='%s';" % invitation
+        deadline = time.monotonic() + 40
+        while self.sql('notification_db', queued).strip() != '1':
+            if time.monotonic() >= deadline:
+                raise e.Failure('Квитанция для проверки срока не появилась')
+            time.sleep(2)
+        self.sql('notification_db', """UPDATE taska.invitation_email_deliveries
+                 SET status='DELIVERED',updated_at=expires_at WHERE identity_id='%s';""" % invitation)
+        deadline = time.monotonic() + 45
+        query = """SELECT (delivery_finished_at IS NOT NULL)::text || '|' || (sent_at IS NULL)::text
+                   FROM taska.invitation_private_dispatch WHERE invitation_id='%s';""" % invitation
+        while self.sql('tenant_db', query).strip() != 'true|true':
+            if time.monotonic() >= deadline:
+                raise e.Failure('Поздняя квитанция не завершила событие без отметки отправки')
+            time.sleep(2)
 
     def set_config(self, key, value, version, actor):
         self.sql('tenant_db', """INSERT INTO taska.platform_configuration_versions

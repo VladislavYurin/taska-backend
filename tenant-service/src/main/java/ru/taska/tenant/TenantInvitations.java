@@ -222,16 +222,21 @@ final class TenantInvitations {
             WITH obsolete AS (
               UPDATE taska.tenant_invitations i SET state=CASE WHEN expires_at<=clock_timestamp()
                   THEN 'EXPIRED' ELSE 'REVOKED' END,version=version+1
-              WHERE i.tenant_id=:tenant AND i.email_canonical=:email AND i.state='PENDING' AND
-                 (i.expires_at<=clock_timestamp() OR NOT EXISTS (
+              WHERE i.tenant_id=:tenant AND i.email_canonical=:email AND i.state='PENDING'
+                AND EXISTS (SELECT 1 FROM taska.quota_reservations seat
+                    WHERE seat.tenant_id=i.tenant_id AND seat.id=i.reservation_id
+                      AND seat.resource='SEAT' AND seat.resource_id=i.id
+                      AND seat.state IN ('ACTIVE','EXPIRED','RELEASED'))
+                AND (i.expires_at<=clock_timestamp() OR NOT EXISTS (
                      SELECT 1 FROM taska.tenant_memberships m WHERE m.tenant_id=i.tenant_id
                        AND m.user_id=i.inviter_id AND m.status='ACTIVE' AND m.role='TENANT_ADMIN'
                        AND m.version=i.inviter_version))
-              RETURNING reservation_id, state
+              RETURNING id, reservation_id, state
             )
             UPDATE taska.quota_reservations r SET state=CASE WHEN o.state='EXPIRED' THEN 'EXPIRED' ELSE 'RELEASED' END,
               fence=r.fence+1,version=r.version+1,released_at=clock_timestamp()
-              FROM obsolete o WHERE r.tenant_id=:tenant AND r.id=o.reservation_id AND r.state='ACTIVE'
+              FROM obsolete o WHERE r.tenant_id=:tenant AND r.id=o.reservation_id
+                AND r.resource='SEAT' AND r.resource_id=o.id AND r.state='ACTIVE'
             """).bind("tenant", tenant).bind("email", email).fetch().rowsUpdated()
         .then(db.sql("""
             SELECT 1 FROM taska.tenant_invitations WHERE tenant_id=:tenant AND email_canonical=:email

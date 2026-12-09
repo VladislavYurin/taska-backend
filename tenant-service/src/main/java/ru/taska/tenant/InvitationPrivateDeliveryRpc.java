@@ -6,6 +6,8 @@ import java.time.OffsetDateTime;
 import java.util.Set;
 import java.util.UUID;
 import mapper.GrpcExceptionMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.grpc.server.service.GrpcService;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.CredentialKind;
@@ -22,6 +24,7 @@ import ru.taska.security.tenant.VerifiedTenantContext;
 @GrpcService
 public class InvitationPrivateDeliveryRpc
     extends ReactorPrivateDeliverySourceServiceGrpc.PrivateDeliverySourceServiceImplBase {
+  private static final Logger LOG = LoggerFactory.getLogger(InvitationPrivateDeliveryRpc.class);
   private final TenantTransactionExecutor transactions;
   private final InvitationTokens tokens;
 
@@ -65,7 +68,7 @@ public class InvitationPrivateDeliveryRpc
                     AND i.expires_at>clock_timestamp() AND i.secret_ref=:ref
                     AND d.event_id=:event AND d.secret_ref=:ref
                     AND m.status='ACTIVE' AND m.role='TENANT_ADMIN' AND m.version=i.inviter_version
-                    AND s.resource='SEAT' AND s.state='ACTIVE' AND s.expires_at>clock_timestamp()
+                    AND s.resource='SEAT' AND s.resource_id=i.id AND s.state='ACTIVE' AND s.expires_at>clock_timestamp()
                     AND t.lifecycle='ACTIVE'
                     AND NOT EXISTS (SELECT 1 FROM taska.tenant_restrictions r WHERE r.tenant_id=i.tenant_id
                         AND r.active AND r.kind IN ('PLATFORM_BLOCK','OWNER_PAUSE'))
@@ -73,8 +76,11 @@ public class InvitationPrivateDeliveryRpc
               .map((row, metadata) -> {
                 String token = tokens.token(tenant, invite, ref);
                 var hash = row.get("token_hash", byte[].class);
-                if (hash == null || !MessageDigest.isEqual(hash, InvitationTokens.hash(token)))
-                  throw TenantRegistryService.fail(DomainStatus.UNAVAILABLE, "INVITATION_KEY_MISMATCH");
+                if (hash == null || !MessageDigest.isEqual(hash, InvitationTokens.hash(token))) {
+                  LOG.error("Ключ доставки не соответствует ключу выпуска приглашения");
+                  throw TenantRegistryService.fail(
+                      DomainStatus.FAILED_PRECONDITION, "INVITATION_KEY_MISMATCH");
+                }
                 Instant expires = row.get("expires_at", OffsetDateTime.class).toInstant();
                 Instant lease = Instant.now().plusSeconds(4);
                 return receipt.setActive(true).setEmail(row.get("email_canonical", String.class))

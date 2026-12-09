@@ -5,10 +5,12 @@ import static org.mockito.Mockito.*;
 import static ru.taska.security.tenant.NotificationTestContext.as;
 import static ru.taska.security.tenant.NotificationTestContext.service;
 
+import io.grpc.Status;
 import io.r2dbc.pool.*;
 import io.r2dbc.spi.*;
 import java.time.*;
 import java.util.*;
+import mapper.GrpcErrorDetails;
 import org.junit.jupiter.api.*;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -393,6 +395,21 @@ class NativeDeliveryIntegrationTest {
         deliveries,
         worker,
         new NativeNotificationEvents(null, null, null, new ObjectMapper(), null));
+  }
+
+  @Test
+  void invitationKeyMismatchTerminatesDeliveryWithoutSending() {
+    producer(A, rpc().enqueue(privateRequest(UUID.randomUUID()), true));
+    var job = claim(A, NativeDeliveryStore.Queue.INVITATION).getFirst();
+    when(source.prepare(any())).thenReturn(Mono.error(
+        Status.FAILED_PRECONDITION.asRuntimeException(
+            GrpcErrorDetails.encode(Map.of("code", "INVITATION_KEY_MISMATCH")))));
+
+    run(A, worker.attempt(job));
+
+    assertEquals("FAILED", status(job));
+    verifyNoInteractions(transport);
+    assertTrue(claim(A, NativeDeliveryStore.Queue.INVITATION).isEmpty());
   }
 
   EnqueuePrivateDeliveryRequest privateRequest(UUID event) {

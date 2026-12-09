@@ -100,8 +100,10 @@ final class InvitationDeliveryWorker {
           case TERMINATED -> finish(d, null);
           case DELIVERED -> {
             var sent = OffsetDateTime.parse(receipt.getSentAt());
-            if (!sent.isBefore(d.expires()))
-              yield Mono.error(new IllegalStateException("Отправка приглашения позже срока действия"));
+            if (!sent.isBefore(d.expires())) {
+              LOG.warn("Получена квитанция отправки за пределами срока действия приглашения");
+              yield finish(d, null);
+            }
             yield finish(d, sent);
           }
           default -> Mono.error(new IllegalStateException("Неизвестный результат доставки приглашения"));
