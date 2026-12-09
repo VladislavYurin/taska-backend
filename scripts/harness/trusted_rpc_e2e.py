@@ -392,10 +392,10 @@ class TrustedLocal(e.Local):
                 'protectedReadinessAttempts': readiness}
 
 
-def main(*, description=None, scenario='trusted-rpc', local_cls=None, store_factory=None):
+def main(*, description=None, scenario='trusted-rpc', local_cls=None, store_factory=None, argv=None):
     parser = argparse.ArgumentParser(description=description or __doc__)
     parser.add_argument('--cleanup', help='Signed state.json from an interrupted owned run')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[2]
     store = (store_factory or e.StateStore)(root)
     if args.cleanup:
