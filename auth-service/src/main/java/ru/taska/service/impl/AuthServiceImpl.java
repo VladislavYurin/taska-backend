@@ -1,5 +1,9 @@
 package ru.taska.service.impl;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Map;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
@@ -22,22 +26,15 @@ import ru.taska.repository.CredentialRepository;
 import ru.taska.repository.InviteTokenRepository;
 import ru.taska.repository.OutboxEventRepository;
 import ru.taska.repository.UserRepository;
-import ru.taska.service.AccountLockService;
 import ru.taska.security.JwtService;
 import ru.taska.security.PasswordHashService;
 import ru.taska.security.RefreshTokenService;
 import ru.taska.security.config.SecurityProperties;
+import ru.taska.service.AccountLockService;
 import ru.taska.service.AuthService;
 import ru.taska.util.DataMaskingHelper;
-import ru.taska.util.GlobalRoleMapper;
 import ru.taska.util.JwtValidator;
 import ru.taska.util.PasswordValidator;
-import ru.taska.util.UserStatusMapper;
-
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-import java.util.UUID;
-import java.util.Map;
 
 /**
  * Реализация сервиса аутентификации.
@@ -100,64 +97,107 @@ public class AuthServiceImpl implements AuthService {
      * {@inheritDoc}
      */
     @Override
-    @Transactional
     public Mono<AuthResponseDto> login(String email, String password) {
         if (email == null || email.isBlank() || password == null || password.isBlank()) {
-            return Mono.error(new DomainException(DomainStatus.FAILED_PRECONDITION, "Email and password are required"));
+      return Mono.error(
+          new DomainException(DomainStatus.FAILED_PRECONDITION, "Email and password are required"));
         }
 
         String normalizedEmail = email.trim().toLowerCase();
 
-        return userRepository.findByEmail(normalizedEmail)
-                .switchIfEmpty(Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
-                .flatMap(user ->
-                        credentialRepository
-                                .findByUserIdAndCredentialType(user.getId(), CredentialType.PASSWORD)
-                                .switchIfEmpty(Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
-                                .flatMap( credential ->
-                                        accountLockService
-                                                .resolveLockState(user)
-                                                .flatMap(refreshed -> {
-                                                        if (refreshed.getStatus() == UserStatus.LOCKED) {
-                                                            log.warn("Login attempt for LOCKED user: {}", DataMaskingHelper.maskEmail(email));
-                                                            return Mono.error(accountLockedError(refreshed.getLockedUntil()));
-                                                        }
-                                                        if (refreshed.getStatus() == UserStatus.BLOCKED || refreshed.getStatus() == UserStatus.INVITED) {
-                                                            log.warn("Login attempt for {} user: {}", refreshed.getStatus(), DataMaskingHelper.maskEmail(email));
-                                                            return Mono.error(new DomainException(
-                                                                    DomainStatus.UNAUTHENTICATED, "Invalid credentials"));
-                                                        }
-                                                        return authenticate(refreshed, credential, password);
-                                                })
-                                )
-                );
+    return userRepository
+        .findByEmail(normalizedEmail)
+        .switchIfEmpty(
+            Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
+        .flatMap(
+            user ->
+                credentialRepository
+                    .findByUserIdAndCredentialType(user.getId(), CredentialType.PASSWORD)
+                    .switchIfEmpty(
+                        Mono.error(
+                            new DomainException(
+                                DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
+                    .flatMap(
+                        credential ->
+                            accountLockService
+                                .resolveLockState(user)
+                                .flatMap(
+                                    refreshed -> {
+                                      if (refreshed.getStatus() == UserStatus.LOCKED) {
+                                        log.warn(
+                                            "Login attempt for LOCKED user: {}",
+                                            DataMaskingHelper.maskEmail(email));
+                                        return Mono.error(
+                                            accountLockedError(refreshed.getLockedUntil()));
+                                      }
+                                      if (refreshed.getStatus() == UserStatus.BLOCKED
+                                          || refreshed.getStatus() == UserStatus.INVITED) {
+                                        log.warn(
+                                            "Login attempt for {} user: {}",
+                                            refreshed.getStatus(),
+                                            DataMaskingHelper.maskEmail(email));
+                                        return Mono.error(
+                                            new DomainException(
+                                                DomainStatus.UNAUTHENTICATED,
+                                                "Invalid credentials"));
+                                      }
+                                      return authenticate(refreshed, credential, password);
+                                    })));
     }
 
     @Override
-    @Transactional
     public Mono<UserContext> authenticateOAuthCredentials(String email, String password) {
         return authenticateWebCredentials(email, password)
                 .flatMap(this::legacyWebAccess).map(this::buildUserContext);
     }
 
     @Override
-    @Transactional
     public Mono<User> authenticateWebCredentials(String email, String password) {
-        if (email == null || email.isBlank() || email.length() > 320 || password == null
-                || password.isBlank() || password.length() > 128)
-            return Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials"));
-        return userRepository.findByEmail(email.trim().toLowerCase(java.util.Locale.ROOT))
-                .switchIfEmpty(Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
-                .flatMap(user -> credentialRepository.findByUserIdAndCredentialType(user.getId(), CredentialType.PASSWORD)
-                        .switchIfEmpty(Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
-                        .flatMap(credential -> accountLockService.resolveLockState(user)
-                                .flatMap(current -> {
-                                    if (current.getStatus() == UserStatus.LOCKED) return Mono.error(accountLockedError(current.getLockedUntil()));
-                                    return current.getStatus() == UserStatus.ACTIVE ? Mono.just(current) : Mono.empty();
-                                })
-                                .switchIfEmpty(Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
-                                .flatMap(current -> verifyPassword(credential, password, current)
-                                        .flatMap(valid -> resetFailedAttempts(current, valid).thenReturn(current)))));
+    if (email == null
+        || email.isBlank()
+        || email.length() > 320
+        || password == null
+        || password.isBlank()
+        || password.length() > 128)
+      return Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials"));
+    return userRepository
+        .findByEmail(email.trim().toLowerCase(java.util.Locale.ROOT))
+        .switchIfEmpty(
+            Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
+        .flatMap(
+            user ->
+                credentialRepository
+                    .findByUserIdAndCredentialType(user.getId(), CredentialType.PASSWORD)
+                    .switchIfEmpty(
+                        Mono.error(
+                            new DomainException(
+                                DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
+                    .flatMap(
+                        credential ->
+                            accountLockService
+                                .resolveLockState(user)
+                                .flatMap(
+                                    current -> {
+                                      if (current.getStatus() == UserStatus.LOCKED)
+                                        return Mono.error(
+                                            accountLockedError(current.getLockedUntil()));
+                                      return current.getStatus() == UserStatus.ACTIVE
+                                          ? Mono.just(current)
+                                          : Mono.empty();
+                                    })
+                                .switchIfEmpty(
+                                    Mono.error(
+                                        new DomainException(
+                                            DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
+                                .flatMap(
+                                    current ->
+                                        verifyPassword(credential, password, current)
+                                            .flatMap(
+                                                valid ->
+                                                    requiresNewTransactionalOperator.transactional(
+                                                        resetFailedAttempts(current, valid)
+                                                            .thenReturn(
+                                                                current))))));
     }
 
     /**
@@ -275,20 +315,31 @@ public class AuthServiceImpl implements AuthService {
             return personalTokens.validate(accessToken);
         }
         if (accessToken != null && accessToken.startsWith("tsk_")) {
-            return Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid access token"));
+      return Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid access token"));
         }
-        return jwtValidator.validate(accessToken)
-                .flatMap(claims -> {
-                    UUID userId = UUID.fromString(claims.getSubject());
-                    return userRepository.findById(userId)
-                            .switchIfEmpty(Mono.error(() -> {
-                                log.debug("User not found, userId: {}", userId);
-                                return new DomainException(DomainStatus.UNAUTHENTICATED, "User not found");
-                            }))
-                            .flatMap(this::validateUserStatus)
-                            .flatMap(this::legacyWebAccess)
-                            .map(this::buildUserContext);
-                });
+    return jwtValidator
+        .validate(accessToken)
+        .flatMap(
+            claims -> {
+              UUID userId = UUID.fromString(claims.getSubject());
+              return userRepository
+                  .findById(userId)
+                  .switchIfEmpty(
+                      Mono.error(
+                          () -> {
+                            log.debug("User not found, userId: {}", userId);
+                            return new DomainException(
+                                DomainStatus.UNAUTHENTICATED, "User not found");
+                          }))
+                  .filter(
+                      user -> validGeneration(claims.get("password_version"), user.getPasswordVersion()))
+                  .switchIfEmpty(
+                      Mono.error(
+                          new DomainException(DomainStatus.UNAUTHENTICATED, "Token revoked")))
+                  .flatMap(this::validateUserStatus)
+                  .flatMap(this::legacyWebAccess)
+                  .map(this::buildUserContext);
+            });
         }
 
     private Credential createEmptyCredential(UUID userId) {
@@ -327,14 +378,19 @@ public class AuthServiceImpl implements AuthService {
     }
 
     private UserContext buildUserContext(User user) {
-        return ru.taska.util.UserContexts.builder(user)
-                .setTokenKind(ru.taska.api.common.v1.AccessTokenKind.ACCESS_TOKEN_KIND_JWT).build();
+    return ru.taska.util.UserContexts.builder(user)
+        .setTokenKind(ru.taska.api.common.v1.AccessTokenKind.ACCESS_TOKEN_KIND_JWT)
+        .setAuthVersion(user.getAuthVersion())
+        .build();
     }
 
     private Mono<AuthResponseDto> authenticate(User user, Credential credential, String password) {
-        return verifyPassword(credential, password, user)
-                .flatMap(valid -> resetFailedAttempts(user,valid)
-                        .then(generateTokens(user.getId())));
+    return verifyPassword(credential, password, user)
+        .flatMap(
+            valid ->
+                requiresNewTransactionalOperator.transactional(
+                    resetFailedAttempts(user, valid)
+                        .then(Mono.defer(() -> generateTokens(user.getId())))));
     }
     /**
      * Сверяет переданный пароль с хэшем в учётных данных.
@@ -345,17 +401,22 @@ public class AuthServiceImpl implements AuthService {
      * @return учётные данные при успешной проверке, иначе обработка неудачной попытки
      */
     private Mono<Credential> verifyPassword(Credential credential, String rawPassword, User user) {
-        return passwordHashService.matches(credential, rawPassword)
-                .flatMap(matches -> {
-                    if (matches) {
-                        log.info("Successful login for user: {}", DataMaskingHelper.maskEmail(user.getEmail()));
-                        return Mono.just(credential);
-                    }
-                    else {
-                        log.warn("Failed login attempt for user: {}", DataMaskingHelper.maskEmail(user.getEmail()));
-                        return handleFailedAttempt(credential,user);
-                    }
-                });
+    return passwordHashService
+        .matches(credential, rawPassword)
+        .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic())
+        .flatMap(
+            matches -> {
+              if (matches) {
+                log.info(
+                    "Successful login for user: {}", DataMaskingHelper.maskEmail(user.getEmail()));
+                return Mono.just(credential);
+              } else {
+                log.warn(
+                    "Failed login attempt for user: {}",
+                    DataMaskingHelper.maskEmail(user.getEmail()));
+                return handleFailedAttempt(credential, user);
+              }
+            });
     }
 
     /**
@@ -366,41 +427,65 @@ public class AuthServiceImpl implements AuthService {
      * @param user       пользователь
      * @return никогда не возвращает успех, всегда ошибка {@link DomainException}
      */
-    private Mono<Credential> handleFailedAttempt(Credential credential,User user) {
-        int newAttempts = credential.getFailedAttempts() + 1;
+  private Mono<Credential> handleFailedAttempt(Credential credential, User observed) {
+    // Independent transaction persists the attempt even when the caller fails. Lock account
+    // before reading credential so a concurrent reset can never be overwritten by this snapshot.
+    return requiresNewTransactionalOperator
+        .transactional(
+            userRepository
+                .findByIdForUpdate(observed.getId())
+                .filter(current -> current.getAuthVersion() == observed.getAuthVersion())
+                .flatMap(
+                    current ->
+                        credentialRepository
+                            .findByUserIdAndCredentialType(current.getId(), CredentialType.PASSWORD)
+                            .filter(
+                                fresh ->
+                                    java.util.Objects.equals(
+                                        fresh.getSecretHash(), credential.getSecretHash()))
+                            .flatMap(
+                                fresh -> {
+                                  int attempts = fresh.getFailedAttempts() + 1;
+                                  boolean lock =
+                                      attempts >= securityProperties.getMaxFailedAttempts();
+                                  Instant now = Instant.now();
+                                  Instant until =
+                                      lock
+                                          ? now.plus(securityProperties.getLockDuration())
+                                              .truncatedTo(ChronoUnit.MICROS)
+                                          : null;
+                                  fresh.setFailedAttempts(attempts);
+                                  fresh.setLastFailedAt(now);
+                                  Mono<?> updateUser = Mono.empty();
+                                  if (lock
+                                      && (current.getStatus() == UserStatus.ACTIVE
+                                          || current.getStatus() == UserStatus.LOCKED)) {
+                                    current.setStatus(UserStatus.LOCKED);
+                                    current.setLockedUntil(until);
+                                    updateUser = userRepository.save(current);
+                                  }
+                                  return credentialRepository
+                                      .save(fresh)
+                                      .then(updateUser)
+                                      .thenReturn(
+                                          lock
+                                              ? accountLockedError(until)
+                                              : new DomainException(
+                                                  DomainStatus.UNAUTHENTICATED,
+                                                  "Invalid credentials"));
+                                }))
+                .defaultIfEmpty(
+                    new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
+        .flatMap(Mono::error);
+  }
 
-        Instant now = Instant.now();
-
-        boolean shouldLock = newAttempts >= securityProperties.getMaxFailedAttempts();
-
-        // PostgreSQL хранит timestamp с точностью до микросекунд: срок в ответе
-        // должен совпадать со сроком при следующем чтении пользователя из БД.
-        Instant lockedUntil = shouldLock
-                ? now.plus(securityProperties.getLockDuration()).truncatedTo(ChronoUnit.MICROS)
-                : null;
-
-        credential.setFailedAttempts(newAttempts);
-        credential.setLastFailedAt(now);
-
-        return requiresNewTransactionalOperator.transactional(
-                credentialRepository.save(credential)
-                        .flatMap(savedCredential -> {
-                            if (shouldLock && (user.getStatus() != UserStatus.LOCKED)) {
-                                user.setStatus(UserStatus.LOCKED);
-                                user.setLockedUntil(lockedUntil);
-                                return userRepository.save(user)
-                                        .doOnSuccess( savedUser->
-                                                log.warn("Account locked until {} due to {} failed attempts", lockedUntil, newAttempts)
-                                        )
-                                        .thenReturn(savedCredential);
-
-                            }
-                            return Mono.just(savedCredential);
-                        })
-                )
-                .then(Mono.error(shouldLock
-                        ? accountLockedError(lockedUntil)
-                        : new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")));
+  static boolean validGeneration(Object claim, long current) {
+    // Compatibility: JWT issued before generation tracking belongs only to generation one.
+    if (claim == null) return current == 1;
+    if (!(claim instanceof Number n)) return false;
+    return n.longValue() > 0
+        && n.longValue() == current
+        && n.toString().equals(Long.toString(n.longValue()));
     }
 
     private DomainException accountLockedError(Instant lockedUntil) {
@@ -416,21 +501,31 @@ public class AuthServiceImpl implements AuthService {
      * @param credential учётные данные
      * @return сохранённые учётные данные
      */
-    private Mono<Void> resetFailedAttempts(User user, Credential credential) {
-        credential.setFailedAttempts(0);
-
-        Mono<Void> saveCredential = credentialRepository.save(credential).then();
-
-        boolean needUserSave = user.getStatus() == UserStatus.LOCKED || user.getLockedUntil() != null;
-
-        if (needUserSave) {
-            user.setStatus(UserStatus.ACTIVE);
-            user.setLockedUntil(null);
-            return saveCredential
-                    .then(userRepository.save(user))
-                    .then();
-        }
-        return saveCredential;
+  private Mono<Void> resetFailedAttempts(User observed, Credential credential) {
+    // The enclosing login transaction retains this lock through token issuance.
+    return userRepository
+        .findByIdForUpdate(observed.getId())
+        .filter(
+            current ->
+                current.getAuthVersion() == observed.getAuthVersion()
+                    && current.getStatus() == UserStatus.ACTIVE)
+        .switchIfEmpty(
+            Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
+        .flatMap(
+            current ->
+                credentialRepository.findByUserIdAndCredentialType(
+                    current.getId(), CredentialType.PASSWORD))
+        .filter(
+            fresh -> java.util.Objects.equals(fresh.getSecretHash(), credential.getSecretHash()))
+        .switchIfEmpty(
+            Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")))
+        .flatMap(
+            fresh -> {
+              fresh.setFailedAttempts(0);
+              fresh.setLastFailedAt(null);
+              return credentialRepository.save(fresh);
+            })
+        .then();
     }
 
     /**

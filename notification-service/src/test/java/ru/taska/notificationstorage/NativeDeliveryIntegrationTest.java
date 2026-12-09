@@ -511,6 +511,39 @@ class NativeDeliveryIntegrationTest {
   }
 
   @Test
+  void changedEmailCodeAndSecretlessOldAddressNoticeUseSeparatePrivatePurposes() {
+    for (var purpose :
+        List.of(
+            PrivateDeliveryPurpose.CHANGE_EMAIL, PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)) {
+      var request = privateRequest(UUID.randomUUID()).toBuilder().setPurpose(purpose).build();
+      producer(null, rpc().enqueue(request, false));
+      var job = claim(null, NativeDeliveryStore.Queue.PRIVATE_ACCOUNT).getFirst();
+      org.mockito.Mockito.doAnswer(
+              i -> {
+                var prepared = prepared(i.getArgument(0)).toBuilder();
+                if (purpose == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)
+                  prepared.clearSecret().setEmail("old@example.test");
+                else prepared.setSecret("12345678").setEmail("new@example.test");
+                return Mono.just(prepared.build());
+              })
+          .when(source)
+          .prepare(any());
+      run(null, worker.attempt(job));
+      assertEquals("DELIVERED", status(job));
+    }
+    var messages = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport, times(2)).send(messages.capture());
+    assertEquals("new@example.test", messages.getAllValues().get(0).email());
+    assertTrue(messages.getAllValues().get(0).body().contains("12345678"));
+    var old = messages.getAllValues().get(1);
+    assertEquals("old@example.test", old.email());
+    assertFalse(old.body().contains("12345678"));
+    assertFalse(old.body().contains("new@example.test"));
+    assertFalse(old.body().contains("https://"));
+    assertEquals(0, count("account_notifications"));
+  }
+
+  @Test
   void wrongIdentityPurposeScopeAndMissingTenantAreDenied() {
     var r = privateRequest(UUID.randomUUID());
     for (var bad :
@@ -836,7 +869,7 @@ class NativeDeliveryIntegrationTest {
                 .createStatement()
                 .executeQuery("SELECT count(*) FROM notification_liquibase.databasechangelog")) {
           assertTrue(result.next());
-          assertEquals(2, result.getInt(1));
+          assertEquals(4, result.getInt(1));
         }
       }
 
@@ -863,5 +896,74 @@ class NativeDeliveryIntegrationTest {
     } finally {
       sql("DROP DATABASE " + databaseName + " WITH (FORCE)");
     }
+  }
+
+  NativeDeliveryStore.Job deletionTelegramJob() {
+    store.ensureContact(contact(USER, 1)).block(WAIT);
+    sql(
+        "UPDATE taska.account_notification_settings SET"
+            + " telegram_enabled=true,telegram_chat_id=123,telegram_version=3,telegram_bot_username='TaskaTestBot'"
+            + " WHERE user_id='"
+            + USER
+            + "'");
+    var request =
+        privateRequest(UUID.randomUUID()).toBuilder()
+            .setPurpose(PrivateDeliveryPurpose.DELETE_ACCOUNT)
+            .setChannel("TELEGRAM")
+            .build();
+    producer(null, rpc().enqueue(request, false));
+    var job = claim(null, NativeDeliveryStore.Queue.PRIVATE_ACCOUNT).getFirst();
+    when(source.prepare(any()))
+        .thenAnswer(
+            i ->
+                Mono.just(
+                    prepared(i.getArgument(0)).toBuilder()
+                        .setChannel("TELEGRAM")
+                        .clearEmail()
+                        .setUserId(USER.toString())
+                        .setBindingVersion("3")
+                        .setSecret("12345678")
+                        .build()));
+    return job;
+  }
+
+  @Test
+  void deletionTelegramUsesOnlyPinnedGlobalBindingAndIgnoresOrdinaryOptOut() {
+    var job = deletionTelegramJob();
+    flags(false);
+    assertEquals("TELEGRAM", job.channel());
+    run(null, worker.attempt(job));
+    assertEquals("DELIVERED", status(job));
+    var message = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport).send(message.capture());
+    assertEquals("TELEGRAM", message.getValue().channel());
+    assertNull(message.getValue().email());
+    assertEquals(123L, message.getValue().chat());
+    verify(policy, never()).flags();
+    assertEquals(0, count("account_notifications"));
+  }
+
+  @Test
+  void deletionTelegramUnlinkOrBindingRotationCancelsWithoutEmailFallback() {
+    var job = deletionTelegramJob();
+    sql(
+        "UPDATE taska.account_notification_settings SET"
+            + " telegram_version=4,telegram_chat_id=NULL,telegram_enabled=false WHERE user_id='"
+            + USER
+            + "'");
+    run(null, worker.attempt(job));
+    assertEquals("CANCELLED", status(job));
+    verifyNoInteractions(transport);
+  }
+
+  @Test
+  void telegramChannelCannotBeUsedForAnotherPrivatePurpose() {
+    var request =
+        privateRequest(UUID.randomUUID()).toBuilder()
+            .setPurpose(PrivateDeliveryPurpose.ACCOUNT_RECOVERY)
+            .setChannel("TELEGRAM")
+            .build();
+    assertThrows(Exception.class, () -> producer(null, rpc().enqueue(request, false)));
+    assertEquals(0, count("account_private_deliveries"));
   }
 }

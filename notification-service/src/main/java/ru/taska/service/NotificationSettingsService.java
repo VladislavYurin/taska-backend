@@ -232,6 +232,32 @@ public class NotificationSettingsService {
         .then();
     }
 
+  /** Non-PII lifecycle event invalidates the old legacy destination before preferences polling. */
+  public Mono<Void> invalidateEmail(UUID user, long contactVersion) {
+    if (nativeEnabled) return Mono.empty();
+    return db.sql(
+            "UPDATE taska.notification_preferences SET email=NULL,email_version=gen_random_uuid(),"
+                + " contact_version=:v,updated_at=now() WHERE user_id=:u AND contact_version<:v")
+        .bind("u", user)
+        .bind("v", contactVersion)
+        .fetch()
+        .rowsUpdated()
+        .flatMap(
+            changed ->
+                changed > 0
+                    ? db.sql(
+                            "UPDATE taska.notification_deliveries SET"
+                                + " status='CANCELLED',lease_id=NULL,updated_at=now() WHERE"
+                                + " user_id=:u AND channel='EMAIL' AND status IN"
+                                + " ('PENDING','RETRY','PROCESSING')")
+                        .bind("u", user)
+                        .fetch()
+                        .rowsUpdated()
+                        .then()
+                    : Mono.empty())
+        .then();
+  }
+
     Mono<Void> lock(UUID user) {
     return sql("SELECT user_id FROM @settings WHERE user_id=:user FOR UPDATE")
         .bind("user", user)

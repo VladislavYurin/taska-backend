@@ -51,7 +51,7 @@ Access JWT: `iss=taska-auth`, `aud=taska-api`, `sub=userId`, `sid`, `jti`, `kind
 
 ## 3. GLOBAL_ADMIN, MFA и административный grant
 
-После правильного первого фактора GLOBAL_ADMIN получает только `MfaChallenge`, без полноценного access/refresh. Email code обязателен и после social sign-in; pre-auth challenge нельзя обменять на tenant-session или использовать для выдачи grant. Код связан с `(challengeId, accountId, accountGeneration, ADMIN_LOGIN)` и hash; одноразовый consume и выдача сессии атомарны. Все решения D240/D242/D243/D245 сохранены: MFA требуется только GLOBAL_ADMIN; Telegram/TOTP не подменяют email второй фактор. Первичное подключение и recovery почты — аудируемая операторская процедура/другой действующий GLOBAL_ADMIN, без self-service bypass первым фактором.
+После правильного первого фактора GLOBAL_ADMIN получает только `MfaChallenge`, без полноценного access/refresh. Email code обязателен и после social sign-in; pre-auth challenge нельзя обменять на tenant-session или использовать для выдачи grant. В UI-обмене `POST /api/v1/auth/oauth/exchange` подтверждённый social-фактор возвращает статус `MFA_REQUIRED` и поле `mfaChallenge`. Ответ не выдаёт сессию. Клиент отправляет код на общий маршрут `/api/v1/auth/mfa/challenges/{challengeId}/verify`. Код связан с `(challengeId, accountId, accountGeneration, ADMIN_LOGIN)` и hash; одноразовый consume и выдача сессии атомарны. Все решения D240/D242/D243/D245 сохранены: MFA требуется только GLOBAL_ADMIN; Telegram/TOTP не подменяют email второй фактор. Первичное подключение и recovery почты — аудируемая операторская процедура/другой действующий GLOBAL_ADMIN, без self-service bypass первым фактором.
 
 `AdminScope.kind=TENANT_SET` требует непустой уникальный `tenantIds`; `PLATFORM` требует отсутствия списка. Пустой список не «всё». `level=READ|MODIFY`; `MODIFY` включает чтение. `manageGlobalAccounts=true` соответствует permission `accounts:manage` и допускается только `PLATFORM+MODIFY`. Условия D226 проверяются при block/global-role/delete-account и существующем admin profile/displayName update, независимо от tenant membership. User grant пользователя GLOBAL_ADMIN сохраняет обычные права; его роль не превращает USER_PAT в ADMIN_PAT.
 
@@ -105,6 +105,8 @@ REST errors всегда `application/problem+json` с `Problem.code`, `requestI
 ## 7. Идемпотентность, concurrency и pagination
 
 Все новые HTTP mutations требуют UUID `Idempotency-Key`; request_hash=SHA-256 canonical JSON + operationId + explicit resource IDs, scope `(actorId, credential authority, targetTenantId or GLOBAL, operationId, key)`. Replay повторно проверяет текущий доступ, затем возвращает прежний resource/result; удалённое membership не получает старую private response. Тот же key с другим hash→409. In-progress operation→202 с тем же Operation ID; transient до durable acceptance допускает retry, после acceptance resume одной операции. Нельзя обходить durable uniqueness новым key: payment source references, subscription logical period, invitation reservation, quota resource operation IDs имеют отдельные unique constraints.
+
+Исключение `completePasswordRecovery`: public token proof не содержит actor session. Receipt связывает operation/key/token digest и keyed body digest; тот же token/key/body в течение 24h возвращает 204 даже после consume, не выполняя новый credential transition. Другой body под тем же key →409, consumed token под новым key →422 `CONFIRMATION_EXPIRED`. Пароль/raw token в receipt не хранятся; replay не выдаёт секрет или session. Request также возвращает одинаковый acknowledgement при email suppression/неизвестном аккаунте.
 
 Response-cache TTL 24h (обычные операции), encrypted secret-result cache 60s (login/refresh/PAT). Истечение cache не снимает durable dedupe/ledger uniqueness. Финансовые записи/доказательства/retention по O09; технический TTL не разрешает удалить ledger. Replay секретной выдачи после 60s→409 `INVALID_STATE`, повторная выдача требует нового подтверждённого flow; старый secret не извлекается из digest. Не логировать request bodies auth/confirmation/checkout.
 
@@ -182,6 +184,12 @@ Per-login challenge budget plus account/IP rate limits обязательны; d
 ## 12. Совместимость, проверки и готовность конфигурации
 
 Existing REST data routes не переименовываются этой схемой; их DTO остаются baseline, но обязательны target auth/tenant/ACL/flag rules из inventory. Новые additive endpoints зарегистрировать отдельно; generated stubs не редактировать вручную. Blueprint request/response message names и field numbers фиксируются в implementation; удалённые protobuf поля reserved, unknown enum=UNSPECIFIED отвергается, message absence не означает default allow. HTTP v1 изменения login/PAT security объявить явно в rollout, обновить UI/MCP/OAuth adapters совместно, revoke old generations перед открытием tenant data.
+
+Для проверки исторических source anchors нужен commit baseline из
+`docs/b2b/inventory/api-operations.json` в локальной Git object database.
+В CI для этой команды используйте `actions/checkout` с `fetch-depth: 0`;
+shallow checkout без baseline не может подтвердить исторические номера строк.
+Проверка не подменяет их текущим кодом и не выполняет автоматический fetch.
 
 Проверки схем: `validate_contracts.py` валидирует OAS3.0.3, refs/paths/closed DTO/policies, unique operation IDs, соответствие REST↔RPC, 78 positive/negative schema examples, 7 temporal reference cases (DAY deadline overlap и запрет пустого интервала) и 14 billing/SLA reference scenarios (linked coverage, duplicate fact, new payment month, frozen deadline и DST) и source anchors inventory. Proto компилируется вместе с baseline common.proto через protoc4.33.5. Это статические проверки design artifacts, не tests реализации/security/E2E.
 

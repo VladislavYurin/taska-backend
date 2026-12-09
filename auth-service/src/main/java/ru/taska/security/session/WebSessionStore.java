@@ -107,15 +107,24 @@ public final class WebSessionStore {
     return failure(DomainStatus.UNAUTHENTICATED, "TOKEN_REVOKED");
   }
 
+  private Mono<Void> lockAccount(UUID user) {
+    return db.sql("SELECT id FROM taska.users WHERE id=:user FOR UPDATE")
+        .bind("user", user)
+        .fetch()
+        .one()
+        .switchIfEmpty(Mono.error(denied()))
+        .then();
+  }
+
   public Mono<Issued> openGlobal(UUID userId, String assurance) {
     return openGlobal(userId, assurance, UUID.randomUUID());
   }
 
   public Mono<Issued> openGlobal(UUID userId, String assurance, UUID key) {
-    return openGlobal(userId, assurance, key, 0);
+    return openGlobal(userId, assurance, key, null);
   }
 
-  Mono<Issued> openGlobal(UUID userId, String assurance, UUID key, long expectedVersion) {
+  public Mono<Issued> openGlobal(UUID userId, String assurance, UUID key, Long expectedAuthVersion) {
     if (!Set.of("PASSWORD", "SOCIAL").contains(assurance))
       return Mono.error(new DomainException(DomainStatus.INVALID_ARGUMENT, "Invalid assurance"));
     if (key == null)
@@ -126,7 +135,7 @@ public final class WebSessionStore {
           .bind("user", userId).fetch().one().switchIfEmpty(Mono.error(denied()))
           .flatMap(user -> {
             long version = ((Number) user.get("auth_version")).longValue();
-            if (expectedVersion != 0 && version != expectedVersion) return Mono.error(denied());
+            if (expectedAuthVersion != null && version != expectedAuthVersion.longValue()) return Mono.error(denied());
             if (!"USER".equals(user.get("global_role").toString()))
               return Mono.error(failure(DomainStatus.PERMISSION_DENIED, "MFA_REQUIRED"));
             String operation = "GLOBAL_" + assurance;
@@ -185,7 +194,7 @@ public final class WebSessionStore {
           Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
           UUID session = UUID.randomUUID(), family = UUID.randomUUID();
           Token secret = token();
-          return db.sql(
+          return lockAccount(userId).then(db.sql(
                   "SELECT w.expires_at,w.auth_version,w.assurance FROM taska.web_sessions w JOIN taska.users u"
                       + " ON u.id=w.user_id WHERE w.id=:web AND w.user_id=:user AND"
                       + " w.state='ACTIVE' AND w.revoked_at IS NULL AND w.expires_at>:now AND"
@@ -195,7 +204,7 @@ public final class WebSessionStore {
               .bind("user", userId)
               .bind("now", now.atOffset(ZoneOffset.UTC))
               .fetch()
-              .one()
+              .one())
               .switchIfEmpty(Mono.error(denied()))
               .flatMap(
                   web -> {
@@ -439,15 +448,15 @@ public final class WebSessionStore {
                   tenant == null ? Mono.just(0L) : memberships.current(tenant, user);
               return generation
                   .switchIfEmpty(Mono.error(denied()))
-                  .flatMap(current -> rotateLocked(digest, key, current));
+                  .flatMap(current -> rotateLocked(digest, key, current, user));
             });
   }
 
-  private Mono<Issued> rotateLocked(String digest, UUID key, long currentGeneration) {
+  private Mono<Issued> rotateLocked(String digest, UUID key, long currentGeneration, UUID userId) {
     return Mono.defer(
         () -> {
           Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-          return db.sql(
+          return lockAccount(userId).then(db.sql(
                   "SELECT r.id,r.user_id,r.web_session_id,r.tenant_session_id,r.family_id,"
                       + " r.expires_at,r.revoked_at,r.replaced_by,w.state AS web_state,"
                       + " w.revoked_at AS web_revoked,w.expires_at AS web_expires,w.auth_version AS"
@@ -459,7 +468,7 @@ public final class WebSessionStore {
                       + " t.id=r.tenant_session_id WHERE r.token_hash=:hash FOR UPDATE OF r")
               .bind("hash", digest)
               .fetch()
-              .one()
+              .one())
               .switchIfEmpty(Mono.error(denied()))
               .flatMap(
                   row -> {
@@ -636,14 +645,18 @@ public final class WebSessionStore {
     return Mono.defer(
         () -> {
           Instant now = clock.instant();
-          return db.sql(
-                  "UPDATE taska.tenant_sessions SET revoked_at=:now,version=version+1"
-                      + " WHERE id=:session AND user_id=:user AND revoked_at IS NULL")
-              .bind("now", now.atOffset(ZoneOffset.UTC))
-              .bind("session", sessionId)
-              .bind("user", userId)
-              .fetch()
-              .rowsUpdated()
+          return lockAccount(userId)
+              .onErrorMap(
+                  DomainException.class, e -> failure(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND"))
+              .then(
+                  db.sql(
+                          "UPDATE taska.tenant_sessions SET revoked_at=:now,version=version+1"
+                              + " WHERE id=:session AND user_id=:user AND revoked_at IS NULL")
+                      .bind("now", now.atOffset(ZoneOffset.UTC))
+                      .bind("session", sessionId)
+                      .bind("user", userId)
+                      .fetch()
+                      .rowsUpdated())
               .flatMap(
                   updated ->
                       updated == 1
@@ -674,12 +687,17 @@ public final class WebSessionStore {
     return Mono.defer(
         () -> {
           Instant now = clock.instant();
-          return db.sql(
-                  "SELECT id FROM taska.web_sessions WHERE id=:web AND user_id=:user FOR UPDATE")
-              .bind("web", webSessionId)
-              .bind("user", userId)
-              .fetch()
-              .one()
+          return lockAccount(userId)
+              .onErrorMap(
+                  DomainException.class, e -> failure(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND"))
+              .then(
+                  db.sql(
+                          "SELECT id FROM taska.web_sessions WHERE id=:web AND user_id=:user FOR"
+                              + " UPDATE")
+                      .bind("web", webSessionId)
+                      .bind("user", userId)
+                      .fetch()
+                      .one())
               .switchIfEmpty(Mono.error(failure(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")))
               .flatMap(
                   found ->

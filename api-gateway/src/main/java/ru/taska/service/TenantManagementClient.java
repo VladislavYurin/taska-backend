@@ -20,20 +20,24 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.AccessSession;
+import ru.taska.api.b2b.v1.AccountEmailChangeServiceGrpc;
 import ru.taska.api.b2b.v1.AuthSessionServiceGrpc;
 import ru.taska.api.b2b.v1.BillingServiceGrpc;
 import ru.taska.api.b2b.v1.CancelTenantCreationRpcRequest;
 import ru.taska.api.b2b.v1.ChangeMemberRoleRequest;
 import ru.taska.api.b2b.v1.ChangeMemberStateRequest;
+import ru.taska.api.b2b.v1.ConfirmEmailChangeRequest;
 import ru.taska.api.b2b.v1.ConfirmedAction;
 import ru.taska.api.b2b.v1.CreateTenantRequest;
 import ru.taska.api.b2b.v1.CreateTenantResponse;
 import ru.taska.api.b2b.v1.CreateTenantRpcRequest;
 import ru.taska.api.b2b.v1.CreateTenantSessionRpcRequest;
 import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.EmailChangeChallenge;
 import ru.taska.api.b2b.v1.Entitlement;
 import ru.taska.api.b2b.v1.GetEntitlementRpcRequest;
 import ru.taska.api.b2b.v1.GetProjectTaskQuotaRpcRequest;
+import ru.taska.api.b2b.v1.GetSubscriptionRpcRequest;
 import ru.taska.api.b2b.v1.GetTenantOperationRpcRequest;
 import ru.taska.api.b2b.v1.GetTenantQuotasRpcRequest;
 import ru.taska.api.b2b.v1.LeaveTenantRpcRequest;
@@ -50,6 +54,7 @@ import ru.taska.api.b2b.v1.PlanVersionPage;
 import ru.taska.api.b2b.v1.ProjectQuotaReadServiceGrpc;
 import ru.taska.api.b2b.v1.QuotaSnapshot;
 import ru.taska.api.b2b.v1.QuotaUsage;
+import ru.taska.api.b2b.v1.ReactorAccountEmailChangeServiceGrpc;
 import ru.taska.api.b2b.v1.ReactorAuthSessionServiceGrpc;
 import ru.taska.api.b2b.v1.ReactorBillingServiceGrpc;
 import ru.taska.api.b2b.v1.ReactorProjectQuotaReadServiceGrpc;
@@ -59,10 +64,13 @@ import ru.taska.api.b2b.v1.RefreshWebSessionRpcRequest;
 import ru.taska.api.b2b.v1.RemoveTenantMemberRpcRequest;
 import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.ResendAdminMfaRpcRequest;
+import ru.taska.api.b2b.v1.ResendEmailChangeRequest;
 import ru.taska.api.b2b.v1.RevokeTenantSessionRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberRoleRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberStateRpcRequest;
+import ru.taska.api.b2b.v1.StartEmailChangeRequest;
 import ru.taska.api.b2b.v1.StartWebSessionRpcRequest;
+import ru.taska.api.b2b.v1.Subscription;
 import ru.taska.api.b2b.v1.Tenant;
 import ru.taska.api.b2b.v1.TenantSelectionRequest;
 import ru.taska.api.b2b.v1.TenantServiceGrpc;
@@ -531,6 +539,31 @@ public class TenantManagementClient implements AutoCloseable {
         });
   }
 
+  public Mono<Subscription> subscription(UUID id, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "getSubscription",
+              BillingServiceGrpc.getGetSubscriptionMethod().getFullMethodName(),
+              Set.of("read"),
+              true,
+              false,
+              ctx ->
+                  GetSubscriptionRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .getSubscription(q));
+        });
+  }
+
   public Mono<Entitlement> entitlement(UUID id, GatewayContext c) {
     return Mono.defer(
         () -> {
@@ -613,5 +646,99 @@ public class TenantManagementClient implements AutoCloseable {
   @Override
   public void close() {
     opened.values().forEach(ManagedChannel::shutdownNow);
+  }
+
+  private void ownAccount(GatewayContext c) {
+    var q = RpcContextBridge.details(parent(c)).getContext();
+    if (!q.hasSessionId()
+        || !Set.of(
+                CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL,
+                CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+            .contains(q.getCredentialKind())) throw denied("SESSION_REQUIRED");
+  }
+
+  public Mono<EmailChangeChallenge> startEmailChange(
+      String email, String password, String ip, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          ownAccount(c);
+          return call(
+              c,
+              "auth-service",
+              "requestAccountEmailChange",
+              AccountEmailChangeServiceGrpc.getStartMethod().getFullMethodName(),
+              scopes(c, true, "account:write"),
+              false,
+              true,
+              ctx ->
+                  StartEmailChangeRequest.newBuilder()
+                      .setContext(ctx)
+                      .setNewEmail(email)
+                      .setCurrentPassword(password)
+                      .setClientAddress(ip)
+                      .setMutation(mutation)
+                      .build(),
+              (q, auth) ->
+                  ReactorAccountEmailChangeServiceGrpc.newReactorStub(channel("auth-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .start(q));
+        });
+  }
+
+  public Mono<Void> confirmEmailChange(
+      String id, String code, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+            () -> {
+              ownAccount(c);
+              return call(
+                  c,
+                  "auth-service",
+                  "confirmAccountEmailChange",
+                  AccountEmailChangeServiceGrpc.getConfirmMethod().getFullMethodName(),
+                  scopes(c, true, "account:write"),
+                  false,
+                  true,
+                  ctx ->
+                      ConfirmEmailChangeRequest.newBuilder()
+                          .setContext(ctx)
+                          .setChallengeId(id)
+                          .setCode(code)
+                          .setMutation(mutation)
+                          .build(),
+                  (q, auth) ->
+                      ReactorAccountEmailChangeServiceGrpc.newReactorStub(channel("auth-service"))
+                          .withDeadlineAfter(10, TimeUnit.SECONDS)
+                          .withInterceptors(auth)
+                          .confirm(q));
+            })
+        .then();
+  }
+
+  public Mono<EmailChangeChallenge> resendEmailChange(
+      String id, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          ownAccount(c);
+          return call(
+              c,
+              "auth-service",
+              "resendAccountEmailChange",
+              AccountEmailChangeServiceGrpc.getResendMethod().getFullMethodName(),
+              scopes(c, true, "account:write"),
+              false,
+              true,
+              ctx ->
+                  ResendEmailChangeRequest.newBuilder()
+                      .setContext(ctx)
+                      .setChallengeId(id)
+                      .setMutation(mutation)
+                      .build(),
+              (q, auth) ->
+                  ReactorAccountEmailChangeServiceGrpc.newReactorStub(channel("auth-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .resend(q));
+        });
   }
 }

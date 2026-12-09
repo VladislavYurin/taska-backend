@@ -236,3 +236,28 @@ python3 scripts/harness/notification_inbox_e2e.py
 Собственные восемь сервисов, REST/mTLS/PostgreSQL и signed cleanup. Scope и ограничения:
 [notification inbox](../../notification-service/TENANT-INBOX.md#повторяемая-проверка).
 Admission/PENDING не доказывают SMTP, Telegram send или Kafka bridge TAS-326.
+
+## Published terms notices (TAS-483)
+
+```sh
+python3 scripts/harness/plan_terms_e2e.py
+```
+
+Owned eight-service REST/mTLS/PostgreSQL/private SMTP, including notification and
+password-recovery regressions. Live admission verifies the future inbox clock and
+frozen email retry. A separate historical-receipt fixture verifies due application,
+READ_ONLY and unchanged counters; mutable-clock PG tests cover the full calendar.
+See [plan terms](../../billing-service/PLAN-TERMS.md). No shared native activation.
+
+## Подтверждённая смена email (TAS-479)
+
+`python3 scripts/harness/account_email_change_e2e.py` запускает owned local контур
+с REST, mTLS/JWS, PostgreSQL и fake SMTP. Код извлекается только из nonce-защищённого
+почтового ящика. Проверяются fresh SOCIAL session fixture без пароля, code attempts и
+повтор ошибки, resend без продления срока, смена кода, параллельный same-key confirm,
+сохранение identity/сессий/memberships, отказ старого recovery proof и однократное
+уведомление прежнего адреса без кода/ссылки. Это не внешняя OAuth-provider проверка.
+Включены регрессии plan terms/recovery/native notifications. Password re-auth, GA,
+occupied email, expiry/versions/concurrent uniqueness покрывают PostgreSQL/RPC/HTTP
+тесты, их не следует выдавать за отдельные E2E сценарии. Общий стенд не переключается.
+После прерывания: `python3 scripts/harness/account_email_change_e2e.py --cleanup /absolute/path/to/state.json`.

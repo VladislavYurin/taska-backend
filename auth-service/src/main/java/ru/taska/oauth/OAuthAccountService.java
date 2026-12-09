@@ -2,11 +2,15 @@ package ru.taska.oauth;
 
 import java.time.Clock;
 import java.util.Optional;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.MfaChallenge;
+import ru.taska.domain.GlobalRole;
 import ru.taska.dto.AuthResponseDto;
 import ru.taska.entity.Credential;
 import ru.taska.entity.CredentialType;
@@ -20,6 +24,7 @@ import ru.taska.repository.OutboxEventRepository;
 import ru.taska.repository.UserRepository;
 import ru.taska.security.JwtService;
 import ru.taska.security.RefreshTokenService;
+import ru.taska.security.session.AdminMfaStore;
 import ru.taska.service.AccountLockService;
 import ru.taska.util.DisplayNames;
 
@@ -39,36 +44,57 @@ public class OAuthAccountService {
     private final RefreshTokenService refresh;
     private final Clock clock;
     private final ru.taska.config.props.SignupProperties signup;
+    private final ObjectProvider<AdminMfaStore> adminMfa;
 
-    /** Read-only callback check; account state and flag are checked again under locks at exchange/signup. */
+    record WebSignIn(AuthResponseDto session, MfaChallenge challenge) {}
+
+    /** Состояние аккаунта и флаг регистрации повторно проверяются под блокировкой. */
     public Mono<Void> check(OAuthIdentity identity) { return check(identity, true); }
     public Mono<Void> checkSignIn(OAuthIdentity identity) { return check(identity, false); }
     private Mono<Void> check(OAuthIdentity identity, boolean signupPolicy) {
         return binding(identity).flatMap(credential -> users.findById(credential.getUserId()))
                 .switchIfEmpty(Mono.defer(() -> users.findByEmail(identity.email())))
-                .doOnNext(this::checkStatus).map(ignored -> true)
+                .doOnNext(user -> {
+                    checkStatus(user);
+                    if (!signupPolicy && requiresAdminMfa(user)) throw OAuthErrors.failure("MFA_REQUIRED");
+                }).map(ignored -> true)
                 .switchIfEmpty(Mono.defer(() -> !signupPolicy || signup.isEnabled() ? Mono.just(true) : Mono.error(OAuthErrors.failure("SIGNUP_DISABLED")))).then();
     }
     @Transactional
     public Mono<Optional<AuthResponseDto>> signIn(OAuthIdentity identity, String displayName, String requestId) {
-        return resolve(identity, displayName, requestId, true).flatMap(user -> user.isPresent()
+        return resolve(identity, displayName, requestId, true, false).flatMap(user -> user.isPresent()
                 ? session(user.get()).map(Optional::of) : Mono.just(Optional.empty()));
     }
-    /** Browser sign-in for the authorization server: link/activate existing accounts, never issue JWT/refresh. */
+    /** Продолжает вход в UI после проверки одноразового OAuth-кода. */
+    @Transactional
+    public Mono<Optional<WebSignIn>> signInWeb(OAuthIdentity identity, String requestId) {
+        return resolve(identity, null, requestId, true, true).flatMap(found -> {
+            if (found.isEmpty()) return Mono.just(Optional.empty());
+            User user = found.get();
+            if (!requiresAdminMfa(user)) return session(user)
+                    .map(value -> Optional.of(new WebSignIn(value, null)));
+            AdminMfaStore store = adminMfa.getIfAvailable();
+            if (store == null) return Mono.error(OAuthErrors.failure("PROVIDER_UNAVAILABLE"));
+            return store.start(user.getId(), user.getAuthVersion(), UUID.randomUUID())
+                    .map(challenge -> Optional.of(new WebSignIn(null, challenge)));
+        });
+    }
+
+    /** Вход браузера OAuth Server разрешает существующий аккаунт без выдачи JWT или refresh. */
     @Transactional
     public Mono<User> signInSubject(OAuthIdentity identity, String requestId) {
-        return resolve(identity, null, requestId, false).flatMap(user -> user.map(Mono::just)
+        return resolve(identity, null, requestId, false, false).flatMap(user -> user.map(Mono::just)
                 .orElseGet(() -> Mono.error(OAuthErrors.failure("SIGNUP_REQUIRED"))));
     }
-    private Mono<Optional<User>> resolve(OAuthIdentity identity, String displayName, String requestId, boolean allowCreate) {
+    private Mono<Optional<User>> resolve(OAuthIdentity identity, String displayName, String requestId, boolean allowCreate, boolean allowAdminChallenge) {
         return Mono.defer(() -> {
             String name = displayName == null ? null : DisplayNames.normalize(displayName);
             return mutex("oauth:" + identity.provider() + ":" + identity.subject()).then(mutex(identity.email()))
                     .then(Mono.defer(() -> binding(identity).flatMap(credential -> users.findByIdForUpdate(credential.getUserId())
                                     .switchIfEmpty(Mono.error(OAuthErrors.failure("PROVIDER_UNAVAILABLE"))))
-                            .flatMap(user -> existing(user, identity, false, requestId))
+                            .flatMap(user -> existing(user, identity, false, requestId, allowAdminChallenge))
                             .switchIfEmpty(Mono.defer(() -> users.findByCanonicalEmailForUpdate(identity.email())
-                                    .flatMap(user -> existing(user, identity, true, requestId))
+                                    .flatMap(user -> existing(user, identity, true, requestId, allowAdminChallenge))
                                     .switchIfEmpty(Mono.defer(() -> {
                                         if (!allowCreate) return Mono.just(Optional.empty());
                                         if (!signup.isEnabled()) return Mono.error(OAuthErrors.failure("SIGNUP_DISABLED"));
@@ -79,9 +105,15 @@ public class OAuthAccountService {
                                     }))))));
         });
     }
-    private Mono<Optional<User>> existing(User user, OAuthIdentity identity, boolean link, String requestId) {
+    private Mono<Optional<User>> existing(User user, OAuthIdentity identity, boolean link, String requestId, boolean allowAdminChallenge) {
         return locks.resolveLockState(user).flatMap(current -> {
             checkStatus(current);
+            if (requiresAdminMfa(current)) {
+                if (!allowAdminChallenge || current.getStatus() != UserStatus.ACTIVE)
+                    return Mono.error(OAuthErrors.failure("MFA_REQUIRED"));
+                // Проверка второго фактора не должна создавать новую привязку провайдера.
+                return Mono.just(Optional.of(current));
+            }
             Mono<User> active;
             if (current.getStatus() == UserStatus.INVITED) {
                 current.setStatus(UserStatus.ACTIVE);
@@ -91,9 +123,10 @@ public class OAuthAccountService {
             return active.flatMap(saved -> (link ? link(saved, identity) : Mono.<Void>empty()).thenReturn(saved)).map(Optional::of);
         });
     }
+    private boolean requiresAdminMfa(User user) {
+        return nativeWebSessions && user.getGlobalRole() == GlobalRole.GLOBAL_ADMIN;
+    }
     private void checkStatus(User user) {
-        if (nativeWebSessions && user.getGlobalRole() == ru.taska.domain.GlobalRole.GLOBAL_ADMIN)
-            throw OAuthErrors.failure("MFA_REQUIRED");
         if (user.getStatus() == UserStatus.BLOCKED) throw OAuthErrors.failure("ACCOUNT_BLOCKED");
         if (user.getStatus() == UserStatus.LOCKED && user.getLockedUntil() != null && user.getLockedUntil().isAfter(clock.instant()))
             throw OAuthErrors.locked(user.getLockedUntil());

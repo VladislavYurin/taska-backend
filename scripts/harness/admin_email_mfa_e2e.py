@@ -1,8 +1,10 @@
 """TAS-328: публичный вход, native RPC, PostgreSQL и изолированная доставка SMTP."""
 from concurrent.futures import ThreadPoolExecutor
+import re
 import secrets
 import time
 import uuid
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import e2e as e
 import trusted_rpc_e2e as t
@@ -16,14 +18,23 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
     def __init__(self, *args):
         super().__init__(*args)
         self.mailbox_key = secrets.token_urlsafe(32)
+        self.provider_code = secrets.token_urlsafe(32)
 
     def smtp_environment(self):
-        return {'TASKA_TEST_MFA_MAILBOX_KEY': self.mailbox_key}
+        return {'OWNED_MAILBOX_KEY': self.mailbox_key, 'OWNED_MFA_PROVIDER_CODE': self.provider_code}
 
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
         if name == 'notification-service':
             props['notification.native-delivery.scheduler-enabled'] = 'true'
+        if name == 'auth-service':
+            provider = 'http://fake-smtp:8090'
+            props.update({'taska.oauth.github.enabled': 'true', 'taska.oauth.github.client-id': 'owned-mfa',
+                          'taska.oauth.github.client-secret': self.provider_code,
+                          'taska.oauth.github.authorization-uri': provider + '/authorize',
+                          'taska.oauth.github.token-uri': provider + '/token',
+                          'taska.oauth.github.user-uri': provider + '/user',
+                          'taska.oauth.github.emails-uri': provider + '/emails'})
 
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
@@ -60,11 +71,13 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
     def wait_mail(self, mailbox, recipient, count):
         deadline = time.monotonic() + 70
         while time.monotonic() < deadline:
-            response = mailbox.request('GET', '/mfa', headers={'X-Owned-Mailbox': self.mailbox_key})
+            response = mailbox.request('GET', '/messages', headers={'X-Owned-Mailbox-Key': self.mailbox_key})
             if response.status == 200:
-                messages = [m for m in response.json() if m['recipient'] == recipient]
-                if len(messages) >= count:
-                    return messages[count - 1]['code']
+                codes = [match.group(1) for message in response.json()
+                         if message['to'] == recipient and message['subject'] == 'Подтверждение входа Taska'
+                         for match in re.finditer(r'^Код или токен подтверждения: ([0-9]{8})\s*$', message['body'], re.M)]
+                if len(codes) >= count:
+                    return codes[count - 1]
             time.sleep(0.5)
         raise e.Failure('Изолированное почтовое сообщение с кодом не доставлено')
 
@@ -99,6 +112,42 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
             with self.lock:
                 self.snapshot['edges'].append(edge)
             self.refresh()
+
+    def social_sign_in(self, client, mailbox):
+        actor = str(uuid.uuid4())
+        email = 'owned-mfa-social@harness.invalid'
+        self.sql('auth_db', f"""
+            INSERT INTO taska.users(id,email,display_name,status,global_role,email_verified_at)
+            VALUES('{actor}','{email}','Администратор провайдера','ACTIVE','GLOBAL_ADMIN',now());
+            INSERT INTO taska.credentials(user_id,credential_type,provider,subject)
+            VALUES('{actor}','OAUTH','github','36201');
+            """)
+        source = self.root / 'scripts/harness/admin_mfa_oauth_fixture.py'
+        self.compose('cp', str(source), 'fake-smtp:/tmp/admin-mfa-provider.py')
+        self.compose('exec', '-T', '-d', 'fake-smtp', 'python', '/tmp/admin-mfa-provider.py')
+
+        route = '/api/v1/auth/oauth/github'
+        started = client.expect('GET', route + '/start', 302)
+        state = parse_qs(urlsplit(started.header('Location')).query)['state'][0]
+        cookie = started.header('Set-Cookie').split(';', 1)[0]
+        callback = client.expect('GET', route + '/callback?' + urlencode(
+            {'state': state, 'code': self.provider_code}), 302, headers={'Cookie': cookie})
+        result = parse_qs(urlsplit(callback.header('Location')).query)
+        e.require('code' in result, 'Провайдер не завершил первый фактор')
+        exchanged = client.expect('POST', '/api/v1/auth/oauth/exchange', 200, {'code': result['code'][0]}).json()
+        e.require(exchanged['status'] == 'MFA_REQUIRED' and exchanged.get('session') is None
+                  and exchanged.get('signup') is None and self.sessions(actor) == 0,
+                  'Первый фактор провайдера выдал полномочия до подтверждения')
+        challenge = exchanged['mfaChallenge']
+        challenge_id = str(uuid.UUID(challenge['challengeId']))
+        e.require(challenge['purpose'] == 'ADMIN_LOGIN' and challenge['maskedDestination'] != email,
+                  'Social-вход вернул неверное назначение или показал адрес')
+        code = self.wait_mail(mailbox, email, 1)
+        route = self.mfa + challenge_id + '/verify'
+        session = client.expect('POST', route, 200, {'code': code}, self.mutation_headers()).json()
+        e.require(session['mfaVerified'] and session['userId'] == actor and self.sessions(actor) == 1,
+                  'Второй фактор не выдал одну подтверждённую сессию нужному администратору')
+        client.expect('POST', route, 401, {'code': code}, self.mutation_headers())
 
     def scenarios(self):
         client = e.Http(self.state['origin'], timeout=20)
@@ -205,7 +254,9 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
             """ % x_id)
         client.expect('POST', self.mfa + x_id + '/verify', 401, {'code': x_code}, self.mutation_headers())
         e.require(self.sessions(expired) == 0, 'Просроченный код создал сессию')
+        self.social_sign_in(client, mailbox)
         return {'normalSession': 'PASS', 'verifiedEmailOnlyAndLegacyDenied': 'PASS',
+                'providerOnlyAdminMfa': 'PASS',
                 'mailRetryWithStableIdentity': 'PASS',
                 'privateEmailWhileRegularFlagOff': 'PASS', 'boundedResendAndFixedExpiry': 'PASS',
                 'wrongCodeAndConcurrentSingleUse': 'PASS', 'refreshPreservesAssurance': 'PASS',

@@ -3,11 +3,24 @@ package ru.taska.transport.grpc;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
-import ru.taska.api.oauth.v1.*;
+import ru.taska.api.oauth.v1.CompleteOAuthRequest;
+import ru.taska.api.oauth.v1.CompleteOAuthResponse;
+import ru.taska.api.oauth.v1.ExchangeOAuthRequest;
+import ru.taska.api.oauth.v1.ReactorOAuthServiceGrpc;
+import ru.taska.api.oauth.v1.SignupOAuthRequest;
+import ru.taska.api.oauth.v1.StartOAuthRequest;
+import ru.taska.api.oauth.v1.StartOAuthResponse;
 import ru.taska.domain.GatewayContext;
-import ru.taska.domain.dto.*;
+import ru.taska.domain.dto.LoginResponseDto;
+import ru.taska.domain.dto.MfaChallengeDto;
+import ru.taska.domain.dto.OAuthExchangeRequestDto;
+import ru.taska.domain.dto.OAuthExchangeResponseDto;
+import ru.taska.domain.dto.OAuthSignupRequestDto;
+import ru.taska.domain.dto.OAuthSignupStateDto;
 import ru.taska.mapper.AuthMapper;
 import ru.taska.mapper.MappingUtils;
+import ru.taska.service.TenantRestViews;
+import tools.jackson.databind.ObjectMapper;
 import java.util.concurrent.TimeUnit;
 
 @Component
@@ -15,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 public class GrpcOAuthClient {
     private final ReactorOAuthServiceGrpc.ReactorOAuthServiceStub oauth;
     private final AuthMapper mapper;
+    private final ObjectMapper json;
     public Mono<StartOAuthResponse> start(String provider, String returnTo, String clientIp, GatewayContext context) {
         return start(provider, returnTo, clientIp, context, "ui", "");
     }
@@ -32,6 +46,10 @@ public class GrpcOAuthClient {
                 .map(response -> {
                     var result = new OAuthExchangeResponseDto().status(response.getStatus()).returnTo(response.getReturnTo());
                     if (response.hasSession()) result.setSession(mapper.toLoginRestResponse(response.getSession()));
+                    if (response.hasMfaChallenge()) {
+                        result.setMfaChallenge(json.convertValue(
+                                TenantRestViews.rest(response.getMfaChallenge()), MfaChallengeDto.class));
+                    }
                     if (response.hasSignup()) {
                         var signup = response.getSignup();
                         result.setSignup(new OAuthSignupStateDto().signupToken(signup.getSignupToken()).email(signup.getEmail())

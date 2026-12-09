@@ -1,12 +1,7 @@
 package ru.taska.service;
 
 import io.jsonwebtoken.Claims;
-import org.springframework.transaction.reactive.TransactionalOperator;
-import ru.taska.entity.OutboxEvent;
-import ru.taska.event.OutboxEventStatus;
-import ru.taska.exception.DomainException;
-import ru.taska.exception.DomainStatus;
-
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
@@ -22,6 +17,7 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 import ru.taska.dto.AuthResponseDto;
@@ -30,9 +26,13 @@ import ru.taska.entity.Credential;
 import ru.taska.entity.CredentialType;
 import ru.taska.entity.HashingAlgorithm;
 import ru.taska.entity.InviteToken;
+import ru.taska.entity.OutboxEvent;
 import ru.taska.entity.RefreshToken;
 import ru.taska.entity.User;
 import ru.taska.entity.UserStatus;
+import ru.taska.event.OutboxEventStatus;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
 import ru.taska.mapper.UserMapper;
 import ru.taska.repository.CredentialRepository;
 import ru.taska.repository.InviteTokenRepository;
@@ -45,8 +45,6 @@ import ru.taska.security.config.SecurityProperties;
 import ru.taska.service.impl.AuthServiceImpl;
 import ru.taska.util.JwtValidator;
 import ru.taska.util.PasswordValidator;
-
-import java.time.Duration;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("AuthServiceImpl Unit Tests")
@@ -141,7 +139,7 @@ class AuthServiceImplTest {
                 .tokenHash("hashed-refresh-token")
                 .build();
 
-        testRefreshTokenResponse = new RefreshTokenResponseDto(refreshToken, "new-refresh-token-789");
+    testRefreshTokenResponse = new RefreshTokenResponseDto(refreshToken, "new-refresh-token-789");
         testInviteToken = InviteToken.builder()
                 .id(UUID.randomUUID())
                 .userId(testUserId)
@@ -153,6 +151,10 @@ class AuthServiceImplTest {
 
         Mockito.lenient().when(requiresNewTransactionalOperator.transactional(Mockito.any(Mono.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
+
+    Mockito.lenient()
+        .when(userRepository.findByIdForUpdate(testUserId))
+        .thenAnswer(inv -> Mono.just(testUser));
 
         Mockito.lenient().when(securityProperties.getMaxFailedAttempts()).thenReturn(5);
         Mockito.lenient().when(securityProperties.getLockDuration()).thenReturn(Duration.ofMinutes(15));
@@ -178,14 +180,75 @@ class AuthServiceImplTest {
         );
     }
 
+  @Test
+  void passwordProofObservedBeforeResetCannotOverwriteCredentialOrIssueSession() {
+    Mockito.when(userRepository.findByEmail(testUser.getEmail())).thenReturn(Mono.just(testUser));
+    Mockito.when(
+            credentialRepository.findByUserIdAndCredentialType(testUserId, CredentialType.PASSWORD))
+        .thenReturn(Mono.just(testCredential));
+    Mockito.when(accountLockService.resolveLockState(testUser)).thenReturn(Mono.just(testUser));
+    Mockito.when(passwordHashService.matches(testCredential, "old-password"))
+        .thenReturn(Mono.just(true));
+    Mockito.when(userRepository.findByIdForUpdate(testUserId))
+        .thenReturn(Mono.just(testUser.toBuilder().authVersion(2).build()));
+    StepVerifier.create(authServiceImpl.login(testUser.getEmail(), "old-password"))
+        .expectError(DomainException.class)
+        .verify();
+    Mockito.verify(credentialRepository, Mockito.never()).save(Mockito.any());
+    Mockito.verifyNoInteractions(jwtServiceImpl, refreshTokenServiceImpl);
+  }
+
+  @Test
+  void failedOldPasswordAttemptAfterResetCannotRestoreOldHashOrLockNewGeneration() {
+    Mockito.when(userRepository.findByEmail(testUser.getEmail())).thenReturn(Mono.just(testUser));
+    Mockito.when(
+            credentialRepository.findByUserIdAndCredentialType(testUserId, CredentialType.PASSWORD))
+        .thenReturn(Mono.just(testCredential));
+    Mockito.when(accountLockService.resolveLockState(testUser)).thenReturn(Mono.just(testUser));
+    Mockito.when(passwordHashService.matches(testCredential, "old-password"))
+        .thenReturn(Mono.just(false));
+    Mockito.when(userRepository.findByIdForUpdate(testUserId))
+        .thenReturn(Mono.just(testUser.toBuilder().authVersion(2).build()));
+    StepVerifier.create(authServiceImpl.login(testUser.getEmail(), "old-password"))
+        .expectError(DomainException.class)
+        .verify();
+    Mockito.verify(credentialRepository, Mockito.never()).save(Mockito.any());
+    Mockito.verify(userRepository, Mockito.never()).save(Mockito.any());
+  }
+
+  @Test
+  void classicJwtRequiresCurrentPasswordGenerationAfterReset() {
+    var claims = Mockito.mock(Claims.class);
+    Mockito.when(jwtValidator.validate("owned-jwt")).thenReturn(Mono.just(claims));
+    Mockito.when(claims.getSubject()).thenReturn(testUserId.toString());
+    testUser.setAuthVersion(2);
+        testUser.setPasswordVersion(2);
+    Mockito.when(userRepository.findById(testUserId)).thenReturn(Mono.just(testUser));
+    StepVerifier.create(authServiceImpl.validateAccessToken("owned-jwt"))
+        .expectError(DomainException.class)
+        .verify();
+    Mockito.when(claims.get("password_version")).thenReturn(1L);
+    StepVerifier.create(authServiceImpl.validateAccessToken("owned-jwt"))
+        .expectError(DomainException.class)
+        .verify();
+    Mockito.when(claims.get("password_version")).thenReturn(2L);
+    StepVerifier.create(authServiceImpl.validateAccessToken("owned-jwt"))
+        .assertNext(u -> Assertions.assertThat(u.getAuthVersion()).isEqualTo(2))
+        .verifyComplete();
+  }
+
     @Test void oauthCredentialValidationReusesPasswordPolicyWithoutCreatingJwtSessions() {
-        Mockito.when(userRepository.findByEmail("test@example.com")).thenReturn(Mono.just(testUser));
+    Mockito.when(userRepository.findByEmail("test@example.com")).thenReturn(Mono.just(testUser));
         Mockito.when(credentialRepository.findByUserIdAndCredentialType(testUserId, CredentialType.PASSWORD)).thenReturn(Mono.just(testCredential));
         Mockito.when(accountLockService.resolveLockState(testUser)).thenReturn(Mono.just(testUser));
-        Mockito.when(passwordHashService.matches(testCredential,"correctPassword")).thenReturn(Mono.just(true));
+    Mockito.when(passwordHashService.matches(testCredential, "correctPassword"))
+        .thenReturn(Mono.just(true));
         Mockito.when(credentialRepository.save(testCredential)).thenReturn(Mono.just(testCredential));
-        StepVerifier.create(authServiceImpl.authenticateOAuthCredentials(" TEST@EXAMPLE.COM ","correctPassword"))
-            .assertNext(user->Assertions.assertThat(user.getUserId()).isEqualTo(testUserId.toString())).verifyComplete();
+    StepVerifier.create(
+            authServiceImpl.authenticateOAuthCredentials(" TEST@EXAMPLE.COM ", "correctPassword"))
+        .assertNext(
+            user -> Assertions.assertThat(user.getUserId()).isEqualTo(testUserId.toString()))
+        .verifyComplete();
         Mockito.verifyNoInteractions(jwtServiceImpl,refreshTokenServiceImpl,personalTokens,outboxEventRepository);
     }
 
@@ -193,26 +256,35 @@ class AuthServiceImplTest {
         Instant deadline = Instant.now().plusSeconds(300);
         testUser.setStatus(UserStatus.LOCKED);
         testUser.setLockedUntil(deadline);
-        Mockito.when(userRepository.findByEmail("test@example.com")).thenReturn(Mono.just(testUser));
+    Mockito.when(userRepository.findByEmail("test@example.com")).thenReturn(Mono.just(testUser));
         Mockito.when(credentialRepository.findByUserIdAndCredentialType(testUserId, CredentialType.PASSWORD)).thenReturn(Mono.just(testCredential));
         Mockito.when(accountLockService.resolveLockState(testUser)).thenReturn(Mono.just(testUser));
-        StepVerifier.create(authServiceImpl.authenticateOAuthCredentials("test@example.com","password"))
-            .expectErrorSatisfies(error -> {
-                Assertions.assertThat(error).isInstanceOf(DomainException.class);
-                DomainException domain = (DomainException) error;
-                Assertions.assertThat(domain.getStatus()).isEqualTo(DomainStatus.PERMISSION_DENIED);
-                Assertions.assertThat(domain.getDetails()).containsEntry("lockedUntil", deadline.toString());
-            }).verify();
+    StepVerifier.create(
+            authServiceImpl.authenticateOAuthCredentials("test@example.com", "password"))
+        .expectErrorSatisfies(
+            error -> {
+              Assertions.assertThat(error).isInstanceOf(DomainException.class);
+              DomainException domain = (DomainException) error;
+              Assertions.assertThat(domain.getStatus()).isEqualTo(DomainStatus.PERMISSION_DENIED);
+              Assertions.assertThat(domain.getDetails())
+                  .containsEntry("lockedUntil", deadline.toString());
+            })
+        .verify();
         Mockito.verifyNoInteractions(passwordHashService, jwtServiceImpl, refreshTokenServiceImpl);
     }
 
     @Test void oauthCredentialValidationRejectsBlockedUsersBeforePasswordOrSessionIssuance() {
         testUser.setStatus(UserStatus.BLOCKED);
-        Mockito.when(userRepository.findByEmail("test@example.com")).thenReturn(Mono.just(testUser));
+    Mockito.when(userRepository.findByEmail("test@example.com")).thenReturn(Mono.just(testUser));
         Mockito.when(credentialRepository.findByUserIdAndCredentialType(testUserId, CredentialType.PASSWORD)).thenReturn(Mono.just(testCredential));
         Mockito.when(accountLockService.resolveLockState(testUser)).thenReturn(Mono.just(testUser));
-        StepVerifier.create(authServiceImpl.authenticateOAuthCredentials("test@example.com","password"))
-            .expectErrorMatches(error->error instanceof DomainException domain&&domain.getStatus()==DomainStatus.UNAUTHENTICATED).verify();
+    StepVerifier.create(
+            authServiceImpl.authenticateOAuthCredentials("test@example.com", "password"))
+        .expectErrorMatches(
+            error ->
+                error instanceof DomainException domain
+                    && domain.getStatus() == DomainStatus.UNAUTHENTICATED)
+        .verify();
         Mockito.verifyNoInteractions(passwordHashService,jwtServiceImpl,refreshTokenServiceImpl);
     }
 
@@ -235,8 +307,10 @@ class AuthServiceImplTest {
             Mockito.when(credentialRepository.save(ArgumentMatchers.any(Credential.class)))
                     .thenReturn(Mono.just(testCredential));
             Mockito.when(userRepository.findById(testUserId)).thenReturn(Mono.just(testUser));
-            Mockito.when(jwtServiceImpl.generateAccessToken(testUser)).thenReturn(Mono.just("access-token-123"));
-            Mockito.when(refreshTokenServiceImpl.createRefreshToken(testUser)).thenReturn(Mono.just("refresh-token-456"));
+      Mockito.when(jwtServiceImpl.generateAccessToken(testUser))
+          .thenReturn(Mono.just("access-token-123"));
+      Mockito.when(refreshTokenServiceImpl.createRefreshToken(testUser))
+          .thenReturn(Mono.just("refresh-token-456"));
             Mockito.when(jwtServiceImpl.getExpiresIn()).thenReturn(Mono.just(900L));
 
             StepVerifier.create(authServiceImpl.login(email, password))
@@ -247,7 +321,8 @@ class AuthServiceImplTest {
                     .verifyComplete();
 
             Mockito.verify(userRepository).findByEmail(email);
-            Mockito.verify(credentialRepository).findByUserIdAndCredentialType(testUserId, CredentialType.PASSWORD);
+      Mockito.verify(credentialRepository, Mockito.times(2))
+          .findByUserIdAndCredentialType(testUserId, CredentialType.PASSWORD);
             Mockito.verify(accountLockService).resolveLockState(testUser);
             Mockito.verify(passwordHashService).matches(testCredential, password);
             Mockito.verify(jwtServiceImpl).generateAccessToken(testUser);
@@ -271,8 +346,10 @@ class AuthServiceImplTest {
             Mockito.when(passwordHashService.matches(testCredential, password)).thenReturn(Mono.just(true));
             Mockito.when(credentialRepository.save(testCredential)).thenReturn(Mono.just(testCredential));
             Mockito.when(userRepository.findById(testUserId)).thenReturn(Mono.just(testUser));
-            Mockito.when(jwtServiceImpl.generateAccessToken(testUser)).thenReturn(Mono.just("access-token-123"));
-            Mockito.when(refreshTokenServiceImpl.createRefreshToken(testUser)).thenReturn(Mono.just("refresh-token-456"));
+      Mockito.when(jwtServiceImpl.generateAccessToken(testUser))
+          .thenReturn(Mono.just("access-token-123"));
+      Mockito.when(refreshTokenServiceImpl.createRefreshToken(testUser))
+          .thenReturn(Mono.just("refresh-token-456"));
             Mockito.when(jwtServiceImpl.getExpiresIn()).thenReturn(Mono.just(900L));
 
             // When & Then
@@ -518,9 +595,9 @@ class AuthServiceImplTest {
     @DisplayName("Locked Account Tests")
     class LockedAccountTests {
 
-        @Test
-        @DisplayName("login: LOCKED с истёкшим окном → resolveLockState вернул ACTIVE → логин успешен")
-        void login_lockedExpiredWindow_loginSucceeds() {
+    @Test
+    @DisplayName("login: LOCKED с истёкшим окном → resolveLockState вернул ACTIVE → логин успешен")
+    void login_lockedExpiredWindow_loginSucceeds() {
             String email = "test@example.com";
             String password = "correctPassword";
 
@@ -543,8 +620,9 @@ class AuthServiceImplTest {
             //  значит needUserSave=false в resetFailedAttempts, save не нужен.
             //  Раньше висел UnnecessaryStubbingException в strict-Mockito.
             Mockito.when(userRepository.findById(testUserId)).thenReturn(Mono.just(refreshed));
-            Mockito.when(jwtServiceImpl.generateAccessToken(refreshed)).thenReturn(Mono.just("access"));
-            Mockito.when(refreshTokenServiceImpl.createRefreshToken(refreshed)).thenReturn(Mono.just("refresh"));
+      Mockito.when(jwtServiceImpl.generateAccessToken(refreshed)).thenReturn(Mono.just("access"));
+      Mockito.when(refreshTokenServiceImpl.createRefreshToken(refreshed))
+          .thenReturn(Mono.just("refresh"));
             Mockito.when(jwtServiceImpl.getExpiresIn()).thenReturn(Mono.just(900L));
 
             StepVerifier.create(authServiceImpl.login(email, password))
@@ -552,9 +630,10 @@ class AuthServiceImplTest {
                     .verifyComplete();
         }
 
-        @Test
-        @DisplayName("validateAccessToken: LOCKED с активным окном → UserContext (access-токен не отзывается)")
-        void validateAccessToken_lockedActiveWindow_returnsContext() {
+    @Test
+    @DisplayName(
+        "validateAccessToken: LOCKED с активным окном → UserContext (access-токен не отзывается)")
+    void validateAccessToken_lockedActiveWindow_returnsContext() {
             Claims claims = Mockito.mock(Claims.class);
             User locked = testUser.toBuilder()
                     .status(UserStatus.LOCKED)
@@ -570,9 +649,10 @@ class AuthServiceImplTest {
                     .verifyComplete();
         }
 
-        @Test
-        @DisplayName("validateAccessToken: LOCKED с истёкшим окном → access-токен работает, UserContext")
-        void validateAccessToken_lockedExpiredWindow_returnsContext() {
+    @Test
+    @DisplayName(
+        "validateAccessToken: LOCKED с истёкшим окном → access-токен работает, UserContext")
+    void validateAccessToken_lockedExpiredWindow_returnsContext() {
             Claims claims = Mockito.mock(Claims.class);
             User lockedStale = testUser.toBuilder()
                     .status(UserStatus.LOCKED)
@@ -603,7 +683,8 @@ class AuthServiceImplTest {
             Mockito.when(refreshTokenServiceImpl.validateAndRotate(refreshToken))
                     .thenReturn(Mono.just(testRefreshTokenResponse));
             Mockito.when(userRepository.findById(testUserId)).thenReturn(Mono.just(testUser));
-            Mockito.when(jwtServiceImpl.generateAccessToken(testUser)).thenReturn(Mono.just("new-access-token-123"));
+      Mockito.when(jwtServiceImpl.generateAccessToken(testUser))
+          .thenReturn(Mono.just("new-access-token-123"));
             Mockito.when(jwtServiceImpl.getExpiresIn()).thenReturn(Mono.just(900L));
 
             // When & Then
@@ -626,8 +707,11 @@ class AuthServiceImplTest {
             // Given
             String invalidRefreshToken = "invalid-refresh-token";
 
-            Mockito.when(refreshTokenServiceImpl.validateAndRotate(invalidRefreshToken))
-                    .thenReturn(Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid or expired refresh token")));
+      Mockito.when(refreshTokenServiceImpl.validateAndRotate(invalidRefreshToken))
+          .thenReturn(
+              Mono.error(
+                  new DomainException(
+                      DomainStatus.UNAUTHENTICATED, "Invalid or expired refresh token")));
 
             // When & Then
             StepVerifier.create(authServiceImpl.refresh(invalidRefreshToken))
@@ -653,7 +737,8 @@ class AuthServiceImplTest {
                     .tokenHash("hash")
                     .build();
 
-            RefreshTokenResponseDto responseDto = new RefreshTokenResponseDto(refreshTokenEntity, "new-token");
+      RefreshTokenResponseDto responseDto =
+          new RefreshTokenResponseDto(refreshTokenEntity, "new-token");
 
             Mockito.when(refreshTokenServiceImpl.validateAndRotate(refreshToken))
                     .thenReturn(Mono.just(responseDto));
@@ -676,9 +761,10 @@ class AuthServiceImplTest {
         void shouldPropagateUnauthenticatedFromRotateForLockedUser() {
             String refreshToken = "valid-refresh-token";
 
-            // Внутри validateAndRotate лок/статус проверяются — здесь мокаем итоговый отказ
-            Mockito.when(refreshTokenServiceImpl.validateAndRotate(refreshToken))
-                    .thenReturn(Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")));
+      // Внутри validateAndRotate лок/статус проверяются — здесь мокаем итоговый отказ
+      Mockito.when(refreshTokenServiceImpl.validateAndRotate(refreshToken))
+          .thenReturn(
+              Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid credentials")));
 
             StepVerifier.create(authServiceImpl.refresh(refreshToken))
                     .expectErrorMatches(e ->
@@ -1114,8 +1200,9 @@ class AuthServiceImplTest {
             // Given
             String invalidToken = "invalid.jwt.token";
 
-            Mockito.when(jwtValidator.validate(invalidToken))
-                    .thenReturn(Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid JWT token")));
+      Mockito.when(jwtValidator.validate(invalidToken))
+          .thenReturn(
+              Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid JWT token")));
 
             // When & Then
             StepVerifier.create(authServiceImpl.validateAccessToken(invalidToken))
@@ -1136,8 +1223,9 @@ class AuthServiceImplTest {
             // Given
             String expiredToken = "expired.jwt.token";
 
-            Mockito.when(jwtValidator.validate(expiredToken))
-                    .thenReturn(Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "JWT token expired")));
+      Mockito.when(jwtValidator.validate(expiredToken))
+          .thenReturn(
+              Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "JWT token expired")));
 
             // When & Then
             StepVerifier.create(authServiceImpl.validateAccessToken(expiredToken))

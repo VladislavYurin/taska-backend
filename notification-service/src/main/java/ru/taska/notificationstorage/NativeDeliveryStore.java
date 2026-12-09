@@ -49,7 +49,8 @@ public final class NativeDeliveryStore {
       boolean accepted,
       Long replyChat,
       String replyText,
-      String bot) {}
+      String bot,
+      String notificationType) {}
 
   private final TenantTransactionExecutor tenants;
   private final DatabaseClient global;
@@ -121,7 +122,9 @@ public final class NativeDeliveryStore {
                       + " WHERE d.id=due.id RETURNING d.*"
                       + (q == Queue.ACCOUNT
                           ? ",(SELECT source_event_id FROM taska.account_notifications WHERE"
-                              + " id=d.notification_id) AS origin_event_id"
+                              + " id=d.notification_id) AS origin_event_id,(SELECT"
+                              + " notification_type FROM taska.account_notifications WHERE"
+                              + " id=d.notification_id) AS account_kind"
                           : ""));
           if (q.tenant) s = s.bind("tenant", tenant);
           return cleanup
@@ -377,10 +380,14 @@ public final class NativeDeliveryStore {
                           + q.table
                           + "("
                           + (q.tenant ? "tenant_id," : "")
-                          + "producer_service,source_event_id,identity_id,secret_ref,purpose,payload_hash,expires_at)"
+                          + "producer_service,source_event_id,identity_id,secret_ref,purpose,payload_hash,expires_at"
+                          + (q == Queue.PRIVATE_ACCOUNT ? ",channel" : "")
+                          + ")"
                           + " VALUES("
                           + (q.tenant ? ":t," : "")
-                          + ":p,:e,:identity,:ref,:purpose,:hash,:expires) ON CONFLICT DO NOTHING")
+                          + ":p,:e,:identity,:ref,:purpose,:hash,:expires"
+                          + (q == Queue.PRIVATE_ACCOUNT ? ",:channel" : "")
+                          + ") ON CONFLICT DO NOTHING")
                   .bind("p", producer)
                   .bind("e", UUID.fromString(r.getEventId()))
                   .bind("identity", UUID.fromString(r.getIdentityId()))
@@ -388,6 +395,8 @@ public final class NativeDeliveryStore {
                   .bind("purpose", r.getPurpose().name())
                   .bind("hash", hash)
                   .bind("expires", at(Instant.parse(r.getExpiresAt())));
+          if (q == Queue.PRIVATE_ACCOUNT)
+            s = s.bind("channel", r.getChannel().isEmpty() ? "EMAIL" : r.getChannel());
           if (q.tenant) s = s.bind("t", tenant);
           var read =
               db.sql(
@@ -434,7 +443,9 @@ public final class NativeDeliveryStore {
         p ? null : r.get("user_id", UUID.class),
         t ? r.get("project_id", UUID.class) : null,
         t ? r.get("issue_id", UUID.class) : null,
-        p ? "EMAIL" : r.get("channel", String.class),
+        q == Queue.PRIVATE_ACCOUNT
+            ? r.get("channel", String.class)
+            : p ? "EMAIL" : r.get("channel", String.class),
         r.get("purpose", String.class),
         !p && r.get("contact_version", Long.class) != null
             ? r.get("contact_version", Long.class)
@@ -448,7 +459,8 @@ public final class NativeDeliveryStore {
         r.get("accepted_at", OffsetDateTime.class) != null,
         a ? r.get("reply_chat_id", Long.class) : null,
         a ? r.get("reply_text", String.class) : null,
-        a ? r.get("bot_username", String.class) : null);
+        a ? r.get("bot_username", String.class) : null,
+        a ? r.get("account_kind", String.class) : null);
   }
 
   static Instant time(io.r2dbc.spi.Row r, String name) {

@@ -30,6 +30,8 @@ message NotificationAdmission {
   int32 inbox_created = 2;
   int32 delivery_requests_created = 3;
   string accepted_at = 4;
+  optional string mandatory_inbox_id = 5;
+  optional string inbox_created_at = 6;
 }
 message CreateOwnerNoticeRequest {
   RequestContext context = 100;
@@ -43,6 +45,8 @@ message CreateOwnerNoticeRequest {
     PURPOSE_PAYMENT_STATUS = 3;
   }
   PurposeValue purpose = 4;
+  // Billing terms use a stable current-owner command. owner_user_id must be empty.
+  bool resolve_current_owner = 5;
 }
 service NotificationIngressService {
   rpc PublishTenantEvent(NotificationEventRequest) returns (NotificationAdmission);
@@ -58,6 +62,9 @@ enum PrivateDeliveryPurpose {
   ACCOUNT_RECOVERY = 3;
   ACCOUNT_CONFIRMATION = 4;
   ADMIN_LOGIN = 5;
+  CHANGE_EMAIL = 6;
+  EMAIL_CHANGE_SECURITY = 7;
+  DELETE_ACCOUNT = 8;
 }
 message EnqueuePrivateDeliveryRequest {
   RequestContext context = 100;
@@ -66,6 +73,7 @@ message EnqueuePrivateDeliveryRequest {
   string secret_ref = 3; // producer-owned opaque UUID
   PrivateDeliveryPurpose purpose = 4;
   string expires_at = 5;
+  string channel = 6; // empty is EMAIL for existing producers
 }
 message PrivateDeliveryReceipt {
   string delivery_id = 1;
@@ -101,6 +109,10 @@ message PreparedPrivateDelivery {
   string valid_until = 8; // short authority lease, at most five seconds from preparation
   string expires_at = 9;
   string email = 10;
+  string action_url = 12; // optional producer-owned HTTPS recovery link, same private boundary
+  string channel = 13; // empty is EMAIL for existing producers
+  string user_id = 14; // global binding owner for TELEGRAM only
+  string binding_version = 15;
   string secret = 11; // raw token/code only on this private channel, held in memory
 }
 service PrivateDeliverySourceService {

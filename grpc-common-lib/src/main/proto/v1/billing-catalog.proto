@@ -91,6 +91,21 @@ message Subscription {
   optional string scheduled_plan_version_id = 8;
   optional string scheduled_effective_at = 9;
   AutopayStateValue autopay_state = 10;
+  // Next mandatory catalog change; independent of a voluntary scheduled plan selection.
+  optional PlanTermsNotice announced_terms = 11;
+  optional PlanVersion current_terms = 12;
+}
+
+message PlanTermsNotice {
+  enum SourceValue { SOURCE_UNSPECIFIED = 0; SOURCE_CATALOG_NOTICE = 1; }
+  enum StateValue { STATE_UNSPECIFIED = 0; STATE_PENDING_INBOX = 1; STATE_NOTICE_CREATED = 2; }
+  string id = 1;
+  PlanVersion plan = 2;
+  optional string inbox_created_at = 3;
+  optional string effective_at = 4;
+  StateValue state = 5;
+  int64 warning_seconds = 6;
+  SourceValue source = 7;
 }
 
 message SubscriptionPeriod {

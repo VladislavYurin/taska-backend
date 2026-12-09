@@ -51,6 +51,7 @@ public final class TaskaEventRegistry {
             EventType.USER_SIGNUP_EXISTING_ACCOUNT,
             EventType.USER_ACTIVATED,
             EventType.USER_EMAIL_CHANGED,
+            EventType.USER_PASSWORD_CHANGED,
             EventType.USER_BLOCKED,
             EventType.USER_UNBLOCKED,
             EventType.PERSONAL_ACCESS_TOKEN_CREATED,

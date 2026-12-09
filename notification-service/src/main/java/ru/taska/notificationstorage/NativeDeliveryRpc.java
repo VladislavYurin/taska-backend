@@ -70,9 +70,16 @@ public class NativeDeliveryRpc
                       : Set.of(
                               PrivateDeliveryPurpose.ACCOUNT_RECOVERY,
                               PrivateDeliveryPurpose.ACCOUNT_CONFIRMATION,
-                              PrivateDeliveryPurpose.ADMIN_LOGIN)
+                              PrivateDeliveryPurpose.ADMIN_LOGIN,
+                              PrivateDeliveryPurpose.CHANGE_EMAIL,
+                              PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY,
+                              PrivateDeliveryPurpose.DELETE_ACCOUNT)
                           .contains(r.getPurpose());
-              if (!valid) throw invalid();
+              String channel = r.getChannel().isEmpty() ? "EMAIL" : r.getChannel();
+              if (!valid
+                  || !Set.of("EMAIL", "TELEGRAM").contains(channel)
+                  || channel.equals("TELEGRAM")
+                      && r.getPurpose() != PrivateDeliveryPurpose.DELETE_ACCOUNT) throw invalid();
               String producer = tenant ? "tenant-service" : "auth-service";
               return NativeDeliveryWorker.authority(
                       tenant,
@@ -95,7 +102,10 @@ public class NativeDeliveryRpc
                                       r.getIdentityId(),
                                       r.getSecretRef(),
                                       r.getPurpose().name(),
-                                      r.getExpiresAt()))));
+                                      r.getExpiresAt()
+                                          + (r.getPurpose() == PrivateDeliveryPurpose.DELETE_ACCOUNT
+                                              ? "\n" + channel
+                                              : "")))));
             })
         .onErrorMap(IllegalArgumentException.class, e -> invalid())
         .onErrorMap(java.time.format.DateTimeParseException.class, e -> invalid());

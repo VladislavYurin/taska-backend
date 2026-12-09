@@ -33,6 +33,14 @@ public final class TenantRestViews {
           Map.entry(
               "PlanVersion",
               "kind id code version name price period limits capabilities state published_at"),
+          Map.entry(
+              "Subscription",
+              "tenant_id plan_version_id version current_period_id paid_through anchor_day"
+                  + " renewal_cancelled scheduled_plan_version_id scheduled_effective_at"
+                  + " autopay_state announced_terms current_terms"),
+          Map.entry(
+              "PlanTermsNotice",
+              "id plan inbox_created_at effective_at state warning_seconds source"),
           Map.entry("Money", "amount_minor currency exponent"),
           Map.entry("QuotaLimit", "kind limit unlimited"),
           Map.entry(

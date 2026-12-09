@@ -208,6 +208,43 @@ public class NativeNotificationPolicy {
         .onErrorMap(error -> unavailable());
   }
 
+  public record CurrentOwner(UUID user, Instant until) {}
+
+  public Mono<CurrentOwner> currentTermsOwner(UUID tenant) {
+    return reads
+        .service(
+            "BILLING_PLAN_TERMS",
+            "tenant-service",
+            PlanTermsOwnerServiceGrpc.getGetOwnerMethod().getFullMethodName(),
+            "getPlanTermsOwner",
+            tenant,
+            Set.of("notifications:owner"),
+            c ->
+                PlanTermsOwnerRequest.newBuilder()
+                    .setContext(c)
+                    .setTenantId(tenant.toString())
+                    .build(),
+            (q, auth) ->
+                ReactorPlanTermsOwnerServiceGrpc.newReactorStub(reads.channel("tenant-service"))
+                    .withDeadlineAfter(5, java.util.concurrent.TimeUnit.SECONDS)
+                    .withInterceptors(auth)
+                    .getOwner(q))
+        .map(
+            reply -> {
+              UUID owner = PlanTermsAuthority.uuid(reply.getOwnerId());
+              Instant until = Instant.parse(reply.getValidUntil());
+              Instant now = Instant.now();
+              if (!tenant.toString().equals(reply.getTenantId())
+                  || !positive(reply.getOwnerVersion())
+                  || reply.getLifecycle() == Tenant.LifecycleValue.LIFECYCLE_UNSPECIFIED
+                  || reply.getLifecycle() == Tenant.LifecycleValue.LIFECYCLE_DELETED
+                  || !now.isBefore(until)
+                  || until.isAfter(now.plusSeconds(5))) throw unavailable();
+              return new CurrentOwner(owner, until);
+            })
+        .onErrorMap(error -> unavailable());
+  }
+
   static Set<UUID> subset(Collection<UUID> requested, List<String> response) {
     var result = new HashSet<UUID>();
     for (String text : response) {

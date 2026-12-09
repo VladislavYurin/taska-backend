@@ -22,9 +22,7 @@ import ru.taska.filter.GatewayRequestExecutor;
 import ru.taska.service.TenantManagementClient;
 import ru.taska.service.TenantRestViews;
 
-/**
- * Публичные операции компаний и веб-сессий.
- */
+/** Публичные операции компаний, подписок и веб-сессий. */
 @RestController
 public class TenantManagementController {
   private final GatewayRequestExecutor executor;
@@ -228,6 +226,12 @@ public class TenantManagementController {
       @PathVariable UUID tenantId, @PathVariable UUID projectId, ServerWebExchange e) {
     return response(
         e, 200, EndpointSecurity.PROTECTED, c -> client.projectQuota(tenantId, projectId, c));
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/subscription")
+  public Mono<ResponseEntity<Object>> subscription(
+      @PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PROTECTED, c -> client.subscription(tenantId, c));
   }
 
   @GetMapping("/api/v1/tenants/{tenantId}/billing/entitlement")

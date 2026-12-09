@@ -6,6 +6,7 @@ info:
       invitationsListAndCreate: TAS-335
       invitationsAcceptAndPreview: TAS-336
       invitationsResendAndRevoke: TAS-339
+    subsequentOperations:
       passwordRecovery: TAS-327
   title: Taska API Gateway Contract
   version: 1.0.0
@@ -25,6 +26,448 @@ servers:
     description: Current host
 
 paths:
+  "/api/v1/account/deletion-prerequisites":
+    get:
+      operationId: getAccountDeletionPrerequisites
+      summary: getAccountDeletionPrerequisites
+      tags:
+      - Account
+      x-pat-scope: session
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas:
+      - TAS-461
+      description: 'Текущая собственная web-сессия. Проверяются все компании: ownership
+        раньше последнего ACTIVE TENANT_ADMIN. DELETING и AUTO_CLOSED блокируют; OWNER_CANCELLED
+        и DELETED не блокируют. Чужие pause/block/dispute не блокируют личную операцию. policyReady учитывает ключи account security, dispatch и настройку доступной доставки.
+        До эффектов отсутствие настройки даёт 503 POLICY_NOT_CONFIGURED с details.outcome NOT_APPLIED;
+        неопределённый результат либо принятый intent — DEPENDENCY_UNAVAILABLE с outcome UNKNOWN.
+        Каждый 503 удаления содержит outcome UNKNOWN или NOT_APPLIED. TELEGRAM не содержит maskedDestination;
+        EMAIL содержит маску адреса. PROVISIONING имеет пустые resolutions; CANCEL_CREATION только для PAID
+        AWAITING_PAYMENT/AUTO_CLOSED без первого платежа. ACCOUNT_DELETING означает уже принятое удаление.'
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AccountDeletionPrerequisitesDto"
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '409':
+          "$ref": "#/components/responses/ErrorResponse"
+        '422':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+        '504':
+          "$ref": "#/components/responses/ErrorResponse"
+  "/api/v1/account/deletion-challenges":
+    post:
+      operationId: createAccountDeletionChallenge
+      summary: createAccountDeletionChallenge
+      tags:
+      - Account
+      x-pat-scope: session
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas:
+      - TAS-461
+      description: 'Текущая собственная web-сессия. Проверяются все компании: ownership
+        раньше последнего ACTIVE TENANT_ADMIN. DELETING и AUTO_CLOSED блокируют; OWNER_CANCELLED
+        и DELETED не блокируют. Чужие pause/block/dispute не блокируют личную операцию.
+        DELETE_ACCOUNT: 8 цифр, TTL 10 минут, 5 попыток. EMAIL — verified email; TELEGRAM
+        — прежняя глобальная привязка. Без fallback при изменении назначения. Новый
+        challenge отменяет прежний; start не чаще 60 секунд, 5/min/IP, 10/hour/account.
+        Неверный код — 400 с violations.code; пятая ошибка/expiry — 422; чужой/использованный/заменённый
+        challenge — 404. policyReady учитывает ключи account security, dispatch и настройку доступной доставки.
+        До эффектов отсутствие настройки даёт 503 POLICY_NOT_CONFIGURED с details.outcome NOT_APPLIED;
+        неопределённый результат либо принятый intent — DEPENDENCY_UNAVAILABLE с outcome UNKNOWN.
+        Каждый 503 удаления содержит outcome UNKNOWN или NOT_APPLIED. TELEGRAM не содержит maskedDestination;
+        EMAIL содержит маску адреса. PROVISIONING имеет пустые resolutions; CANCEL_CREATION только для PAID
+        AWAITING_PAYMENT/AUTO_CLOSED без первого платежа. ACCOUNT_DELETING означает уже принятое удаление.'
+      security:
+      - bearerAuth: []
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AccountDeletionChallengeDto"
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '409':
+          "$ref": "#/components/responses/ErrorResponse"
+        '422':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+        '504':
+          "$ref": "#/components/responses/ErrorResponse"
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/AccountDeletionStartRequestDto"
+  "/api/v1/account/deletion":
+    post:
+      operationId: deleteAccount
+      summary: deleteAccount
+      tags:
+      - Account
+      x-pat-scope: session
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas:
+      - TAS-461
+      description: 'Текущая собственная web-сессия. Проверяются все компании: ownership
+        раньше последнего ACTIVE TENANT_ADMIN. DELETING и AUTO_CLOSED блокируют; OWNER_CANCELLED
+        и DELETED не блокируют. Чужие pause/block/dispute не блокируют личную операцию.
+        DELETE_ACCOUNT: 8 цифр, TTL 10 минут, 5 попыток. EMAIL — verified email; TELEGRAM
+        — прежняя глобальная привязка. Без fallback при изменении назначения. Новый
+        challenge отменяет прежний; start не чаще 60 секунд, 5/min/IP, 10/hour/account.
+        Неверный код — 400 с violations.code; пятая ошибка/expiry — 422; чужой/использованный/заменённый
+        challenge — 404. 202 только после fence, полного recheck и атомарного tombstone/отзыва
+        доступа. RUNNING означает закрытый доступ и продолжающуюся очистку TAS-494/496/520.
+        После отсутствия ответа или 408/5xx/504 повторите исходный bearer/body с прежним
+        либо новым Idempotency-Key: 24 часа возвращается та же операция. После принятого intent изменённый code с тем же bearer даёт 409 ACCOUNT_DELETING; другой bearer той же проверенной текущей identity также даёт 409 ACCOUNT_DELETING. Чужой/непроверяемый другой bearer — 404 RESOURCE_NOT_FOUND. Для неверной попытки до intent изменённый body с прежним ключом — 409 IDEMPOTENCY_CONFLICT. Данные действующих компаний не удаляются. D253:
+        активные копии ≤30 дней, backups ≤35 дней от capture; ответ не подтверждает
+        физическое стирание. Операторские финансовые документы — TAS-482; rollout —
+        TAS-553. policyReady учитывает ключи account security, dispatch и настройку доступной доставки.
+        До эффектов отсутствие настройки даёт 503 POLICY_NOT_CONFIGURED с details.outcome NOT_APPLIED;
+        неопределённый результат либо принятый intent — DEPENDENCY_UNAVAILABLE с outcome UNKNOWN.
+        Каждый 503 удаления содержит outcome UNKNOWN или NOT_APPLIED. TELEGRAM не содержит maskedDestination;
+        EMAIL содержит маску адреса. PROVISIONING имеет пустые resolutions; CANCEL_CREATION только для PAID
+        AWAITING_PAYMENT/AUTO_CLOSED без первого платежа. ACCOUNT_DELETING означает уже принятое удаление.'
+      security:
+      - bearerAuth: []
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/OperationDto"
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '409':
+          "$ref": "#/components/responses/ErrorResponse"
+        '422':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+        '504':
+          "$ref": "#/components/responses/ErrorResponse"
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/AccountDeletionConfirmRequestDto"
+  /api/v1/account/email-changes:
+    post:
+      operationId: requestAccountEmailChange
+      summary: requestAccountEmailChange
+      tags: [Account]
+      x-pat-scope: session
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas: [TAS-479]
+      description: >-
+        Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
+        Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
+        Аккаунт без PASSWORD с устаревшей/неподходящей сессией получает 403 REAUTHENTICATION_REQUIRED.
+        Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        details.violation и violations.code различают REQUIRED (пусто), FORMAT (формат), MISMATCH (пароль/код), REAUTH_REQUIRED (нужен повторный вход).
+        TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
+        пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
+        Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний resend — 429 RATE_LIMITED с точным оставшимся Retry-After (округление вверх до секунды);
+        исчерпанный — 429 RATE_LIMITED с details.reason RESEND_LIMIT без Retry-After. Challenge включает resendsRemaining (0–3).
+        Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
+        Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailChangeStartRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmailChangeChallenge'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/EmailChangeRateLimit'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+        '504':
+          $ref: '#/components/responses/ErrorResponse'
+  /api/v1/account/email-changes/confirm:
+    post:
+      operationId: confirmAccountEmailChange
+      summary: confirmAccountEmailChange
+      tags: [Account]
+      x-pat-scope: session
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas: [TAS-479]
+      description: >-
+        Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
+        Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
+        Аккаунт без PASSWORD с устаревшей/неподходящей сессией получает 403 REAUTHENTICATION_REQUIRED.
+        Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        details.violation и violations.code различают REQUIRED (пусто), FORMAT (формат), MISMATCH (пароль/код), REAUTH_REQUIRED (нужен повторный вход).
+        TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
+        пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
+        Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний resend — 429 RATE_LIMITED с точным оставшимся Retry-After (округление вверх до секунды);
+        исчерпанный — 429 RATE_LIMITED с details.reason RESEND_LIMIT без Retry-After. Challenge включает resendsRemaining (0–3).
+        Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
+        Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailChangeCompleteRequest'
+      responses:
+        '204':
+          description: Success
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/EmailChangeRateLimit'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+        '504':
+          $ref: '#/components/responses/ErrorResponse'
+  /api/v1/account/email-changes/{challengeId}/resend:
+    post:
+      operationId: resendAccountEmailChange
+      summary: resendAccountEmailChange
+      tags: [Account]
+      x-pat-scope: session
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas: [TAS-479]
+      description: >-
+        Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
+        Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
+        Аккаунт без PASSWORD с устаревшей/неподходящей сессией получает 403 REAUTHENTICATION_REQUIRED.
+        Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        details.violation и violations.code различают REQUIRED (пусто), FORMAT (формат), MISMATCH (пароль/код), REAUTH_REQUIRED (нужен повторный вход).
+        TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
+        пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
+        Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний resend — 429 RATE_LIMITED с точным оставшимся Retry-After (округление вверх до секунды);
+        исчерпанный — 429 RATE_LIMITED с details.reason RESEND_LIMIT без Retry-After. Challenge включает resendsRemaining (0–3).
+        Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
+        Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      - name: challengeId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmailChangeChallenge'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/EmailChangeRateLimit'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+        '504':
+          $ref: '#/components/responses/ErrorResponse'
+  /api/v1/auth/password-recovery:
+    post:
+      operationId: requestPasswordRecovery
+      description: >-
+        Независимый от компании запрос. Одинаковый 202 для неизвестного, заблокированного и активного email.
+        IP limit 10/minute; email suppression 3/hour также учитывает неизвестные адреса. Повтор key/body сохраняет результат 24h.
+        Письмо отправляется асинхронно; ответ не содержит proof или признака существования аккаунта.
+      x-pat-scope: public
+      summary: requestPasswordRecovery
+      tags:
+      - PasswordRecovery
+      x-policy: PUBLIC_AUTH
+      x-implementation-tas:
+      - TAS-327
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryAcknowledgement'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetStartRequest'
+  /api/v1/auth/password-recovery/complete:
+    post:
+      operationId: completePasswordRecovery
+      description: >-
+        IP limit 30/minute, включая invalid/replay; gateway учитывает только доверенные proxy hops.
+        Одноразовый proof ACCOUNT_RECOVERY действует 30 минут. Устанавливает пароль и отзывает все web/tenant/refresh сессии аккаунта,
+        не изменяя memberships и роли; новую сессию не выдаёт. Invalid/expired/used/invite proof: 422 CONFIRMATION_EXPIRED.
+        Потерянный ответ: тот же token/Idempotency-Key/newPassword возвращает 204 в течение 24h без повторного сброса;
+        другое тело с тем же key: 409 IDEMPOTENCY_CONFLICT. Новый key с использованным proof: 422.
+        Обычный PasswordValidator: default min8/max128 code points, upper/digit/special, максимум72 UTF-8 bytes BCrypt.
+      x-pat-scope: public
+      summary: completePasswordRecovery
+      tags:
+      - PasswordRecovery
+      x-policy: RESET_BEARER_LIMITED
+      x-implementation-tas:
+      - TAS-327
+      responses:
+        '204':
+          description: Success
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetCompleteRequest'
   /api/v1/auth/tenant-oauth-consents:
     post:
       operationId: approveTenantOAuthGrant
@@ -1703,7 +2146,7 @@ paths:
           schema:
             type: string
       responses:
-        200:
+        '200':
           description: New response
           headers:
             X-Request-Id:
@@ -6267,6 +6710,47 @@ paths:
           default: 50
       x-pat-scope: read
 
+  "/api/v1/tenants/{tenantId}/billing/subscription":
+    get:
+      operationId: getSubscription
+      x-tas-483-ready-contract: >-
+        Current tenant-bound owner or explicitly scoped administrator, verified through primary authority. Current and announced conditions are separate; financial history remains immutable.
+      summary: getSubscription
+      tags:
+      - Tenant Management
+      x-policy: OWNER_OR_ADMIN_READ
+      x-implementation-tas:
+      - TAS-483
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/SubscriptionDto"
+        '400':
+          "$ref": "#/components/responses/ErrorResponse"
+        '401':
+          "$ref": "#/components/responses/ErrorResponse"
+        '403':
+          "$ref": "#/components/responses/ErrorResponse"
+        '404':
+          "$ref": "#/components/responses/ErrorResponse"
+        '429':
+          "$ref": "#/components/responses/ErrorResponse"
+        '503':
+          "$ref": "#/components/responses/ErrorResponse"
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      x-pat-scope: read
+
   "/api/v1/tenants/{tenantId}/billing/entitlement":
     get:
       operationId: getEntitlement
@@ -6386,6 +6870,16 @@ components:
       description: Версия содержимого ответа для условного запроса через If-None-Match
 
   responses:
+    EmailChangeRateLimit:
+      description: Cooldown or resend budget exhausted. details.reason RESEND_LIMIT has no Retry-After; other rate limits carry the remaining wait.
+      headers:
+        Retry-After:
+          description: Optional wait in seconds, rounded up; absent for RESEND_LIMIT.
+          schema: {type: integer, minimum: 1, maximum: 60}
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/RestErrorResponse'
     ErrorResponse:
       description: Единая схема ошибки гейтвея; формат и коды определяет контракт операции.
       headers:
@@ -6451,6 +6945,224 @@ components:
             $ref: '#/components/schemas/RestErrorResponse'
 
   schemas:
+    EmailChangeStartRequest:
+      type: object
+      additionalProperties: false
+      required: [newEmail]
+      properties:
+        newEmail: {type: string, format: email, maxLength: 320}
+        currentPassword:
+          type: string
+          minLength: 1
+          maxLength: 512
+          writeOnly: true
+          description: Обязательно при наличии PASSWORD credential, включая social session.
+    EmailChangeCompleteRequest:
+      type: object
+      additionalProperties: false
+      required: [challengeId, code]
+      properties:
+        challengeId: {type: string, format: uuid}
+        code: {type: string, minLength: 8, maxLength: 8, pattern: '^[0-9]{8}$', writeOnly: true}
+    AccountDeletionPrerequisitesDto:
+      type: object
+      additionalProperties: false
+      properties:
+        allowed:
+          type: boolean
+        ownedTenantIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          maxItems: 1000
+        lastAdminTenantIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          maxItems: 1000
+        policyReady:
+          type: boolean
+          description: Key ring, auth dispatch and at least one configured available delivery channel; not external provider health.
+        ownedTenantCount:
+          type: string
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+          maxLength: 19
+        lastAdminTenantCount:
+          type: string
+          pattern: "^(0|[1-9][0-9]{0,18})$"
+          maxLength: 19
+        hasMore:
+          type: boolean
+        reason:
+          type: string
+          maxLength: 64
+          enum:
+          - ''
+          - OWNER_MEMBERSHIP_PROTECTED
+          - LAST_ADMIN
+          - ACCOUNT_DELETING
+          - INVALID_STATE
+          - POLICY_NOT_CONFIGURED
+        channels:
+          type: array
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - channel
+            properties:
+              channel:
+                type: string
+                enum:
+                - EMAIL
+                - TELEGRAM
+              maskedDestination:
+                type: string
+                minLength: 1
+                maxLength: 323
+        ownedTenants:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - id
+            - name
+            - lifecycle
+            - resolutions
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+                maxLength: 128
+              lifecycle:
+                type: string
+                enum:
+                - PROVISIONING
+                - AWAITING_PAYMENT
+                - ACTIVE
+                - AUTO_CLOSED
+                - DELETING
+              resolutions:
+                type: array
+                maxItems: 3
+                items:
+                  type: string
+                  enum:
+                  - TRANSFER
+                  - DELETE
+                  - CANCEL_CREATION
+                  - WAIT_FOR_DELETION
+        lastAdminTenants:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - id
+            - name
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+                maxLength: 128
+      required:
+      - allowed
+      - ownedTenantIds
+      - lastAdminTenantIds
+      - policyReady
+      - ownedTenantCount
+      - lastAdminTenantCount
+      - hasMore
+      - reason
+      - channels
+      - ownedTenants
+      - lastAdminTenants
+      description: 'Текущая собственная web-сессия. Проверяются все компании: ownership
+        раньше последнего ACTIVE TENANT_ADMIN. DELETING и AUTO_CLOSED блокируют; OWNER_CANCELLED
+        и DELETED не блокируют. Чужие pause/block/dispute не блокируют личную операцию.
+        Counts are complete; samples are bounded to 1000.'
+    AccountDeletionStartRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        channel:
+          type: string
+          enum:
+          - EMAIL
+          - TELEGRAM
+      required:
+      - channel
+    AccountDeletionConfirmRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 8
+          maxLength: 8
+          pattern: "^[0-9]{8}$"
+          writeOnly: true
+        confirmed:
+          type: boolean
+          enum:
+          - true
+      required:
+      - challengeId
+      - code
+      - confirmed
+    AccountDeletionChallengeDto:
+      type: object
+      additionalProperties: false
+      required:
+      - challengeId
+      - purpose
+      - expiresAt
+      - delivery
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        purpose:
+          type: string
+          enum:
+          - DELETE_ACCOUNT
+        expiresAt:
+          type: string
+          format: date-time
+        delivery:
+          type: string
+          enum:
+          - EMAIL
+          - TELEGRAM
+        maskedDestination:
+          type: string
+          minLength: 1
+          maxLength: 323
+    EmailChangeChallenge:
+      type: object
+      additionalProperties: false
+      required: [challengeId, purpose, expiresAt, delivery, maskedDestination, retryAfterSeconds, resendsRemaining]
+      properties:
+        challengeId: {type: string, format: uuid}
+        purpose: {type: string, enum: [CHANGE_EMAIL]}
+        expiresAt: {type: string, format: date-time}
+        delivery: {type: string, enum: [EMAIL]}
+        maskedDestination: {type: string, minLength: 1, maxLength: 323}
+        retryAfterSeconds: {type: integer, minimum: 0, maximum: 60}
+        resendsRemaining: {type: integer, minimum: 0, maximum: 3}
     TenantOAuthConsentRequestDto:
       type: object
       additionalProperties: false
@@ -7013,6 +7725,89 @@ components:
       - createdAt
       - updatedAt
       x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    SubscriptionDto:
+      type: object
+      additionalProperties: false
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+        planVersionId:
+          type: string
+          format: uuid
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: ^(0|[1-9][0-9]{0,18})$
+        currentPeriodId:
+          type: string
+          format: uuid
+        paidThrough:
+          description: Exclusive end instant of current paid coverage. Absent for FREE and before first payment. Expired history may retain a past end; presence alone grants no access.
+          type: string
+          format: date-time
+        anchorDay:
+          type: integer
+          minimum: 1
+          maximum: 31
+        renewalCancelled:
+          type: boolean
+        scheduledPlanVersionId:
+          type: string
+          format: uuid
+        scheduledEffectiveAt:
+          type: string
+          format: date-time
+        autopayState:
+          type: string
+          enum:
+          - DISABLED
+          - CONSENTED
+          - SUSPENDED
+        announcedTerms:
+          $ref: '#/components/schemas/PlanTermsNoticeDto'
+        currentTerms:
+          $ref: '#/components/schemas/PlanVersionDto'
+      required:
+      - tenantId
+      - planVersionId
+      - version
+      - renewalCancelled
+      - autopayState
+    PlanTermsNoticeDto:
+      type: object
+      additionalProperties: false
+      description: Next mandatory catalog change. A missing effectiveAt means durable inbox or paid anchor is still pending.
+      properties:
+        source: {type: string, enum: [CATALOG_NOTICE], description: Catalog warning; voluntary changes use scheduled fields.}
+        id:
+          type: string
+          format: uuid
+        plan:
+          $ref: '#/components/schemas/PlanVersionDto'
+        state:
+          type: string
+          enum:
+          - PENDING_INBOX
+          - NOTICE_CREATED
+        warningSeconds:
+          type: integer
+          format: int64
+          minimum: 86400
+          maximum: 31536000
+        inboxCreatedAt:
+          type: string
+          format: date-time
+        effectiveAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - plan
+      - state
+      - warningSeconds
+
     PlanVersionDto:
       type: object
       additionalProperties: false
@@ -7288,6 +8083,10 @@ components:
         - DEPENDENCY_UNAVAILABLE
         - POLICY_NOT_CONFIGURED
         - VALIDATION_FAILED
+        - EMAIL_IN_USE
+        - OPERATOR_REQUIRED
+        - REAUTHENTICATION_REQUIRED
+        - ACCOUNT_DELETING
     TenantLifecycle:
       type: string
       enum: [PROVISIONING, AWAITING_PAYMENT, ACTIVE, AUTO_CLOSED, OWNER_CANCELLED, DELETING, DELETED]
@@ -7856,7 +8655,7 @@ components:
       type: object
       required: [status, returnTo]
       properties:
-        status: {type: string, x-extensible-enum: [SIGNED_IN, SIGNUP_REQUIRED]}
+        status: {type: string, x-extensible-enum: [SIGNED_IN, SIGNUP_REQUIRED, MFA_REQUIRED]}
         session:
           nullable: true
           allOf:
@@ -7865,6 +8664,9 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/OAuthSignupStateDto'
+        mfaChallenge:
+          $ref: '#/components/schemas/MfaChallengeDto'
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
         returnTo: {type: string}
     OAuthSignupStateDto:
       type: object
@@ -7923,6 +8725,46 @@ components:
           type: string
           format: date-time
 
+    PasswordResetStartRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+      required:
+      - email
+    DeliveryAcknowledgement:
+      type: object
+      additionalProperties: false
+      properties:
+        accepted:
+          type: boolean
+          enum:
+          - true
+        retryAfterSeconds:
+          type: integer
+          minimum: 0
+      required:
+      - accepted
+      - retryAfterSeconds
+      description: Same result for unknown/blocked/existing identities; no account enumeration.
+    PasswordResetCompleteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 32
+          maxLength: 512
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: Общий PasswordValidator; default upper/digit/special и максимум72 UTF-8 bytes BCrypt.
+      required:
+      - token
+      - newPassword
     PasswordByTokenRequestDto:
       type: object
       required: [token, newPassword]
@@ -7962,6 +8804,10 @@ components:
             - $ref: '#/components/schemas/AvatarDto'
           nullable: true
           description: Аватар текущего пользователя; null, если отсутствует или профиль временно недоступен (см. avatarUnavailable).
+        passwordSet:
+          type: boolean
+          nullable: true
+          description: Собственный актуальный PASSWORD credential в native web session; null означает недоступное обогащение. Directory не раскрывает это поле.
         avatarUnavailable:
           type: boolean
           default: false
@@ -8834,6 +9680,8 @@ components:
         - PERSONAL_ACCESS_TOKEN_CREATED
         - PERSONAL_ACCESS_TOKEN_REVOKED
         - BILLING_NOTICE
+        - PLAN_TERMS_NOTICE
+        - USER_PASSWORD_CHANGED
         - ISSUE_COMMENT_CREATED
         - ISSUE_COMMENT_UPDATED
         - ISSUE_COMMENT_DELETED
@@ -9468,11 +10316,25 @@ components:
           format: int64
           minimum: 0
 
+    FieldViolation:
+      description: REQUIRED — This field is required; FORMAT — Invalid format; MISMATCH — The value does not match; REAUTH_REQUIRED — Sign in again to continue. Older producers can return INVALID_VALUE. An absent required JSON member identifies that field with REQUIRED, including partially filled objects.
+      type: object
+      additionalProperties: false
+      required: [field, code, message]
+      properties:
+        field: {type: string, minLength: 1, maxLength: 200}
+        code: {type: string, minLength: 1, maxLength: 64}
+        message: {type: string, minLength: 1, maxLength: 300}
     RestErrorResponse:
       description: Ошибка API; details содержит необязательные машиночитаемые параметры ошибки.
       type: object
       required: [code, message]
       properties:
+        violations:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/FieldViolation'
         quota:
           $ref: '#/components/schemas/QuotaErrorDto'
         code:

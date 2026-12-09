@@ -381,4 +381,27 @@ class RefreshTokenServiceIntegrationConcurrentTest {
         Assertions.assertThat(oldToken1.getRevokedAt()).isNotNull();
         Assertions.assertThat(oldToken2.getRevokedAt()).isNotNull();
     }
+    @Test
+    void simultaneousUseOfOneRefreshCreatesOnlyOneCommittedSuccessor() {
+        String raw="owned-concurrent-"+UUID.randomUUID();
+        var original=createAndSaveToken(raw,userId);
+        long before=refreshTokenRepository.findAll().filter(t->userId.equals(t.getUserId())).count().block(Duration.ofSeconds(10));
+        var results=reactor.core.publisher.Flux.range(0,8).flatMap(index->
+            Mono.defer(()->refreshTokenService.validateAndRotate(raw))
+                .subscribeOn(reactor.core.scheduler.Schedulers.parallel())
+                .map(issued->"SUCCESS")
+                .onErrorResume(error->error instanceof DomainException domain && domain.getStatus()==DomainStatus.UNAUTHENTICATED
+                    ? Mono.just("REJECTED") : Mono.error(error)))
+            .collectList().block(Duration.ofSeconds(20));
+        Assertions.assertThat(results).hasSize(8);
+        Assertions.assertThat(results.stream().filter("SUCCESS"::equals).count()).isEqualTo(1);
+        Assertions.assertThat(results.stream().filter("REJECTED"::equals).count()).isEqualTo(7);
+        var rows=refreshTokenRepository.findAll().filter(t->userId.equals(t.getUserId())).collectList().block(Duration.ofSeconds(10));
+        Assertions.assertThat(rows).hasSize((int)before+1);
+        var consumed=rows.stream().filter(t->t.getId().equals(original.getId())).findFirst().orElseThrow();
+        Assertions.assertThat(consumed.getRevokedAt()).isNotNull();
+        Assertions.assertThat(consumed.getReplacedBy()).isNotNull();
+        Assertions.assertThat(rows.stream().filter(t->t.getId().equals(consumed.getReplacedBy()) && t.getRevokedAt()==null).count()).isEqualTo(1);
+    }
+
 }

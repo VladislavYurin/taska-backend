@@ -53,7 +53,7 @@ public final class AdminMfaStore {
     this.key = key.clone();
   }
 
-  Mono<MfaChallenge> start(UUID userId, long authVersion, UUID attemptId) {
+  public Mono<MfaChallenge> start(UUID userId, long authVersion, UUID attemptId) {
     return lockUser(userId).flatMap(user -> {
       if (number(user, "auth_version") != authVersion) return Mono.error(invalid());
       return db.sql("""

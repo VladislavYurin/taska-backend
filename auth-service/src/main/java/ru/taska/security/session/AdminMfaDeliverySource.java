@@ -1,27 +1,20 @@
 package ru.taska.security.session;
 
 import java.time.Instant;
-import java.util.Set;
 import java.util.UUID;
-import mapper.GrpcExceptionMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.grpc.server.service.GrpcService;
+import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.PreparePrivateDeliveryRequest;
 import ru.taska.api.b2b.v1.PreparedPrivateDelivery;
 import ru.taska.api.b2b.v1.PrivateDeliveryPurpose;
-import ru.taska.api.b2b.v1.ReactorPrivateDeliverySourceServiceGrpc;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
-import ru.taska.security.tenant.RpcContextBridge;
-import ru.taska.security.tenant.VerifiedTenantContext;
 
 /** Источник действующего кода для приватного почтового worker. */
-@GrpcService
+@Component
 @ConditionalOnProperty(name = "taska.b2b.sessions.enabled", havingValue = "true")
-public class AdminMfaDeliverySource extends ReactorPrivateDeliverySourceServiceGrpc.PrivateDeliverySourceServiceImplBase {
-  static final String ACTION = "preparePrivateNotificationDelivery";
+public class AdminMfaDeliverySource {
 
   private final AdminMfaStore store;
 
@@ -29,24 +22,7 @@ public class AdminMfaDeliverySource extends ReactorPrivateDeliverySourceServiceG
     this.store = store;
   }
 
-  @Override
-  public Mono<PreparedPrivateDelivery> prepare(Mono<PreparePrivateDeliveryRequest> input) {
-    return RpcContextBridge.inbound(input.flatMap(request -> VerifiedTenantContext.current()
-        .flatMap(context -> prepare(request, context))))
-        .onErrorMap(DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
-        .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
-  }
-
-  private Mono<PreparedPrivateDelivery> prepare(PreparePrivateDeliveryRequest request, VerifiedTenantContext context) {
-    var claims = RpcContextBridge.details(context).getContext();
-    if (claims.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_SERVICE
-        || !claims.getIssuerService().equals("notification-service")
-        || !claims.getAudienceService().equals("auth-service")
-        || !claims.getServiceIdentity().equals("notification-service")
-        || !claims.getServicePurpose().equals("NOTIFICATION_DELIVERY")
-        || !ACTION.equals(context.action()) || !context.scopes().equals(Set.of("notifications:prepare"))
-        || context.tenantId() != null || context.actorId() != null)
-      return Mono.error(new DomainException(DomainStatus.PERMISSION_DENIED, "PRIVATE_DELIVERY_AUTHORITY_REQUIRED"));
+  public Mono<PreparedPrivateDelivery> prepare(PreparePrivateDeliveryRequest request) {
     var response = PreparedPrivateDelivery.newBuilder().setDeliveryId(request.getDeliveryId())
         .setEventId(request.getEventId()).setIdentityId(request.getIdentityId())
         .setSecretRef(request.getSecretRef()).setPurpose(request.getPurpose());
