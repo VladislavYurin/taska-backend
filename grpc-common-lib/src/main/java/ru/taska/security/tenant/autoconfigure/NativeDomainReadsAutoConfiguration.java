@@ -36,8 +36,6 @@ public class NativeDomainReadsAutoConfiguration {
             9099,
             "billing-service",
             9100,
-            "notification-service",
-            9095,
             "project-service",
             9096,
             "workflow-service",
