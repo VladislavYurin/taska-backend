@@ -28,7 +28,8 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
         for method, action in (
                 ('ResendTenantInvitation', 'resendTenantInvitation'),
                 ('RevokeTenantInvitation', 'revokeTenantInvitation'),
-                ('SetTenantMemberRole', 'setTenantMemberRole')):
+                ('SetTenantMemberRole', 'setTenantMemberRole'),
+                ('LeaveTenant', 'leaveTenant')):
             self.edge('api-gateway', 'tenant-service', prefix + 'TenantService/' + method,
                       action, ['WEB_TENANT', 'WEB_GLOBAL'], ['read', 'write'])
         self.refresh()
@@ -79,11 +80,13 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
         public = e.Http(admin.origin, timeout=30)
 
         address = 'rotated@harness.invalid'
+        _, recipient = self.create_account(address)
         rotated, first_token = self.issue(admin, tenant, address)
         resource = base + rotated
         resend = resource + '/resend'
         admin.timeout = 35
-        cooldown = admin.expect('POST', resend, 429, headers=self.headers())
+        key = self.headers()
+        cooldown = admin.expect('POST', resend, 429, headers=key)
         e.require(cooldown.json().get('code') == 'RATE_LIMITED'
                   and any(k.lower() == 'retry-after' and int(v) > 0 for k, v in cooldown.headers.items()),
                   'Повторная отправка не вернула интервал')
@@ -95,8 +98,6 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
         self.set_config('INVITATIONS', 'true', 3, actor)
         original = next(row for row in admin.expect('GET', base[:-1], 200).json()['items']
                         if row['id'] == rotated)
-        key = self.headers()
-
         def resend_once(_):
             return e.Http(admin.origin, admin.token, timeout=35).expect(
                 'POST', resend, 200, headers=key).json()
@@ -112,6 +113,7 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
         tokens = self.emails(address)
         e.require(len(tokens) == 2 and tokens[0] != tokens[1], 'Ротация не сформировала новую закрытую ссылку')
         public.expect('POST', preview, 404, {'token': first_token}, self.headers())
+        recipient.expect('POST', accept, 404, {'token': first_token}, self.headers())
         public.expect('POST', preview, 200, {'token': tokens[-1]}, self.headers())
         admin.expect('DELETE', resource, 428, headers=self.headers())
         admin.expect('DELETE', resource, 412, headers=dict(self.headers(), **{'If-Match': '"1"'}))
@@ -125,10 +127,13 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
                   'Повтор после перезапуска изменил резерв отзыва')
         public.expect('POST', preview, 404, {'token': tokens[-1]}, self.headers())
 
-        deferred = self.queue(admin, tenant, 'late@harness.invalid')
+        original_key = self.headers()
+        offer = self.invitation('late@harness.invalid')
+        deferred = admin.expect('POST', base[:-1], 201, offer, original_key).json()
         late = deferred['id']
         self.delivery_count(late, 1)
         self.allow_resend(late)
+        deferred = admin.expect('POST', base[:-1], 201, offer, original_key).json()
         admin.expect('POST', base + late + '/resend', 200, headers=self.headers())
         self.delivery_count(late, 2)
         self.run_worker(tenant)
@@ -138,6 +143,9 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
                       WHERE identity_id='%s' AND status='CANCELLED';""" % late).strip() == '1',
                   'Обработчик отправил письмо по устаревшей версии')
         admin.expect('DELETE', base + late, 204, headers=dict(self.headers(), **{'If-Match': '"2"'}))
+        e.require(admin.expect('POST', base[:-1], 201, offer, original_key).json() == deferred
+                  and self.quota(late) == 'REVOKED|RELEASED|2|3',
+                  'Повтор выпуска изменил исходную квитанцию или оживил отозванное приглашение')
 
         expired, expiry_token = self.issue(admin, tenant, 'expiry@harness.invalid')
         self.restriction(tenant, actor, 'OWNER_PAUSE')
@@ -173,6 +181,14 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
         admin.expect('PATCH', '/api/v1/tenants/' + tenant + '/members/' + inviter + '/role', 200,
                      {'role': 'TENANT_ADMIN'}, dict(self.headers(), **{'If-Match': '"2"'}))
         public.expect('POST', preview, 404, {'token': pending_token}, self.headers())
+        delegate, _ = self.member_client(tenant, inviter, 3)
+        exiting, exiting_token = self.issue(delegate, tenant, 'exiting@harness.invalid')
+        delegate.expect('POST', '/api/v1/tenants/' + tenant + '/leave', 202,
+                        {'confirmed': True}, self.headers())
+        e.require(self.quota(exiting) == 'REVOKED|RELEASED|2|2'
+                  and self.quota(accepted) == 'ACCEPTED|COMMITTED|1|2',
+                  'Выход администратора изменил принятые приглашения или оставил ожидающий резерв')
+        public.expect('POST', preview, 404, {'token': exiting_token}, self.headers())
 
         _, racer = self.create_account('racer@harness.invalid')
         raced, race_token = self.issue(admin, tenant, 'racer@harness.invalid')
@@ -200,7 +216,8 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
         e.require(self.quota(unaffected) == 'REVOKED|RELEASED|2|2',
                   'Операция с подтверждённой административной сессией не вернула резерв')
         return {'assertions': e.ASSERTIONS - start, 'rotationAndCooldown': 'PASS',
-                'revokeAndExpiry': 'PASS', 'inviterDemotionAndTenantIsolation': 'PASS',
+                'revokeAndExpiry': 'PASS', 'inviterDemotionAndLeave': 'PASS',
+                'tenantIsolation': 'PASS',
                 'acceptResendRevokeRace': 'PASS', 'lateDelivery': 'PASS', 'administrativeScope': 'PASS'}
 
 
