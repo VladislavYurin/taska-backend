@@ -6,16 +6,21 @@
 
 Только собственная текущая WEB_GLOBAL/WEB_TENANT сессия. PASSWORD credential требует
 `currentPassword`, включая social session; без пароля нужна SOCIAL session возрастом
-не более пяти минут включительно. GLOBAL_ADMIN использует операторский процесс TAS-481
+не более пяти минут включительно; устаревшая или неподходящая passwordless сессия получает
+`403 REAUTHENTICATION_REQUIRED` (TAS-560). GLOBAL_ADMIN использует операторский процесс TAS-481
 и получает `403 OPERATOR_REQUIRED`; MFA не сбрасывается. PAT/OAuth/MCP не допускаются.
 Решения владельца зафиксированы в TAS-555.
 
 Восьмизначный код доставляется на новый адрес. Срок — десять минут, пять неверных попыток.
 Resend через 60 секунд до трёх раз меняет revision и код, сохраняя deadline и attempts.
+Challenge включает `resendsRemaining` (3/2/1/0). Ранний resend: 429 с реальным
+оставшимся `Retry-After`, округлённым вверх. Исчерпанный: 429 с
+`details.reason=RESEND_LIMIT` без Retry-After. Receipt сохраняет эту диагностику.
 Успешный новый start заменяет pending challenge; отказ сохраняет прежний. Start ограничен
 пятью запросами/минуту IP и десятью/час аккаунт до затратной проверки пароля.
 
-Ошибочный пароль/код: 400 VALIDATION_FAILED с полем; пятая ошибка/expiry: 422
+Ошибочный пароль/код: 400 VALIDATION_FAILED с полем и `violation=MISMATCH`; пустое поле —
+`REQUIRED`, формат — `FORMAT`, изменившийся reauth proof — `REAUTH_REQUIRED`; пятая ошибка/expiry: 422
 CONFIRMATION_EXPIRED; unknown/used/superseded/чужой challenge: 404 RESOURCE_NOT_FOUND.
 Занятый canonical email на start/confirm: 409 EMAIL_IN_USE. Принятый idempotency key/body
 повторяет результат 24 часа, изменённое тело даёт IDEMPOTENCY_CONFLICT. Повтор ошибки

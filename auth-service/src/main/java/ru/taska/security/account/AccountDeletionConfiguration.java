@@ -17,7 +17,11 @@ public class AccountDeletionConfiguration {
       @Qualifier("transactionalOperator") TransactionalOperator tx,
       AccountSecurityKeys keys,
       GatewayCredentialResolver credentials,
-      AccountDeletionDependencies remote) {
-    return new AccountDeletionStore(db, tx, keys, credentials, remote, Clock.systemUTC());
+      AccountDeletionDependencies remote,
+      @org.springframework.beans.factory.annotation.Value(
+              "${taska.b2b.account-security.dispatch-enabled:false}")
+          boolean dispatchEnabled) {
+    return new AccountDeletionStore(
+        db, tx, keys, credentials, remote, Clock.systemUTC(), dispatchEnabled);
   }
 }

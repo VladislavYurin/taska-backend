@@ -49,6 +49,25 @@ final class RestErrorContract {
             .matches("/api/v1/projects/[^/]+/issues");
   }
 
+  static boolean isAccountDeletion(ServerWebExchange exchange) {
+    return exchange
+        .getRequest()
+        .getPath()
+        .pathWithinApplication()
+        .value()
+        .matches("/api/v1/account/deletion(?:-prerequisites|-challenges)?");
+  }
+
+  static boolean isAccountEmailChangeMutation(ServerWebExchange exchange) {
+    return exchange.getRequest().getMethod() == org.springframework.http.HttpMethod.POST
+        && exchange
+            .getRequest()
+            .getPath()
+            .pathWithinApplication()
+            .value()
+            .matches("/api/v1/account/email-changes(?:/.*)?");
+  }
+
   /** Формат ошибки задаёт REST-контракт маршрута, а не способ передачи actor в RPC. */
   static boolean usesProblemContract(ServerWebExchange exchange, Map<String, String> details) {
     String path = exchange.getRequest().getPath().pathWithinApplication().value();
