@@ -3,7 +3,7 @@
 Inherits email-change, plan-terms, recovery and notification regressions.
 Telegram transport/binding races use PostgreSQL with fake transport tests;
 this runner does not claim an external Telegram-provider send or physical erasure.
-Use --focused to run only the account deletion flow with an independent fixture.
+Флаг --focused запускает сценарий удаления аккаунта на отдельной фикстуре.
 """
 import argparse
 import re

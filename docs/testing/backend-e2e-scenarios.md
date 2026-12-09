@@ -1039,8 +1039,12 @@ does not simulate thirty elapsed wall-clock days. See [runtime scope](../../bill
 signed mTLS, PostgreSQL и private SMTP: prerequisites/channels, отказ Telegram
 без привязки, одноразовый код и идемпотентную ошибочную попытку, concurrent confirm,
 повтор с новым ключом после закрытия global/tenant доступа и сохранность чужого
-аккаунта/данных компаний. Унаследованы email-change/recovery/notification/plan-terms
-сценарии. Cleanup проверяется отдельно; наличие runner не означает PASS.
+аккаунта/данных компаний. Обычный запуск дополнительно включает регрессии смены
+email, восстановления доступа, уведомлений и применения тарифа.
+Команда `python3 scripts/harness/account_deletion_e2e.py --focused` выполняет полный
+сценарий удаления на собственной фикстуре. Она проверяет список готовых каналов,
+доставку кода, отзыв доступа и восстановление после неоднозначного ответа.
+Очистка проверяется для каждого прогона отдельно.
 Telegram provider и физическая очистка не эмулируются как выполненные.
 [Контракт, восстановление и границы](../../auth-service/ACCOUNT-DELETION.md).
 
