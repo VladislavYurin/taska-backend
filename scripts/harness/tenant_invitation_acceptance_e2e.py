@@ -1,0 +1,245 @@
+"""TAS-336. Принятие приглашения через REST и собственный тестовый SMTP."""
+
+import base64
+import re
+import secrets
+import time
+import uuid
+
+import e2e as e
+import trusted_rpc_e2e as t
+from account_profile_e2e import AccountProfileLocal
+from tenant_invitation_admission_e2e import InvitationAdmissionLocal, invitation_store
+
+
+class InvitationAcceptanceLocal(InvitationAdmissionLocal):
+    def configure_service(self, name, env, props):
+        super().configure_service(name, env, props)
+        if name == 'notification-service':
+            props['notification.native-delivery.invitation-join-url'] = 'https://app.harness.invalid/join'
+
+    def prepare_extra_databases(self):
+        super().prepare_extra_databases()
+        self.edge('project-service', 'tenant-service',
+                  'ru.taska.b2b.v1.TenantMembershipService/BatchValidateMemberships',
+                  'batchValidateMemberships', ['SERVICE'], ['memberships:read'], 'membership')
+        routes = (
+            ('api-gateway', 'tenant-service', 'TenantInvitationAccessService/Preview',
+             'previewTenantInvitation'),
+            ('api-gateway', 'tenant-service', 'TenantInvitationAccessService/BeginRegistration',
+             'beginTenantInvitationRegistration'),
+            ('api-gateway', 'tenant-service', 'TenantInvitationAccessService/Accept',
+             'acceptTenantInvitation'),
+            ('api-gateway', 'auth-service', 'InvitationRegistrationService/Register',
+             'registerInvitationAccount'),
+            ('tenant-service', 'auth-service', 'InvitationRegistrationService/Stage',
+             'stageInvitationRegistration'),
+            ('tenant-service', 'auth-service', 'InvitationRegistrationService/ResolveInvitee',
+             'resolveInvitationInvitee'),
+            ('tenant-service', 'auth-service', 'InvitationRegistrationService/Activate',
+             'activateInvitationAccount'),
+            ('tenant-service', 'project-service', 'InvitationProjectService/ApplyGrant',
+             'applyInvitationProjectGrant'),
+        )
+        for issuer, audience, method, action in routes:
+            self.edge(issuer, audience, 'ru.taska.b2b.v1.' + method, action,
+                      ['SERVICE'], ['invitation:accept'], 'INVITATION_ACCEPTANCE')
+        self.refresh()
+
+    def create_account(self, address):
+        user = str(uuid.uuid4())
+        self.sql('auth_db', """INSERT INTO taska.users(id,email,display_name,status,global_role)
+                 VALUES('%s','%s','Получатель','ACTIVE','USER');""" % (user, address))
+        return user, AccountProfileLocal.global_client(self, user)
+
+    def issue(self, admin, tenant, address, *grants):
+        path = '/api/v1/tenants/' + tenant + '/invitations'
+        invitation = admin.expect('POST', path, 201, self.invitation(address, *grants), self.headers()).json()
+        deadline = time.monotonic() + 60
+        query = "SELECT status FROM taska.invitation_email_deliveries WHERE identity_id='%s';" % invitation['id']
+        while not self.sql('notification_db', query).strip():
+            if time.monotonic() >= deadline:
+                raise e.Failure('Постановка закрытого письма не завершилась')
+            time.sleep(1)
+        self.run_worker(tenant)
+        mailbox = e.Http('http://' + self.compose('port', 'fake-smtp', '8025').strip())
+        messages = mailbox.expect('GET', '/messages', 200, headers={'X-Owned-Mailbox-Key': self.mailbox_key}).json()
+        pattern = r'https://app\.harness\.invalid/join\?token=(tki_[A-Za-z0-9_-]{86})\b'
+        tokens = [match.group(1) for msg in messages if address in msg['to']
+                  for match in re.finditer(pattern, msg['body'])]
+        e.require(len(tokens) == 1, 'В тестовом письме отсутствует единственная ссылка принятия')
+        return invitation['id'], tokens[0]
+
+    def restriction(self, tenant, actor, kind, active=True):
+        self.sql('tenant_db', """
+            INSERT INTO taska.tenant_restrictions
+                (tenant_id,kind,source_id,active,version,reason_code,created_at,resolved_at)
+            VALUES('%s','%s','%s',%s,1,'OWNED',now(),%s)
+            ON CONFLICT(tenant_id,kind,source_id) DO UPDATE SET active=excluded.active,
+            version=taska.tenant_restrictions.version+1,resolved_at=excluded.resolved_at;
+            """ % (tenant, kind, actor, str(active).lower(), 'NULL' if active else 'now()'))
+
+    def scenarios(self):
+        start = e.ASSERTIONS
+        actor, ((tenant, admin), (foreign, external)) = self.seed()
+        for company, client in ((tenant, admin), (foreign, external)):
+            self.sql('billing_db', """
+                INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode)
+                SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p
+                WHERE id='00000000-0000-8000-8000-000000000001';""" % company)
+            t.wait_protected_read(client, '/api/v1/tenants/' + company + '/invitations', 200)
+
+        preview = '/api/v1/tenant-invitations/preview'
+        accept = '/api/v1/tenant-invitations/accept'
+        public = e.Http(admin.origin, timeout=30)
+        kept, archived = sorted([str(uuid.uuid4()), str(uuid.uuid4())])
+        self.sql('project_db', """INSERT INTO taska.projects(tenant_id,id,project_key,name,created_by)
+                VALUES('%s','%s','OPEN','Доступный проект','%s'),
+                      ('%s','%s','ARCH','Архивный проект','%s');"""
+                 % (tenant, kept, actor, tenant, archived, actor))
+        address = 'existing@harness.invalid'
+        existing, signed = self.create_account(address)
+        stranger, wrong = self.create_account('wrong@harness.invalid')
+        invitation, token = self.issue(admin, tenant, address,
+            {'projectId': kept, 'role': 'VIEWER'}, {'projectId': archived, 'role': 'MEMBER'})
+        body = {'token': token}
+        public.expect('POST', preview, 400, {'token': 'invalid'}, self.headers())
+        other_token = 'tki_' + base64.urlsafe_b64encode(
+            uuid.UUID(foreign).bytes + uuid.UUID(invitation).bytes + secrets.token_bytes(32)
+        ).decode().rstrip('=')
+        public.expect('POST', preview, 404, {'token': other_token}, self.headers())
+        response = public.expect('POST', preview, 200, body, self.headers())
+        description = response.json()
+        e.require(description['requiresAccount'] is True and description['acceptanceOpen'] is True
+                  and description['invitedEmailMasked'] != address
+                  and set(description) == {'tenantName', 'invitedEmailMasked', 'expiresAt',
+                                          'requiresAccount', 'acceptanceOpen'},
+                  'Предпросмотр раскрыл адрес или потерял клиентские поля')
+        e.require('no-store' in next(v for k, v in response.headers.items() if k.lower() == 'cache-control'),
+                  'Предпросмотр разрешил сохранять результат')
+        public.expect('POST', accept, 401, body, self.headers())
+        wrong_response = wrong.expect('POST', accept, 422, body, self.headers()).json()
+        e.require(wrong_response.get('code') == 'INVITATION_EMAIL_MISMATCH', 'Потерян код другого адреса')
+        self.restriction(tenant, actor, 'OWNER_PAUSE')
+        e.require(public.expect('POST', preview, 200, body, self.headers()).json()['acceptanceOpen'] is False,
+                  'Предпросмотр не объясняет паузу')
+        e.require(signed.expect('POST', accept, 403, body, self.headers()).json()['code'] == 'READ_ONLY',
+                  'Пауза не закрыла приём')
+        self.restriction(tenant, actor, 'OWNER_PAUSE', False)
+        self.restriction(tenant, actor, 'PLATFORM_BLOCK')
+        signed.expect('POST', accept, 403, body, self.headers())
+        self.restriction(tenant, actor, 'PLATFORM_BLOCK', False)
+        self.restriction(tenant, actor, 'NONPAYMENT')
+        self.sql('project_db', "UPDATE taska.projects SET archived_at=now() WHERE id='%s';" % archived)
+        self.sql('project_db', """
+            CREATE FUNCTION taska.fail_owned_invitation_grant() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN RAISE EXCEPTION 'owned grant temporarily unavailable'; END $$;
+            CREATE TRIGGER owned_invitation_retry BEFORE INSERT ON taska.invitation_grant_receipts
+            FOR EACH ROW EXECUTE FUNCTION taska.fail_owned_invitation_grant();
+            """)
+        key = self.headers()
+        signed.timeout = 35
+        try:
+            signed.expect('POST', accept, 503, body, key)
+            e.require(self.sql('tenant_db', """SELECT i.state,r.state FROM taska.tenant_invitations i
+                JOIN taska.quota_reservations r ON r.id=i.reservation_id WHERE i.id='%s';"""
+                % invitation).strip() == 'ACCEPTED|COMMITTED',
+                'Сбой Project откатил зафиксированное членство или место')
+            e.require(self.sql('project_db', "SELECT count(*) FROM taska.project_members WHERE user_id='%s';"
+                    % existing).strip() == '0', 'Сбой квитанции оставил роль без подтверждения')
+        finally:
+            self.sql('project_db', 'DROP TRIGGER owned_invitation_retry ON taska.invitation_grant_receipts;'
+                     'DROP FUNCTION taska.fail_owned_invitation_grant();')
+        accepted = signed.expect('POST', accept, 200, body, key).json()
+        e.require(accepted['membership']['userId'] == existing and accepted['membership']['tenantId'] == tenant
+                  and accepted['grantedProjects'] == [
+                      {'projectId': kept, 'projectName': 'Доступный проект', 'role': 'VIEWER'}]
+                  and accepted['skippedProjects'] == [{'projectId': archived, 'reason': 'PROJECT_UNAVAILABLE'}],
+                  'Восстановление вернуло неполный или неверный результат')
+        e.require(signed.expect('POST', accept, 200, body, self.headers()).json() == accepted,
+                  'Смена ключа изменила успешный результат')
+        wrong.expect('POST', accept, 409, body, self.headers())
+        tenant_session, _ = self.member_client(tenant, existing, 1)
+        e.require(tenant_session.expect('POST', accept, 200, body, self.headers()).json() == accepted,
+                  'Web-сессия компании получила другой результат')
+        self.sql('project_db', "DELETE FROM taska.project_members WHERE project_id='%s' AND user_id='%s';"
+                 % (kept, existing))
+        e.require(signed.expect('POST', accept, 200, body, key).json()['grantedProjects'] == [],
+                  'Повтор восстановил снятый проектный доступ')
+        e.require(self.sql('tenant_db', """SELECT count(*) FROM taska.quota_effects WHERE
+                  resource='SEAT' AND effect_kind='COMMIT' AND resource_id='%s';""" % existing).strip() == '1',
+                  'Повтор повторно занял место')
+        e.require(self.sql('tenant_db', """SELECT count(*) FROM taska.outbox_events WHERE
+                  event_type='TenantMembershipChanged' AND aggregate_id='%s'
+                  AND NOT (payload ?| ARRAY['email','token','password']);""" % existing).strip() == '1',
+                  'Членство создало лишнее событие или раскрыло закрытые данные')
+        e.require(self.sql('auth_db', "SELECT count(*) FROM taska.credentials WHERE user_id IN ('%s','%s');"
+                  % (existing, stranger)).strip() == '0', 'Режим существующего аккаунта изменил пароль')
+        self.restriction(tenant, actor, 'NONPAYMENT', False)
+        self.set_config('PUBLIC_SIGNUP', 'false', 2, actor)
+        new, new_token = self.issue(external, foreign, 'new@harness.invalid')
+        fresh = {'token': new_token}
+        e.require(public.expect('POST', preview, 200, fresh, self.headers()).json()['requiresAccount'] is False,
+                  'Новый адрес ошибочно требует аккаунт')
+        details = dict(fresh, displayName='Новый участник', password='Aa!9' + secrets.token_hex(18), termsAccepted=True)
+        public.expect('POST', accept, 400, dict(details, termsAccepted=False), self.headers())
+        self.sql('auth_db', """
+            CREATE FUNCTION taska.fail_owned_invitation_activation() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN RAISE EXCEPTION 'owned activation temporarily unavailable'; END $$;
+            CREATE TRIGGER owned_activation_retry BEFORE UPDATE OF activated_at
+            ON taska.tenant_invitation_registration_grants
+            FOR EACH ROW EXECUTE FUNCTION taska.fail_owned_invitation_activation();
+            """)
+        try:
+            public.expect('POST', accept, 503, details, self.headers())
+            e.require(self.sql('auth_db', """
+                SELECT u.status FROM taska.users u JOIN taska.tenant_invitation_registration_grants g
+                    ON g.used_user_id=u.id WHERE g.invitation_id='%s';""" % new).strip() == 'INVITED',
+                      'Сбой auth оставил активный аккаунт без квитанции')
+        finally:
+            self.sql('auth_db', """
+                DROP TRIGGER owned_activation_retry ON taska.tenant_invitation_registration_grants;
+                DROP FUNCTION taska.fail_owned_invitation_activation();
+                """)
+        fresh_acceptance = public.expect('POST', accept, 200, details, self.headers()).json()
+        user = fresh_acceptance['membership']['userId']
+        e.require(fresh_acceptance['membership']['tenantId'] == foreign
+                  and fresh_acceptance['grantedProjects'] == [] and fresh_acceptance['skippedProjects'] == [],
+                  'Приглашение без проектов не завершило членство')
+        e.require(self.sql('auth_db', """
+            SELECT u.status,c.credential_type,(g.terms_accepted_at IS NOT NULL)::text
+            FROM taska.users u JOIN taska.credentials c ON c.user_id=u.id
+                JOIN taska.tenant_invitation_registration_grants g ON g.used_user_id=u.id
+            WHERE g.invitation_id='%s' AND u.id='%s';""" % (new, user)).strip() == 'ACTIVE|PASSWORD|true',
+                  'Новая регистрация не активировала аккаунт и пароль')
+        e.require(public.expect('POST', accept, 200, details, self.headers()).json() == fresh_acceptance,
+                  'Повтор новой регистрации изменил квитанцию')
+        public.expect('POST', accept, 401, dict(details, password='Other9!' + secrets.token_hex(18)), self.headers())
+
+        concurrent_user, concurrent_client = self.create_account('concurrent@harness.invalid')
+        concurrent, concurrent_token = self.issue(external, foreign, 'concurrent@harness.invalid')
+        self.sql('tenant_db', """INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status)
+                VALUES('%s','%s','MEMBER','ACTIVE');""" % (foreign, concurrent_user))
+        existing_member = concurrent_client.expect('POST', accept, 200,
+            {'token': concurrent_token}, self.headers()).json()
+        e.require(existing_member['membership']['userId'] == concurrent_user
+                  and existing_member['membership']['version'] == '1'
+                  and self.sql('tenant_db', """SELECT r.state FROM taska.tenant_invitations i
+                      JOIN taska.quota_reservations r ON r.id=i.reservation_id WHERE i.id='%s';"""
+                      % concurrent).strip() == 'RELEASED',
+                  'Существующее членство изменилось или лишний резерв не освободился')
+        expired, expired_token = self.issue(external, foreign, 'expired@harness.invalid')
+        self.sql('tenant_db', """UPDATE taska.tenant_invitations SET issued_at=now()-interval '2 hours',
+                 expires_at=now()-interval '1 hour' WHERE id='%s';""" % expired)
+        public.expect('POST', preview, 422, {'token': expired_token}, self.headers())
+        revoked, revoked_token = self.issue(external, foreign, 'revoked@harness.invalid')
+        self.sql('tenant_db', "UPDATE taska.tenant_invitations SET state='REVOKED' WHERE id='%s';" % revoked)
+        public.expect('POST', preview, 404, {'token': revoked_token}, self.headers())
+        return {'assertions': e.ASSERTIONS - start, 'previewAndRestrictions': 'PASS',
+                'existingAndNewIdentity': 'PASS', 'partialAuthAndProjectRetry': 'PASS',
+                'oneSeatAcrossReplays': 'PASS', 'privateJoinLink': 'PASS'}
+
+
+if __name__ == '__main__':
+    t.main(description=__doc__, scenario='tenant-invitation-acceptance',
+           local_cls=InvitationAcceptanceLocal, store_factory=invitation_store)

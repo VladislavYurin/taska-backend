@@ -673,6 +673,22 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "tenant-invitation-acceptance-0022",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0022-tenant-invitation-acceptance.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

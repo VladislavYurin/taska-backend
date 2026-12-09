@@ -2,17 +2,28 @@ package ru.taska.notificationstorage;
 
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
-import java.time.*;
-import java.util.*;
+import java.net.URI;
+import java.time.Instant;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import mapper.GrpcErrorDetails;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
-import reactor.core.publisher.*;
-import ru.taska.api.b2b.v1.*;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.PreparedPrivateDelivery;
+import ru.taska.api.b2b.v1.PrivateDeliveryPurpose;
 import ru.taska.capability.CapabilityFacts.Flag;
 import ru.taska.config.props.TelegramProperties;
 import ru.taska.service.DeliveryFailure;
-import ru.taska.security.tenant.*;
+import ru.taska.security.tenant.InvitationTokenAddress;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.VerifiedTenantContext;
 
 /** Current authority before every attempt. External sends are outside all database transactions. */
 @Service
@@ -24,6 +35,7 @@ public class NativeDeliveryWorker {
   private final NativeDeliveryTransport transport;
   private final NativePrivateDeliverySource privateSource;
   private final TelegramProperties telegram;
+  private final URI invitationJoinUrl;
 
   public NativeDeliveryWorker(
       NativeDeliveryStore store,
@@ -31,13 +43,15 @@ public class NativeDeliveryWorker {
       NativeNotificationPolicy policy,
       NativeDeliveryTransport transport,
       NativePrivateDeliverySource privateSource,
-      TelegramProperties telegram) {
+      TelegramProperties telegram,
+      @Value("${notification.native-delivery.invitation-join-url:}") String invitationJoinUrl) {
     this.store = store;
     this.inbox = inbox;
     this.policy = policy;
     this.transport = transport;
     this.privateSource = privateSource;
     this.telegram = telegram;
+    this.invitationJoinUrl = joinUrl(invitationJoinUrl);
   }
 
   public Mono<Integer> run(boolean tenant) {
@@ -341,17 +355,44 @@ public class NativeDeliveryWorker {
                       p.getEmail(),
                       null,
                       title,
-                      (p.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY
-                              ? "Email аккаунта Taska изменён. Если это сделали не вы, обратитесь в"
-                                  + " поддержку и проверьте безопасность аккаунта."
-                              : p.getActionUrl().isBlank()
-                                  ? "Код или токен подтверждения: " + p.getSecret()
-                                  : "Для восстановления пароля откройте ссылку: " + recoveryUrl(p))
+                      privateBody(p)
                           + "\nСрок действия: "
                           + expiry
                           + (j.tenant() == null ? "" : "\nКомпания: " + j.tenant()),
                       deadline));
             });
+  }
+
+  private String privateBody(PreparedPrivateDelivery delivery) {
+    if (delivery.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY) {
+      return "Email аккаунта Taska изменён. Если это сделали не вы, обратитесь в поддержку и проверьте безопасность аккаунта.";
+    }
+    if (delivery.getPurpose() == PrivateDeliveryPurpose.TENANT_INVITATION && invitationJoinUrl != null) {
+      try {
+        InvitationTokenAddress.parse(delivery.getSecret());
+      } catch (IllegalArgumentException error) {
+        throw NativeNotificationPolicy.unavailable();
+      }
+      return "Чтобы вступить в компанию в Taska, откройте ссылку: "
+          + invitationJoinUrl + "?token=" + delivery.getSecret();
+    }
+    if (!delivery.getActionUrl().isBlank()) {
+      return "Для восстановления пароля откройте ссылку: " + recoveryUrl(delivery);
+    }
+    return "Код или токен подтверждения: " + delivery.getSecret();
+  }
+
+  private static URI joinUrl(String configured) {
+    if (configured.isBlank()) return null;
+    try {
+      URI uri = URI.create(configured);
+      if ("https".equals(uri.getScheme()) && uri.getHost() != null
+          && "/join".equals(uri.getRawPath()) && uri.getRawUserInfo() == null
+          && uri.getRawQuery() == null && uri.getRawFragment() == null) return uri;
+    } catch (IllegalArgumentException error) {
+      throw new IllegalArgumentException("Некорректный адрес принятия приглашения");
+    }
+    throw new IllegalArgumentException("Некорректный адрес принятия приглашения");
   }
 
   private static String recoveryUrl(PreparedPrivateDelivery p) {

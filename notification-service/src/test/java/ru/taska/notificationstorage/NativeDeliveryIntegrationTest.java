@@ -150,7 +150,7 @@ class NativeDeliveryIntegrationTest {
     tg.setBotUsername("TaskaTestBot");
     tg.setBotToken("fake-only");
     tg.setWebhookSecret("fake-only");
-    worker = new NativeDeliveryWorker(deliveries, store, policy, transport, source, tg);
+    worker = new NativeDeliveryWorker(deliveries, store, policy, transport, source, tg, "");
   }
 
   NotificationContact contact(UUID user, long v) {

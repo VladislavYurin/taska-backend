@@ -466,6 +466,42 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "invitation-project-grants-0014",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "db/project-tenant/0014-invitation-project-grants.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SELECT set_config('taska.guard_service','project',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','invitation_grant_receipts',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SELECT set_config('taska.audit_service','project',true),set_config('taska.audit_schema','taska',true),set_config('taska.audit_table','invitation_grant_receipts',true),set_config('taska.audit_column','tenant_id',true),set_config('taska.audit_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/audit.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }
