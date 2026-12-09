@@ -59,8 +59,8 @@ rollout общего стенда — TAS-553. Ответ не подтверж�
 После отсутствия ответа или 408/5xx/504 клиент повторяет **исходный bearer/body**
 с прежним либо новым ключом. До 24 часов exact hash/HMAC ранее проверенного
 запроса возвращает/продолжает ту же операцию после отзыва сессии, не ослабляя
-обычный credential resolver. Изменённый body (включая другой code) с прежним
-ключом получает 409 IDEMPOTENCY_CONFLICT; для новой попытки нужен новый ключ.
+обычный credential resolver. До intent изменённый неверный body с прежним
+ключом получает 409 IDEMPOTENCY_CONFLICT; после intent действует ACCOUNT_DELETING, как описано ниже.
 Неопределённый ответ другого сервиса оставляет ACCEPTED без слепого TTL release.
 Известный отказ до tombstone сохраняет failureCode и снимает только собственный
 fence. Фоновое восстановление продолжает ACCEPTED и незавершённый release FAILED.
@@ -86,3 +86,17 @@ auth/tenant PostgreSQL→private SMTP, concurrent retry, access closure и со�
 данных компаний. Унаследованы email-change/recovery/notification/plan-terms
 регрессии. Контейнеры/фикстуры собственные, cleanup проверяется отдельно.
 Runner не доказывает внешнюю доставку Telegram или физическую очистку.
+
+TAS-560: `policyReady` вычисляет auth по ключам, включённому dispatch и конфигурации
+доступного канала. Notification сообщает готовность SMTP host/from или включённого
+Telegram transport; это не health check внешнего провайдера. Без настройки выбранного
+канала новые команды дают `503 POLICY_NOT_CONFIGURED`, `outcome=NOT_APPLIED` до записи.
+Любой 503 удаления содержит `outcome`; неоднозначные записи/принятый intent — `UNKNOWN`.
+Временно отключённый dispatch не мешает вернуть уже принятую операцию по точному proof.
+Telegram channels/challenge не содержат локализованного placeholder и maskedDestination.
+До завершения PROVISIONING resolutions пусты; CANCEL_CREATION допустим только для
+неоплаченного PAID AWAITING_PAYMENT/AUTO_CLOSED. Новая миграция 0021 сохраняет данные.
+После intent изменённый код с исходным bearer или другой проверенный bearer владельца
+даёт `409 ACCOUNT_DELETING`; чужой/непроверяемый bearer — 404, после proof TTL — 404.
+Точный frozen proof по-прежнему возвращает исходную операцию. Изменённый неверный
+запрос до intent с тем же idempotency key сохраняет `IDEMPOTENCY_CONFLICT`.

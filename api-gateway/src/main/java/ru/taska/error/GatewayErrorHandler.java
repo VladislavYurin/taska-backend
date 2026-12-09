@@ -93,16 +93,26 @@ public class GatewayErrorHandler {
       else if (httpStatus == HttpStatus.FORBIDDEN) code = "SCOPE_DENIED";
       if (transportCode != null) httpStatus = restErrorMapper.problemStatus(transportCode, code);
       if (transportCode == Status.Code.DEADLINE_EXCEEDED
-          && RestErrorContract.isAccountDeletionMutation(exchange))
+          && (RestErrorContract.isAccountDeletionMutation(exchange)
+              || RestErrorContract.isAccountEmailChangeMutation(exchange)))
         httpStatus = HttpStatus.GATEWAY_TIMEOUT;
     }
     if (problem && !details.containsKey("code")) {
       details = new java.util.LinkedHashMap<>(details);
       details.put("code", code);
     }
+    if (problem
+        && (httpStatus == HttpStatus.SERVICE_UNAVAILABLE
+            || httpStatus == HttpStatus.GATEWAY_TIMEOUT)
+        && RestErrorContract.isAccountDeletion(exchange)) {
+      details = new java.util.LinkedHashMap<>(details);
+      if (!java.util.Set.of("UNKNOWN", "NOT_APPLIED").contains(details.getOrDefault("outcome", "")))
+        details.put("outcome", "POLICY_NOT_CONFIGURED".equals(code) ? "NOT_APPLIED" : "UNKNOWN");
+    }
     RestErrorResponse errorResponse = new RestErrorResponse(code, message);
     errorResponse.setRequestId(requestId);
     String restriction = details.get("reason");
+    if ("RESEND_LIMIT".equals(restriction)) restriction = null;
     if (restriction != null && !restriction.matches("[A-Z][A-Z0-9_]{1,79}")) restriction = null;
     errorResponse.setReasons(
         restriction == null ? java.util.List.of() : java.util.List.of(restriction));
@@ -115,10 +125,22 @@ public class GatewayErrorHandler {
     if (problem
         && "VALIDATION_FAILED".equals(code)
         && field != null
-        && field.matches("[A-Za-z][A-Za-z0-9._-]{0,199}"))
+        && field.matches("[A-Za-z][A-Za-z0-9._-]{0,199}")) {
+      String violation = details.getOrDefault("violation", "INVALID_VALUE");
+      String violationMessage =
+          switch (violation) {
+            case "REQUIRED" -> "This field is required";
+            case "FORMAT" -> "Invalid format";
+            case "MISMATCH" -> "The value does not match";
+            case "REAUTH_REQUIRED" -> "Sign in again to continue";
+            default -> "Invalid value";
+          };
+      if (!java.util.Set.of("REQUIRED", "FORMAT", "MISMATCH", "REAUTH_REQUIRED")
+          .contains(violation)) violation = "INVALID_VALUE";
       errorResponse.setViolations(
           java.util.List.of(
-              new ru.taska.domain.dto.FieldViolation(field, "INVALID_VALUE", "Invalid value")));
+              new ru.taska.domain.dto.FieldViolation(field, violation, violationMessage)));
+    }
 
     if ("TASK_LIFETIME".equals(details.get("quotaKind"))) {
       try {

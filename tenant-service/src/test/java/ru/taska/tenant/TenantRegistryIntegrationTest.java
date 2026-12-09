@@ -1465,7 +1465,7 @@ class TenantRegistryIntegrationTest {
     var failure =
         assertThrows(
             DomainException.class, () -> create(OWNER, "closed-admission", PAID).block(WAIT));
-    assertEquals("INVALID_STATE", failure.getMessage());
+    assertEquals("ACCOUNT_DELETING", failure.getMessage());
     assertEquals(
         0L,
         operator

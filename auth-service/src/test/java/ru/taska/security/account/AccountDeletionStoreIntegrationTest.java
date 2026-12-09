@@ -121,7 +121,12 @@ class AccountDeletionStoreIntegrationTest {
     when(remote.close(any(), any())).thenReturn(Mono.just(CLOSED));
     when(remote.release(any(), any())).thenReturn(Mono.empty());
     when(remote.channels(any()))
-        .thenReturn(Mono.just(AccountDeletionChannels.getDefaultInstance()));
+        .thenReturn(
+            Mono.just(
+                AccountDeletionChannels.newBuilder()
+                    .setEmailDeliveryReady(true)
+                    .setTelegramDeliveryReady(true)
+                    .build()));
     store =
         new AccountDeletionStore(
             db,
@@ -129,7 +134,8 @@ class AccountDeletionStoreIntegrationTest {
             new AccountSecurityKeys("k1:" + Base64.getEncoder().encodeToString(new byte[32]), "k1"),
             credentials,
             remote,
-            clock);
+            clock,
+            true);
   }
 
   static GatewayCredential credential(UUID u, UUID s) {
@@ -215,7 +221,7 @@ class AccountDeletionStoreIntegrationTest {
                 + other
                 + "' AND state='ACTIVE'"));
     fails(
-        "RESOURCE_NOT_FOUND",
+        "ACCOUNT_DELETING",
         () -> confirm(c, proof.equals("00000000") ? "11111111" : "00000000", key));
     assertThrows(
         Exception.class,
@@ -223,6 +229,109 @@ class AccountDeletionStoreIntegrationTest {
     assertThrows(
         Exception.class,
         () -> sql("UPDATE taska.users SET account_deleted_at=NULL WHERE id='" + user + "'"));
+  }
+
+  @Test
+  void policyReadinessRejectsMissingConfigurationBeforeAnyEffects() {
+    var keys =
+        new AccountSecurityKeys("k1:" + Base64.getEncoder().encodeToString(new byte[32]), "k1");
+    for (var candidate :
+        List.of(
+            new AccountDeletionStore(
+                db, tx, new AccountSecurityKeys("", ""), credentials, remote, clock, true),
+            new AccountDeletionStore(db, tx, keys, credentials, remote, clock, false))) {
+      var p =
+          tools.jackson.databind.json.JsonMapper.builder()
+              .build()
+              .readTree(candidate.prerequisites(bearer).block(WAIT).getJson());
+      assertFalse(p.path("policyReady").asBoolean());
+      assertFalse(p.path("allowed").asBoolean());
+      var start =
+          assertThrows(
+              DomainException.class,
+              () -> candidate.start(bearer, "EMAIL", "owned", UUID.randomUUID()).block(WAIT));
+      assertEquals("POLICY_NOT_CONFIGURED", start.getDetails().get("code"));
+      assertEquals("NOT_APPLIED", start.getDetails().get("outcome"));
+      var confirm =
+          assertThrows(
+              DomainException.class,
+              () ->
+                  candidate
+                      .confirm(bearer, UUID.randomUUID(), "12345678", true, UUID.randomUUID())
+                      .block(WAIT));
+      assertEquals("NOT_APPLIED", confirm.getDetails().get("outcome"));
+    }
+    when(remote.channels(user)).thenReturn(Mono.just(AccountDeletionChannels.getDefaultInstance()));
+    var p =
+        tools.jackson.databind.json.JsonMapper.builder()
+            .build()
+            .readTree(store.prerequisites(bearer).block(WAIT).getJson());
+    assertFalse(p.path("policyReady").asBoolean());
+    fails("POLICY_NOT_CONFIGURED", () -> start());
+    assertEquals(0, count("SELECT count(*) FROM taska.account_deletion_challenges"));
+    assertEquals(0, count("SELECT count(*) FROM taska.account_deletion_operations"));
+    assertEquals(0, count("SELECT count(*) FROM taska.account_deletion_outbox"));
+  }
+
+  @Test
+  void acceptedIntentNeverReportsNotAppliedWhenKeysAreUnavailable() {
+    var c = start();
+    String proof = code(c);
+    when(remote.close(any(), any()))
+        .thenReturn(Mono.error(AccountDeletionStore.error("DEPENDENCY_UNAVAILABLE")));
+    fails("DEPENDENCY_UNAVAILABLE", () -> confirm(c, proof, UUID.randomUUID()));
+    var unavailable =
+        new AccountDeletionStore(
+            db, tx, new AccountSecurityKeys("", ""), credentials, remote, clock, true);
+    var failure =
+        assertThrows(
+            DomainException.class,
+            () ->
+                unavailable
+                    .confirm(
+                        bearer, UUID.fromString(c.getChallengeId()), proof, true, UUID.randomUUID())
+                    .block(WAIT));
+    assertEquals("UNKNOWN", failure.getDetails().get("outcome"));
+    assertEquals(1, count("SELECT count(*) FROM taska.account_deletion_operations"));
+    verify(remote, never()).release(any(), any());
+  }
+
+  @Test
+  void alteredAcceptedProofIsConflictOnlyForVerifiedOwner() {
+    var c = start();
+    String proof = code(c);
+    String wrong = proof.equals("00000000") ? "11111111" : "00000000";
+    UUID badKey = UUID.randomUUID();
+    fails("VALIDATION_FAILED", () -> confirm(c, wrong, badKey));
+    var operation = confirm(c, proof, UUID.randomUUID());
+    fails("ACCOUNT_DELETING", () -> confirm(c, wrong, badKey));
+    when(credentials.resolve("foreign"))
+        .thenReturn(Mono.just(credential(other, UUID.randomUUID())));
+    when(credentials.resolve("own-current")).thenReturn(Mono.just(credential(user, session)));
+    fails(
+        "RESOURCE_NOT_FOUND",
+        () ->
+            store
+                .confirm(
+                    "foreign", UUID.fromString(c.getChallengeId()), proof, true, UUID.randomUUID())
+                .block(WAIT));
+    fails(
+        "ACCOUNT_DELETING",
+        () ->
+            store
+                .confirm(
+                    "own-current",
+                    UUID.fromString(c.getChallengeId()),
+                    proof,
+                    true,
+                    UUID.randomUUID())
+                .block(WAIT));
+    fails(
+        "ACCOUNT_DELETING",
+        () -> confirm(c, proof.equals("00000000") ? "11111111" : "00000000", UUID.randomUUID()));
+    assertEquals(operation, confirm(c, proof, UUID.randomUUID()));
+    assertEquals(1, count("SELECT count(*) FROM taska.account_deletion_operations"));
+    assertEquals(1, count("SELECT attempts FROM taska.account_deletion_challenges"));
   }
 
   @Test
@@ -359,6 +468,8 @@ class AccountDeletionStoreIntegrationTest {
         () -> store.start(bearer, "TELEGRAM", "owned", UUID.randomUUID()).block(WAIT));
     var bound =
         AccountDeletionChannels.newBuilder()
+            .setEmailDeliveryReady(true)
+            .setTelegramDeliveryReady(true)
             .addChannels(
                 AccountDeletionChannel.newBuilder()
                     .setChannel("TELEGRAM")
@@ -368,7 +479,13 @@ class AccountDeletionStoreIntegrationTest {
     when(remote.channels(user)).thenReturn(Mono.just(bound));
     var c = store.start(bearer, "TELEGRAM", "owned", UUID.randomUUID()).block(WAIT);
     String proof = code(c);
-    when(remote.channels(user)).thenReturn(Mono.just(AccountDeletionChannels.getDefaultInstance()));
+    when(remote.channels(user))
+        .thenReturn(
+            Mono.just(
+                AccountDeletionChannels.newBuilder()
+                    .setEmailDeliveryReady(true)
+                    .setTelegramDeliveryReady(true)
+                    .build()));
     fails("CONFIRMATION_EXPIRED", () -> confirm(c, proof, UUID.randomUUID()));
     verify(remote).release(eq(user), any());
     assertEquals(
@@ -379,6 +496,8 @@ class AccountDeletionStoreIntegrationTest {
   void pinnedTelegramProofCanCloseAccountWithFreshPrimaryLease() {
     var bound =
         AccountDeletionChannels.newBuilder()
+            .setEmailDeliveryReady(true)
+            .setTelegramDeliveryReady(true)
             .setValidUntil(time.get().plusSeconds(5).toString())
             .addChannels(
                 AccountDeletionChannel.newBuilder()
@@ -467,7 +586,11 @@ class AccountDeletionStoreIntegrationTest {
     var reached = new java.util.concurrent.CountDownLatch(1);
     when(remote.channels(any()))
         .thenReturn(
-            Mono.just(AccountDeletionChannels.getDefaultInstance())
+            Mono.just(
+                    AccountDeletionChannels.newBuilder()
+                        .setEmailDeliveryReady(true)
+                        .setTelegramDeliveryReady(true)
+                        .build())
                 .doOnNext(x -> reached.countDown()));
     try (var holder =
         java.sql.DriverManager.getConnection(PG.getJdbcUrl(), PG.getUsername(), PG.getPassword())) {
