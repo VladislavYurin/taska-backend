@@ -106,19 +106,33 @@ public class InvitationRegistrationRpc
           return db.sql("""
                   INSERT INTO taska.users(id,email,display_name,status,created_via)
                   VALUES(:user,:email,:name,'INVITED','INVITATION') ON CONFLICT DO NOTHING RETURNING id
-                  """).bind("user", user).bind("email", email).bind("name", name).fetch().one()
-              .switchIfEmpty(Mono.error(fail(DomainStatus.UNAUTHENTICATED, "AUTHENTICATION_REQUIRED")))
-              .then(db.sql("""
+                  """).bind("user", user).bind("email", email).bind("name", name)
+              .map((inserted, metadata) -> inserted.get("id", UUID.class)).one()
+              .flatMap(created -> db.sql("""
                   INSERT INTO taska.credentials(user_id,credential_type,secret_hash,algo)
                   VALUES(:user,'PASSWORD',:hash,'ARGON2')
-                  """).bind("user", user).bind("hash", hash).fetch().rowsUpdated())
-              .then(db.sql("""
+                  """).bind("user", created).bind("hash", hash).fetch().rowsUpdated().thenReturn(created))
+              .switchIfEmpty(Mono.defer(() -> resumePendingAccount(email, password)))
+              .flatMap(account -> db.sql("""
                   UPDATE taska.tenant_invitation_registration_grants
                   SET used_user_id=:user,terms_accepted_at=clock_timestamp()
                   WHERE tenant_id=:tenant AND id=:id
-                  """).bind("user", user).bind("tenant", tenant).bind("id", id).fetch().rowsUpdated())
+                  """).bind("user", account).bind("tenant", tenant).bind("id", id).fetch().rowsUpdated())
               .thenReturn(grant(id));
         });
+  }
+
+  private Mono<UUID> resumePendingAccount(String email, String password) {
+    return db.sql("""
+            SELECT u.id FROM taska.users u
+            WHERE lower(btrim(u.email))=:email AND u.status='INVITED' AND u.created_via='INVITATION'
+              AND u.account_deleted_at IS NULL AND EXISTS (
+                SELECT 1 FROM taska.tenant_invitation_registration_grants g
+                WHERE g.used_user_id=u.id AND g.email=:email AND g.activated_at IS NULL)
+            FOR UPDATE OF u
+            """).bind("email", email).map((row, metadata) -> row.get("id", UUID.class)).one()
+        .switchIfEmpty(Mono.error(fail(DomainStatus.UNAUTHENTICATED, "AUTHENTICATION_REQUIRED")))
+        .flatMap(user -> verifyRegisteredPassword(user, password).thenReturn(user));
   }
 
   private Mono<Void> verifyRegisteredPassword(UUID user, String password) {
