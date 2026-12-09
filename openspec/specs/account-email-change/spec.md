@@ -13,6 +13,11 @@ Start SHALL принимать только текущую WEB_GLOBAL/WEB_TENANT
 - **WHEN** обычный пользователь подтверждает пароль либо свежую social-сессию, или запрос нарушает эти условия
 - **THEN** допустимый start создаёт challenge на новый адрес; отказ не заменяет прежний pending email, не меняет сессии, email, membership и MFA
 
+
+#### Scenario: Повторный вход без пароля
+- **WHEN** у собственного аккаунта нет PASSWORD, а SOCIAL сессия старше пяти минут
+- **THEN** start возвращает 403 REAUTHENTICATION_REQUIRED без требования несуществующего пароля и без нового challenge
+
 ### Requirement: Ограниченный purpose-bound код
 Код CHANGE_EMAIL SHALL содержать восемь цифр, жить десять минут, связываться с account/auth/contact/password версиями и допускать пять ошибочных попыток. Start SHALL применять лимиты пять/минуту IP и десять/час аккаунт. Новый успешный start SHALL заменять прежний challenge. Resend SHALL менять код, допускаться через 60 секунд до трёх раз и сохранять исходные expiry и attempts. В SQL SHALL отсутствовать raw code/password.
 
@@ -44,3 +49,17 @@ Confirm SHALL под блокировкой аккаунта повторно п
 #### Scenario: Контракт и отсутствие селектора
 - **WHEN** REST клиент передаёт чужой accountId, raw code в start или неизвестное поле
 - **THEN** gateway отклоняет запрос до мутации; внутренний consumer не выводит право из TENANT_ADMIN/GLOBAL_ADMIN и не меняет tenant/company данные
+
+### Requirement: Наблюдаемый остаток повторной отправки
+EmailChangeChallenge SHALL включать resendsRemaining от 0 до 3. Ранний resend SHALL возвращать 429 с Retry-After, равным округлённому вверх оставшемуся cooldown. Исчерпанный resend SHALL возвращать 429 с details.reason RESEND_LIMIT без Retry-After. Точный idempotent replay SHALL сохранять исходную диагностику.
+
+#### Scenario: Cooldown и исчерпание
+- **WHEN** resend сделан через 20 секунд или после трёх успешных повторов
+- **THEN** первый отказ имеет Retry-After 40, второй — RESEND_LIMIT без header; срок, attempts, code и outbox не меняются
+
+### Requirement: Причины нарушений полей
+Сервисы SHALL передавать details.violation REQUIRED, FORMAT, MISMATCH или REAUTH_REQUIRED для соответствующих ошибок поля. Gateway SHALL переносить известную причину в violations.code и безопасное английское сообщение на всех Problem маршрутах, сохраняя fallback для старых ответов.
+
+#### Scenario: Пустое поле, формат и несовпадение
+- **WHEN** обязательное поле отсутствует или пусто, значение не соответствует формату либо пароль/код не совпадает
+- **THEN** ответ содержит соответственно REQUIRED, FORMAT или MISMATCH без включения введённого значения в сообщение

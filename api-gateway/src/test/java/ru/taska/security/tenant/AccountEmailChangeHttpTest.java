@@ -259,6 +259,28 @@ class AccountEmailChangeHttpTest {
         .expectBody()
         .jsonPath("$.violations[0].code")
         .isEqualTo("FORMAT");
+    post("/confirm")
+        .bodyValue(Map.of("challengeId", id.toString()))
+        .exchange()
+        .expectStatus()
+        .isBadRequest()
+        .expectBody()
+        .jsonPath("$.violations[0].field")
+        .isEqualTo("code")
+        .jsonPath("$.violations[0].code")
+        .isEqualTo("REQUIRED");
+    http.post()
+        .uri("/api/v1/account/email-changes")
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(Map.of("newEmail", "a@example.invalid"))
+        .exchange()
+        .expectStatus()
+        .isBadRequest()
+        .expectBody()
+        .jsonPath("$.violations[0].field")
+        .isEqualTo("Idempotency-Key")
+        .jsonPath("$.violations[0].code")
+        .isEqualTo("REQUIRED");
     verifyNoInteractions(client);
   }
 

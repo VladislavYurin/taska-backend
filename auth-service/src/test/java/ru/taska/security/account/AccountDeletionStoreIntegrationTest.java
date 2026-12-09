@@ -329,6 +329,16 @@ class AccountDeletionStoreIntegrationTest {
     fails(
         "ACCOUNT_DELETING",
         () -> confirm(c, proof.equals("00000000") ? "11111111" : "00000000", UUID.randomUUID()));
+    when(credentials.resolve("stale-session"))
+        .thenReturn(Mono.error(AccountDeletionStore.error("SESSION_REQUIRED")));
+    for (String denied : List.of("stale-session", "tsk_foreign"))
+      fails(
+          "RESOURCE_NOT_FOUND",
+          () ->
+              store
+                  .confirm(
+                      denied, UUID.fromString(c.getChallengeId()), proof, true, UUID.randomUUID())
+                  .block(WAIT));
     assertEquals(operation, confirm(c, proof, UUID.randomUUID()));
     assertEquals(1, count("SELECT count(*) FROM taska.account_deletion_operations"));
     assertEquals(1, count("SELECT attempts FROM taska.account_deletion_challenges"));

@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Только собственная web identity с повторным подтверждением
-Start SHALL принимать только текущую WEB_GLOBAL/WEB_TENANT сессию собственного ACTIVE/LOCKED аккаунта со scope account:write/write. PASSWORD credential SHALL требовать currentPassword; при отсутствии пароля SHALL требоваться SOCIAL сессия возрастом не более пяти минут. GLOBAL_ADMIN SHALL получать 403 OPERATOR_REQUIRED; PAT/OAuth/MCP и чужой actor SHALL получать 403 SESSION_REQUIRED. Ошибка пароля SHALL возвращать 400 VALIDATION_FAILED с полем currentPassword и violation MISMATCH; отсутствующий пароль — REQUIRED. Без PASSWORD устаревший либо неподходящий social proof SHALL давать 403 REAUTHENTICATION_REQUIRED.
+Start SHALL принимать только текущую WEB_GLOBAL/WEB_TENANT сессию собственного ACTIVE/LOCKED аккаунта со scope account:write/write. PASSWORD credential SHALL требовать currentPassword; при отсутствии пароля SHALL требоваться SOCIAL сессия возрастом не более пяти минут. GLOBAL_ADMIN SHALL получать 403 OPERATOR_REQUIRED; PAT/OAuth/MCP и чужой actor SHALL получать 403 SESSION_REQUIRED. Ошибка пароля SHALL возвращать 400 VALIDATION_FAILED с полем currentPassword, а не 401.
 
 #### Scenario: Правильное подтверждение и отказ
 - **WHEN** обычный пользователь подтверждает пароль либо свежую social-сессию, или запрос нарушает эти условия

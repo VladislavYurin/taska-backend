@@ -4225,7 +4225,7 @@ components:
       - PAYMENT_DISPUTE
       - PENDING_FIRST_PAYMENT
     FieldViolation:
-      description: REQUIRED — This field is required; FORMAT — Invalid format; MISMATCH — The value does not match; REAUTH_REQUIRED — Sign in again to continue. Older producers can return INVALID_VALUE.
+      description: REQUIRED — This field is required; FORMAT — Invalid format; MISMATCH — The value does not match; REAUTH_REQUIRED — Sign in again to continue. Older producers can return INVALID_VALUE. An absent required JSON member identifies that field with REQUIRED, including partially filled objects.
       type: object
       additionalProperties: false
       properties:
