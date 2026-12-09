@@ -44,9 +44,13 @@ public final class TenantMembershipMutationService {
       boolean leave,
       String actorGeneration) {}
 
-  public TenantMembershipMutationService(TenantTransactionExecutor transactions, Clock clock) {
+  private final SeatQuotaStore seats;
+
+  public TenantMembershipMutationService(TenantTransactionExecutor transactions, Clock clock,
+      SeatQuotaStore seats) {
     this.transactions = transactions;
     this.clock = clock;
+    this.seats = seats;
   }
 
   public Mono<Membership> setRole(SetTenantMemberRoleRpcRequest request) {
@@ -474,6 +478,11 @@ public final class TenantMembershipMutationService {
                                     .rowsUpdated())
                         : Mono.empty();
                 return event
+                    .then(revokesInvitations && changed
+                        ? PendingInvitations.revokeForInviter(db, c.tenant(), c.target())
+                            .flatMap(closed -> closed == 0 ? Mono.empty()
+                                : seats.reconcileMemberships(db, c.tenant()))
+                        : Mono.empty())
                     .then(
                         db.sql(
                                 "INSERT INTO taska.membership_audit"

@@ -208,6 +208,13 @@ message CreateTenantInvitationRpcRequest {
   MutationOptions mutation = 4;
 }
 
+message MutateTenantInvitationRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string invitation_id = 3;
+  MutationOptions mutation = 4;
+}
+
 // Приватная сверка существующего участника: auth-service возвращает только идентификатор аккаунта.
 message FindInvitationAccountRequest {
   RequestContext context = 100;
@@ -435,6 +442,8 @@ message LeaveTenantRpcRequest {
 service TenantService {
   rpc ListTenantInvitations(ListTenantInvitationsRpcRequest) returns (InvitationPage);
   rpc CreateTenantInvitation(CreateTenantInvitationRpcRequest) returns (Invitation);
+  rpc ResendTenantInvitation(MutateTenantInvitationRpcRequest) returns (Invitation);
+  rpc RevokeTenantInvitation(MutateTenantInvitationRpcRequest) returns (Invitation);
   rpc TransferTenantOwnership(TransferTenantOwnershipRpcRequest) returns (Tenant);
   rpc SetTenantMemberRole(SetTenantMemberRoleRpcRequest) returns (Membership);
   rpc SetTenantMemberState(SetTenantMemberStateRpcRequest) returns (Membership);

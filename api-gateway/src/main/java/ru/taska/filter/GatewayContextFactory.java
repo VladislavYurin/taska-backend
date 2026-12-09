@@ -129,6 +129,11 @@ public class GatewayContextFactory {
 
   private static TenantTarget tenantTarget(String path, String method) {
     if ("POST".equals(method)) {
+      var resend =
+          java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/invitations/[^/]+/resend$")
+              .matcher(path);
+      if (resend.matches())
+        return new TenantTarget(canonicalTenantId(resend.group(1)), "resendTenantInvitation");
       var transfer =
           java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/ownership-transfer$")
               .matcher(path);
@@ -141,6 +146,10 @@ public class GatewayContextFactory {
         return new TenantTarget(canonicalTenantId(deletion.group(1)), "deleteProject");
     }
     if ("PUT".equals(method) || "DELETE".equals(method)) {
+      var revoke =
+          java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/invitations/[^/]+$").matcher(path);
+      if ("DELETE".equals(method) && revoke.matches())
+        return new TenantTarget(canonicalTenantId(revoke.group(1)), "revokeTenantInvitation");
       var pause = java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/pause$").matcher(path);
       if (pause.matches())
         return new TenantTarget(

@@ -165,6 +165,24 @@ public class TenantManagementController {
     });
   }
 
+  @PostMapping("/api/v1/tenants/{tenantId}/invitations/{invitationId}/resend")
+  public Mono<ResponseEntity<Object>> resendInvitation(
+      @PathVariable UUID tenantId, @PathVariable UUID invitationId, ServerWebExchange exchange) {
+    return response(exchange, 200, EndpointSecurity.PROTECTED,
+        context -> client.resendInvitation(tenantId, invitationId,
+            TenantRestInput.mutation(exchange, false), context));
+  }
+
+  @DeleteMapping("/api/v1/tenants/{tenantId}/invitations/{invitationId}")
+  public Mono<ResponseEntity<Void>> revokeInvitation(
+      @PathVariable UUID tenantId, @PathVariable UUID invitationId, ServerWebExchange exchange) {
+    exchange.getResponse().getHeaders().setCacheControl("private, no-store");
+    return executor.execute(exchange, EndpointSecurity.PROTECTED,
+            context -> client.revokeInvitation(tenantId, invitationId,
+                TenantRestInput.mutation(exchange, true), context))
+        .thenReturn(ResponseEntity.noContent().build());
+  }
+
   @PatchMapping("/api/v1/tenants/{tenantId}/members/{userId}/role")
   public Mono<ResponseEntity<Object>> role(
       @PathVariable UUID tenantId, @PathVariable UUID userId, ServerWebExchange e) {

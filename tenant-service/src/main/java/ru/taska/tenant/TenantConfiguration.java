@@ -565,8 +565,8 @@ public class TenantConfiguration {
   @Bean
   @DependsOn("safeRuntimeRole")
   TenantMembershipMutationService tenantMembershipMutations(
-      TenantTransactionExecutor transactions) {
-    return new TenantMembershipMutationService(transactions, Clock.systemUTC());
+      TenantTransactionExecutor transactions, SeatQuotaStore seats) {
+    return new TenantMembershipMutationService(transactions, Clock.systemUTC(), seats);
   }
 
   @Bean
@@ -741,6 +741,12 @@ public class TenantConfiguration {
                   new RpcContextSecurity.Policy(true, false)),
               java.util.Map.entry(
                   TenantServiceGrpc.getCreateTenantInvitationMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
+              java.util.Map.entry(
+                  TenantServiceGrpc.getResendTenantInvitationMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
+              java.util.Map.entry(
+                  TenantServiceGrpc.getRevokeTenantInvitationMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
               java.util.Map.entry(
                   ru.taska.api.b2b.v1.PrivateDeliverySourceServiceGrpc.getPrepareMethod().getFullMethodName(),

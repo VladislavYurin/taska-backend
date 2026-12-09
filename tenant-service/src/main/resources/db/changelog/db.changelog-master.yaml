@@ -689,6 +689,22 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "tenant-invitation-lifecycle-0023",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0023-tenant-invitation-lifecycle.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

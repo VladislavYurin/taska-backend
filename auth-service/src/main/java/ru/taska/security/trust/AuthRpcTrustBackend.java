@@ -234,6 +234,10 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
             "pauseTenant",
             TENANT_SERVICE_RPC.concat("ResumeTenant"),
             "resumeTenant",
+            TENANT_SERVICE_RPC.concat("ResendTenantInvitation"),
+            "resendTenantInvitation",
+            TENANT_SERVICE_RPC.concat("RevokeTenantInvitation"),
+            "revokeTenantInvitation",
             "ru.taska.b2b.v1.PlatformService/SetPlatformBlock",
             "setPlatformBlock");
     return Objects.equals(mutations.get(rpc), c.getAction()) && modify && policy.mutation();

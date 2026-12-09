@@ -66,8 +66,9 @@ public class InvitationPrivateDeliveryRpc
                   JOIN taska.tenants t ON t.id=i.tenant_id
                   WHERE i.tenant_id=:tenant AND i.id=:invite AND i.state='PENDING'
                     AND i.expires_at>clock_timestamp() AND i.secret_ref=:ref
-                    AND d.event_id=:event AND d.secret_ref=:ref
+                    AND d.event_id=:event AND d.secret_ref=:ref AND d.delivery_finished_at IS NULL
                     AND m.status='ACTIVE' AND m.role='TENANT_ADMIN' AND m.version=i.inviter_version
+                    AND NOT taska.account_admission_closed(i.inviter_id)
                     AND s.resource='SEAT' AND s.resource_id=i.id AND s.state='ACTIVE' AND s.expires_at>clock_timestamp()
                     AND t.lifecycle='ACTIVE'
                     AND NOT EXISTS (SELECT 1 FROM taska.tenant_restrictions r WHERE r.tenant_id=i.tenant_id
