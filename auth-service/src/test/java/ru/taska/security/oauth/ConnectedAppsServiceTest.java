@@ -1,21 +1,30 @@
 package ru.taska.security.oauth;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.sun.net.httpserver.HttpServer;
-import java.net.*;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.util.*;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
-import ru.taska.api.common.v1.*;
-import ru.taska.api.oauth.v1.*;
-import ru.taska.exception.*;
+import ru.taska.api.common.v1.AccessTokenKind;
+import ru.taska.api.common.v1.Header;
+import ru.taska.api.common.v1.UserContext;
+import ru.taska.api.oauth.v1.ListConnectedAppsRequest;
+import ru.taska.api.oauth.v1.RevokeConnectedAppRequest;
+import ru.taska.api.oauth.v1.RevokeConnectedAppWithoutTenantRequest;
 import ru.taska.service.AuthService;
 
 class ConnectedAppsServiceTest {
@@ -124,6 +133,9 @@ class ConnectedAppsServiceTest {
   void disabledOAuthReturnsUnavailableFlagWithoutNetwork() {
     service = new ConnectedAppsGrpcService(auth, new OAuthIntrospectionClient(properties(false)));
     assertThat(service.listConnectedApps(Mono.just(list(OWNER))).block().getAvailable()).isFalse();
+    StepVerifier.create(service.revokeConnectedAppWithoutTenant(Mono.just(revokeWithoutTenant())))
+        .expectNext(com.google.protobuf.Empty.getDefaultInstance())
+        .verifyComplete();
     assertThat(calls.get()).isZero();
   }
 
@@ -160,6 +172,10 @@ class ConnectedAppsServiceTest {
         .expectErrorMatches(
             e -> io.grpc.Status.fromThrowable(e).getCode() == io.grpc.Status.Code.UNAVAILABLE)
         .verify();
+    StepVerifier.create(service.revokeConnectedAppWithoutTenant(Mono.just(revokeWithoutTenant())))
+        .expectErrorMatches(
+            e -> io.grpc.Status.fromThrowable(e).getCode() == io.grpc.Status.Code.UNAVAILABLE)
+        .verify();
   }
 
   private OAuthBridgeProperties properties(boolean enabled) {
@@ -188,6 +204,15 @@ class ConnectedAppsServiceTest {
         .setHeader(header())
         .setUserId(owner)
         .setSessionAccessToken("session")
+        .build();
+  }
+
+  private RevokeConnectedAppWithoutTenantRequest revokeWithoutTenant() {
+    return RevokeConnectedAppWithoutTenantRequest.newBuilder()
+        .setHeader(header())
+        .setUserId(OWNER)
+        .setSessionAccessToken("session")
+        .setAppId(APP)
         .build();
   }
 }

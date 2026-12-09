@@ -8,6 +8,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
@@ -216,7 +217,10 @@ public final class TenantIssueSubresourceStore {
                     ? permit.manageWorklogs() || permit.platformAdmin()
                     : permit.platformAdmin()))
               return Mono.error(
-                  new DomainException(DomainStatus.PERMISSION_DENIED, "RESOURCE_AUTHOR_REQUIRED"));
+                  new DomainException(
+                      DomainStatus.PERMISSION_DENIED,
+                      "Для изменения записи нужны права автора",
+                      Map.of("code", "RESOURCE_AUTHOR_REQUIRED")));
             String hash = hash(q);
             return receipt(q, hash)
                 .switchIfEmpty(Mono.defer(() -> apply(issue, q, previous, observedVersion, hash)));
@@ -228,7 +232,7 @@ public final class TenantIssueSubresourceStore {
       if (previous.deleted() != null) return Mono.error(missing());
       int expected = q.expectedVersion() == null ? observedVersion : q.expectedVersion();
       if (q.operation() != Operation.CREATE && previous.version() != expected)
-        return Mono.error(new DomainException(DomainStatus.ABORTED, "VERSION_CONFLICT"));
+        return Mono.error(versionConflict());
       Entry next =
           new Entry(
               previous.id(),
@@ -264,7 +268,10 @@ public final class TenantIssueSubresourceStore {
           .map(
               (r, m) -> {
                 if (!hash.equals(r.get("request_hash", String.class)))
-                  throw new DomainException(DomainStatus.ALREADY_EXISTS, "IDEMPOTENCY_KEY_REUSED");
+                  throw new DomainException(
+                      DomainStatus.ALREADY_EXISTS,
+                      "IDEMPOTENCY_KEY_REUSED",
+                      Map.of("code", "IDEMPOTENCY_KEY_REUSED"));
                 return json.readValue(r.get("result", String.class), Entry.class);
               })
           .one();
@@ -331,7 +338,7 @@ public final class TenantIssueSubresourceStore {
               nRows ->
                   nRows == 1
                       ? Mono.empty()
-                      : Mono.error(new DomainException(DomainStatus.ABORTED, "VERSION_CONFLICT")));
+                      : Mono.error(versionConflict()));
     }
 
     Mono<Void> effects(Issue issue, Change q, Entry n, int delta) {
@@ -370,7 +377,7 @@ public final class TenantIssueSubresourceStore {
               count ->
                   count == 1
                       ? Mono.empty()
-                      : Mono.error(new DomainException(DomainStatus.ABORTED, "VERSION_CONFLICT")))
+                      : Mono.error(versionConflict()))
           .then(
               db.sql(
                       "INSERT INTO"
@@ -448,6 +455,14 @@ public final class TenantIssueSubresourceStore {
   }
 
   private static DomainException missing() {
-    return new DomainException(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND");
+    return new DomainException(
+        DomainStatus.NOT_FOUND,
+        "Запись не найдена или удалена",
+        Map.of("code", "RESOURCE_NOT_FOUND"));
+  }
+
+  private static DomainException versionConflict() {
+    return new DomainException(
+        DomainStatus.ABORTED, "VERSION_CONFLICT", Map.of("code", "VERSION_CONFLICT"));
   }
 }

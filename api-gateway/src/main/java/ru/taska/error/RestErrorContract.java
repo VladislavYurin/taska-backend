@@ -42,6 +42,13 @@ final class RestErrorContract {
             .matches("/api/v1/account/deletion(?:-challenges)?");
   }
 
+  static boolean isIssueCreationQuota(ServerWebExchange exchange, String code) {
+    return ("QUOTA_EXCEEDED".equals(code) || "READ_ONLY".equals(code))
+        && exchange.getRequest().getMethod() == org.springframework.http.HttpMethod.POST
+        && exchange.getRequest().getPath().pathWithinApplication().value()
+            .matches("/api/v1/projects/[^/]+/issues");
+  }
+
   static boolean isAccountDeletion(ServerWebExchange exchange) {
     return exchange
         .getRequest()
@@ -68,6 +75,7 @@ final class RestErrorContract {
 
     // Эти новые ошибки lifecycle опубликованы рядом с прежним контрактом проекта.
     String code = details.getOrDefault("code", details.get("reason"));
+    if (isIssueCreationQuota(exchange, details.get("code"))) return true;
     if (exchange.getRequest().getMethod() == org.springframework.http.HttpMethod.POST
         && path.matches("/api/v1/projects/[^/]+/issues/[^/]+/attachments/upload-url")
         && "QUOTA_EXCEEDED".equals(code)) return true;

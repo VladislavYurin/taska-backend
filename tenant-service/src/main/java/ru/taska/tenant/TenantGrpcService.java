@@ -3,11 +3,15 @@ package ru.taska.tenant;
 import mapper.GrpcExceptionMapper;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.CreateTenantInvitationRpcRequest;
 import ru.taska.api.b2b.v1.CreateTenantResponse;
 import ru.taska.api.b2b.v1.CreateTenantRpcRequest;
 import ru.taska.api.b2b.v1.GetTenantOperationRpcRequest;
 import ru.taska.api.b2b.v1.GetTenantRpcRequest;
+import ru.taska.api.b2b.v1.Invitation;
+import ru.taska.api.b2b.v1.InvitationPage;
 import ru.taska.api.b2b.v1.LeaveTenantRpcRequest;
+import ru.taska.api.b2b.v1.ListTenantInvitationsRpcRequest;
 import ru.taska.api.b2b.v1.ListTenantMembersRpcRequest;
 import ru.taska.api.b2b.v1.ListTenantsRpcRequest;
 import ru.taska.api.b2b.v1.Membership;
@@ -27,6 +31,8 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
   private final TenantMembershipService memberships;
   private final SeatQuotaStore quotas;
   private final TenantMembershipMutationService mutations;
+  @org.springframework.beans.factory.annotation.Autowired
+  private TenantInvitations invitations;
 
   public TenantGrpcService(
       TenantRegistryService registry,
@@ -131,6 +137,22 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
   @Override
   public Mono<Tenant> getTenant(Mono<GetTenantRpcRequest> request) {
     return RpcContextBridge.inbound(request.flatMap(registry::get))
+        .onErrorMap(
+            ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
+        .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
+  }
+
+  @Override
+  public Mono<Invitation> createTenantInvitation(Mono<CreateTenantInvitationRpcRequest> request) {
+    return RpcContextBridge.inbound(request.flatMap(invitations::create))
+        .onErrorMap(
+            ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
+        .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
+  }
+
+  @Override
+  public Mono<InvitationPage> listTenantInvitations(Mono<ListTenantInvitationsRpcRequest> request) {
+    return RpcContextBridge.inbound(request.flatMap(invitations::list))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);

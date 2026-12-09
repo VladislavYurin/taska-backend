@@ -26,6 +26,18 @@ class RestErrorContractTest {
   }
 
   @Test
+  void issueQuotaProblemContractIsLimitedToCreation() {
+    var creation = MockServerWebExchange.from(MockServerHttpRequest.post("/api/v1/projects/p/issues"));
+    var changes = MockServerWebExchange.from(MockServerHttpRequest.patch("/api/v1/issues/i"));
+    for (String code : new String[] {"QUOTA_EXCEEDED", "READ_ONLY"}) {
+      assertThat(RestErrorContract.usesProblemContract(creation, Map.of("code", code))).isTrue();
+      assertThat(RestErrorContract.usesProblemContract(changes, Map.of("code", code))).isFalse();
+      assertThat(RestErrorContract.usesProblemContract(creation, Map.of("reason", code))).isFalse();
+    }
+    assertThat(RestErrorContract.usesProblemContract(creation, Map.of("code", "NOT_FOUND"))).isFalse();
+  }
+
+  @Test
   void lifecycleConflictsDoNotChangeErrorsOfNestedOrReadOperations() {
     for (String path : new String[]{"/api/v1/projects/p/members/u", "/api/v1/projects/p/issues", "/api/v1/projects/p"}) {
       var exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path));

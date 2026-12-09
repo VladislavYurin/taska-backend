@@ -4352,6 +4352,11 @@
               }, {
                 "type" : "null"
               } ]
+            },
+            "version" : {
+              "type" : "integer",
+              "minimum" : 1,
+              "description" : "Версия для If-Match при изменении или удалении записи. Присутствует в ответах Gateway с поддержкой TAS-558."
             }
           }
         },
@@ -4382,6 +4387,12 @@
             "hasMore" : {
               "type" : "boolean",
               "description" : "После этой страницы есть другие записи."
+            },
+            "maxFutureDays" : {
+              "type" : "integer",
+              "minimum" : 0,
+              "default" : 1,
+              "description" : "Максимальное число дней вперёд по текущей настройке Issue Service."
             }
           }
         },
@@ -4675,6 +4686,11 @@
               }, {
                 "type" : "null"
               } ]
+            },
+            "version" : {
+              "type" : "integer",
+              "minimum" : 1,
+              "description" : "Версия для If-Match при изменении или удалении записи. Присутствует в ответах Gateway с поддержкой TAS-558."
             }
           }
         },

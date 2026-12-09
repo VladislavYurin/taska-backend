@@ -270,7 +270,7 @@ class PlatformFlagsIntegrationTest {
   @Test
   void completeAllowlistHasDefaultsTypesOwnersAndNoCoreSwitchesOrSecrets() {
     var flags = list().getItemsList();
-    assertEquals(24, flags.size());
+    assertEquals(25, flags.size());
     var booleans =
         flags.stream().filter(f -> f.getType() == PlatformFlag.TypeValue.TYPE_BOOLEAN).toList();
     assertEquals(22, booleans.size());
@@ -280,6 +280,10 @@ class PlatformFlagsIntegrationTest {
     assertTrue(booleans.stream().allMatch(f -> f.getBooleanValue() == f.getDefaultBooleanValue()));
     assertEquals("2592000", flag("UNPAID_CREATION_WINDOW_SECONDS").getIntegerValue());
     assertEquals("86400", flag("WIRE_RECONCILIATION_TARGET_SECONDS").getIntegerValue());
+    var invitationTtl = flag("INVITATION_TTL_SECONDS");
+    assertEquals(PlatformFlag.TypeValue.TYPE_DURATION_SECONDS, invitationTtl.getType());
+    assertEquals("604800", invitationTtl.getIntegerValue());
+    assertEquals("tenant-service", invitationTtl.getOwner());
     assertTrue(
         flags.stream()
             .allMatch(
@@ -437,6 +441,8 @@ class PlatformFlagsIntegrationTest {
             bool("UNPAID_CREATION_WINDOW_SECONDS", "1", true),
             duration("UNPAID_CREATION_WINDOW_SECONDS", "1", "0"),
             duration("UNPAID_CREATION_WINDOW_SECONDS", "1", "01"),
+            duration("INVITATION_TTL_SECONDS", "1", "59"),
+            duration("INVITATION_TTL_SECONDS", "1", "2592001"),
             duration("WIRE_RECONCILIATION_TARGET_SECONDS", "1", "31536001"),
             duration("WIRE_RECONCILIATION_TARGET_SECONDS", "1", "9223372036854775808"),
             bool("MCP", "0", false),
@@ -447,7 +453,7 @@ class PlatformFlagsIntegrationTest {
                     UpdateFlagRequest.newBuilder().setBooleanValue(false).setIntegerValue("1"))
                 .build())) rejects(DomainStatus.INVALID_ARGUMENT, admin(true, service.update(r)));
     rejects(DomainStatus.NOT_FOUND, admin(true, service.update(bool("SECRET_TOKEN", "1", false))));
-    assertEquals(25, count("platform_configuration_versions"));
+    assertEquals(26, count("platform_configuration_versions"));
     assertEquals(0, count("platform_configuration_receipts"));
     assertEquals(0, count("global_outbox_events"));
   }
@@ -487,7 +493,7 @@ class PlatformFlagsIntegrationTest {
                 .build(),
             service.list(ListPlatformFlagsRpcRequest.getDefaultInstance())));
     rejects(DomainStatus.UNAUTHENTICATED, service.update(r));
-    assertEquals(25, count("platform_configuration_versions"));
+    assertEquals(26, count("platform_configuration_versions"));
   }
 
   @Test
@@ -519,7 +525,7 @@ class PlatformFlagsIntegrationTest {
             .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_READ)
             .build();
     assertEquals(
-        24,
+        25,
         RegistryTestContext.withClaims(
                 read, service.list(ListPlatformFlagsRpcRequest.getDefaultInstance()))
             .block(WAIT)
@@ -546,7 +552,7 @@ class PlatformFlagsIntegrationTest {
             TransactionalOperator.create(new R2dbcTransactionManager(pool)),
             new PlatformFlagCursor("", Clock.systemUTC()));
     assertEquals(
-        24,
+        25,
         admin(false, unconfigured.list(ListPlatformFlagsRpcRequest.getDefaultInstance()))
             .block(WAIT)
             .getItemsCount());
@@ -573,7 +579,7 @@ class PlatformFlagsIntegrationTest {
     }
     assertEquals("1", flag("MCP").getVersion());
     assertEquals(0, count("platform_configuration_receipts"));
-    assertEquals(25, count("platform_configuration_versions"));
+    assertEquals(26, count("platform_configuration_versions"));
   }
 
   @Test
@@ -618,7 +624,7 @@ class PlatformFlagsIntegrationTest {
                 .fetch()
                 .rowsUpdated()
                 .block(WAIT));
-    assertEquals(25, count("platform_configuration_versions"));
+    assertEquals(26, count("platform_configuration_versions"));
   }
 
   @Test
@@ -853,7 +859,7 @@ class PlatformFlagsIntegrationTest {
                       read,
                       new RpcContextSecurity.Policy(false, false),
                       PlatformServiceGrpc.getListPlatformFlagsMethod().getFullMethodName())));
-      assertEquals(24, readStub.listPlatformFlags(read).getItemsCount());
+      assertEquals(25, readStub.listPlatformFlags(read).getItemsCount());
       var source = new ru.taska.configuration.GrpcPlatformConfigurationSource(
           ru.taska.api.b2b.v1.ReactorPlatformServiceGrpc.newReactorStub(channel), sender,
           Clock.systemUTC(), "api-gateway");
