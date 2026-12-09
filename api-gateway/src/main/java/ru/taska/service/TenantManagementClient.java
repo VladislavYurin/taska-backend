@@ -1,7 +1,12 @@
 package ru.taska.service;
 
 import com.google.protobuf.Message;
-import io.grpc.*;
+import io.grpc.Channel;
+import io.grpc.ClientInterceptor;
+import io.grpc.ManagedChannel;
+import io.grpc.Metadata;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.grpc.stub.MetadataUtils;
 import java.util.Map;
 import java.util.Set;
@@ -14,10 +19,68 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.AccessSession;
+import ru.taska.api.b2b.v1.AccountEmailChangeServiceGrpc;
+import ru.taska.api.b2b.v1.AuthSessionServiceGrpc;
+import ru.taska.api.b2b.v1.BillingServiceGrpc;
+import ru.taska.api.b2b.v1.CancelTenantCreationRpcRequest;
+import ru.taska.api.b2b.v1.ChangeMemberRoleRequest;
+import ru.taska.api.b2b.v1.ChangeMemberStateRequest;
+import ru.taska.api.b2b.v1.ConfirmEmailChangeRequest;
+import ru.taska.api.b2b.v1.ConfirmedAction;
+import ru.taska.api.b2b.v1.CreateInvitationRequest;
+import ru.taska.api.b2b.v1.CreateTenantInvitationRpcRequest;
+import ru.taska.api.b2b.v1.CreateTenantRequest;
+import ru.taska.api.b2b.v1.CreateTenantResponse;
+import ru.taska.api.b2b.v1.CreateTenantRpcRequest;
+import ru.taska.api.b2b.v1.CreateTenantSessionRpcRequest;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.EmailChangeChallenge;
+import ru.taska.api.b2b.v1.Entitlement;
+import ru.taska.api.b2b.v1.GetEntitlementRpcRequest;
+import ru.taska.api.b2b.v1.GetProjectTaskQuotaRpcRequest;
+import ru.taska.api.b2b.v1.GetSubscriptionRpcRequest;
+import ru.taska.api.b2b.v1.GetTenantOperationRpcRequest;
+import ru.taska.api.b2b.v1.GetTenantQuotasRpcRequest;
+import ru.taska.api.b2b.v1.Invitation;
+import ru.taska.api.b2b.v1.InvitationPage;
+import ru.taska.api.b2b.v1.LeaveTenantRpcRequest;
+import ru.taska.api.b2b.v1.ListBillingPlansRpcRequest;
+import ru.taska.api.b2b.v1.ListTenantInvitationsRpcRequest;
+import ru.taska.api.b2b.v1.Membership;
+import ru.taska.api.b2b.v1.MutationOptions;
+import ru.taska.api.b2b.v1.Operation;
+import ru.taska.api.b2b.v1.PageRequest;
+import ru.taska.api.b2b.v1.PlanVersionPage;
+import ru.taska.api.b2b.v1.ProjectQuotaReadServiceGrpc;
+import ru.taska.api.b2b.v1.QuotaSnapshot;
+import ru.taska.api.b2b.v1.QuotaUsage;
+import ru.taska.api.b2b.v1.ReactorAccountEmailChangeServiceGrpc;
+import ru.taska.api.b2b.v1.ReactorAuthSessionServiceGrpc;
+import ru.taska.api.b2b.v1.ReactorBillingServiceGrpc;
+import ru.taska.api.b2b.v1.ReactorProjectQuotaReadServiceGrpc;
+import ru.taska.api.b2b.v1.ReactorTenantServiceGrpc;
+import ru.taska.api.b2b.v1.RefreshSessionRequest;
+import ru.taska.api.b2b.v1.RefreshWebSessionRpcRequest;
+import ru.taska.api.b2b.v1.RemoveTenantMemberRpcRequest;
+import ru.taska.api.b2b.v1.RequestContext;
+import ru.taska.api.b2b.v1.ResendEmailChangeRequest;
+import ru.taska.api.b2b.v1.RevokeTenantSessionRpcRequest;
+import ru.taska.api.b2b.v1.SetTenantMemberRoleRpcRequest;
+import ru.taska.api.b2b.v1.SetTenantMemberStateRpcRequest;
+import ru.taska.api.b2b.v1.StartEmailChangeRequest;
+import ru.taska.api.b2b.v1.Subscription;
+import ru.taska.api.b2b.v1.Tenant;
+import ru.taska.api.b2b.v1.TenantSelectionRequest;
+import ru.taska.api.b2b.v1.TenantServiceGrpc;
 import ru.taska.config.props.GrpcClientProperties;
 import ru.taska.domain.GatewayContext;
-import ru.taska.security.tenant.*;
+import ru.taska.security.tenant.ManagedRpcTrust;
+import ru.taska.security.tenant.ManagedServiceContexts;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.RpcContextSecurity;
+import ru.taska.security.tenant.TrustedRpcChannels;
+import ru.taska.security.tenant.VerifiedTenantContext;
 
 /** Thin signed adapters; the existing owning services retain all mutation and ACL decisions. */
 @Service
@@ -296,6 +359,31 @@ public class TenantManagementClient implements AutoCloseable {
                       .build(),
               (q, a) -> tenants(a).getTenantOperation(q));
         });
+  }
+
+  public Mono<InvitationPage> invitations(UUID id, PageRequest page, GatewayContext c) {
+    return Mono.defer(() -> {
+      tenant(c, id, false);
+      return call(c, "tenant-service", "listTenantInvitations",
+          TenantServiceGrpc.getListTenantInvitationsMethod().getFullMethodName(),
+          Set.of("read"), true, false,
+          ctx -> ListTenantInvitationsRpcRequest.newBuilder().setContext(ctx)
+              .setTenantId(id.toString()).setPage(page).build(),
+          (q, auth) -> tenants(auth).listTenantInvitations(q));
+    });
+  }
+
+  public Mono<Invitation> createInvitation(
+      UUID id, CreateInvitationRequest body, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(() -> {
+      tenant(c, id, false);
+      return call(c, "tenant-service", "createTenantInvitation",
+          TenantServiceGrpc.getCreateTenantInvitationMethod().getFullMethodName(),
+          scopes(c, true, ""), true, true,
+          ctx -> CreateTenantInvitationRpcRequest.newBuilder().setContext(ctx)
+              .setTenantId(id.toString()).setPayload(body).setMutation(mutation).build(),
+          (q, auth) -> tenants(auth).createTenantInvitation(q));
+    });
   }
 
   public Mono<Membership> role(

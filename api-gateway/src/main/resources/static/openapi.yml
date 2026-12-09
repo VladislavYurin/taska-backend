@@ -4,7 +4,6 @@ info:
     readyOperations: 15
     deferred:
       startWebSession: TAS-328
-      invitationsListAndCreate: TAS-335
       invitationsAcceptAndPreview: TAS-336
       invitationsResendAndRevoke: TAS-339
     subsequentOperations:
@@ -6251,6 +6250,115 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
+  /api/v1/tenants/{tenantId}/invitations:
+    get:
+      operationId: listTenantInvitations
+      summary: Список приглашений компании
+      description: Все состояния в порядке убывания issuedAt. Страница привязана к компании и действующему администратору.
+      x-pat-scope: read
+      tags:
+      - tenant-invitations
+      x-policy: TENANT_ADMIN_READ
+      x-implementation-tas:
+      - TAS-335
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantInvitationPageDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+    post:
+      operationId: createTenantInvitation
+      summary: Пригласить участника компании
+      description: Выпуск и резерв одного места выполняются атомарно. Повтор с тем же ключом и полями возвращает то же приглашение. Токен доставляется только почтой.
+      x-pat-scope: write
+      tags:
+      - tenant-invitations
+      x-policy: TENANT_ADMIN_WRITE
+      x-implementation-tas:
+      - TAS-335
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantInvitationDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantCreateInvitationRequestDto'
+
   /api/v1/tenants/{tenantId}/projects/{projectId}/deletion:
     post:
       tags: [Project Deletion]
@@ -7374,6 +7482,118 @@ components:
       - features
       - issuedAt
       x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    TenantProjectGrantDto:
+      type: object
+      additionalProperties: false
+      properties:
+        projectId:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum:
+          - ADMIN
+          - MEMBER
+          - VIEWER
+      required:
+      - projectId
+      - role
+    TenantCreateInvitationRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        role:
+          type: string
+          enum:
+          - MEMBER
+          - TENANT_ADMIN
+        projectGrants:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantProjectGrantDto'
+          maxItems: 100
+      required:
+      - email
+      - role
+      - projectGrants
+    TenantInvitationDto:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum:
+          - MEMBER
+          - TENANT_ADMIN
+        state:
+          type: string
+          enum:
+          - PENDING
+          - ACCEPTED
+          - REVOKED
+          - EXPIRED
+        issuedAt:
+          type: string
+          format: date-time
+        lastSentAt:
+          type: string
+          format: date-time
+          description: Время подтверждённой отправки, если оно доступно.
+        expiresAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        projectGrants:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantProjectGrantDto'
+          maxItems: 100
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: ^(0|[1-9][0-9]{0,18})$
+      required:
+      - id
+      - tenantId
+      - email
+      - role
+      - state
+      - issuedAt
+      - expiresAt
+      - createdBy
+      - projectGrants
+      - version
+    TenantInvitationPageDto:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantInvitationDto'
+          maxItems: 100
+        nextCursor:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      required:
+      - items
     ErrorCodeDto:
       type: string
       enum:
