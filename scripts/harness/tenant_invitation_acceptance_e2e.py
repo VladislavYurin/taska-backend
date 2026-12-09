@@ -47,7 +47,7 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
                  VALUES('%s','%s','Получатель','ACTIVE','USER');""" % (user, address))
         return user, AccountProfileLocal.global_client(self, user)
 
-    def issue(self, admin, tenant, address, *grants, superseded_token=None):
+    def issue(self, admin, tenant, address, *grants):
         path = '/api/v1/tenants/' + tenant + '/invitations'
         invitation = admin.expect('POST', path, 201, self.invitation(address, *grants), self.headers()).json()
         deadline = time.monotonic() + 60
@@ -60,10 +60,57 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
         mailbox = e.Http('http://' + self.compose('port', 'fake-smtp', '8025').strip())
         messages = mailbox.expect('GET', '/messages', 200, headers={'X-Owned-Mailbox-Key': self.mailbox_key}).json()
         pattern = re.escape(self.join_url) + r'\?token=(tki_[A-Za-z0-9_-]{86})\b'
+        invitation_id = uuid.UUID(invitation['id']).bytes
         tokens = [match.group(1) for msg in messages if address in msg['to']
-                  for match in re.finditer(pattern, msg['body']) if match.group(1) != superseded_token]
-        e.require(len(tokens) == 1, 'В тестовом письме отсутствует единственная ссылка принятия')
+                  for match in re.finditer(pattern, msg['body'])
+                  if base64.urlsafe_b64decode(match.group(1).removeprefix('tki_') + '==')[16:32] == invitation_id]
+        e.require(len(tokens) == 1, 'Для текущего приглашения ожидалась одна ссылка принятия')
         return invitation['id'], tokens[0]
+
+    def active_account_after_preview(self, admin, tenant, public, accept, preview):
+        address = 'registered-between-requests@harness.invalid'
+        invitation, token = self.issue(admin, tenant, address)
+        account = str(uuid.uuid4())
+        payload = {'token': token, 'displayName': 'Приглашённый участник',
+                   'password': 'Aa!9' + secrets.token_hex(18), 'termsAccepted': True}
+        e.require(public.expect('POST', preview, 200, {'token': token}, self.headers())
+                  .json()['requiresAccount'] is False, 'Фикстура ожидает адрес без аккаунта')
+        self.sql('tenant_db', "UPDATE taska.tenant_invitations SET expires_at=now()+interval '2 minutes'"
+                 " WHERE id='%s';" % invitation)
+        self.sql('auth_db', """
+            CREATE FUNCTION taska.create_owned_active_account() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN
+                INSERT INTO taska.users(id,email,display_name,status,global_role)
+                VALUES('%s', NEW.email, 'Активный участник', 'ACTIVE', 'USER');
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER owned_concurrent_account AFTER INSERT ON taska.tenant_invitation_registration_grants
+            FOR EACH ROW WHEN (NEW.email='%s') EXECUTE FUNCTION taska.create_owned_active_account();
+            """ % (account, address))
+        try:
+            rejected = public.expect('POST', accept, 401, payload, self.headers()).json()
+            e.require(rejected.get('code') == 'AUTHENTICATION_REQUIRED',
+                      'Появление активного аккаунта должно потребовать вход в него')
+        finally:
+            self.sql('auth_db', """
+                DROP TRIGGER owned_concurrent_account ON taska.tenant_invitation_registration_grants;
+                DROP FUNCTION taska.create_owned_active_account();
+                """)
+        e.require(public.expect('POST', preview, 200, {'token': token}, self.headers())
+                  .json()['requiresAccount'] is True, 'Активный аккаунт скрыт в предпросмотре')
+        e.require(self.sql('auth_db', """
+            SELECT count(*) FROM taska.tenant_invitation_registration_grants g
+            JOIN taska.users u ON lower(btrim(u.email))=g.email
+            WHERE g.invitation_id='%s' AND u.id='%s' AND u.status='ACTIVE' AND g.used_user_id IS NULL
+              AND NOT EXISTS (SELECT 1 FROM taska.credentials c WHERE c.user_id=u.id);
+            """ % (invitation, account)).strip() == '1',
+                  'Отклонённая регистрация сменила активный аккаунт, пароль или привязку grant')
+        grant_expiry = self.sql('auth_db', "SELECT expires_at FROM taska.tenant_invitation_registration_grants"
+                                " WHERE invitation_id='%s';" % invitation).strip()
+        invitation_expiry = self.sql('tenant_db', "SELECT expires_at FROM taska.tenant_invitations"
+                                     " WHERE id='%s';" % invitation).strip()
+        e.require(grant_expiry and grant_expiry == invitation_expiry,
+                  'Для короткого приглашения срок регистрации должен совпадать со сроком ссылки')
 
     def restriction(self, tenant, actor, kind, active=True):
         self.sql('tenant_db', """
@@ -173,6 +220,7 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
         e.require(self.sql('auth_db', "SELECT count(*) FROM taska.credentials WHERE user_id IN ('%s','%s');"
                   % (existing, stranger)).strip() == '0', 'Режим существующего аккаунта изменил пароль')
         self.restriction(tenant, actor, 'NONPAYMENT', False)
+        self.active_account_after_preview(admin, tenant, public, accept, preview)
         self.set_config('PUBLIC_SIGNUP', 'false', 2, actor)
         new, new_token = self.issue(external, foreign, 'new@harness.invalid')
         fresh = {'token': new_token}
@@ -211,7 +259,7 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
                  expires_at=now()-interval '1 hour' WHERE id='%s';""" % new)
         public.expect('POST', preview, 422, fresh, self.headers())
         original = new
-        new, new_token = self.issue(external, foreign, 'new@harness.invalid', superseded_token=new_token)
+        new, new_token = self.issue(external, foreign, 'new@harness.invalid')
         details = dict(details, token=new_token, displayName='Другое имя')
         e.require(public.expect('POST', preview, 200, {'token': new_token}, self.headers())
                   .json()['requiresAccount'] is False,
@@ -280,6 +328,7 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
         return {'assertions': e.ASSERTIONS - start, 'previewAndRestrictions': 'PASS',
                 'existingAndNewIdentity': 'PASS', 'partialAuthAndProjectRetry': 'PASS',
                 'replacementInvitationResumesRegistration': 'PASS',
+                'activeAccountRaceAndGrantExpiry': 'PASS',
                 'oneSeatAcrossReplays': 'PASS', 'privateJoinLink': 'PASS'}
 
 
