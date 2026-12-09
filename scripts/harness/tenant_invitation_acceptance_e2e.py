@@ -47,7 +47,7 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
                  VALUES('%s','%s','Получатель','ACTIVE','USER');""" % (user, address))
         return user, AccountProfileLocal.global_client(self, user)
 
-    def issue(self, admin, tenant, address, *grants):
+    def issue(self, admin, tenant, address, *grants, superseded_token=None):
         path = '/api/v1/tenants/' + tenant + '/invitations'
         invitation = admin.expect('POST', path, 201, self.invitation(address, *grants), self.headers()).json()
         deadline = time.monotonic() + 60
@@ -61,7 +61,7 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
         messages = mailbox.expect('GET', '/messages', 200, headers={'X-Owned-Mailbox-Key': self.mailbox_key}).json()
         pattern = re.escape(self.join_url) + r'\?token=(tki_[A-Za-z0-9_-]{86})\b'
         tokens = [match.group(1) for msg in messages if address in msg['to']
-                  for match in re.finditer(pattern, msg['body'])]
+                  for match in re.finditer(pattern, msg['body']) if match.group(1) != superseded_token]
         e.require(len(tokens) == 1, 'В тестовом письме отсутствует единственная ссылка принятия')
         return invitation['id'], tokens[0]
 
@@ -211,7 +211,7 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
                  expires_at=now()-interval '1 hour' WHERE id='%s';""" % new)
         public.expect('POST', preview, 422, fresh, self.headers())
         original = new
-        new, new_token = self.issue(external, foreign, 'new@harness.invalid')
+        new, new_token = self.issue(external, foreign, 'new@harness.invalid', superseded_token=new_token)
         details = dict(details, token=new_token)
         e.require(public.expect('POST', preview, 200, {'token': new_token}, self.headers())
                   .json()['requiresAccount'] is False,
@@ -279,6 +279,7 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
         public.expect('POST', preview, 404, {'token': revoked_token}, self.headers())
         return {'assertions': e.ASSERTIONS - start, 'previewAndRestrictions': 'PASS',
                 'existingAndNewIdentity': 'PASS', 'partialAuthAndProjectRetry': 'PASS',
+                'replacementInvitationResumesRegistration': 'PASS',
                 'oneSeatAcrossReplays': 'PASS', 'privateJoinLink': 'PASS'}
 
 
