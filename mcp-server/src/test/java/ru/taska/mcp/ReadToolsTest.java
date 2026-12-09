@@ -142,6 +142,21 @@ class ReadToolsTest {
   }
 
   @Test
+  void worklogVersionAndFutureDateLimitSurviveProjectionWhenAvailable() {
+    var path = ISSUE_PATH + "/worklogs";
+    var legacy = content(call("list_worklogs", arguments("list_worklogs"))).path("data");
+    assertThat(legacy.path("items").get(0).has("version")).isFalse();
+    assertThat(legacy.has("maxFutureDays")).isFalse();
+    var page = (ObjectNode) responses.get(path);
+    page.put("maxFutureDays", 3);
+    ((ObjectNode) page.path("items").get(0)).put("version", 4);
+
+    var current = content(call("list_worklogs", arguments("list_worklogs"))).path("data");
+    assertThat(current.path("maxFutureDays").asInt()).isEqualTo(3);
+    assertThat(current.path("items").get(0).path("version").asInt()).isEqualTo(4);
+  }
+
+  @Test
   void emptyIssueCollectionsAndNullableWorklogAuthorAreValid() {
     responses.put(ISSUE_PATH + "/comments", json("{\"items\":[],\"totalCount\":0}"));
     responses.put(
