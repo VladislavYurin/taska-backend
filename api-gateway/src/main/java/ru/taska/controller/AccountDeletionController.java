@@ -72,19 +72,16 @@ public class AccountDeletionController {
                         return client.start(t, channel, addresses.resolve(e), mutation);
                       })
                   .map(
-                      v ->
-                          (Object)
-                              Map.of(
-                                  "challengeId",
-                                  v.getChallengeId(),
-                                  "purpose",
-                                  v.getPurpose(),
-                                  "expiresAt",
-                                  v.getExpiresAt(),
-                                  "delivery",
-                                  v.getDelivery(),
-                                  "maskedDestination",
-                                  v.getMaskedDestination()));
+                      v -> {
+                        Map<String, Object> result = new LinkedHashMap<>();
+                        result.put("challengeId", v.getChallengeId());
+                        result.put("purpose", v.getPurpose());
+                        result.put("expiresAt", v.getExpiresAt());
+                        result.put("delivery", v.getDelivery());
+                        if (v.getDelivery().equals("EMAIL"))
+                          result.put("maskedDestination", v.getMaskedDestination());
+                        return (Object) result;
+                      });
             })
         .map(v -> ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(v));
   }
