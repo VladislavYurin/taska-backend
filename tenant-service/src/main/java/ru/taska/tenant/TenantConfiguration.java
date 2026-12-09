@@ -532,6 +532,24 @@ public class TenantConfiguration {
   }
 
   @Bean
+  InvitationTokens invitationTokens(@Value("${taska.tenant.invitation-secret:}") String secret) {
+    return new InvitationTokens(secret);
+  }
+
+  @Bean
+  @DependsOn("safeRuntimeRole")
+  TenantInvitations tenantInvitations(
+      TenantTransactionExecutor transactions,
+      SeatQuotaStore seats,
+      ObjectProvider<ru.taska.capability.ManagedDomainReads> reads,
+      MembershipCursor cursor,
+      InvitationTokens tokens,
+      jakarta.validation.Validator validator) {
+    return new TenantInvitations(transactions, seats, new GrpcInvitationSources(reads),
+        cursor, tokens, validator, Clock.systemUTC());
+  }
+
+  @Bean
   @DependsOn("safeRuntimeRole")
   SeatQuotaStore seatQuotas(
       TenantTransactionExecutor transactions,
@@ -708,6 +726,15 @@ public class TenantConfiguration {
                   new RpcContextSecurity.Policy(false, false)),
               java.util.Map.entry(
                   TenantServiceGrpc.getGetTenantMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              java.util.Map.entry(
+                  TenantServiceGrpc.getListTenantInvitationsMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              java.util.Map.entry(
+                  TenantServiceGrpc.getCreateTenantInvitationMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
+              java.util.Map.entry(
+                  ru.taska.api.b2b.v1.PrivateDeliverySourceServiceGrpc.getPrepareMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),
               java.util.Map.entry(
                   TenantServiceGrpc.getListTenantMembersMethod().getFullMethodName(),

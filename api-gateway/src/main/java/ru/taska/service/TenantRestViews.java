@@ -27,6 +27,10 @@ public final class TenantRestViews {
           Map.entry(
               "Membership",
               "id tenant_id user_id role state is_owner display_name email avatar_path version"),
+          Map.entry("Invitation", "id tenant_id email role state expires_at created_by project_grants"
+              + " version issued_at last_sent_at"),
+          Map.entry("InvitationPage", "items next_cursor"),
+          Map.entry("ProjectGrant", "project_id role"),
           Map.entry("QuotaSnapshot", "tenant_id version quotas as_of"),
           Map.entry("QuotaUsage", "kind used reserved limit unlimited project_id version"),
           Map.entry("PlanVersionPage", "items next_cursor"),

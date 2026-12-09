@@ -28,6 +28,8 @@ import ru.taska.api.b2b.v1.ChangeMemberRoleRequest;
 import ru.taska.api.b2b.v1.ChangeMemberStateRequest;
 import ru.taska.api.b2b.v1.ConfirmEmailChangeRequest;
 import ru.taska.api.b2b.v1.ConfirmedAction;
+import ru.taska.api.b2b.v1.CreateInvitationRequest;
+import ru.taska.api.b2b.v1.CreateTenantInvitationRpcRequest;
 import ru.taska.api.b2b.v1.CreateTenantRequest;
 import ru.taska.api.b2b.v1.CreateTenantResponse;
 import ru.taska.api.b2b.v1.CreateTenantRpcRequest;
@@ -40,8 +42,11 @@ import ru.taska.api.b2b.v1.GetProjectTaskQuotaRpcRequest;
 import ru.taska.api.b2b.v1.GetSubscriptionRpcRequest;
 import ru.taska.api.b2b.v1.GetTenantOperationRpcRequest;
 import ru.taska.api.b2b.v1.GetTenantQuotasRpcRequest;
+import ru.taska.api.b2b.v1.Invitation;
+import ru.taska.api.b2b.v1.InvitationPage;
 import ru.taska.api.b2b.v1.LeaveTenantRpcRequest;
 import ru.taska.api.b2b.v1.ListBillingPlansRpcRequest;
+import ru.taska.api.b2b.v1.ListTenantInvitationsRpcRequest;
 import ru.taska.api.b2b.v1.LoginResult;
 import ru.taska.api.b2b.v1.Membership;
 import ru.taska.api.b2b.v1.MfaChallenge;
@@ -385,6 +390,31 @@ public class TenantManagementClient implements AutoCloseable {
                       .build(),
               (q, a) -> tenants(a).getTenantOperation(q));
         });
+  }
+
+  public Mono<InvitationPage> invitations(UUID id, PageRequest page, GatewayContext c) {
+    return Mono.defer(() -> {
+      tenant(c, id, false);
+      return call(c, "tenant-service", "listTenantInvitations",
+          TenantServiceGrpc.getListTenantInvitationsMethod().getFullMethodName(),
+          Set.of("read"), true, false,
+          ctx -> ListTenantInvitationsRpcRequest.newBuilder().setContext(ctx)
+              .setTenantId(id.toString()).setPage(page).build(),
+          (q, auth) -> tenants(auth).listTenantInvitations(q));
+    });
+  }
+
+  public Mono<Invitation> createInvitation(
+      UUID id, CreateInvitationRequest body, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(() -> {
+      tenant(c, id, false);
+      return call(c, "tenant-service", "createTenantInvitation",
+          TenantServiceGrpc.getCreateTenantInvitationMethod().getFullMethodName(),
+          scopes(c, true, ""), true, true,
+          ctx -> CreateTenantInvitationRpcRequest.newBuilder().setContext(ctx)
+              .setTenantId(id.toString()).setPayload(body).setMutation(mutation).build(),
+          (q, auth) -> tenants(auth).createTenantInvitation(q));
+    });
   }
 
   public Mono<Membership> role(

@@ -201,6 +201,12 @@ public final class PlatformFlags {
         });
   }
 
+  /** Удерживает версию admission-настройки до завершения локальной транзакции. */
+  static Mono<Void> lockAdmissionConfiguration(DatabaseClient db) {
+    return db.sql("SELECT pg_advisory_xact_lock_shared(hashtextextended('taska:platformFlags',0))")
+        .fetch().all().then();
+  }
+
   public Mono<PlatformFlag> update(UpdatePlatformFlagRpcRequest request) {
     return authority("updatePlatformFlag", true)
         .flatMap(

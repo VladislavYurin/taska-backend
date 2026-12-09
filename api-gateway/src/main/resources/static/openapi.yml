@@ -3,7 +3,6 @@ info:
   x-tas-536-scope:
     readyOperations: 15
     deferred:
-      invitationsListAndCreate: TAS-335
       invitationsAcceptAndPreview: TAS-336
       invitationsResendAndRevoke: TAS-339
     subsequentOperations:
@@ -584,7 +583,7 @@ paths:
       x-pat-scope: session
       operationId: revokeConnectedApp
       summary: Отключить OAuth-приложение
-      description: Только JWT-сессия. Отзывает все grants приложения пользователя и удаляет согласие. Следующий MCP-запрос с его токеном получает 401. Неизвестный и чужой appId — 204. Ответ не кэшируется.
+      description: Только JWT-сессия. Без tenantId отзывает все подключения приложения пользователя и удаляет согласие. С tenantId отзывает подключение указанной компании. Следующий MCP-запрос с отозванным токеном получает 401. Неизвестный и чужой appId дают 204. Ответ не кэшируется.
       tags: [connected-apps]
       security: [{bearerAuth: []}]
       parameters:
@@ -595,7 +594,7 @@ paths:
         - name: tenantId
           in: query
           required: false
-          description: Отозвать только подключение этой компании; без параметра — во всех компаниях.
+          description: Отозвать только подключение этой компании. В доверенном режиме требуется сессия той же компании.
           schema: {type: string, format: uuid}
       responses:
         '204':
@@ -610,6 +609,28 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /api/v1/users/me/connected-apps/{appId}/without-tenant:
+    delete:
+      x-pat-scope: session
+      operationId: revokeConnectedAppWithoutTenant
+      summary: Отозвать подключение приложения без компании
+      description: Требуется JWT-сессия. Отзывает только подключение текущего пользователя без компании. Неизвестный и чужой appId дают 204. При отключённой интеграции OAuth запрос завершается с 204 без обращения к OAuth Server.
+      tags: [connected-apps]
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: appId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '204':
+          description: Подключение без компании отозвано либо отсутствует.
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
   /api/v1/users/me/access-tokens:
@@ -2444,6 +2465,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/IssueResponseDto'
+        '403':
+          description: Недостаточно прав либо создание запрещено режимом READ_ONLY. Для READ_ONLY возвращается Problem с этим кодом и исходной причиной ограничения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
+        '422':
+          description: Problem с кодом QUOTA_EXCEEDED. Тип квоты доступен в details.quotaKind.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
         default:
           $ref: '#/components/responses/ErrorResponse'
 
@@ -2545,7 +2578,7 @@ paths:
       summary: Устанавливает новую связь для задачи
       description: >-
         В tenant-storage обе задачи должны быть доступны в одном tenant и проекте.
-        Чужой tenant/project — 404 без записи. Повтор активной связи — 409;
+        Чужой tenant/project — 404 без записи. Повтор активной связи — 409 с details.code ISSUE_LINK_EXISTS;
         RELATES_TO уникальна независимо от направления, BLOCKS/DUPLICATES — по направлению.
         Связь, версии обеих задач, history и outbox сохраняются атомарно.
       operationId: createIssueLink
@@ -3072,6 +3105,7 @@ paths:
     post:
       x-pat-scope: write
       summary: Добавление worklog к задаче
+      description: Дата после текущей даты плюс maxFutureDays отклоняется с details.code INVALID_WORK_DATE. Лимит доступен в ответе списка журнала.
       operationId: addIssueWorklog
       tags:
         - worklogs
@@ -3127,7 +3161,7 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление worklog
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Дата после текущей даты плюс maxFutureDays отклоняется с details.code INVALID_WORK_DATE.
       operationId: updateIssueWorklog
       tags:
         - worklogs
@@ -3194,7 +3228,7 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление worklog
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Удаление выполняется по версии записи, проверка INVALID_WORK_DATE применяется при создании и изменении даты.
       operationId: deleteIssueWorklog
       tags:
         - worklogs
@@ -6278,6 +6312,115 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
+  /api/v1/tenants/{tenantId}/invitations:
+    get:
+      operationId: listTenantInvitations
+      summary: Список приглашений компании
+      description: Все состояния в порядке убывания issuedAt. Страница привязана к компании и действующему администратору.
+      x-pat-scope: read
+      tags:
+      - tenant-invitations
+      x-policy: TENANT_ADMIN_READ
+      x-implementation-tas:
+      - TAS-335
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantInvitationPageDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+    post:
+      operationId: createTenantInvitation
+      summary: Пригласить участника компании
+      description: Выпуск и резерв одного места выполняются атомарно. Повтор с тем же ключом и полями возвращает то же приглашение. Токен доставляется только почтой.
+      x-pat-scope: write
+      tags:
+      - tenant-invitations
+      x-policy: TENANT_ADMIN_WRITE
+      x-implementation-tas:
+      - TAS-335
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantInvitationDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantCreateInvitationRequestDto'
+
   /api/v1/tenants/{tenantId}/projects/{projectId}/deletion:
     post:
       tags: [Project Deletion]
@@ -7623,10 +7766,123 @@ components:
       - features
       - issuedAt
       x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    TenantProjectGrantDto:
+      type: object
+      additionalProperties: false
+      properties:
+        projectId:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum:
+          - ADMIN
+          - MEMBER
+          - VIEWER
+      required:
+      - projectId
+      - role
+    TenantCreateInvitationRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        role:
+          type: string
+          enum:
+          - MEMBER
+          - TENANT_ADMIN
+        projectGrants:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantProjectGrantDto'
+          maxItems: 100
+      required:
+      - email
+      - role
+      - projectGrants
+    TenantInvitationDto:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum:
+          - MEMBER
+          - TENANT_ADMIN
+        state:
+          type: string
+          enum:
+          - PENDING
+          - ACCEPTED
+          - REVOKED
+          - EXPIRED
+        issuedAt:
+          type: string
+          format: date-time
+        lastSentAt:
+          type: string
+          format: date-time
+          description: Время подтверждённой отправки, если оно доступно.
+        expiresAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        projectGrants:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantProjectGrantDto'
+          maxItems: 100
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: ^(0|[1-9][0-9]{0,18})$
+      required:
+      - id
+      - tenantId
+      - email
+      - role
+      - state
+      - issuedAt
+      - expiresAt
+      - createdBy
+      - projectGrants
+      - version
+    TenantInvitationPageDto:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantInvitationDto'
+          maxItems: 100
+        nextCursor:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      required:
+      - items
     ErrorCodeDto:
       type: string
       enum:
       - AUTHENTICATION_REQUIRED
+      - ACCOUNT_MISMATCH
       - MFA_REQUIRED
       - MFA_DESTINATION_UNVERIFIED
       - INVALID_MFA_CHALLENGE
@@ -10948,6 +11204,12 @@ components:
         spentMinutes:
           type: integer
           format: int32
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Версия для If-Match при изменении или удалении записи. Присутствует в ответах Gateway с поддержкой TAS-558.
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
         workDate:
           type: string
           format: date
@@ -10984,6 +11246,13 @@ components:
           format: int64
           minimum: 0
           description: Общее число активных записей задачи, включая записи за пределами страницы.
+        maxFutureDays:
+          type: integer
+          format: int32
+          minimum: 0
+          default: 1
+          description: Максимальное число дней вперёд по текущей настройке Issue Service.
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
         hasMore:
           type: boolean
           description: После этой страницы есть другие записи.

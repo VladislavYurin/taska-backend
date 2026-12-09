@@ -48,7 +48,8 @@ final class WriteGatewayFixture implements AutoCloseable {
   final AtomicBoolean conflictPatch = new AtomicBoolean(),
       conflictTransition = new AtomicBoolean(),
       failLabel = new AtomicBoolean(),
-      disconnectComment = new AtomicBoolean();
+      disconnectComment = new AtomicBoolean(),
+      versionedWorklogs = new AtomicBoolean();
   final Map<String, JsonNode> created = new ConcurrentHashMap<>(),
       fingerprints = new ConcurrentHashMap<>();
   final DisposableServer server;
@@ -201,26 +202,18 @@ final class WriteGatewayFixture implements AutoCloseable {
     }
     if (method.equals("POST") && path.equals(IP + "/worklogs")) {
       worklogs.incrementAndGet();
-      return json(
-          response,
-          201,
-          Map.of(
-              "id",
-              LABEL,
-              "issueId",
-              ISSUE,
-              "projectId",
-              PROJECT,
-              "authorUserId",
-              USER,
-              "spentMinutes",
-              body.path("spentMinutes").asInt(),
-              "workDate",
-              body.path("workDate").asText(),
-              "comment",
-              body.path("comment").asText(""),
-              "createdAt",
-              TIME));
+      var worklog =
+          mapper.createObjectNode()
+              .put("id", LABEL)
+              .put("issueId", ISSUE)
+              .put("projectId", PROJECT)
+              .put("authorUserId", USER)
+              .put("spentMinutes", body.path("spentMinutes").asInt())
+              .put("workDate", body.path("workDate").asText())
+              .put("comment", body.path("comment").asText(""))
+              .put("createdAt", TIME);
+      if (versionedWorklogs.get()) worklog.put("version", 1);
+      return json(response, 201, worklog);
     }
     if (path.equals(IP + "/labels") && method.equals("POST")) {
       if (failLabel.getAndSet(false)) return json(response, 503, Map.of("message", "private SQL"));

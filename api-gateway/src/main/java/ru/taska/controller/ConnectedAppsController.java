@@ -35,6 +35,19 @@ public class ConnectedAppsController implements ConnectedAppsApi {
   }
 
   @Override
+  public Mono<ResponseEntity<Void>> revokeConnectedAppWithoutTenant(
+      UUID appId, ServerWebExchange exchange) {
+    return executor.execute(
+        exchange,
+        EndpointSecurity.JWT_SESSION_REQUIRED,
+        context ->
+            client
+                .revokeWithoutTenant(appId, tokens.extract(exchange, context.requestId()), context)
+                .thenReturn(
+                    ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build()));
+  }
+
+  @Override
   public Mono<ResponseEntity<Void>> revokeConnectedApp(UUID appId, UUID tenantId, ServerWebExchange exchange) {
     return executor.execute(
         exchange,

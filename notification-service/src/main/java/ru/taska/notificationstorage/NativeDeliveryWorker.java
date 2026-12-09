@@ -1,13 +1,17 @@
 package ru.taska.notificationstorage;
 
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import java.time.*;
 import java.util.*;
+import mapper.GrpcErrorDetails;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.*;
 import ru.taska.api.b2b.v1.*;
 import ru.taska.capability.CapabilityFacts.Flag;
 import ru.taska.config.props.TelegramProperties;
+import ru.taska.service.DeliveryFailure;
 import ru.taska.security.tenant.*;
 
 /** Current authority before every attempt. External sends are outside all database transactions. */
@@ -113,7 +117,7 @@ public class NativeDeliveryWorker {
                   })
               .onErrorResume(Suppressed.class, e -> cancel(j, e.code))
               .onErrorResume(
-                  ru.taska.service.DeliveryFailure.class,
+                  DeliveryFailure.class,
                   e -> {
                     Mono<Void> throttle =
                         j.channel().equals("TELEGRAM")
@@ -241,6 +245,12 @@ public class NativeDeliveryWorker {
       NativeDeliveryStore.Job j, Instant until) {
     return privateSource
         .prepare(j)
+        .onErrorMap(
+            error -> j.purpose().equals("TENANT_INVITATION")
+                && error instanceof StatusRuntimeException status
+                && status.getStatus().getCode() == Status.Code.FAILED_PRECONDITION
+                && "INVITATION_KEY_MISMATCH".equals(GrpcErrorDetails.decode(status.getTrailers()).get("code")),
+            error -> new DeliveryFailure("INVITATION_KEY_MISMATCH", true, false, 0))
         .switchIfEmpty(Mono.error(NativeNotificationPolicy.unavailable()))
         .flatMap(
             p -> {

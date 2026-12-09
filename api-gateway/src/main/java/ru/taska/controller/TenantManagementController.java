@@ -1,6 +1,7 @@
 package ru.taska.controller;
 
 import com.google.protobuf.Message;
+import java.util.ArrayList;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -16,13 +17,15 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.ChangeMemberRoleRequest;
 import ru.taska.api.b2b.v1.ChangeMemberStateRequest;
+import ru.taska.api.b2b.v1.CreateInvitationRequest;
+import ru.taska.api.b2b.v1.ProjectGrant;
 import ru.taska.domain.EndpointSecurity;
 import ru.taska.domain.GatewayContext;
 import ru.taska.filter.GatewayRequestExecutor;
 import ru.taska.service.TenantManagementClient;
 import ru.taska.service.TenantRestViews;
 
-/** Публичные операции компаний, подписок и веб-сессий. */
+/** Публичные операции компаний, участников, приглашений, подписок и веб-сессий. */
 @RestController
 public class TenantManagementController {
   private final GatewayRequestExecutor executor;
@@ -144,6 +147,47 @@ public class TenantManagementController {
           return TenantRestInput.body(e, Set.of("confirmed"))
               .flatMap(b -> client.cancel(tenantId, TenantRestInput.confirmed(b), mutation, c));
         });
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/invitations")
+  public Mono<ResponseEntity<Object>> invitations(
+      @PathVariable UUID tenantId,
+      @RequestParam(required = false) String cursor,
+      @RequestParam(required = false, defaultValue = "50") int limit,
+      ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PROTECTED,
+        c -> client.invitations(tenantId, TenantRestInput.page(cursor, limit), c));
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/invitations")
+  public Mono<ResponseEntity<Object>> createInvitation(@PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(e, 201, EndpointSecurity.PROTECTED, c -> {
+      var mutation = TenantRestInput.mutation(e, false);
+      return TenantRestInput.body(e, Set.of("email", "role", "projectGrants")).flatMap(b -> {
+        var role = switch (TenantRestInput.text(b, "role", 32)) {
+          case "MEMBER" -> CreateInvitationRequest.RoleValue.ROLE_MEMBER;
+          case "TENANT_ADMIN" -> CreateInvitationRequest.RoleValue.ROLE_TENANT_ADMIN;
+          default -> throw TenantRestInput.invalid("role");
+        };
+        var array = b.get("projectGrants");
+        if (!array.isArray() || array.size() > 100) throw TenantRestInput.invalid("projectGrants");
+        var grants = new ArrayList<ProjectGrant>();
+        for (var item : array) {
+          if (!item.isObject() || item.size() != 2) throw TenantRestInput.invalid("projectGrants");
+          UUID project = TenantRestInput.uuid(TenantRestInput.text(item, "projectId", 36), "projectId");
+          var projectRole = switch (TenantRestInput.text(item, "role", 32)) {
+            case "ADMIN" -> ProjectGrant.RoleValue.ROLE_ADMIN;
+            case "MEMBER" -> ProjectGrant.RoleValue.ROLE_MEMBER;
+            case "VIEWER" -> ProjectGrant.RoleValue.ROLE_VIEWER;
+            default -> throw TenantRestInput.invalid("projectGrants.role");
+          };
+          grants.add(ProjectGrant.newBuilder().setProjectId(project.toString()).setRole(projectRole).build());
+        }
+        var body = CreateInvitationRequest.newBuilder().setEmail(TenantRestInput.text(b, "email", 254))
+            .setRole(role).addAllProjectGrants(grants).build();
+        return client.createInvitation(tenantId, body, mutation, c);
+      });
+    });
   }
 
   @PatchMapping("/api/v1/tenants/{tenantId}/members/{userId}/role")

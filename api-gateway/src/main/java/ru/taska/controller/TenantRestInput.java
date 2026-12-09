@@ -9,6 +9,7 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.MutationOptions;
+import ru.taska.api.b2b.v1.PageRequest;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import tools.jackson.core.StreamReadFeature;
@@ -64,6 +65,16 @@ final class TenantRestInput {
       throw invalid(field, "REQUIRED");
     if (!value.isTextual() || value.asString().length() > maximum) throw invalid(field);
     return value.asString();
+  }
+
+  static PageRequest page(String cursor, int limit) {
+    if (limit < 1 || limit > 100) throw invalid("limit");
+    var page = PageRequest.newBuilder().setLimit(limit);
+    if (cursor != null) {
+      if (cursor.isEmpty() || cursor.length() > 2048) throw invalid("cursor");
+      page.setCursor(cursor);
+    }
+    return page.build();
   }
 
   static boolean confirmed(JsonNode body) {

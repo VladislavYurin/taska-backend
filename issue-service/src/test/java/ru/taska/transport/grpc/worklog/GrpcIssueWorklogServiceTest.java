@@ -26,6 +26,7 @@ import ru.taska.domain.aggregate.WorklogPage;
 import ru.taska.domain.dto.CreateWorklogDto;
 import ru.taska.domain.dto.UpdateWorklogDto;
 import ru.taska.domain.entity.Worklog;
+import ru.taska.config.props.IssueProperties;
 import ru.taska.mapper.WorklogMapper;
 import ru.taska.service.worklog.WorklogService;
 import ru.taska.transport.grpc.GrpcIssueWorklogService;
@@ -50,7 +51,7 @@ class GrpcIssueWorklogServiceTest {
     @Mock
     private WorklogService worklogService;
 
-    private final WorklogMapper worklogMapper = new WorklogMapper();
+    private final WorklogMapper worklogMapper = new WorklogMapper(new IssueProperties(null, null, null, null, null, null, null, 3));
 
     private GrpcIssueWorklogService grpcIssueWorklogService;
 

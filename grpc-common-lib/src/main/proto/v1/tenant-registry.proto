@@ -161,6 +161,77 @@ message RenameTenantRpcRequest {
 
 message PageRequest { optional string cursor = 1; uint32 limit = 2; }
 
+message ProjectGrant {
+  enum RoleValue { ROLE_UNSPECIFIED = 0; ROLE_ADMIN = 1; ROLE_MEMBER = 2; ROLE_VIEWER = 3; }
+  string project_id = 1;
+  RoleValue role = 2;
+}
+
+message CreateInvitationRequest {
+  enum RoleValue { ROLE_UNSPECIFIED = 0; ROLE_MEMBER = 1; ROLE_TENANT_ADMIN = 2; }
+  string email = 1;
+  RoleValue role = 2;
+  repeated ProjectGrant project_grants = 3;
+}
+
+message Invitation {
+  enum RoleValue { ROLE_UNSPECIFIED = 0; ROLE_MEMBER = 1; ROLE_TENANT_ADMIN = 2; }
+  enum StateValue { STATE_UNSPECIFIED = 0; STATE_PENDING = 1; STATE_ACCEPTED = 2; STATE_REVOKED = 3; STATE_EXPIRED = 4; }
+  string id = 1;
+  string tenant_id = 2;
+  string email = 3;
+  RoleValue role = 4;
+  StateValue state = 5;
+  string expires_at = 6;
+  string created_by = 7;
+  repeated ProjectGrant project_grants = 8;
+  string version = 9;
+  string issued_at = 10;
+  optional string last_sent_at = 11;
+}
+
+message InvitationPage {
+  repeated Invitation items = 1;
+  optional string next_cursor = 2;
+}
+
+message ListTenantInvitationsRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  PageRequest page = 3;
+}
+
+message CreateTenantInvitationRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  CreateInvitationRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+
+// Приватная сверка существующего участника: auth-service возвращает только идентификатор аккаунта.
+message FindInvitationAccountRequest {
+  RequestContext context = 100;
+  string email = 1;
+}
+
+message FindInvitationAccountResponse { optional string user_id = 1; }
+
+service InvitationAccountService {
+  rpc Find(FindInvitationAccountRequest) returns (FindInvitationAccountResponse);
+}
+
+// Сверка выбранных проектов у владельца в пределах проверенной компании.
+message ValidateInvitationProjectsRequest {
+  RequestContext context = 100;
+  repeated string project_ids = 1;
+}
+
+message ValidateInvitationProjectsResponse { repeated string project_ids = 1; }
+
+service InvitationProjectService {
+  rpc Validate(ValidateInvitationProjectsRequest) returns (ValidateInvitationProjectsResponse);
+}
+
 message Membership {
   enum RoleValue { ROLE_UNSPECIFIED = 0; ROLE_MEMBER = 1; ROLE_TENANT_ADMIN = 2; }
   enum StateValue { STATE_UNSPECIFIED = 0; STATE_ACTIVE = 1; STATE_SUSPENDED = 2; STATE_REMOVED = 3; }
@@ -249,6 +320,8 @@ message LeaveTenantRpcRequest {
 }
 
 service TenantService {
+  rpc ListTenantInvitations(ListTenantInvitationsRpcRequest) returns (InvitationPage);
+  rpc CreateTenantInvitation(CreateTenantInvitationRpcRequest) returns (Invitation);
   rpc TransferTenantOwnership(TransferTenantOwnershipRpcRequest) returns (Tenant);
   rpc SetTenantMemberRole(SetTenantMemberRoleRpcRequest) returns (Membership);
   rpc SetTenantMemberState(SetTenantMemberStateRpcRequest) returns (Membership);

@@ -47,6 +47,7 @@ message SignupOAuthRequest { ru.taska.common.v1.Header header = 1; string signup
 service ConnectedAppsService {
  rpc ListConnectedApps(ListConnectedAppsRequest) returns (ListConnectedAppsResponse);
  rpc RevokeConnectedApp(RevokeConnectedAppRequest) returns (google.protobuf.Empty);
+ rpc RevokeConnectedAppWithoutTenant(RevokeConnectedAppWithoutTenantRequest) returns (google.protobuf.Empty);
 }
 message ListConnectedAppsRequest {
   // TAS-316: untrusted until verified by the message-bound mTLS/JWS interceptor.
@@ -66,6 +67,13 @@ message RevokeConnectedAppRequest {
  string app_id = 4;
  // TAS-498: revoke only this company's connection; absent revokes every connection of the app.
  optional string tenant_id = 5;
+}
+message RevokeConnectedAppWithoutTenantRequest {
+ ru.taska.b2b.v1.RequestContext context = 100;
+ ru.taska.common.v1.Header header = 1;
+ string user_id = 2;
+ string session_access_token = 3;
+ string app_id = 4;
 }
 message ConnectedApp {
  string app_id = 1;

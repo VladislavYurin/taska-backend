@@ -32,8 +32,9 @@ The allowlist is seeded once by [0003-platform-flags.sql](src/main/resources/db/
 | FREE_PERSONAL_API_TOKENS | false | auth-service |
 | UNPAID_CREATION_WINDOW_SECONDS | 2592000 (30 days) | tenant-service |
 | WIRE_RECONCILIATION_TARGET_SECONDS | 86400 (24 calendar hours) | billing-service |
+| INVITATION_TTL_SECONDS | 604800 (7 суток) | tenant-service |
 
-The last two are DURATION_SECONDS, exact positive decimal int64 strings, range 1..31536000 seconds. Other entries are BOOLEAN. The duration bound is a technical validation limit of one 365-day year, not a calendar calculation. Prices/quotas remain in the billing catalog. Company name belongs to its owner setting. No company-creation, time-tracking, comment, watcher, link, label, logo or secret configuration switch is accepted. Merchant/retention/settlement policy schemas are outside this scalar registry.
+The last three are DURATION_SECONDS, exact positive decimal int64 strings. Допустимый срок приглашения составляет 60–2592000 секунд. Остальные длительности принимают 1–31536000 секунд. Other entries are BOOLEAN. The duration bound is a technical validation limit of one 365-day year, not a calendar calculation. Prices/quotas remain in the billing catalog. Company name belongs to its owner setting. No company-creation, time-tracking, comment, watcher, link, label, logo or secret configuration switch is accepted. Merchant/retention/settlement policy schemas are outside this scalar registry.
 
 ## Authority and mutations
 
@@ -70,6 +71,8 @@ List uses one SQL snapshot, key order, default50/max100. A continuation cursor a
 Paid tenant creation reads UNPAID_CREATION_WINDOW_SECONDS online on its transaction connection and stores creation_deadline_at once. Retry and later edits retain that deadline. The former taska.tenant.creation-window property is replaced by this DB input. Bank reconciliation consumers must likewise snapshot their duration/version at the original verified banking fact; no bank workflow is implemented here, and changing the registry never updates existing banking deadlines. Durations count UTC calendar seconds, including weekends, and do not themselves confirm payment or trigger a refund.
 
 Apply migrations before the new tenant-service. Earlier migrations are unchanged; rollback to the old binary leaves additive configuration tables intact. The service remains opt-in with authoritative production trust adapters required; merging does not establish B2B gateway or shared-stage activation.
+
+При выпуске приглашения tenant-service читает `INVITATIONS` и `INVITATION_TTL_SECONDS` из первичной БД в транзакции резерва. Изменение срока действует на новые приглашения. `INVITATION_TTL_SECONDS` входит в административный реестр. Межсервисный снимок TAS-334 сохраняет прежний набор ключей.
 
 ## Verification
 

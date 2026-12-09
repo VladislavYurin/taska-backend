@@ -5,10 +5,12 @@ import static org.mockito.Mockito.*;
 import static ru.taska.security.tenant.NotificationTestContext.as;
 import static ru.taska.security.tenant.NotificationTestContext.service;
 
+import io.grpc.Status;
 import io.r2dbc.pool.*;
 import io.r2dbc.spi.*;
 import java.time.*;
 import java.util.*;
+import mapper.GrpcErrorDetails;
 import org.junit.jupiter.api.*;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -19,6 +21,8 @@ import org.testcontainers.utility.MountableFile;
 import reactor.core.publisher.*;
 import ru.taska.api.b2b.v1.*;
 import ru.taska.api.b2b.v1.NotificationContact;
+import ru.taska.api.b2b.v1.ReadTenantInvitationDeliveryRequest;
+import ru.taska.api.b2b.v1.TenantInvitationDeliveryState;
 import ru.taska.capability.CapabilityFacts.Flag;
 import ru.taska.config.props.TelegramProperties;
 import ru.taska.configuration.PlatformConfigurationSnapshotCache;
@@ -393,6 +397,40 @@ class NativeDeliveryIntegrationTest {
         deliveries,
         worker,
         new NativeNotificationEvents(null, null, null, new ObjectMapper(), null));
+  }
+
+  @Test
+  void invitationKeyMismatchTerminatesDeliveryWithoutSending() {
+    producer(A, rpc().enqueue(privateRequest(UUID.randomUUID()), true));
+    var job = claim(A, NativeDeliveryStore.Queue.INVITATION).getFirst();
+    when(source.prepare(any())).thenReturn(Mono.error(
+        Status.FAILED_PRECONDITION.asRuntimeException(
+            GrpcErrorDetails.encode(Map.of("code", "INVITATION_KEY_MISMATCH")))));
+
+    run(A, worker.attempt(job));
+
+    assertEquals("FAILED", status(job));
+    verifyNoInteractions(transport);
+    assertTrue(claim(A, NativeDeliveryStore.Queue.INVITATION).isEmpty());
+  }
+
+  @Test
+  void deliveredInvitationReceiptPreservesTimestampAtExpiry() {
+    Instant expires = Instant.now().plusSeconds(120).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+    var request = privateRequest(UUID.randomUUID()).toBuilder().setExpiresAt(expires.toString()).build();
+    producer(A, rpc().enqueue(request, true));
+    sql("UPDATE taska.invitation_email_deliveries SET status='DELIVERED',updated_at=expires_at"
+        + " WHERE source_event_id='" + request.getEventId() + "'");
+    var receiptRequest = ReadTenantInvitationDeliveryRequest.newBuilder()
+        .setEventId(request.getEventId()).setIdentityId(request.getIdentityId())
+        .setSecretRef(request.getSecretRef()).build();
+
+    var receipt = service(A, "tenant-service", "readTenantInvitationDelivery",
+        Set.of("notifications:receipt"), "NOTIFICATION_INGEST",
+        rpc().invitationDeliveryState(receiptRequest)).block(WAIT);
+
+    assertEquals(TenantInvitationDeliveryState.State.DELIVERED, receipt.getState());
+    assertEquals(expires, Instant.parse(receipt.getSentAt()));
   }
 
   EnqueuePrivateDeliveryRequest privateRequest(UUID event) {

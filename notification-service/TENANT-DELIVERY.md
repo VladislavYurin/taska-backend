@@ -53,6 +53,7 @@ SMTP/Telegram имеют bounded network timeout. SMTP Message-ID стабиле
 | RunAccount | notification-service / NOTIFICATION_DELIVERY | Global, ровно notifications:deliver, runAccountNotificationDelivery |
 | EnqueueTenantPrivate | tenant-service / NOTIFICATION_INGEST | Tenant, ровно notifications:publish, enqueueTenantPrivateDelivery |
 | EnqueueAccountPrivate | auth-service / NOTIFICATION_INGEST | Global, ровно notifications:publish, enqueueAccountPrivateDelivery |
+| ReadTenantInvitationDelivery | tenant-service / NOTIFICATION_INGEST | Тот же tenant, ровно notifications:receipt, readTenantInvitationDelivery |
 | PrivateDeliverySourceService.Prepare на producer | notification-service / NOTIFICATION_DELIVERY | Тот же tenant либо global, ровно notifications:prepare, preparePrivateNotificationDelivery |
 
 Worker не использует пользовательский assertion из исходного события. Scheduler получает
@@ -83,11 +84,18 @@ active, expiry и короткий validUntil <=5 секунд, затем email
 Несовпадение любого identity field закрывает отправку. active=false/expiry терминальны.
 Private secret держится только в памяти transport и не попадает в logs/SQL/errors.
 
-Реализация producer для создания/отзыва invitation относится к TAS-335/339, для recovery к TAS-327.
-Вход администратора использует этот контракт в [TAS-328](../auth-service/ADMIN-EMAIL-MFA.md).
-При недоступности Prepare worker повторяет попытку в установленных пределах. Данные события
-сами по себе не разрешают отправку письма. PostgreSQL-тесты очереди используют тестовый источник,
-а сквозной сценарий TAS-328 проверяет реальный источник auth-service через mTLS/JWS.
+В TAS-335 tenant-service атомарно записывает приглашение, резерв и событие доставки.
+`Prepare` после проверки текущего приглашения и отправителя восстанавливает токен по
+`TENANT_INVITATION_SECRET`. Ключ хранится в хранилище секретов и совпадает на всех репликах
+tenant-service. Для получения действующих токенов до их истечения используется тот же ключ.
+Для каждого события RPC `ReadTenantInvitationDelivery` выдаёт состояние и дату фактической
+отправки. В квитанции доступны только метаданные доставки.
+
+Отзыв и повторная отправка относятся к TAS-339. Восстановление пароля TAS-327 и
+[вход администратора TAS-328](../auth-service/ADMIN-EMAIL-MFA.md) используют общий `Prepare`
+в auth-service. Если источник недоступен, worker повторяет попытку в установленных
+пределах. Отправка требует действительного ответа `Prepare`. PostgreSQL-тесты очереди
+используют тестовый источник, а сквозные сценарии проверяют доставку через mTLS/JWS.
 
 ## Проверки и rollout
 

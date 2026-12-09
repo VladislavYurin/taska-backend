@@ -20,6 +20,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 @Profile("tenant-storage")
+@org.springframework.context.annotation.Import(ru.taska.projectstorage.InvitationProjectRpc.class)
 public class TenantStorageConfiguration {
   @Bean
   public liquibase.integration.spring.SpringLiquibase projectTenantLiquibase(
@@ -245,6 +246,9 @@ public class TenantStorageConfiguration {
         new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
     policies.put(
         ru.taska.api.b2b.v1.ProjectRecipientServiceGrpc.getScopeMethod().getFullMethodName(),
+        new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
+    policies.put(
+        ru.taska.api.b2b.v1.InvitationProjectServiceGrpc.getValidateMethod().getFullMethodName(),
         new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
     ServerInterceptor quota =
         security == null
