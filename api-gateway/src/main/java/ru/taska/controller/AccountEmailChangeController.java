@@ -39,7 +39,9 @@ public class AccountEmailChangeController {
         "maskedDestination",
         c.getMaskedDestination(),
         "retryAfterSeconds",
-        c.getRetryAfterSeconds());
+        c.getRetryAfterSeconds(),
+        "resendsRemaining",
+        c.getResendsRemaining());
   }
 
   @PostMapping("/api/v1/account/email-changes")

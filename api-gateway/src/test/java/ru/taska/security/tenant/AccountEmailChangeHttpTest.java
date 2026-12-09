@@ -50,6 +50,7 @@ class AccountEmailChangeHttpTest {
         .setDelivery("EMAIL")
         .setMaskedDestination("n***@example.invalid")
         .setRetryAfterSeconds(60)
+        .setResendsRemaining(3)
         .build();
   }
 
@@ -75,6 +76,8 @@ class AccountEmailChangeHttpTest {
         .isEqualTo("CHANGE_EMAIL")
         .jsonPath("$.retryAfterSeconds")
         .isEqualTo(60)
+        .jsonPath("$.resendsRemaining")
+        .isEqualTo(3)
         .jsonPath("$.code")
         .doesNotExist();
   }
@@ -172,5 +175,148 @@ class AccountEmailChangeHttpTest {
             .jsonPath("$.violations[0].field")
             .isEqualTo("currentPassword");
     }
+  }
+
+  @Test
+  void fieldViolationReasonsAndReauthenticationArePreserved() {
+    for (var entry :
+        Map.of(
+                "REQUIRED",
+                "This field is required",
+                "FORMAT",
+                "Invalid format",
+                "MISMATCH",
+                "The value does not match",
+                "REAUTH_REQUIRED",
+                "Sign in again to continue")
+            .entrySet()) {
+      when(client.startEmailChange(anyString(), anyString(), anyString(), any(), any()))
+          .thenReturn(
+              Mono.error(
+                  new ru.taska.exception.DomainException(
+                      ru.taska.exception.DomainStatus.INVALID_ARGUMENT,
+                      "VALIDATION_FAILED",
+                      Map.of(
+                          "code",
+                          "VALIDATION_FAILED",
+                          "field",
+                          "currentPassword",
+                          "violation",
+                          entry.getKey()))));
+      post("")
+          .bodyValue(Map.of("newEmail", "a@example.invalid"))
+          .exchange()
+          .expectStatus()
+          .isBadRequest()
+          .expectBody()
+          .jsonPath("$.violations[0].code")
+          .isEqualTo(entry.getKey())
+          .jsonPath("$.violations[0].message")
+          .isEqualTo(entry.getValue());
+    }
+    when(client.startEmailChange(anyString(), anyString(), anyString(), any(), any()))
+        .thenReturn(
+            Mono.error(
+                new ru.taska.exception.DomainException(
+                    ru.taska.exception.DomainStatus.PERMISSION_DENIED,
+                    "REAUTHENTICATION_REQUIRED",
+                    Map.of("code", "REAUTHENTICATION_REQUIRED"))));
+    post("")
+        .bodyValue(Map.of("newEmail", "a@example.invalid"))
+        .exchange()
+        .expectStatus()
+        .isForbidden()
+        .expectBody()
+        .jsonPath("$.code")
+        .isEqualTo("REAUTHENTICATION_REQUIRED");
+  }
+
+  @Test
+  void inputDistinguishesRequiredFromFormatBeforeDispatch() {
+    post("")
+        .bodyValue(Map.of())
+        .exchange()
+        .expectStatus()
+        .isBadRequest()
+        .expectBody()
+        .jsonPath("$.violations[0].field")
+        .isEqualTo("newEmail")
+        .jsonPath("$.violations[0].code")
+        .isEqualTo("REQUIRED");
+    post("")
+        .bodyValue(Map.of("newEmail", " "))
+        .exchange()
+        .expectStatus()
+        .isBadRequest()
+        .expectBody()
+        .jsonPath("$.violations[0].code")
+        .isEqualTo("REQUIRED");
+    post("")
+        .bodyValue(Map.of("newEmail", 42))
+        .exchange()
+        .expectStatus()
+        .isBadRequest()
+        .expectBody()
+        .jsonPath("$.violations[0].code")
+        .isEqualTo("FORMAT");
+    post("/confirm")
+        .bodyValue(Map.of("challengeId", id.toString()))
+        .exchange()
+        .expectStatus()
+        .isBadRequest()
+        .expectBody()
+        .jsonPath("$.violations[0].field")
+        .isEqualTo("code")
+        .jsonPath("$.violations[0].code")
+        .isEqualTo("REQUIRED");
+    http.post()
+        .uri("/api/v1/account/email-changes")
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(Map.of("newEmail", "a@example.invalid"))
+        .exchange()
+        .expectStatus()
+        .isBadRequest()
+        .expectBody()
+        .jsonPath("$.violations[0].field")
+        .isEqualTo("Idempotency-Key")
+        .jsonPath("$.violations[0].code")
+        .isEqualTo("REQUIRED");
+    verifyNoInteractions(client);
+  }
+
+  @Test
+  void resendLimitHasNoRetryHeaderAndDeadlineIs504() {
+    when(client.resendEmailChange(anyString(), any(), any()))
+        .thenReturn(
+            Mono.error(
+                new ru.taska.exception.DomainException(
+                    ru.taska.exception.DomainStatus.RESOURCE_EXHAUSTED,
+                    "RATE_LIMITED",
+                    Map.of("code", "RATE_LIMITED", "reason", "RESEND_LIMIT"))));
+    post("/" + id + "/resend")
+        .exchange()
+        .expectStatus()
+        .isEqualTo(429)
+        .expectHeader()
+        .doesNotExist("Retry-After")
+        .expectBody()
+        .jsonPath("$.details.reason")
+        .isEqualTo("RESEND_LIMIT");
+    when(client.resendEmailChange(anyString(), any(), any()))
+        .thenReturn(
+            Mono.error(
+                new ru.taska.exception.DomainException(
+                    ru.taska.exception.DomainStatus.RESOURCE_EXHAUSTED,
+                    "RATE_LIMITED",
+                    Map.of("code", "RATE_LIMITED", "retryAfterSeconds", "21"))));
+    post("/" + id + "/resend")
+        .exchange()
+        .expectStatus()
+        .isEqualTo(429)
+        .expectHeader()
+        .valueEquals("Retry-After", "21");
+    when(client.resendEmailChange(anyString(), any(), any()))
+        .thenReturn(Mono.error(io.grpc.Status.DEADLINE_EXCEEDED.asRuntimeException()));
+    post("/" + id + "/resend").exchange().expectStatus().isEqualTo(504);
   }
 }

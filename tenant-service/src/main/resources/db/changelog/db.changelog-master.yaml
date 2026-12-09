@@ -638,6 +638,21 @@
     },
     {
       "changeSet": {
+        "id": "tenant-account-deletion-resolutions-0021",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0021-account-deletion-resolutions.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
         "id": "tenant-invitations-0021",
         "author": "taska",
         "runInTransaction": true,

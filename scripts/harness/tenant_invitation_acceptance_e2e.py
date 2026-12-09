@@ -204,6 +204,23 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
                 """)
         e.require(public.expect('POST', preview, 200, fresh, self.headers()).json()['requiresAccount'] is False,
                   'Незавершённая регистрация требует входа в ещё не активированный аккаунт')
+        pending_user = self.sql('auth_db', """
+            SELECT used_user_id FROM taska.tenant_invitation_registration_grants
+            WHERE invitation_id='%s';""" % new).strip()
+        self.sql('tenant_db', """UPDATE taska.tenant_invitations SET issued_at=now()-interval '2 hours',
+                 expires_at=now()-interval '1 hour' WHERE id='%s';""" % new)
+        public.expect('POST', preview, 422, fresh, self.headers())
+        original = new
+        new, new_token = self.issue(external, foreign, 'new@harness.invalid')
+        details = dict(details, token=new_token)
+        e.require(public.expect('POST', preview, 200, {'token': new_token}, self.headers())
+                  .json()['requiresAccount'] is False,
+                  'Замена истёкшего приглашения требует входа в аккаунт INVITED')
+        public.expect('POST', accept, 401, dict(details, password='Other9!' + secrets.token_hex(18)), self.headers())
+        e.require(self.sql('auth_db', """
+            SELECT count(*) FROM taska.tenant_invitation_registration_grants
+            WHERE invitation_id='%s' AND used_user_id IS NOT NULL;""" % new).strip() == '0',
+                  'Запрос с неверным паролем изменил новый grant')
         self.sql('auth_db', """
             CREATE FUNCTION taska.fail_owned_invitation_activation() RETURNS trigger LANGUAGE plpgsql
             AS $$ BEGIN RAISE EXCEPTION 'owned activation temporarily unavailable'; END $$;
@@ -224,7 +241,7 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
                 """)
         fresh_acceptance = public.expect('POST', accept, 200, details, self.headers()).json()
         user = fresh_acceptance['membership']['userId']
-        e.require(fresh_acceptance['membership']['tenantId'] == foreign
+        e.require(user == pending_user and fresh_acceptance['membership']['tenantId'] == foreign
                   and fresh_acceptance['grantedProjects'] == [] and fresh_acceptance['skippedProjects'] == [],
                   'Приглашение без проектов не завершило членство')
         e.require(self.sql('auth_db', """
@@ -233,6 +250,10 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
                 JOIN taska.tenant_invitation_registration_grants g ON g.used_user_id=u.id
             WHERE g.invitation_id='%s' AND u.id='%s';""" % (new, user)).strip() == 'ACTIVE|PASSWORD|true',
                   'Новая регистрация не активировала аккаунт и пароль')
+        e.require(self.sql('auth_db', """
+            SELECT count(*) FROM taska.tenant_invitation_registration_grants
+            WHERE used_user_id='%s' AND invitation_id IN ('%s','%s');"""
+            % (user, original, new)).strip() == '2', 'Замена приглашения подменила аккаунт')
         e.require(public.expect('POST', accept, 200, details, self.headers()).json() == fresh_acceptance,
                   'Повтор новой регистрации изменил квитанцию')
         public.expect('POST', accept, 401, dict(details, password='Other9!' + secrets.token_hex(18)), self.headers())

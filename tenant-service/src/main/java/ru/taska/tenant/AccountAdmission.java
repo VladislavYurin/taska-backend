@@ -25,7 +25,8 @@ final class AccountAdmission {
         .flatMap(
             closed ->
                 closed
-                    ? Mono.error(TenantRegistryService.fail(DomainStatus.ABORTED, "INVALID_STATE"))
+                    ? Mono.error(
+                        TenantRegistryService.fail(DomainStatus.ABORTED, "ACCOUNT_DELETING"))
                     : Mono.empty());
   }
 }

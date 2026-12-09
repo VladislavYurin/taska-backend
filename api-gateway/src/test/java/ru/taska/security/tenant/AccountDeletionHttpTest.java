@@ -64,7 +64,6 @@ class AccountDeletionHttpTest {
                     .setChallengeId(id.toString())
                     .setPurpose("DELETE_ACCOUNT")
                     .setDelivery("TELEGRAM")
-                    .setMaskedDestination("bound")
                     .setExpiresAt("2026-12-08T10:10:00Z")
                     .build()));
     post("deletion-challenges")
@@ -78,6 +77,8 @@ class AccountDeletionHttpTest {
         .expectBody()
         .jsonPath("$.delivery")
         .isEqualTo("TELEGRAM")
+        .jsonPath("$.maskedDestination")
+        .doesNotExist()
         .jsonPath("$.code")
         .doesNotExist()
         .jsonPath("$.bearer")
@@ -225,5 +226,45 @@ class AccountDeletionHttpTest {
         .expectBody()
         .jsonPath("$.ownedTenantCount")
         .isEqualTo("0");
+  }
+
+  @Test
+  void everyDeletion503IncludesAnOutcomeAndPolicyRefusalIsNotApplied() {
+    for (String code : List.of("POLICY_NOT_CONFIGURED", "DEPENDENCY_UNAVAILABLE")) {
+      var failure =
+          new ru.taska.exception.DomainException(
+              ru.taska.exception.DomainStatus.UNAVAILABLE, code, Map.of("code", code));
+      when(client.start(anyString(), anyString(), anyString(), any()))
+          .thenReturn(Mono.error(failure));
+      when(client.confirm(anyString(), anyString(), anyString(), any()))
+          .thenReturn(Mono.error(failure));
+      when(client.prerequisites(anyString())).thenReturn(Mono.error(failure));
+      String expected = code.equals("POLICY_NOT_CONFIGURED") ? "NOT_APPLIED" : "UNKNOWN";
+      post("deletion-challenges")
+          .bodyValue(Map.of("channel", "EMAIL"))
+          .exchange()
+          .expectStatus()
+          .isEqualTo(503)
+          .expectBody()
+          .jsonPath("$.details.outcome")
+          .isEqualTo(expected);
+      post("deletion")
+          .bodyValue(body())
+          .exchange()
+          .expectStatus()
+          .isEqualTo(503)
+          .expectBody()
+          .jsonPath("$.details.outcome")
+          .isEqualTo(expected);
+      http.get()
+          .uri("/api/v1/account/deletion-prerequisites")
+          .header("Authorization", "Bearer owned")
+          .exchange()
+          .expectStatus()
+          .isEqualTo(503)
+          .expectBody()
+          .jsonPath("$.details.outcome")
+          .isEqualTo(expected);
+    }
   }
 }

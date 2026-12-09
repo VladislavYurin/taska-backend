@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import re
+import secrets
 import time
 import uuid
 
@@ -64,6 +65,47 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
     def allow_resend(self, invitation):
         self.sql('tenant_db', "UPDATE taska.tenant_invitations SET issued_at=now()-interval '61 seconds'"
                  " WHERE id='%s';" % invitation)
+
+    def resume_registration_after_resend(self, admin, tenant, public, accept, preview):
+        address = 'registration-resend@harness.invalid'
+        invitation, original = self.issue(admin, tenant, address)
+        details = {'token': original, 'displayName': 'Приглашённый участник',
+                   'password': 'Aa!9' + secrets.token_hex(18), 'termsAccepted': True}
+        self.sql('tenant_db', """
+            CREATE FUNCTION taska.reject_owned_resend_acceptance() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER owned_resend_acceptance BEFORE UPDATE OF state ON taska.tenant_invitations
+            FOR EACH ROW WHEN (NEW.state='ACCEPTED')
+            EXECUTE FUNCTION taska.reject_owned_resend_acceptance();
+            """)
+        try:
+            public.expect('POST', accept, 422, details, self.headers())
+            pending = self.sql('auth_db', """
+                SELECT u.id FROM taska.users u JOIN taska.tenant_invitation_registration_grants g
+                    ON g.used_user_id=u.id WHERE g.invitation_id='%s' AND u.status='INVITED';
+                """ % invitation).strip()
+            e.require(bool(pending) and self.quota(invitation) == 'PENDING|ACTIVE|1|1',
+                      'Сбой приёма не оставил ожидающую регистрацию и резерв')
+        finally:
+            self.sql('tenant_db', """
+                DROP TRIGGER owned_resend_acceptance ON taska.tenant_invitations;
+                DROP FUNCTION taska.reject_owned_resend_acceptance();
+                """)
+        self.allow_resend(invitation)
+        route = '/api/v1/tenants/' + tenant + '/invitations/' + invitation + '/resend'
+        admin.expect('POST', route, 200, headers=self.headers())
+        self.delivery_count(invitation, 2)
+        self.run_worker(tenant)
+        rotated = [token for token in self.emails(address) if token != original]
+        e.require(len(rotated) == 1, 'Новая версия приглашения не доставлена')
+        public.expect('POST', preview, 404, {'token': original}, self.headers())
+        e.require(public.expect('POST', preview, 200, {'token': rotated[0]}, self.headers())
+                  .json()['requiresAccount'] is False,
+                  'Повторная отправка потребовала входа в аккаунт INVITED')
+        accepted = public.expect('POST', accept, 200, dict(details, token=rotated[0]), self.headers()).json()
+        e.require(accepted['membership']['userId'] == pending
+                  and self.quota(invitation) == 'ACCEPTED|COMMITTED|1|3',
+                  'Продолжение сменило аккаунт или повторно израсходовало резерв')
 
     def scenarios(self):
         start = e.ASSERTIONS
@@ -215,7 +257,9 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
         operator.expect('DELETE', foreign_resource, 204, headers=operator_revoke)
         e.require(self.quota(unaffected) == 'REVOKED|RELEASED|2|2',
                   'Операция с подтверждённой административной сессией не вернула резерв')
+        self.resume_registration_after_resend(admin, tenant, public, accept, preview)
         return {'assertions': e.ASSERTIONS - start, 'rotationAndCooldown': 'PASS',
+                'pendingRegistrationAfterResend': 'PASS',
                 'revokeAndExpiry': 'PASS', 'inviterDemotionAndLeave': 'PASS',
                 'tenantIsolation': 'PASS',
                 'acceptResendRevokeRace': 'PASS', 'lateDelivery': 'PASS', 'administrativeScope': 'PASS'}

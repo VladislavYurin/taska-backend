@@ -1,7 +1,6 @@
 package ru.taska.security.notification;
 
 import java.util.Set;
-import java.util.UUID;
 import mapper.GrpcExceptionMapper;
 import org.springframework.context.annotation.Profile;
 import org.springframework.grpc.server.service.GrpcService;
@@ -47,13 +46,11 @@ public class InvitationAccountRpc
           if (q.hasInvitationId() && q.hasTokenVersion()) {
             lookup = db.sql("""
                 SELECT u.id FROM taska.users u WHERE lower(btrim(u.email))=:email AND u.status<>'DELETED'
-                  AND NOT (u.status='INVITED' AND EXISTS (
-                    SELECT 1 FROM taska.tenant_invitation_registration_grants g
-                    WHERE g.tenant_id=:tenant AND g.invitation_id=:invite AND g.token_version=:version
-                      AND g.used_user_id=u.id AND g.activated_at IS NULL))
-                """).bind("tenant", UUID.fromString(c.tenantId()))
-                .bind("invite", UUID.fromString(q.getInvitationId()))
-                .bind("version", UUID.fromString(q.getTokenVersion()));
+                  AND NOT (u.status='INVITED' AND u.created_via='INVITATION'
+                    AND u.account_deleted_at IS NULL AND EXISTS (
+                      SELECT 1 FROM taska.tenant_invitation_registration_grants g
+                      WHERE g.used_user_id=u.id AND g.email=:email AND g.activated_at IS NULL))
+                """);
           }
           return lookup
               .bind("email", input.email(q.getEmail()))
