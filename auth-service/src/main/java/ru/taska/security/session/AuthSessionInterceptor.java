@@ -14,7 +14,7 @@ import ru.taska.api.b2b.v1.AuthSessionServiceGrpc;
 import ru.taska.security.tenant.RpcContextSecurity;
 import ru.taska.security.tenant.TenantServerInterceptor;
 
-/** Only tenant-session commands need a verified delegated context. */
+/** Проверяет контекст операций с tenant-сессиями. */
 @Component
 @GlobalServerInterceptor
 public final class AuthSessionInterceptor implements ServerInterceptor {

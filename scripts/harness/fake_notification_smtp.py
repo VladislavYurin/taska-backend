@@ -32,7 +32,8 @@ class SMTP(socketserver.StreamRequestHandler):
                         return
                     chunks.append(chunk)
                 message = email.message_from_bytes(b''.join(chunks), policy=email.policy.default)
-                entry = {'messageId': str(message.get('Message-ID', '')), 'tenantMarker': 'Компания:' in message.get_body().get_content() if message.is_multipart() else 'Компания:' in message.get_content()}
+                body = message.get_body().get_content() if message.is_multipart() else message.get_content()
+                entry = {'messageId': str(message.get('Message-ID', '')), 'tenantMarker': 'Компания:' in body}
                 with lock:
                     state['attempts'].append(entry)
                     fail = state['fail'] > 0

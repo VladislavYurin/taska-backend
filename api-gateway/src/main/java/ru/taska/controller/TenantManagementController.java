@@ -25,7 +25,7 @@ import ru.taska.filter.GatewayRequestExecutor;
 import ru.taska.service.TenantManagementClient;
 import ru.taska.service.TenantRestViews;
 
-/** Публичные операции управления компанией, её участниками и приглашениями. */
+/** Публичные операции компаний, участников, приглашений, подписок и веб-сессий. */
 @RestController
 public class TenantManagementController {
   private final GatewayRequestExecutor executor;
@@ -89,6 +89,31 @@ public class TenantManagementController {
           return TenantRestInput.body(e, Set.of("refreshToken"))
               .flatMap(b -> client.refresh(TenantRestInput.text(b, "refreshToken", 512), mutation));
         });
+  }
+
+  @PostMapping("/api/v1/auth/web-sessions")
+  public Mono<ResponseEntity<Object>> startWebSession(ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PUBLIC, c -> {
+      var mutation = TenantRestInput.mutation(e, false);
+      return TenantRestInput.body(e, Set.of("email", "password")).flatMap(body ->
+          client.startWebSession(TenantRestInput.text(body, "email", 320),
+              TenantRestInput.text(body, "password", 128), mutation));
+    });
+  }
+
+  @PostMapping("/api/v1/auth/mfa/challenges/{challengeId}/verify")
+  public Mono<ResponseEntity<Object>> verifyAdminMfa(@PathVariable UUID challengeId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PUBLIC, c -> {
+      var mutation = TenantRestInput.mutation(e, false);
+      return TenantRestInput.body(e, Set.of("code")).flatMap(body ->
+          client.verifyAdminMfa(challengeId, TenantRestInput.text(body, "code", 8), mutation));
+    });
+  }
+
+  @PostMapping("/api/v1/auth/mfa/challenges/{challengeId}/resend")
+  public Mono<ResponseEntity<Object>> resendAdminMfa(@PathVariable UUID challengeId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PUBLIC,
+        c -> client.resendAdminMfa(challengeId, TenantRestInput.mutation(e, false)));
   }
 
   @PostMapping("/api/v1/tenants")

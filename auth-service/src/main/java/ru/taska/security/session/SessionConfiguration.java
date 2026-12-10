@@ -35,6 +35,16 @@ public class SessionConfiguration {
   }
 
   @Bean
+  AdminMfaStore adminMfaStore(
+      DatabaseClient db,
+      @Qualifier("transactionalOperator") TransactionalOperator tx,
+      WebSessionStore sessions,
+      @Value("${taska.b2b.sessions.refresh-receipt-key:}") String encodedReceiptKey) {
+    return new AdminMfaStore(db, tx, sessions, Clock.systemUTC(),
+        decode("TASKA_B2B_REFRESH_RECEIPT_KEY", encodedReceiptKey));
+  }
+
+  @Bean
   TenantAccessIssuer tenantAccessIssuer(
       @Value("${taska.b2b.sessions.ed25519-private-key:}") String encodedPrivateKey,
       @Value("${taska.b2b.sessions.ed25519-kid:}") String kid,

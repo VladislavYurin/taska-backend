@@ -52,7 +52,15 @@ public final class WebSessionStore {
       String refreshToken,
       Instant expiresAt,
       long authVersion,
-      Instant issuedAt) {}
+      Instant issuedAt,
+      boolean mfaVerified) {
+    public Issued(UUID webSessionId, UUID sessionId, UUID userId, UUID tenantId,
+                  long membershipVersion, UUID familyId, String refreshToken, Instant expiresAt,
+                  long authVersion, Instant issuedAt) {
+      this(webSessionId, sessionId, userId, tenantId, membershipVersion, familyId, refreshToken,
+          expiresAt, authVersion, issuedAt, false);
+    }
+  }
 
   private record Token(String raw, byte[] hash) {}
 
@@ -116,90 +124,49 @@ public final class WebSessionStore {
     return openGlobal(userId, assurance, key, null);
   }
 
-  /** PASSWORD proof generation must survive the boundary between authentication and issuance. */
-  public Mono<Issued> openGlobal(
-      UUID userId, String assurance, UUID key, Long expectedAuthVersion) {
+  public Mono<Issued> openGlobal(UUID userId, String assurance, UUID key, Long expectedAuthVersion) {
     if (!Set.of("PASSWORD", "SOCIAL").contains(assurance))
       return Mono.error(new DomainException(DomainStatus.INVALID_ARGUMENT, "Invalid assurance"));
     if (key == null)
-      return Mono.error(
-          new DomainException(DomainStatus.INVALID_ARGUMENT, "Invalid idempotency key"));
-    return Mono.defer(
-        () -> {
-          Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS),
-              expires = now.plus(lifetime);
-          UUID session = UUID.randomUUID(), family = UUID.randomUUID();
-          Token secret = token();
-          return db.sql(
-                  "SELECT id,global_role,auth_version FROM taska.users"
-                      + " WHERE id=:user AND status='ACTIVE' FOR UPDATE")
-              .bind("user", userId)
-              .fetch()
-              .one()
-              .switchIfEmpty(Mono.error(denied()))
-              .flatMap(
-                  user -> {
-                    if (expectedAuthVersion != null
-                        && expectedAuthVersion.longValue()
-                            != ((Number) user.get("auth_version")).longValue())
-                      return Mono.error(denied());
-                    // GLOBAL_ADMIN requires the separate email-MFA path (TAS-328).
-                    if (!"USER".equals(user.get("global_role").toString()))
-                      return Mono.error(failure(DomainStatus.PERMISSION_DENIED, "MFA_REQUIRED"));
-                    return replayIssuance(
-                            userId,
-                            key,
-                            "GLOBAL_" + assurance,
-                            null,
-                            null,
-                            0,
-                            ((Number) user.get("auth_version")).longValue(),
-                            now)
-                        .switchIfEmpty(
-                            db.sql(
-                                    "INSERT INTO taska.web_sessions"
-                                        + "(id,user_id,state,assurance,auth_version,created_at,expires_at)"
-                                        + " VALUES"
-                                        + " (:id,:user,'ACTIVE',:assurance,:version,:now,:expires)")
-                                .bind("id", session)
-                                .bind("user", userId)
-                                .bind("assurance", assurance)
-                                .bind("version", ((Number) user.get("auth_version")).longValue())
-                                .bind("now", now.atOffset(ZoneOffset.UTC))
-                                .bind("expires", expires.atOffset(ZoneOffset.UTC))
-                                .fetch()
-                                .rowsUpdated()
-                                .then(
-                                    insertRefresh(
-                                        userId, session, null, family, secret, now, expires))
-                                .then(
-                                    saveIssuance(
-                                        userId,
-                                        key,
-                                        "GLOBAL_" + assurance,
-                                        session,
-                                        session,
-                                        null,
-                                        0,
-                                        family,
-                                        ((Number) user.get("auth_version")).longValue(),
-                                        secret,
-                                        now))
-                                .thenReturn(
-                                    new Issued(
-                                        session,
-                                        session,
-                                        userId,
-                                        null,
-                                        0,
-                                        family,
-                                        secret.raw(),
-                                        expires,
-                                        ((Number) user.get("auth_version")).longValue(),
-                                        now)));
-                  })
-              .as(tx::transactional);
-        });
+      return Mono.error(new DomainException(DomainStatus.INVALID_ARGUMENT, "Invalid idempotency key"));
+    return Mono.defer(() -> {
+      Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+      return db.sql("SELECT global_role, auth_version FROM taska.users WHERE id=:user AND status='ACTIVE' FOR UPDATE")
+          .bind("user", userId).fetch().one().switchIfEmpty(Mono.error(denied()))
+          .flatMap(user -> {
+            long version = ((Number) user.get("auth_version")).longValue();
+            if (expectedAuthVersion != null && version != expectedAuthVersion.longValue()) return Mono.error(denied());
+            if (!"USER".equals(user.get("global_role").toString()))
+              return Mono.error(failure(DomainStatus.PERMISSION_DENIED, "MFA_REQUIRED"));
+            String operation = "GLOBAL_" + assurance;
+            return replayIssuance(userId, key, operation, null, null, 0, version, now)
+                .switchIfEmpty(Mono.defer(() -> createGlobal(userId, assurance, version, now)
+                    .flatMap(issued -> saveIssuance(userId, key, operation, issued.sessionId(),
+                        issued.sessionId(), null, 0, issued.familyId(), version,
+                        new Token(issued.refreshToken(), sha(issued.refreshToken())), now).thenReturn(issued))));
+          }).as(tx::transactional);
+    });
+  }
+
+  /** Вызывается после погашения MFA challenge в той же транзакции под блокировкой аккаунта. */
+  Mono<Issued> openVerifiedAdmin(UUID userId, long authVersion) {
+    return createGlobal(userId, "ADMIN_EMAIL_MFA", authVersion, clock.instant().truncatedTo(ChronoUnit.MICROS));
+  }
+
+  private Mono<Issued> createGlobal(UUID userId, String assurance, long version, Instant now) {
+    UUID session = UUID.randomUUID(), family = UUID.randomUUID();
+    Token secret = token();
+    Instant expires = now.plus(lifetime);
+    return db.sql("""
+           INSERT INTO taska.web_sessions (id,user_id,state,assurance,auth_version,created_at,expires_at)
+           VALUES (:id,:user,'ACTIVE',:assurance,:version,:now,:expires)
+           """)
+        .bind("id", session).bind("user", userId).bind("assurance", assurance).bind("version", version)
+        .bind("now", now.atOffset(ZoneOffset.UTC)).bind("expires", expires.atOffset(ZoneOffset.UTC))
+        .fetch().rowsUpdated()
+        .then(insertRefresh(userId, session, null, family, secret, now, expires))
+        .thenReturn(new Issued(session, session, userId, null, 0, family, secret.raw(), expires,
+            version, now, "ADMIN_EMAIL_MFA".equals(assurance)));
   }
 
   public Mono<Issued> openTenant(UUID userId, UUID webSessionId, UUID tenantId) {
@@ -227,19 +194,17 @@ public final class WebSessionStore {
           Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
           UUID session = UUID.randomUUID(), family = UUID.randomUUID();
           Token secret = token();
-          return lockAccount(userId)
-              .then(
-                  db.sql(
-                          "SELECT w.expires_at,w.auth_version FROM taska.web_sessions w JOIN"
-                              + " taska.users u ON u.id=w.user_id WHERE w.id=:web AND"
-                              + " w.user_id=:user AND w.state='ACTIVE' AND w.revoked_at IS NULL AND"
-                              + " w.expires_at>:now AND u.status='ACTIVE' AND"
-                              + " w.auth_version=u.auth_version FOR UPDATE OF w")
-                      .bind("web", webSessionId)
-                      .bind("user", userId)
-                      .bind("now", now.atOffset(ZoneOffset.UTC))
-                      .fetch()
-                      .one())
+          return lockAccount(userId).then(db.sql(
+                  "SELECT w.expires_at,w.auth_version,w.assurance FROM taska.web_sessions w JOIN taska.users u"
+                      + " ON u.id=w.user_id WHERE w.id=:web AND w.user_id=:user AND"
+                      + " w.state='ACTIVE' AND w.revoked_at IS NULL AND w.expires_at>:now AND"
+                      + " u.status='ACTIVE' AND w.auth_version=u.auth_version"
+                      + " AND (u.global_role<>'GLOBAL_ADMIN' OR w.assurance='ADMIN_EMAIL_MFA') FOR UPDATE OF w")
+              .bind("web", webSessionId)
+              .bind("user", userId)
+              .bind("now", now.atOffset(ZoneOffset.UTC))
+              .fetch()
+              .one())
               .switchIfEmpty(Mono.error(denied()))
               .flatMap(
                   web -> {
@@ -301,7 +266,7 @@ public final class WebSessionStore {
                                         secret.raw(),
                                         expires,
                                         ((Number) web.get("auth_version")).longValue(),
-                                        now)));
+                                        now, "ADMIN_EMAIL_MFA".equals(web.get("assurance")))));
                   })
               .as(tx::transactional);
         });
@@ -318,7 +283,7 @@ public final class WebSessionStore {
       Instant now) {
     return db.sql(
             "SELECT i.*,w.state AS web_state,w.revoked_at AS web_revoked, w.expires_at AS"
-                + " web_expires,t.id AS tenant_session_id, t.revoked_at AS tenant_revoked FROM"
+                + " web_expires,w.assurance,t.id AS tenant_session_id, t.revoked_at AS tenant_revoked FROM"
                 + " taska.session_issuance_receipts i JOIN taska.web_sessions w ON"
                 + " w.id=i.web_session_id LEFT JOIN taska.tenant_sessions t ON t.id=i.session_id"
                 + " AND i.operation='TENANT_SELECT' WHERE i.user_id=:user AND"
@@ -356,7 +321,8 @@ public final class WebSessionStore {
                       unseal(user, key, bytes(row.get("nonce")), bytes(row.get("ciphertext"))),
                       ((OffsetDateTime) row.get("web_expires")).toInstant(),
                       authVersion,
-                      ((OffsetDateTime) row.get("created_at")).toInstant()));
+                      ((OffsetDateTime) row.get("created_at")).toInstant(),
+                      "ADMIN_EMAIL_MFA".equals(row.get("assurance"))));
             });
   }
 
@@ -490,23 +456,19 @@ public final class WebSessionStore {
     return Mono.defer(
         () -> {
           Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-          return lockAccount(userId)
-              .then(
-                  db.sql(
-                          "SELECT r.id,r.user_id,r.web_session_id,r.tenant_session_id,r.family_id,"
-                              + " r.expires_at,r.revoked_at,r.replaced_by,w.state AS web_state,"
-                              + " w.revoked_at AS web_revoked,w.expires_at AS"
-                              + " web_expires,w.auth_version AS web_version,"
-                              + " t.tenant_id,t.membership_version,t.revoked_at AS"
-                              + " tenant_revoked,t.expires_at AS tenant_expires, u.status AS"
-                              + " user_status,u.auth_version AS user_version FROM"
-                              + " taska.refresh_tokens r JOIN taska.web_sessions w ON"
-                              + " w.id=r.web_session_id JOIN taska.users u ON u.id=r.user_id LEFT"
-                              + " JOIN taska.tenant_sessions t ON t.id=r.tenant_session_id WHERE"
-                              + " r.token_hash=:hash FOR UPDATE OF r")
-                      .bind("hash", digest)
-                      .fetch()
-                      .one())
+          return lockAccount(userId).then(db.sql(
+                  "SELECT r.id,r.user_id,r.web_session_id,r.tenant_session_id,r.family_id,"
+                      + " r.expires_at,r.revoked_at,r.replaced_by,w.state AS web_state,"
+                      + " w.revoked_at AS web_revoked,w.expires_at AS web_expires,w.auth_version AS"
+                      + " web_version, t.tenant_id,t.membership_version,t.revoked_at AS"
+                      + " tenant_revoked,t.expires_at AS tenant_expires, u.status AS"
+                      + " user_status,u.auth_version AS user_version,u.global_role,w.assurance FROM taska.refresh_tokens r"
+                      + " JOIN taska.web_sessions w ON w.id=r.web_session_id JOIN taska.users u ON"
+                      + " u.id=r.user_id LEFT JOIN taska.tenant_sessions t ON"
+                      + " t.id=r.tenant_session_id WHERE r.token_hash=:hash FOR UPDATE OF r")
+              .bind("hash", digest)
+              .fetch()
+              .one())
               .switchIfEmpty(Mono.error(denied()))
               .flatMap(
                   row -> {
@@ -516,6 +478,7 @@ public final class WebSessionStore {
                     UUID tenant = (UUID) row.get("tenant_id");
                     UUID user = (UUID) row.get("user_id");
                     if (!"ACTIVE".equals(row.get("user_status"))
+                        || ("GLOBAL_ADMIN".equals(row.get("global_role")) && !"ADMIN_EMAIL_MFA".equals(row.get("assurance")))
                         || !"ACTIVE".equals(row.get("web_state"))
                         || ((Number) row.get("web_version")).longValue()
                             != ((Number) row.get("user_version")).longValue()
@@ -581,7 +544,7 @@ public final class WebSessionStore {
                                     next.raw(),
                                     expires,
                                     ((Number) row.get("user_version")).longValue(),
-                                    now),
+                                    now, "ADMIN_EMAIL_MFA".equals(row.get("assurance"))),
                                 false));
                   })
               .as(tx::transactional)
@@ -643,7 +606,8 @@ public final class WebSessionStore {
                               bytes(receipt.get("ciphertext"))),
                           ((OffsetDateTime) row.get("expires_at")).toInstant(),
                           ((Number) row.get("user_version")).longValue(),
-                          ((OffsetDateTime) receipt.get("created_at")).toInstant()),
+                          ((OffsetDateTime) receipt.get("created_at")).toInstant(),
+                          "ADMIN_EMAIL_MFA".equals(row.get("assurance"))),
                       false));
             });
   }

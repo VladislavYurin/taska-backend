@@ -47,10 +47,14 @@ import ru.taska.api.b2b.v1.InvitationPage;
 import ru.taska.api.b2b.v1.LeaveTenantRpcRequest;
 import ru.taska.api.b2b.v1.ListBillingPlansRpcRequest;
 import ru.taska.api.b2b.v1.ListTenantInvitationsRpcRequest;
+import ru.taska.api.b2b.v1.LoginResult;
 import ru.taska.api.b2b.v1.Membership;
+import ru.taska.api.b2b.v1.MfaChallenge;
+import ru.taska.api.b2b.v1.MfaVerifyRequest;
 import ru.taska.api.b2b.v1.MutationOptions;
 import ru.taska.api.b2b.v1.Operation;
 import ru.taska.api.b2b.v1.PageRequest;
+import ru.taska.api.b2b.v1.PasswordLoginRequest;
 import ru.taska.api.b2b.v1.PlanVersionPage;
 import ru.taska.api.b2b.v1.ProjectQuotaReadServiceGrpc;
 import ru.taska.api.b2b.v1.QuotaSnapshot;
@@ -64,15 +68,18 @@ import ru.taska.api.b2b.v1.RefreshSessionRequest;
 import ru.taska.api.b2b.v1.RefreshWebSessionRpcRequest;
 import ru.taska.api.b2b.v1.RemoveTenantMemberRpcRequest;
 import ru.taska.api.b2b.v1.RequestContext;
+import ru.taska.api.b2b.v1.ResendAdminMfaRpcRequest;
 import ru.taska.api.b2b.v1.ResendEmailChangeRequest;
 import ru.taska.api.b2b.v1.RevokeTenantSessionRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberRoleRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberStateRpcRequest;
 import ru.taska.api.b2b.v1.StartEmailChangeRequest;
+import ru.taska.api.b2b.v1.StartWebSessionRpcRequest;
 import ru.taska.api.b2b.v1.Subscription;
 import ru.taska.api.b2b.v1.Tenant;
 import ru.taska.api.b2b.v1.TenantSelectionRequest;
 import ru.taska.api.b2b.v1.TenantServiceGrpc;
+import ru.taska.api.b2b.v1.VerifyAdminMfaRpcRequest;
 import ru.taska.config.props.GrpcClientProperties;
 import ru.taska.domain.GatewayContext;
 import ru.taska.security.tenant.ManagedRpcTrust;
@@ -287,6 +294,30 @@ public class TenantManagementClient implements AutoCloseable {
                           .build());
             })
         .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+  }
+
+  public Mono<LoginResult> startWebSession(String email, String password, MutationOptions mutation) {
+    return Mono.defer(() -> {
+      guard();
+      return sessions().startWebSession(StartWebSessionRpcRequest.newBuilder().setMutation(mutation)
+          .setPayload(PasswordLoginRequest.newBuilder().setEmail(email).setPassword(password)).build());
+    }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+  }
+
+  public Mono<AccessSession> verifyAdminMfa(UUID challenge, String code, MutationOptions mutation) {
+    return Mono.defer(() -> {
+      guard();
+      return sessions().verifyAdminMfa(VerifyAdminMfaRpcRequest.newBuilder().setMutation(mutation)
+          .setChallengeId(challenge.toString()).setPayload(MfaVerifyRequest.newBuilder().setCode(code)).build());
+    }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+  }
+
+  public Mono<MfaChallenge> resendAdminMfa(UUID challenge, MutationOptions mutation) {
+    return Mono.defer(() -> {
+      guard();
+      return sessions().resendAdminMfa(ResendAdminMfaRpcRequest.newBuilder()
+          .setChallengeId(challenge.toString()).setMutation(mutation).build());
+    }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
   }
 
   public Mono<CreateTenantResponse> createTenant(
