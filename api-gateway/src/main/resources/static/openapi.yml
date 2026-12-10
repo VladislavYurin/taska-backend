@@ -6309,6 +6309,104 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
+  /api/v1/tenant-invitations/preview:
+    post:
+      operationId: previewTenantInvitation
+      summary: Предварительный просмотр приглашения в компанию
+      description: Ключ запроса сохранён в контракте для клиентов. Предпросмотр не создаёт квитанцию и не расходует приглашение.
+      tags:
+      - tenant-invitations
+      x-policy: INVITATION_BEARER_LIMITED
+      x-implementation-tas:
+      - TAS-336
+      responses:
+        '200':
+          description: Предпросмотр действующего приглашения
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationPreview'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationTokenRequest'
+  /api/v1/tenant-invitations/accept:
+    post:
+      operationId: acceptTenantInvitation
+      x-pat-scope: session
+      summary: Принять приглашение в компанию
+      tags:
+      - tenant-invitations
+      x-policy: VERIFIED_INVITEE
+      description: >-
+        Требуется глобальная или tenant web-сессия с тем же email либо регистрация по ссылке.
+        Если аккаунт получателя уже активен к моменту регистрации, ответ 401 AUTHENTICATION_REQUIRED
+        означает, что нужно войти в этот аккаунт и повторить приём приглашения.
+        Принятие возвращает существующее членство, если оно уже есть, и освобождает лишний резерв.
+        Повтор тем же получателем допустим с новым ключом. После 503 повторите исходный запрос.
+      x-implementation-tas:
+      - TAS-336
+      responses:
+        '200':
+          description: Подтверждённое членство и результат выдачи проектных ролей
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationAcceptance'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - {}
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptInvitationRequest'
   /api/v1/tenants/{tenantId}/invitations:
     get:
       operationId: listTenantInvitations
@@ -7590,6 +7688,127 @@ components:
       - email
       - role
       - projectGrants
+    InvitationTokenRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 32
+          maxLength: 512
+      required:
+      - token
+    InvitationPreview:
+      type: object
+      additionalProperties: false
+      properties:
+        tenantName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        invitedEmailMasked:
+          type: string
+          minLength: 1
+          maxLength: 254
+        expiresAt:
+          type: string
+          format: date-time
+        requiresAccount:
+          type: boolean
+          description: >-
+            true для адреса существующего аккаунта, включая INVITED и LOCKED. Нужно войти в этот аккаунт.
+            false для регистрации по ссылке, в том числе при повторе незавершённой регистрации по тому же приглашению.
+        acceptanceOpen:
+          type: boolean
+          description: Приглашение можно принять при текущих ограничениях компании.
+      required:
+      - acceptanceOpen
+      - tenantName
+      - invitedEmailMasked
+      - expiresAt
+      - requiresAccount
+    AcceptInvitationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 32
+          maxLength: 512
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 128
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+        termsAccepted:
+          type: boolean
+          enum:
+          - true
+      required:
+      - token
+      description: >-
+        При существующем аккаунте требуется действующая web-сессия с тем же подтверждённым email.
+        Для нового аккаунта нужны displayName, password и termsAccepted.
+      oneOf:
+      - not:
+          anyOf:
+          - required:
+            - displayName
+          - required:
+            - password
+          - required:
+            - termsAccepted
+      - required:
+        - displayName
+        - password
+        - termsAccepted
+    GrantedInvitationProject:
+      type: object
+      additionalProperties: false
+      properties:
+        projectId: {type: string, format: uuid}
+        projectName: {type: string, minLength: 1}
+        role: {type: string, enum: [ADMIN, MEMBER, VIEWER]}
+      required: [projectId, projectName, role]
+    SkippedProjectGrant:
+      type: object
+      additionalProperties: false
+      properties:
+        projectId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          description: PROJECT_REMOVED означает удалённый проект. PROJECT_UNAVAILABLE означает архив, закрытый приём или недоступную проектную роль.
+          enum:
+          - PROJECT_REMOVED
+          - PROJECT_UNAVAILABLE
+      required:
+      - projectId
+      - reason
+    InvitationAcceptance:
+      type: object
+      additionalProperties: false
+      properties:
+        membership:
+          $ref: '#/components/schemas/TenantMemberDto'
+        grantedProjects:
+          type: array
+          items:
+            $ref: '#/components/schemas/GrantedInvitationProject'
+          maxItems: 100
+        skippedProjects:
+          type: array
+          items:
+            $ref: '#/components/schemas/SkippedProjectGrant'
+          maxItems: 100
+      required:
+      - membership
+      - grantedProjects
+      - skippedProjects
     TenantInvitationDto:
       type: object
       additionalProperties: false

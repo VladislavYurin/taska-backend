@@ -1,6 +1,10 @@
 package ru.taska.security.notification;
 
-import io.grpc.*;
+import io.grpc.Metadata;
+import io.grpc.ServerCall;
+import io.grpc.ServerCallHandler;
+import io.grpc.ServerInterceptor;
+import io.grpc.Status;
 import java.util.Map;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -8,19 +12,29 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.grpc.server.GlobalServerInterceptor;
 import org.springframework.stereotype.Component;
 import ru.taska.api.b2b.v1.InvitationAccountServiceGrpc;
+import ru.taska.api.b2b.v1.InvitationRegistrationServiceGrpc;
 import ru.taska.api.b2b.v1.NotificationContactServiceGrpc;
-import ru.taska.security.tenant.*;
+import ru.taska.security.tenant.RpcContextSecurity;
+import ru.taska.security.tenant.TenantServerInterceptor;
 
 @Component
 @Profile("tenant-storage")
 @GlobalServerInterceptor
 public class NotificationContactInterceptor implements ServerInterceptor {
   private final ServerInterceptor guarded;
-  private static final String RPC =
-      NotificationContactServiceGrpc.getReadMethod().getFullMethodName();
-
-  private static final String INVITATION_RPC =
-      InvitationAccountServiceGrpc.getFindMethod().getFullMethodName();
+  private static final RpcContextSecurity.Policy TENANT_READ =
+      new RpcContextSecurity.Policy(true, false);
+  private static final RpcContextSecurity.Policy TENANT_WRITE =
+      new RpcContextSecurity.Policy(true, true);
+  private static final Map<String, RpcContextSecurity.Policy> POLICIES =
+      Map.of(
+          NotificationContactServiceGrpc.getReadMethod().getFullMethodName(),
+          new RpcContextSecurity.Policy(false, false),
+          InvitationAccountServiceGrpc.getFindMethod().getFullMethodName(), TENANT_READ,
+          InvitationRegistrationServiceGrpc.getStageMethod().getFullMethodName(), TENANT_WRITE,
+          InvitationRegistrationServiceGrpc.getRegisterMethod().getFullMethodName(), TENANT_WRITE,
+          InvitationRegistrationServiceGrpc.getResolveInviteeMethod().getFullMethodName(), TENANT_READ,
+          InvitationRegistrationServiceGrpc.getActivateMethod().getFullMethodName(), TENANT_WRITE);
 
   public NotificationContactInterceptor(
       ObjectProvider<RpcContextSecurity> provider,
@@ -29,17 +43,13 @@ public class NotificationContactInterceptor implements ServerInterceptor {
     guarded =
         security == null
             ? null
-            : new TenantServerInterceptor(
-                security,
-                Map.of(RPC, new RpcContextSecurity.Policy(false, false),
-                    INVITATION_RPC, new RpcContextSecurity.Policy(true, false)),
-                environment);
+            : new TenantServerInterceptor(security, POLICIES, environment);
   }
 
   public <Q, S> ServerCall.Listener<Q> interceptCall(
       ServerCall<Q, S> call, Metadata headers, ServerCallHandler<Q, S> next) {
     String method = call.getMethodDescriptor().getFullMethodName();
-    if (!RPC.equals(method) && !INVITATION_RPC.equals(method))
+    if (!POLICIES.containsKey(method))
       return next.startCall(call, headers);
     if (guarded != null) return guarded.interceptCall(call, headers, next);
     call.close(Status.UNAVAILABLE.withDescription("Contact authority unavailable"), new Metadata());

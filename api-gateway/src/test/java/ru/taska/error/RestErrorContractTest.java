@@ -15,7 +15,8 @@ class RestErrorContractTest {
       Map<String, Object> spec = new Yaml().load(input);
       var paths = (Map<String, Object>) spec.get("paths");
       var company = paths.keySet().stream()
-          .filter(p -> p.startsWith("/api/v1/tenants") || p.startsWith("/api/v1/admin/tenants"))
+          .filter(p -> p.startsWith("/api/v1/tenants") || p.startsWith("/api/v1/admin/tenants")
+              || p.startsWith("/api/v1/tenant-invitations/"))
           .toList();
       assertThat(company).hasSizeGreaterThanOrEqualTo(5);
       for (String path : company) {

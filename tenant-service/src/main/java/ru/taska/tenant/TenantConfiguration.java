@@ -728,6 +728,15 @@ public class TenantConfiguration {
                   TenantServiceGrpc.getGetTenantMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),
               java.util.Map.entry(
+                  ru.taska.api.b2b.v1.TenantInvitationAccessServiceGrpc.getPreviewMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              java.util.Map.entry(
+                  ru.taska.api.b2b.v1.TenantInvitationAccessServiceGrpc.getBeginRegistrationMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
+              java.util.Map.entry(
+                  ru.taska.api.b2b.v1.TenantInvitationAccessServiceGrpc.getAcceptMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
+              java.util.Map.entry(
                   TenantServiceGrpc.getListTenantInvitationsMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),
               java.util.Map.entry(

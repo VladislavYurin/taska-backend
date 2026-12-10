@@ -875,8 +875,8 @@ paths:
   /api/v1/tenant-invitations/preview:
     post:
       operationId: previewTenantInvitation
-      x-tas-536-deferred-to: TAS-336
-      summary: previewTenantInvitation
+      summary: Предварительный просмотр приглашения в компанию
+      description: Ключ запроса сохранён в контракте для клиентов. Предпросмотр не создаёт квитанцию и не расходует приглашение.
       tags:
       - Tenant
       x-policy: INVITATION_BEARER_LIMITED
@@ -884,7 +884,7 @@ paths:
       - TAS-336
       responses:
         '200':
-          description: Success
+          description: Предпросмотр действующего приглашения
           content:
             application/json:
               schema:
@@ -917,16 +917,20 @@ paths:
   /api/v1/tenant-invitations/accept:
     post:
       operationId: acceptTenantInvitation
-      x-tas-536-deferred-to: TAS-336
-      summary: acceptTenantInvitation
+      x-pat-scope: session
+      summary: Принять приглашение в компанию
       tags:
       - Tenant
       x-policy: VERIFIED_INVITEE
+      description: >-
+        Требуется глобальная или tenant web-сессия с тем же email либо регистрация по ссылке.
+        Принятие возвращает существующее членство, если оно уже есть, и освобождает лишний резерв.
+        Повтор тем же получателем допустим с новым ключом. После 503 повторите исходный запрос.
       x-implementation-tas:
       - TAS-336
       responses:
         '200':
-          description: Success
+          description: Подтверждённое членство и результат выдачи проектных ролей
           content:
             application/json:
               schema:
@@ -947,7 +951,9 @@ paths:
           $ref: '#/components/responses/Problem'
         '503':
           $ref: '#/components/responses/Problem'
-      security: []
+      security:
+      - {}
+      - bearerAuth: []
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -4889,7 +4895,14 @@ components:
           format: date-time
         requiresAccount:
           type: boolean
+          description: >-
+            true для адреса существующего аккаунта, включая INVITED и LOCKED. Нужно войти в этот аккаунт.
+            false для регистрации по ссылке, в том числе при повторе незавершённой регистрации по тому же приглашению.
+        acceptanceOpen:
+          type: boolean
+          description: Приглашение можно принять при текущих ограничениях компании.
       required:
+      - acceptanceOpen
       - tenantName
       - invitedEmailMasked
       - expiresAt
@@ -4916,8 +4929,9 @@ components:
           - true
       required:
       - token
-      description: Existing identity requires authenticated web session and same verified email. New identity proves
-        invitation mailbox, supplies displayName/password/terms; no silent merge by email.
+      description: >-
+        При существующем аккаунте требуется действующая web-сессия с тем же подтверждённым email.
+        Для нового аккаунта нужны displayName, password и termsAccepted.
       oneOf:
       - not:
           anyOf:
@@ -4931,6 +4945,14 @@ components:
         - displayName
         - password
         - termsAccepted
+    GrantedInvitationProject:
+      type: object
+      additionalProperties: false
+      properties:
+        projectId: {type: string, format: uuid}
+        projectName: {type: string, minLength: 1}
+        role: {type: string, enum: [ADMIN, MEMBER, VIEWER]}
+      required: [projectId, projectName, role]
     SkippedProjectGrant:
       type: object
       additionalProperties: false
@@ -4940,10 +4962,10 @@ components:
           format: uuid
         reason:
           type: string
+          description: PROJECT_REMOVED означает удалённый проект. PROJECT_UNAVAILABLE означает архив, закрытый приём или недоступную проектную роль.
           enum:
           - PROJECT_REMOVED
           - PROJECT_UNAVAILABLE
-          - SENDER_PERMISSION_LOST
       required:
       - projectId
       - reason
@@ -4956,7 +4978,7 @@ components:
         grantedProjects:
           type: array
           items:
-            $ref: '#/components/schemas/ProjectGrant'
+            $ref: '#/components/schemas/GrantedInvitationProject'
           maxItems: 100
         skippedProjects:
           type: array
