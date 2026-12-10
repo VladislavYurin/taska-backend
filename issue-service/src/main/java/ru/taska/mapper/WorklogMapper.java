@@ -8,7 +8,7 @@ import ru.taska.api.issue.v1.DeleteIssueWorklogResponse;
 import ru.taska.api.issue.v1.ListIssueWorklogsResponse;
 import ru.taska.api.issue.v1.UpdateIssueWorklogResponse;
 import ru.taska.api.issue.v1.WorklogResponse;
-import ru.taska.config.props.IssueProperties;
+import ru.taska.domain.WorklogDatePolicy;
 import ru.taska.domain.entity.Worklog;
 import ru.taska.domain.aggregate.WorklogPage;
 
@@ -17,7 +17,7 @@ import java.time.Instant;
 @Component
 @RequiredArgsConstructor
 public class WorklogMapper {
-    private final IssueProperties properties;
+    private final WorklogDatePolicy datePolicy;
 
     public AddIssueWorklogResponse toAddResponse(Worklog w) {
         return AddIssueWorklogResponse.newBuilder().setWorklog(toWorklogProto(w)).build();
@@ -30,7 +30,8 @@ public class WorklogMapper {
     public ListIssueWorklogsResponse toListResponse(WorklogPage page) {
         return ListIssueWorklogsResponse.newBuilder()
                 .setPage(page.page()).setPageSize(page.pageSize())
-                .setMaxFutureDays(properties.maxFutureDays())
+                .setMaxFutureDays(datePolicy.maxFutureDays())
+                .setLatestWorkDate(datePolicy.latestWorkDate().toString())
                 .setTotalCount(page.totalCount()).setHasMore(page.hasMore())
                 .addAllWorklogs(page.items().stream().map(worklog -> {
                     var builder = toWorklogProto(worklog).toBuilder();

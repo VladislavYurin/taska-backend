@@ -594,7 +594,7 @@ paths:
         - name: tenantId
           in: query
           required: false
-          description: Отозвать только подключение этой компании. В доверенном режиме требуется сессия той же компании.
+          description: Отозвать только своё подключение этой компании из любой действующей веб-сессии. Членство в компании подключения не требуется.
           schema: {type: string, format: uuid}
       responses:
         '204':
@@ -3105,7 +3105,7 @@ paths:
     post:
       x-pat-scope: write
       summary: Добавление worklog к задаче
-      description: Дата после текущей даты плюс maxFutureDays отклоняется с details.code INVALID_WORK_DATE. Лимит доступен в ответе списка журнала.
+      description: Дата после latestWorkDate из списка записей отклоняется с details.code INVALID_WORK_DATE. Лимит доступен в ответе списка журнала.
       operationId: addIssueWorklog
       tags:
         - worklogs
@@ -3161,7 +3161,7 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление worklog
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Дата после текущей даты плюс maxFutureDays отклоняется с details.code INVALID_WORK_DATE.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Дата после latestWorkDate из списка записей отклоняется с details.code INVALID_WORK_DATE.
       operationId: updateIssueWorklog
       tags:
         - worklogs
@@ -7350,7 +7350,7 @@ components:
           maxItems: 1000
         policyReady:
           type: boolean
-          description: Key ring, auth dispatch and at least one configured available delivery channel; not external provider health.
+          description: Настроены ключи и отправка, есть хотя бы один готовый канал подтверждения.
         ownedTenantCount:
           type: string
           pattern: "^(0|[1-9][0-9]{0,18})$"
@@ -7372,6 +7372,7 @@ components:
           - INVALID_STATE
           - POLICY_NOT_CONFIGURED
         channels:
+          description: Привязанные каналы, готовые к подтверждению удаления аккаунта.
           type: array
           maxItems: 2
           items:
@@ -8222,7 +8223,6 @@ components:
       type: string
       enum:
       - AUTHENTICATION_REQUIRED
-      - ACCOUNT_MISMATCH
       - MFA_REQUIRED
       - MFA_DESTINATION_UNVERIFIED
       - INVALID_MFA_CHALLENGE
@@ -8257,6 +8257,11 @@ components:
       - DEPENDENCY_UNAVAILABLE
       - POLICY_NOT_CONFIGURED
       - VALIDATION_FAILED
+      - ACCOUNT_MISMATCH
+      - EMAIL_IN_USE
+      - OPERATOR_REQUIRED
+      - REAUTHENTICATION_REQUIRED
+      - ACCOUNT_DELETING
       x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
     MoneyDto:
       type: object
@@ -8683,6 +8688,7 @@ components:
         - DEPENDENCY_UNAVAILABLE
         - POLICY_NOT_CONFIGURED
         - VALIDATION_FAILED
+        - ACCOUNT_MISMATCH
         - EMAIL_IN_USE
         - OPERATOR_REQUIRED
         - REAUTHENTICATION_REQUIRED
@@ -11593,6 +11599,11 @@ components:
           default: 1
           description: Максимальное число дней вперёд по текущей настройке Issue Service.
           x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+        latestWorkDate:
+          type: string
+          format: date
+          description: Последняя допустимая дата списания включительно, по календарю Issue Service.
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
         hasMore:
           type: boolean
           description: После этой страницы есть другие записи.
@@ -11610,7 +11621,7 @@ components:
         workDate:
           type: string
           format: date
-          description: Дата списания, не позже текущей даты плюс настроенный сервером maxFutureDays
+          description: Дата списания, не позже latestWorkDate из списка записей
           example: "2026-07-13"
         comment:
           type: string
@@ -11621,7 +11632,7 @@ components:
 
     UpdateIssueWorklogRequestDto:
       type: object
-      description: Требуется хотя бы одно изменение; заданная дата не позже текущей даты плюс серверный maxFutureDays.
+      description: Требуется хотя бы одно изменение; заданная дата не позже latestWorkDate из списка записей.
       properties:
         spentMinutes:
           type: integer
@@ -11631,7 +11642,7 @@ components:
         workDate:
           type: string
           format: date
-          description: Дата списания, не позже текущей даты плюс настроенный сервером maxFutureDays
+          description: Дата списания, не позже latestWorkDate из списка записей
         comment:
           type: string
           maxLength: 2000

@@ -235,9 +235,9 @@ public class NativeNotificationEvents implements NotificationEventHandler {
               UUID owner = automatic ? null : uuid(request.getOwnerUserId());
               String title =
                   switch (request.getPurpose()) {
-                    case PURPOSE_PLAN_TERMS -> "Скоро изменятся условия тарифа";
-                    case PURPOSE_BANK_RENEWAL -> "Требуется продление тарифа";
-                    case PURPOSE_PAYMENT_STATUS -> "Обновлён статус оплаты";
+                    case PURPOSE_PLAN_TERMS -> "Your plan terms are changing soon";
+                    case PURPOSE_BANK_RENEWAL -> "Plan renewal required";
+                    case PURPOSE_PAYMENT_STATUS -> "Payment status updated";
                     default -> throw invalid("INVALID_NOTICE_PURPOSE");
                   };
               String hash =
@@ -309,7 +309,7 @@ public class NativeNotificationEvents implements NotificationEventHandler {
                                         ? NotificationType.PLAN_TERMS_NOTICE
                                         : NotificationType.BILLING_NOTICE)
                                 .title(title)
-                                .body("Откройте настройки оплаты выбранной компании.")
+                                .body("Open billing settings for this company.")
                                 .build();
                         var channels =
                             new NativeNotificationStore.Channels(
@@ -379,13 +379,12 @@ public class NativeNotificationEvents implements NotificationEventHandler {
                       Notification.builder()
                           .userId(user)
                           .notificationType(kind)
-                          .title("Изменения безопасности аккаунта")
+                          .title("Account security update")
                           .body(
                               type == EventType.USER_PASSWORD_CHANGED
-                                  ? "Пароль аккаунта Taska изменён. Если это сделали не вы,"
-                                      + " восстановите доступ и проверьте настройки безопасности."
-                                  : "Откройте настройки безопасности аккаунта для проверки"
-                                      + " изменений.")
+                                  ? "Your Taska password was changed. If you did not make this change,"
+                                      + " recover your account and review your security settings."
+                                  : "Open your account security settings to review the changes.")
                           .build();
                   return policy
                       .contact(user)

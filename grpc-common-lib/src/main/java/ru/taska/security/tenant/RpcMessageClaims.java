@@ -12,6 +12,8 @@ import ru.taska.api.b2b.v1.AdminScope;
 import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.TrustedTenantContext;
+import ru.taska.api.oauth.v1.ConnectedAppsServiceGrpc;
+import ru.taska.api.oauth.v1.RevokeConnectedAppRequest;
 
 /** Legacy actor/tenant/header подтверждают проверенное происхождение, но не дают полномочий. */
 final class RpcMessageClaims {
@@ -165,6 +167,10 @@ final class RpcMessageClaims {
           && !message.hasField(f))
         check((Message) message.getField(f), c, requestId, rpc, selfUserId);
     }
+    // Компания подключения относится к записи OAuth владельца, а не к его веб-сессии.
+    boolean connectionTarget =
+        message instanceof RevokeConnectedAppRequest
+            && rpc.equals(ConnectedAppsServiceGrpc.getRevokeConnectedAppMethod().getFullMethodName());
     for (var entry : message.getAllFields().entrySet()) {
       var f = entry.getKey();
       if (f.getName().equals("context")) continue;
@@ -184,7 +190,8 @@ final class RpcMessageClaims {
             && !(c.hasAdministrativeScope() && c.hasAdministrativeLevel()))
           throw Status.PERMISSION_DENIED.asRuntimeException();
         if (v instanceof String value && !value.isBlank()) {
-          if ((f.getName().equals("tenant_id") || f.getName().equals("tenant_ids"))
+          if (((f.getName().equals("tenant_id") && !connectionTarget)
+                  || f.getName().equals("tenant_ids"))
               && (!c.hasTenantId() || !c.getTenantId().equals(value)))
             throw Status.PERMISSION_DENIED.asRuntimeException();
           if ((Set.of("actor_user_id", "author_user_id").contains(f.getName())

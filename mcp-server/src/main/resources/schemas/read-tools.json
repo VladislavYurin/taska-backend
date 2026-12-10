@@ -2761,6 +2761,11 @@
               "minimum" : 0,
               "default" : 1,
               "description" : "Максимальное число дней вперёд по текущей настройке Issue Service."
+            },
+            "latestWorkDate" : {
+              "type" : "string",
+              "format" : "date",
+              "description" : "Последняя допустимая дата списания включительно, по календарю Issue Service."
             }
           }
         },

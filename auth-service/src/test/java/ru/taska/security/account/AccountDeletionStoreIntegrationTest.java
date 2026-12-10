@@ -246,6 +246,7 @@ class AccountDeletionStoreIntegrationTest {
               .readTree(candidate.prerequisites(bearer).block(WAIT).getJson());
       assertFalse(p.path("policyReady").asBoolean());
       assertFalse(p.path("allowed").asBoolean());
+      assertTrue(p.path("channels").isEmpty());
       var start =
           assertThrows(
               DomainException.class,
@@ -267,10 +268,36 @@ class AccountDeletionStoreIntegrationTest {
             .build()
             .readTree(store.prerequisites(bearer).block(WAIT).getJson());
     assertFalse(p.path("policyReady").asBoolean());
+    assertTrue(p.path("channels").isEmpty());
     fails("POLICY_NOT_CONFIGURED", () -> start());
     assertEquals(0, count("SELECT count(*) FROM taska.account_deletion_challenges"));
     assertEquals(0, count("SELECT count(*) FROM taska.account_deletion_operations"));
     assertEquals(0, count("SELECT count(*) FROM taska.account_deletion_outbox"));
+  }
+
+  @Test
+  void prerequisitesReturnOnlyBoundChannelsReadyForDelivery() {
+    var telegram =
+        AccountDeletionChannel.newBuilder()
+            .setChannel("TELEGRAM")
+            .setBindingVersion("1")
+            .build();
+    var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+    for (boolean emailReady : List.of(true, false)) {
+      var available =
+          AccountDeletionChannels.newBuilder()
+              .addChannels(telegram)
+              .setEmailDeliveryReady(emailReady)
+              .setTelegramDeliveryReady(!emailReady)
+              .build();
+      when(remote.channels(user)).thenReturn(Mono.just(available));
+      var result = mapper.readTree(store.prerequisites(bearer).block(WAIT).getJson());
+      assertTrue(result.path("allowed").asBoolean());
+      assertTrue(result.path("policyReady").asBoolean());
+      assertEquals(1, result.path("channels").size());
+      assertEquals(emailReady ? "EMAIL" : "TELEGRAM", result.path("channels").get(0).path("channel").asText());
+    }
+    assertEquals(0, count("SELECT count(*) FROM taska.account_deletion_challenges"));
   }
 
   @Test

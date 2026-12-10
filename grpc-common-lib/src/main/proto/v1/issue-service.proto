@@ -393,6 +393,7 @@ message ListIssueWorklogsResponse {
   int64 total_count = 4;
   bool has_more = 5;
   optional int32 max_future_days = 6;
+  optional string latest_work_date = 7;
 }
 
 message AssignIssueRequest {
