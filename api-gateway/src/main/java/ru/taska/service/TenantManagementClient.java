@@ -52,6 +52,7 @@ import ru.taska.api.b2b.v1.Membership;
 import ru.taska.api.b2b.v1.MfaChallenge;
 import ru.taska.api.b2b.v1.MfaVerifyRequest;
 import ru.taska.api.b2b.v1.MutationOptions;
+import ru.taska.api.b2b.v1.MutateTenantInvitationRpcRequest;
 import ru.taska.api.b2b.v1.Operation;
 import ru.taska.api.b2b.v1.PageRequest;
 import ru.taska.api.b2b.v1.PasswordLoginRequest;
@@ -414,6 +415,32 @@ public class TenantManagementClient implements AutoCloseable {
           ctx -> CreateTenantInvitationRpcRequest.newBuilder().setContext(ctx)
               .setTenantId(id.toString()).setPayload(body).setMutation(mutation).build(),
           (q, auth) -> tenants(auth).createTenantInvitation(q));
+    });
+  }
+
+  public Mono<Invitation> resendInvitation(
+      UUID id, UUID invitation, MutationOptions mutation, GatewayContext context) {
+    return mutateInvitation(id, invitation, mutation, context, "resendTenantInvitation",
+        TenantServiceGrpc.getResendTenantInvitationMethod().getFullMethodName(),
+        (request, auth) -> tenants(auth).resendTenantInvitation(request));
+  }
+
+  public Mono<Invitation> revokeInvitation(
+      UUID id, UUID invitation, MutationOptions mutation, GatewayContext context) {
+    return mutateInvitation(id, invitation, mutation, context, "revokeTenantInvitation",
+        TenantServiceGrpc.getRevokeTenantInvitationMethod().getFullMethodName(),
+        (request, auth) -> tenants(auth).revokeTenantInvitation(request));
+  }
+
+  private Mono<Invitation> mutateInvitation(UUID id, UUID invitation, MutationOptions mutation,
+      GatewayContext context, String action, String rpc,
+      BiFunction<MutateTenantInvitationRpcRequest, ClientInterceptor, Mono<Invitation>> invoke) {
+    return Mono.defer(() -> {
+      tenant(context, id, false);
+      return call(context, "tenant-service", action, rpc, scopes(context, true, ""), true, true,
+          claims -> MutateTenantInvitationRpcRequest.newBuilder().setContext(claims)
+              .setTenantId(id.toString()).setInvitationId(invitation.toString()).setMutation(mutation)
+              .build(), invoke);
     });
   }
 

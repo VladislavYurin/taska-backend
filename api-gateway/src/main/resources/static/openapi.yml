@@ -6519,6 +6519,123 @@ paths:
             schema:
               $ref: '#/components/schemas/TenantCreateInvitationRequestDto'
 
+  /api/v1/tenants/{tenantId}/invitations/{invitationId}/resend:
+    post:
+      operationId: resendTenantInvitation
+      summary: Повторно отправить приглашение в компанию
+      description: Новый токен заменяет прежний и не меняет срок действия или резерв. При 429 повторите запрос после Retry-After.
+      tags:
+      - tenant-invitations
+      x-pat-scope: write
+      x-policy: TENANT_ADMIN_OR_ADMIN_WRITE
+      x-implementation-tas:
+      - TAS-339
+      responses:
+        '200':
+          description: Обновлённое приглашение
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantInvitationDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          description: Повторная отправка пока недоступна.
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: invitationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+  /api/v1/tenants/{tenantId}/invitations/{invitationId}:
+    delete:
+      operationId: revokeTenantInvitation
+      summary: Отозвать приглашение в компанию
+      description: Для ожидающего приглашения освобождается резерв. Нужна актуальная версия в If-Match.
+      tags:
+      - tenant-invitations
+      x-pat-scope: write
+      x-policy: TENANT_ADMIN_OR_ADMIN_WRITE
+      x-implementation-tas:
+      - TAS-339
+      responses:
+        '204':
+          description: Отзыв выполнен
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: invitationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      - name: If-Match
+        in: header
+        required: true
+        schema: {type: string}
   /api/v1/tenants/{tenantId}/projects/{projectId}/deletion:
     post:
       tags: [Project Deletion]

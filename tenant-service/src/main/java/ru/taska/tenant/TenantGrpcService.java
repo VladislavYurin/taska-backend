@@ -16,6 +16,7 @@ import ru.taska.api.b2b.v1.ListTenantMembersRpcRequest;
 import ru.taska.api.b2b.v1.ListTenantsRpcRequest;
 import ru.taska.api.b2b.v1.Membership;
 import ru.taska.api.b2b.v1.MembershipPage;
+import ru.taska.api.b2b.v1.MutateTenantInvitationRpcRequest;
 import ru.taska.api.b2b.v1.Operation;
 import ru.taska.api.b2b.v1.ReactorTenantServiceGrpc;
 import ru.taska.api.b2b.v1.RemoveTenantMemberRpcRequest;
@@ -147,6 +148,22 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
     return RpcContextBridge.inbound(request.flatMap(invitations::create))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
+        .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
+  }
+
+  @Override
+  public Mono<Invitation> resendTenantInvitation(
+      Mono<MutateTenantInvitationRpcRequest> request) {
+    return RpcContextBridge.inbound(request.flatMap(invitations::resend))
+        .onErrorMap(ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
+        .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
+  }
+
+  @Override
+  public Mono<Invitation> revokeTenantInvitation(
+      Mono<MutateTenantInvitationRpcRequest> request) {
+    return RpcContextBridge.inbound(request.flatMap(invitations::revoke))
+        .onErrorMap(ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
   }
 

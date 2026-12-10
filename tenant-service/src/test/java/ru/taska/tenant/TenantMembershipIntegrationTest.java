@@ -255,7 +255,9 @@ class TenantMembershipIntegrationTest {
     service =
         new TenantMembershipService(
             transactions, cursor, Set.of("auth-service", "project-service"));
-    mutations = new TenantMembershipMutationService(transactions, clock);
+    mutations = new TenantMembershipMutationService(transactions, clock,
+        new SeatQuotaStore(transactions, (context, command) -> Mono.empty(),
+            (tenant, minimum) -> Mono.empty(), clock));
     owner = human(OWNER, A, "1", "session-owner");
   }
 

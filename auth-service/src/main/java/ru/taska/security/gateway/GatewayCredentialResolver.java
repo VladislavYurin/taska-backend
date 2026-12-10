@@ -44,6 +44,8 @@ public final class GatewayCredentialResolver {
           "transferTenantOwnership",
           "deleteProject",
           "getProjectDeletion",
+          "resendTenantInvitation",
+          "revokeTenantInvitation",
           "pauseTenant",
           "resumeTenant",
           "setPlatformBlock");

@@ -1,5 +1,6 @@
 package ru.taska.tenant;
 
+import com.google.protobuf.InvalidProtocolBufferException;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -7,10 +8,12 @@ import jakarta.validation.constraints.Size;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -28,6 +31,7 @@ import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.Invitation;
 import ru.taska.api.b2b.v1.InvitationPage;
 import ru.taska.api.b2b.v1.ListTenantInvitationsRpcRequest;
+import ru.taska.api.b2b.v1.MutateTenantInvitationRpcRequest;
 import ru.taska.api.b2b.v1.ProjectGrant;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
@@ -43,8 +47,15 @@ final class TenantInvitations {
   }
 
   private record Address(@NotBlank @Email @Size(max = 254) String value) {}
-  private record Actor(UUID tenant, UUID user, long version) {}
+  private record Actor(UUID tenant, UUID user, long version, boolean administrative) {}
   private record Draft(String email, String role, List<ProjectGrant> grants, byte[] requestHash) {}
+  private record Mutation(Actor actor, UUID invitation, String action, String key, byte[] hash,
+                          Long version) {}
+  private record Current(Invitation invitation, Instant lastSend) {}
+
+  private static final String RESEND = "resendTenantInvitation";
+  private static final String REVOKE = "revokeTenantInvitation";
+  private static final Duration RESEND_COOLDOWN = Duration.ofSeconds(60);
 
   private static final String INVITATION_FIELDS = """
       i.id, i.tenant_id, i.email_canonical, i.inviter_id, i.member_role, i.issued_at, i.expires_at,
@@ -53,13 +64,15 @@ final class TenantInvitations {
       """;
   private static final String ITEMS = "SELECT " + INVITATION_FIELDS + """
       , i.version, CASE WHEN i.state='PENDING' AND i.expires_at<=clock_timestamp() THEN 'EXPIRED'
-                       WHEN i.state='PENDING' AND NOT EXISTS (
+                       WHEN i.state='PENDING' AND (taska.account_admission_closed(i.inviter_id)
+                         OR NOT EXISTS (
                            SELECT 1 FROM taska.tenant_memberships m WHERE m.tenant_id=i.tenant_id
                              AND m.user_id=i.inviter_id AND m.status='ACTIVE' AND m.role='TENANT_ADMIN'
-                             AND m.version=i.inviter_version) THEN 'REVOKED'
+                             AND m.version=i.inviter_version)) THEN 'REVOKED'
                        ELSE i.state END AS effective_state,
           (SELECT max(d.sent_at) FROM taska.invitation_private_dispatch d
-           WHERE d.tenant_id=i.tenant_id AND d.invitation_id=i.id AND d.sent_at IS NOT NULL) AS last_sent_at
+           WHERE d.tenant_id=i.tenant_id AND d.invitation_id=i.id AND d.sent_at IS NOT NULL) AS last_sent_at,
+          coalesce(i.last_resend_at,i.issued_at) AS last_send
       FROM taska.tenant_invitations i
       """;
 
@@ -102,6 +115,141 @@ final class TenantInvitations {
     });
   }
 
+  Mono<Invitation> resend(MutateTenantInvitationRpcRequest request) {
+    return mutate(request, RESEND);
+  }
+
+  Mono<Invitation> revoke(MutateTenantInvitationRpcRequest request) {
+    return mutate(request, REVOKE);
+  }
+
+  private Mono<Invitation> mutate(MutateTenantInvitationRpcRequest request, String action) {
+    return actor(request.getTenantId(), action, "write").flatMap(actor -> {
+      UUID invitation = TenantRegistryService.uuid(request.getInvitationId());
+      String key = TenantRegistryService.uuid(request.getMutation().getIdempotencyKey()).toString();
+      Long version = REVOKE.equals(action) ? expectedVersion(request) : null;
+      var command = new Mutation(actor, invitation, action, key,
+          TenantRegistryService.digest(action, invitation.toString(), String.valueOf(version),
+              Boolean.toString(actor.administrative())), version);
+      return tx.execute(db -> seats.lock(db, actor.tenant())
+          .then(admin(db, actor, false))
+          .then(readMutation(db, command))
+          .switchIfEmpty(Mono.defer(() -> current(db, command)
+              .flatMap(current -> command.version() == null
+                  ? rotate(db, command, current) : revoke(db, command, current.invitation()))
+              .flatMap(result -> saveMutation(db, command, result)))));
+    });
+  }
+
+  private static long expectedVersion(MutateTenantInvitationRpcRequest request) {
+    if (!request.getMutation().hasExpectedVersion()) {
+      throw failure(DomainStatus.FAILED_PRECONDITION, "VERSION_CONFLICT", "VERSION_REQUIRED");
+    }
+    String version = request.getMutation().getExpectedVersion();
+    try {
+      long value = Long.parseLong(version);
+      if (value <= 0 || !Long.toString(value).equals(version)) throw invalid();
+      return value;
+    } catch (NumberFormatException error) {
+      throw invalid();
+    }
+  }
+
+  private static Mono<Current> current(DatabaseClient db, Mutation command) {
+    return db.sql(ITEMS + " WHERE i.tenant_id=:tenant AND i.id=:invite")
+        .bind("tenant", command.actor().tenant()).bind("invite", command.invitation()).fetch().one()
+        .map(row -> new Current(view(row), ((OffsetDateTime) row.get("last_send")).toInstant()))
+        .switchIfEmpty(Mono.error(failure(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "INVITATION_NOT_FOUND")));
+  }
+
+  private Mono<Invitation> rotate(DatabaseClient db, Mutation command, Current current) {
+    return admin(db, command.actor(), true)
+        .then(PlatformFlags.lockAdmissionConfiguration(db))
+        .then(invitationTtl(db))
+        .then(Mono.defer(() -> {
+          requirePending(current.invitation());
+          Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+          Instant next = current.lastSend().plus(RESEND_COOLDOWN);
+          if (now.isBefore(next)) {
+            long seconds = Duration.between(now, next).toSeconds() + 1;
+            return Mono.error(new DomainException(DomainStatus.RESOURCE_EXHAUSTED,
+                "Повторная отправка пока недоступна", Map.of(
+                    "code", "RATE_LIMITED", "retryAfterSeconds", Long.toString(seconds))));
+          }
+          UUID tenant = command.actor().tenant(), ref = UUID.randomUUID();
+          byte[] hash = InvitationTokens.hash(tokens.token(tenant, command.invitation(), ref));
+          return db.sql("""
+              UPDATE taska.tenant_invitations SET token_hash=:hash,secret_ref=:ref,
+                  last_resend_at=:now,version=version+1
+              WHERE tenant_id=:tenant AND id=:invite AND state='PENDING' AND expires_at>clock_timestamp()
+              """).bind("tenant", tenant).bind("invite", command.invitation())
+              .bind("hash", hash).bind("ref", ref).bind("now", offset(now)).fetch().rowsUpdated()
+              .flatMap(rows -> rows == 1 ? Mono.empty()
+                  : Mono.error(failure(DomainStatus.FAILED_PRECONDITION, "INVITATION_EXPIRED", "INVITATION_EXPIRED")))
+              .then(db.sql("""
+                  UPDATE taska.invitation_private_dispatch SET delivery_finished_at=clock_timestamp()
+                  WHERE tenant_id=:tenant AND invitation_id=:invite AND delivery_finished_at IS NULL
+                  """).bind("tenant", tenant).bind("invite", command.invitation()).fetch().rowsUpdated())
+              .then(enqueue(db, tenant, command.invitation(), ref,
+                  Instant.parse(current.invitation().getExpiresAt()), now))
+              .then(current(db, command).map(Current::invitation));
+        }));
+  }
+
+  private Mono<Invitation> revoke(DatabaseClient db, Mutation command, Invitation current) {
+    if (Long.parseLong(current.getVersion()) != command.version()) {
+      return Mono.error(failure(DomainStatus.ABORTED, "VERSION_CONFLICT", "VERSION_CONFLICT"));
+    }
+    if (current.getState() == Invitation.StateValue.STATE_ACCEPTED) {
+      return Mono.error(failure(DomainStatus.ABORTED, "INVALID_STATE", "INVITATION_ACCEPTED"));
+    }
+    return PendingInvitations.revoke(db, command.actor().tenant(), command.invitation())
+        .flatMap(closed -> closed == 0 ? Mono.empty()
+            : seats.reconcileMemberships(db, command.actor().tenant()))
+        .then(current(db, command).map(Current::invitation));
+  }
+
+  private static void requirePending(Invitation invitation) {
+    switch (invitation.getState()) {
+      case STATE_PENDING -> {}
+      case STATE_EXPIRED -> throw failure(DomainStatus.FAILED_PRECONDITION,
+          "INVITATION_EXPIRED", "INVITATION_EXPIRED");
+      case STATE_REVOKED -> throw failure(DomainStatus.NOT_FOUND,
+          "RESOURCE_NOT_FOUND", "INVITATION_REVOKED");
+      default -> throw failure(DomainStatus.ABORTED, "INVALID_STATE", "INVITATION_ACCEPTED");
+    }
+  }
+
+  private static Mono<Invitation> readMutation(DatabaseClient db, Mutation command) {
+    return db.sql("""
+        SELECT request_hash,response->>'invitation' AS result FROM taska.idempotency_records
+        WHERE tenant_id=:tenant AND actor_id=:actor AND operation_code=:action AND key=:key
+        """).bind("tenant", command.actor().tenant()).bind("actor", command.actor().user())
+        .bind("action", command.action()).bind("key", command.key()).fetch().one().map(row -> {
+          if (!MessageDigest.isEqual(bytes(row.get("request_hash")), command.hash())) {
+            throw failure(DomainStatus.ABORTED, "IDEMPOTENCY_CONFLICT", "IDEMPOTENCY_CONFLICT");
+          }
+          try {
+            return Invitation.parseFrom(Base64.getDecoder().decode((String) row.get("result")));
+          } catch (InvalidProtocolBufferException error) {
+            throw failure(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE", "INVALID_INVITATION_RECEIPT");
+          }
+        });
+  }
+
+  private Mono<Invitation> saveMutation(DatabaseClient db, Mutation command, Invitation result) {
+    OffsetDateTime now = offset(clock.instant());
+    return db.sql("""
+        INSERT INTO taska.idempotency_records
+          (tenant_id,actor_id,operation_code,key,request_hash,operation_id,state,response,created_at,expires_at)
+        VALUES (:tenant,:actor,:action,:key,:hash,:operation,'SUCCEEDED',
+          jsonb_build_object('invitation',:result::text),:now,:expires)
+        """).bind("tenant", command.actor().tenant()).bind("actor", command.actor().user())
+        .bind("action", command.action()).bind("key", command.key()).bind("hash", command.hash())
+        .bind("operation", UUID.randomUUID()).bind("result", Base64.getEncoder().encodeToString(result.toByteArray()))
+        .bind("now", now).bind("expires", now.plusHours(24)).fetch().rowsUpdated().thenReturn(result);
+  }
+
   Mono<InvitationPage> list(ListTenantInvitationsRpcRequest request) {
     return actor(request.getTenantId(), "listTenantInvitations", "read").flatMap(actor -> {
       int limit = request.getPage().getLimit() == 0 ? 50 : request.getPage().getLimit();
@@ -132,16 +280,31 @@ final class TenantInvitations {
     return VerifiedTenantContext.current().map(context -> {
       var claims = RpcContextBridge.details(context).getContext();
       if (!tenantId.equals(context.tenantId()) || !action.equals(context.action())
-          || !context.scopes().contains(scope) || context.actorId() == null
-          || !claims.hasMembershipGeneration()
+          || !context.scopes().contains(scope) || context.actorId() == null) {
+        throw failure(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED", "INVITATION_ADMIN_REQUIRED");
+      }
+      UUID user = UUID.fromString(context.actorId());
+      if ((RESEND.equals(action) || REVOKE.equals(action))
+          && TenantRenameService.administrative(claims, tenant)) {
+        return new Actor(tenant, user, 0, true);
+      }
+      if (!claims.hasMembershipGeneration()
           || !Set.of(CredentialKind.CREDENTIAL_KIND_WEB_TENANT, CredentialKind.CREDENTIAL_KIND_USER_PAT,
               CredentialKind.CREDENTIAL_KIND_USER_OAUTH).contains(claims.getCredentialKind()))
         throw failure(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED", "INVITATION_ADMIN_REQUIRED");
-      return new Actor(tenant, UUID.fromString(context.actorId()), Long.parseLong(claims.getMembershipGeneration()));
+      return new Actor(tenant, user, Long.parseLong(claims.getMembershipGeneration()), false);
     });
   }
 
   private Mono<Void> admin(DatabaseClient db, Actor actor, boolean writing) {
+    if (actor.administrative()) {
+      return db.sql("SELECT lifecycle FROM taska.tenants WHERE id=:tenant AND lifecycle<>'DELETED'")
+          .bind("tenant", actor.tenant()).map((row, metadata) -> row.get("lifecycle", String.class))
+          .one().switchIfEmpty(Mono.error(failure(DomainStatus.NOT_FOUND,
+              "RESOURCE_NOT_FOUND", "TENANT_NOT_FOUND")))
+          .flatMap(lifecycle -> "ACTIVE".equals(lifecycle) ? Mono.empty()
+              : Mono.error(failure(DomainStatus.ABORTED, "INVALID_STATE", "TENANT_INACTIVE")));
+    }
     return db.sql("SELECT t.lifecycle,m.status,m.role,m.version," + TenantRestrictions.SELECT + " " + """
           FROM taska.tenants t JOIN taska.tenant_memberships m ON m.tenant_id=t.id AND m.user_id=:user
           WHERE t.id=:tenant
@@ -218,26 +381,7 @@ final class TenantInvitations {
   }
 
   private Mono<Void> prepareAddress(DatabaseClient db, UUID tenant, String email) {
-    return db.sql("""
-            WITH obsolete AS (
-              UPDATE taska.tenant_invitations i SET state=CASE WHEN expires_at<=clock_timestamp()
-                  THEN 'EXPIRED' ELSE 'REVOKED' END,version=version+1
-              WHERE i.tenant_id=:tenant AND i.email_canonical=:email AND i.state='PENDING'
-                AND EXISTS (SELECT 1 FROM taska.quota_reservations seat
-                    WHERE seat.tenant_id=i.tenant_id AND seat.id=i.reservation_id
-                      AND seat.resource='SEAT' AND seat.resource_id=i.id
-                      AND seat.state IN ('ACTIVE','EXPIRED','RELEASED'))
-                AND (i.expires_at<=clock_timestamp() OR NOT EXISTS (
-                     SELECT 1 FROM taska.tenant_memberships m WHERE m.tenant_id=i.tenant_id
-                       AND m.user_id=i.inviter_id AND m.status='ACTIVE' AND m.role='TENANT_ADMIN'
-                       AND m.version=i.inviter_version))
-              RETURNING id, reservation_id, state
-            )
-            UPDATE taska.quota_reservations r SET state=CASE WHEN o.state='EXPIRED' THEN 'EXPIRED' ELSE 'RELEASED' END,
-              fence=r.fence+1,version=r.version+1,released_at=clock_timestamp()
-              FROM obsolete o WHERE r.tenant_id=:tenant AND r.id=o.reservation_id
-                AND r.resource='SEAT' AND r.resource_id=o.id AND r.state='ACTIVE'
-            """).bind("tenant", tenant).bind("email", email).fetch().rowsUpdated()
+    return PendingInvitations.closeForAddress(db, tenant, email)
         .then(db.sql("""
             SELECT 1 FROM taska.tenant_invitations WHERE tenant_id=:tenant AND email_canonical=:email
               AND state='PENDING'
@@ -265,7 +409,7 @@ final class TenantInvitations {
 
   private Mono<Invitation> insert(DatabaseClient db, Actor actor, UUID key, Draft draft, long ttl,
       SeatQuotaStore.InvitationReservation reserve) {
-    UUID invite = UUID.randomUUID(), ref = UUID.randomUUID(), event = UUID.randomUUID();
+    UUID invite = UUID.randomUUID(), ref = UUID.randomUUID();
     Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
     Instant expires = now.plusSeconds(ttl);
     byte[] tokenHash = InvitationTokens.hash(tokens.token(actor.tenant(), invite, ref));
@@ -289,12 +433,17 @@ final class TenantInvitations {
                 VALUES (:tenant,:id,:project,:role)
                 """).bind("tenant", actor.tenant()).bind("id", invite).bind("project", UUID.fromString(g.getProjectId()))
             .bind("role", g.getRole().name().substring("ROLE_".length())).fetch().rowsUpdated()))
-        .then(db.sql("""
+        .then(enqueue(db, actor.tenant(), invite, ref, expires, now))
+        .then(replay(db, actor, key, draft));
+  }
+
+  private static Mono<Long> enqueue(DatabaseClient db, UUID tenant, UUID invite, UUID ref,
+      Instant expires, Instant now) {
+    return db.sql("""
             INSERT INTO taska.invitation_private_dispatch(event_id,tenant_id,invitation_id,secret_ref,expires_at,next_attempt_at)
             VALUES(:event,:tenant,:id,:ref,:expires,:now)
-            """).bind("event", event).bind("tenant", actor.tenant()).bind("id", invite).bind("ref", ref)
-            .bind("expires", offset(expires)).bind("now", offset(now)).fetch().rowsUpdated())
-        .then(replay(db, actor, key, draft));
+            """).bind("event", UUID.randomUUID()).bind("tenant", tenant).bind("id", invite).bind("ref", ref)
+        .bind("expires", offset(expires)).bind("now", offset(now)).fetch().rowsUpdated();
   }
 
   private static Invitation view(Map<String, Object> row) {
