@@ -65,8 +65,11 @@ Auth-service сверяет текущие роль `GLOBAL_ADMIN`, активн
 и `ru.taska.profile.v1.ProfileService/ConfirmAdminAvatarUpload` с action `confirmAdminAvatarUpload`.
 Для обоих разрешений нужны kind `WEB_GLOBAL`, scope `account:write` и tenantMode `NONE`.
 В classic это правило не активирует доверенный административный маршрут и не меняет чтение Root.
-Выпуск реальной веб-сессии с email MFA относится к [TAS-328](https://jira.ozero.dev/browse/TAS-328).
-До его включения приёмка административного маршрута использует сессии из изолированных фикстур.
+Обычная веб-сессия пользователя без роли администратора получает 403 `PERMISSION_DENIED`.
+Для администратора без второго фактора проверка сессии возвращает 403 с `details.code=MFA_REQUIRED`.
+Сценарий `scripts/harness/admin_email_mfa_e2e.py` проверяет выдачу сессии по коду из тестовой почты.
+Сценарий `scripts/harness/account_avatar_e2e.py` использует отдельную MFA-фикстуру для проверки
+привязки загрузки к сессии, роли и целевому аккаунту.
 Запись `taska.avatar_admin_audit` с оператором, целевым аккаунтом, intent, request ID и временем
 фиксируется вместе с новым аватаром. Повтор подтверждения текущего аватара не дублирует запись.
 
