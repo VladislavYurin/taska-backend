@@ -816,4 +816,53 @@ class EmailChangeStoreIntegrationTest {
             .confirm(a, user, UUID.fromString(c.getChallengeId()), code, UUID.randomUUID()));
     assertEquals(user + "@example.invalid", user().get("email"));
   }
+
+  @Test
+  void concurrentEnrollmentConfirmRevokesGrantsAndOldMfaWithOneEffect() {
+    makeAdmin();
+    var c = enroll("new@example.invalid", UUID.randomUUID());
+    UUID id = UUID.fromString(c.getChallengeId()),
+        key = UUID.randomUUID(),
+        grant = UUID.randomUUID();
+    String code =
+        prepared(c.getChallengeId(), PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT).getSecret();
+    sql(
+        "INSERT INTO"
+            + " taska.integration_grants(id,user_id,kind,scope_type,tenant_id,access_level,permissions,version,created_at)"
+            + " VALUES('"
+            + grant
+            + "','"
+            + user
+            + "','USER','ONE_TENANT','"
+            + UUID.randomUUID()
+            + "','READ','{}',1,now())");
+    sql(
+        "INSERT INTO"
+            + " taska.confirmation_challenges(id,user_id,purpose,channel,target_version,contact_version,attempt_id,code_hash,secret_ref,event_id,max_attempts,last_sent_at,issued_at,expires_at)"
+            + " VALUES('"
+            + UUID.randomUUID()
+            + "','"
+            + user
+            + "','ADMIN_LOGIN','EMAIL',1,1,'"
+            + UUID.randomUUID()
+            + "',decode('00','hex'),'"
+            + UUID.randomUUID()
+            + "','"
+            + UUID.randomUUID()
+            + "',5,now(),now(),now()+interval '10 minutes')");
+    Mono.when(
+            adminStore().confirm(operator(), user, id, code, key),
+            adminStore().confirm(operator(), user, id, code, key))
+        .block(WAIT);
+    assertEquals(
+        1, count("SELECT count(*) FROM taska.admin_email_audit WHERE operation='CONFIRM'"));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.integration_grants WHERE revoked_at IS NOT NULL AND"
+                + " version=2"));
+    assertEquals(
+        0, count("SELECT count(*) FROM taska.confirmation_challenges WHERE consumed_at IS NULL"));
+    assertEquals(2, ((Number) user().get("auth_version")).longValue());
+  }
 }

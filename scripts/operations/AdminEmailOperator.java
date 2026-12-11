@@ -164,8 +164,7 @@ public final class AdminEmailOperator implements AutoCloseable {
     try (var operator = new AdminEmailOperator(Path.of(args[0]))) {
       operator.run();
     } catch (Exception error) {
-      System.err.println(
-          "Admin email operation failed; inspect sanitized server status by request ID");
+      System.err.println("Admin email operation failed: " + Status.fromThrowable(error).getCode());
       System.exit(1);
     }
   }

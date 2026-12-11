@@ -178,7 +178,10 @@ public class AdminEmailStore {
                                                                     a,
                                                                     reason,
                                                                     "START",
-                                                                    "ISSUED")
+                                                                    user.get("email_verified_at")
+                                                                            == null
+                                                                        ? "ENROLLMENT_ISSUED"
+                                                                        : "RECOVERY_ISSUED")
                                                                 .thenReturn(result));
                                               })
                                           .flatMap(
@@ -312,9 +315,14 @@ public class AdminEmailStore {
   private Mono<Void> revoke(UUID user) {
     Map<String, ?> b = Map.of("u", user);
     return exec(
-            "UPDATE taska.web_sessions SET state='REVOKED',revoked_at=now() WHERE user_id=:u AND"
-                + " revoked_at IS NULL",
+            "UPDATE taska.email_change_challenges SET revoked_at=now() WHERE user_id=:u AND used_at"
+                + " IS NULL AND revoked_at IS NULL",
             b)
+        .then(
+            exec(
+                "UPDATE taska.web_sessions SET state='REVOKED',revoked_at=now() WHERE user_id=:u"
+                    + " AND revoked_at IS NULL",
+                b))
         .then(
             exec(
                 "UPDATE taska.tenant_sessions SET revoked_at=now(),version=version+1 WHERE"
