@@ -149,6 +149,9 @@ public final class TenantCapabilities {
                                   new RpcContextSecurity.Policy(true, false))
                               .flatMap(
                                   actor -> {
+                                    if (AdministrativeAccess.selectedWeb(RpcContextBridge.details(context).getContext())
+                                        && (!actor.getGlobalAdmin() || !actor.getWebMfa()))
+                                      return Mono.error(denied());
                                     if (!actor.getActorUserId().equals(context.actorId())
                                         || !actor
                                             .getActorGeneration()
@@ -240,6 +243,10 @@ public final class TenantCapabilities {
                                                                   var claims =
                                                                       RpcContextBridge.details(
                                                                           context);
+                                                                  if (AdministrativeAccess.selectedWeb(claims.getContext())) {
+                                                                    integrity.put(Action.MEMBERSHIP_LEAVE, Set.of(ErrorCode.ERROR_CODE_SCOPE_DENIED));
+                                                                    integrity.put(Action.PAT_CREATE, Set.of(ErrorCode.ERROR_CODE_SCOPE_DENIED));
+                                                                  }
                                                                   var channel =
                                                                       "MCP"
                                                                               .equals(

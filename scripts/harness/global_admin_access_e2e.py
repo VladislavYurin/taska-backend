@@ -68,7 +68,7 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
         current.expect('GET', path + '/workflows', 200)
         owner.expect('GET', path, 403)
         task = current.expect('POST', path + '/issues', 201,
-            {'issueType': 'TASK', 'summary': 'Admin without membership', 'priority': 'MEDIUM'},
+            {'issueType': 'TASK', 'summary': 'Admin without membership', 'description': 'Owned administrative fixture', 'priority': 'MEDIUM'},
             {'Idempotency-Key': str(uuid.uuid4())}).json()['id']
         current.expect('GET', '/api/v1/issues/' + task, 200)
         current.expect('GET', root + '/quotas', 200)
