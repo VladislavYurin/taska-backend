@@ -29,6 +29,8 @@ class AdminEmailEnrollmentLocal(AdminEmailMfaLocal):
         for method, action in (('Start', 'startAdminEmailEnrollment'), ('Confirm', 'confirmAdminEmailEnrollment')):
             self.edge('taska-operator', 'auth-service', 'ru.taska.b2b.v1.AdminEmailEnrollmentService/' + method,
                       action, ['SERVICE'], ['admin-email:recover'], 'ADMIN_EMAIL_RECOVERY', 'NONE')
+            self.edge('api-gateway', 'auth-service', 'ru.taska.b2b.v1.AdminEmailEnrollmentService/' + method,
+                      action, ['WEB_GLOBAL'], ['account:write'], 'USER', 'NONE')
         self.refresh()
 
     def operator(self, mode, user, key=None, **extra):
@@ -85,14 +87,20 @@ class AdminEmailEnrollmentLocal(AdminEmailMfaLocal):
         authed = e.Http(self.state['origin'], issued['accessToken'])
         authed.expect('GET', '/api/v1/users/me', 200)
         new_email = 'recovered-enrollment@harness.invalid'
-        recovery = self.operator('start', actor, email=new_email, reason='CASE-482 lost email verified operator')
+        other, other_password = self.user('owned-recovery-admin')
+        other_login = client.expect('POST', self.start, 200, other_password, self.mutation_headers()).json()
+        other_code = self.wait_mail(mailbox, other_password['email'], 1)
+        other_session = client.expect('POST', self.mfa + other_login['challengeId'] + '/verify', 200,
+                                      {'code': other_code}, self.mutation_headers()).json()
+        web = {'issuer': 'api-gateway', 'token': other_session['accessToken']}
+        recovery = self.operator('start', actor, email=new_email, reason='CASE-482 lost email verified admin', **web)
         recovery_code = self.enrollment_code(mailbox, new_email)
-        self.operator('confirm', actor, challenge=recovery['challengeId'], code=recovery_code)
+        self.operator('confirm', actor, challenge=recovery['challengeId'], code=recovery_code, **web)
         authed.expect('GET', '/api/v1/users/me', 401)
         e.require(self.sql('auth_db', "SELECT count(*) FROM taska.admin_email_audit WHERE result='SUCCEEDED'").strip() == '2',
                   'Expected one audit result per confirmed enrollment')
         return {'operatorMtlsSignedAdapter': 'PASS', 'smtpDestinationProof': 'PASS', 'idempotentConfirmation': 'PASS',
-                'normalMfaAfterEnrollment': 'PASS', 'recoveryRevokesOldAccess': 'PASS'}
+                'normalMfaAfterEnrollment': 'PASS', 'recoveryRevokesOldAccess': 'PASS', 'otherAdminPrimaryWebAuthority': 'PASS'}
 
 if __name__ == '__main__':
     t.main(description=__doc__, scenario='admin-email-enrollment', local_cls=AdminEmailEnrollmentLocal)

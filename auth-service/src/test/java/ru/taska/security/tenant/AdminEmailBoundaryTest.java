@@ -85,10 +85,10 @@ class AdminEmailBoundaryTest {
             .setSessionId(session.toString())
             .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL)
             .setAction("startAdminEmailEnrollment")
-            .addScopes("admin-email:recover");
+            .addScopes("account:write");
     for (var bad :
         List.of(
-            c.clone().clearScopes().addScopes("account:write").build(),
+            c.clone().clearScopes().addScopes("account:read").build(),
             c.clone().setAction("confirmAdminEmailEnrollment").build(),
             c.clone().clearSessionId().build(),
             c.clone().setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_TENANT).build())) {

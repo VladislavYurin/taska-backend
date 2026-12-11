@@ -42,10 +42,10 @@ notification-service и повторную проверку актуальных
 auth и notification согласованно до использования процедуры.
 
 Другой действующий GLOBAL_ADMIN может использовать тот же backend RPC через доверенный
-WEB_GLOBAL context со scope admin-email:recover; сервер повторно проверяет текущую роль,
+WEB_GLOBAL context со scope account:write; сервер повторно проверяет текущую роль,
 подтверждённую почту и активную ADMIN_EMAIL_MFA web session. Самостоятельная смена своего
 адреса через этот вариант запрещена. Обычный пользователь, PAT/OAuth, tenant session и
-неполная MFA не дают разрешения. Публичный gateway route для этого варианта не добавлен.
+неполная MFA не дают разрешения. Публичный gateway route для этого варианта не добавлен. Adapter поддерживает этот вариант с issuer api-gateway и token действующей MFA-сессии в приватном JSON; он получает primary binding и сужает scopes до account:write. mTLS/JWS ключи доверенного gateway остаются у оператора backend, не у пользователя. Нужен отдельный WEB_GLOBAL trust edge с purpose USER и scope account:write для обоих RPC.
 
 Подтверждение атомарно увеличивает contact/auth version, подтверждает новый адрес,
 отзывает web/tenant/refresh sessions, integration grants, recovery tokens и MFA challenges.

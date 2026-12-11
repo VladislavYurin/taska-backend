@@ -126,6 +126,21 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "notification-admin-email-0005",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0005-admin-email-purpose.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

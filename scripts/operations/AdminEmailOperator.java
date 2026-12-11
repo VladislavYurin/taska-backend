@@ -70,6 +70,36 @@ public final class AdminEmailOperator implements AutoCloseable {
 
   private VerifiedTenantContext context(
       String audience, String rpc, String action, boolean tenant, String scope, String purpose) {
+    if (input.hasNonNull("token")) {
+      var binding =
+          GatewayCredentialServiceGrpc.newBlockingStub(authChannel)
+              .withDeadlineAfter(10, TimeUnit.SECONDS)
+              .resolveGatewayCredential(
+                  ResolveGatewayCredentialRequest.newBuilder()
+                      .setCredential(value("token"))
+                      .build())
+              .getBinding();
+      Instant now = Instant.now();
+      var request =
+          RequestContext.newBuilder()
+              .setHeader(
+                  Header.newBuilder().setRequestId(UUID.randomUUID().toString()).setNodeId(issuer))
+              .setContext(
+                  binding.toBuilder()
+                      .clearScopes()
+                      .addScopes("account:write")
+                      .setContextVersion(1)
+                      .setIssuerService(issuer)
+                      .setAudienceService(audience)
+                      .setAction(action)
+                      .setAssertionId(UUID.randomUUID().toString())
+                      .setIssuedAt(now.toString())
+                      .setExpiresAt(now.plusSeconds(30).toString()))
+              .build();
+      return security
+          .authorize(request, rpc, new RpcContextSecurity.Policy(false, true))
+          .block(Duration.ofSeconds(15));
+    }
     return contexts
         .authorize(
             purpose,

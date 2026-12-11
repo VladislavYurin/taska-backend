@@ -31,18 +31,18 @@ public class AdminEmailRpc
         .map(
             c -> {
               var q = RpcContextBridge.details(c).getContext();
-              if (c.tenantId() != null
-                  || !c.action().equals(action)
-                  || !c.scopes().equals(Set.of("admin-email:recover")))
+              if (c.tenantId() != null || !c.action().equals(action))
                 throw EmailChangeStore.error("OPERATOR_REQUIRED");
-              if (c.actorId() == null
+              if (c.scopes().equals(Set.of("admin-email:recover"))
+                  && c.actorId() == null
                   && !q.hasSessionId()
                   && q.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_SERVICE
                   && q.getIssuerService().equals("taska-operator")
                   && q.getServiceIdentity().equals("taska-operator")
                   && q.getServicePurpose().equals("ADMIN_EMAIL_RECOVERY"))
                 return new AdminEmailStore.Authority("service:taska-operator", null, null);
-              if (c.actorId() != null
+              if (c.scopes().equals(Set.of("account:write"))
+                  && c.actorId() != null
                   && q.hasSessionId()
                   && q.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL)
                 return new AdminEmailStore.Authority(

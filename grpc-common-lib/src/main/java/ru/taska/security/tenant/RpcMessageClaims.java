@@ -78,21 +78,25 @@ final class RpcMessageClaims {
         throw Status.PERMISSION_DENIED.asRuntimeException();
     }
     // Исключение относится только к чтениям профиля; управление credentials остаётся web-only.
-    boolean profileRead = !route.mutation() && rpc.startsWith("ru.taska.profile.v1.ProfileService/");
+    boolean profileRead =
+        !route.mutation() && rpc.startsWith("ru.taska.profile.v1.ProfileService/");
     if (route.scope().equals("GLOBAL_SELF_SESSION_FOR_MUTATION")
         && !profileRead
         && c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
         && c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
-      throw Status.PERMISSION_DENIED.withDescription("Требуется web-сессия аккаунта")
+      throw Status.PERMISSION_DENIED
+          .withDescription("Требуется web-сессия аккаунта")
           .asRuntimeException(GrpcErrorDetails.encode(Map.of("reason", "SESSION_REQUIRED")));
     String scope =
         route.scope().equals("OPERATOR_ADMIN_EMAIL")
-            ? "admin-email:recover"
+            ? (c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+                ? "account:write"
+                : "admin-email:recover")
             : route.scope().equals("TENANT_STORAGE_ADMISSION")
-            ? storageAdmissionScope(request)
-            : route.scope().equals("GLOBAL_TENANT_LIST")
-                ? "tenants:select"
-                : route.mutation() ? "write" : "read";
+                ? storageAdmissionScope(request)
+                : route.scope().equals("GLOBAL_TENANT_LIST")
+                    ? "tenants:select"
+                    : route.mutation() ? "write" : "read";
     if (!c.getScopesList().contains(scope)
         && !(route.scope().equals("GLOBAL_SELF_SESSION_FOR_MUTATION")
             && c.getScopesList().contains(route.mutation() ? "account:write" : "account:read")))
@@ -172,7 +176,8 @@ final class RpcMessageClaims {
     // Компания подключения относится к записи OAuth владельца, а не к его веб-сессии.
     boolean connectionTarget =
         message instanceof RevokeConnectedAppRequest
-            && rpc.equals(ConnectedAppsServiceGrpc.getRevokeConnectedAppMethod().getFullMethodName());
+            && rpc.equals(
+                ConnectedAppsServiceGrpc.getRevokeConnectedAppMethod().getFullMethodName());
     for (var entry : message.getAllFields().entrySet()) {
       var f = entry.getKey();
       if (f.getName().equals("context")) continue;
