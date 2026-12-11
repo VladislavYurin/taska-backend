@@ -85,8 +85,16 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
         e.require(self.sql('tenant_db', "SELECT count(*) FROM taska.tenant_restrictions WHERE tenant_id='%s' AND active;" % tenant).strip() == '2', 'Bypass removed blocking reason')
         e.require(int(self.sql('tenant_db', "SELECT count(*) FROM taska.administrative_request_audit WHERE tenant_id='%s' AND actor_id='%s' AND result='SUCCEEDED';" % (tenant, admin_id)).strip()) > 0, 'Tenant request audit lost the real actor')
         e.require(int(self.sql('project_db', "SELECT count(*) FROM taska.project_authorization_audit WHERE actor_id='%s';" % admin_id).strip()) > 0, 'Actual admin project audit missing')
+        public = e.Http(self.state['origin'])
+        refreshed = public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
+            {'refreshToken': selected['refreshToken']}, self.headers()).json()
+        e.require(refreshed['administrative'], 'Refresh lost administrative session identity')
+        e.Http(self.state['origin'], refreshed['accessToken']).expect('GET', path, 200)
         self.sql('auth_db', "UPDATE taska.users SET global_role='USER' WHERE id='%s';" % admin_id)
         e.require(current.request('GET', path).status in (401,403), 'Revoked global role retained access')
+        e.require(public.request('POST', '/api/v1/auth/web-sessions/refresh',
+            {'refreshToken': refreshed['refreshToken']}, self.headers()).status in (401,403),
+            'Revoked global role retained administrative refresh')
         admin.expect('GET', '/api/v1/admin/tenants', 403)
         return {'currentRoleMfaAndSelectedTarget':'PASS', 'nonMemberProjectIssueWorkflow':'PASS',
             'membershipAndQuotaReads':'PASS', 'honestFinanceRestrictionsAndAudit':'PASS',
