@@ -231,11 +231,17 @@ class AccountAvatarLocal(AccountProfileLocal):
 
         self.set_upload_flag(target, False, 6)
         target_client.expect('POST', self.avatar + '/upload-url', 403, request)
-        target_client.expect('POST', admin_path + '/upload-url', 403, request)
+        role_denied = target_client.expect('POST', admin_path + '/upload-url', 403, request).json()
+        e.require(role_denied['details'].get('reason') == 'ADMIN_AVATAR_ACCESS_REQUIRED',
+                  'Обычная веб-сессия не получила отказ по правам администратора')
         pat_denied = pat.expect('POST', admin_path + '/upload-url', 403, request).json()
         e.require(pat_denied['details']['reason'] == 'SESSION_REQUIRED', 'Административная загрузка разрешила PAT')
         mfa_denied = operator.expect('POST', admin_path + '/upload-url', 403, request).json()
-        e.require(mfa_denied['details']['reason'] == 'ADMIN_AVATAR_ACCESS_REQUIRED', 'Пропущена проверка MFA')
+        e.require(mfa_denied['details'].get('code') == 'MFA_REQUIRED',
+                  'Веб-сессия администратора без второго фактора должна требовать MFA')
+        e.require(self.sql('auth_db', 'SELECT count(*) FROM taska.avatar_object_manifest '
+                           'WHERE admin_actor_id IS NOT NULL').strip() == '0',
+                  'После отказа создана административная загрузка')
         another_session = self.global_client(admin)
         self.sql('auth_db', "UPDATE taska.web_sessions SET assurance='ADMIN_EMAIL_MFA' WHERE user_id='%s'" % admin)
         ticket = operator.expect('POST', admin_path + '/upload-url', 200, request)
