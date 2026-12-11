@@ -20,11 +20,9 @@ import ru.taska.api.workflow.v1.AddWorkflowTransitionRequestBody;
 import ru.taska.api.workflow.v1.CheckProjectWorkflowScopeRequest;
 import ru.taska.api.workflow.v1.CreateWorkflowRequestBody;
 import ru.taska.api.workflow.v1.GetWorkflowForProjectRequestBody;
-import ru.taska.api.workflow.v1.IssueType;
 import ru.taska.api.workflow.v1.ListProjectWorkflowsRequestBody;
 import ru.taska.api.workflow.v1.ListProjectWorkflowsResponse;
 import ru.taska.api.workflow.v1.ProjectWorkflow;
-import ru.taska.api.workflow.v1.StatusCategory;
 import ru.taska.api.workflow.v1.ValidateTransitionRequestBody;
 import ru.taska.api.workflow.v1.ValidateTransitionResponseBody;
 import ru.taska.api.workflow.v1.WorkflowMutationRequest;
@@ -92,7 +90,7 @@ public final class TenantWorkflowApi {
   private Mono<Principal> principal(String project, String actor, Action action, String issue) {
     boolean write = action != Action.WORKFLOW_READ;
     return facts
-        .current(write ? "write" : "read")
+        .currentAdministrative(write ? "write" : "read")
         .flatMap(
             frame -> {
               if (!frame.context().actorId().equals(actor)) return Mono.error(denied());

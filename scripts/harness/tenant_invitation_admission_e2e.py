@@ -21,6 +21,7 @@ from notification_delivery_e2e import NotificationDeliveryLocal
 class InvitationAdmissionLocal(NotificationDeliveryLocal):
     modules = ('auth-service', 'tenant-service', 'billing-service', 'project-service',
                'notification-service', 'api-gateway')
+    join_url = 'https://app.harness.invalid/join'
 
     def __init__(self, *args):
         super().__init__(*args)
@@ -48,6 +49,8 @@ class InvitationAdmissionLocal(NotificationDeliveryLocal):
         env['JAVA_TOOL_OPTIONS'] = '-XX:ActiveProcessorCount=2'
         if name == 'tenant-service':
             props['taska.tenant.invitation-secret'] = self.invitation_secret
+        if name == 'notification-service':
+            props['notification.native-delivery.invitation-join-url'] = self.join_url
 
     def prepare_extra_databases(self):
         super().prepare_extra_databases()

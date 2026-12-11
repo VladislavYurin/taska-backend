@@ -62,7 +62,8 @@ public final class TenantCapabilities {
 
   private Mono<Access> access(VerifiedTenantContext actor) {
     var c = RpcContextBridge.details(actor).getContext();
-    if (actor.actorId() == null || actor.tenantId() == null || !c.hasMembershipGeneration())
+    boolean administrative = AdministrativeAccess.selectedWeb(c);
+    if (actor.actorId() == null || actor.tenantId() == null || (!administrative && !c.hasMembershipGeneration()))
       return Mono.error(denied());
     return transactions
         .execute(
@@ -76,15 +77,16 @@ public final class TenantCapabilities {
                             + " WHERE a.tenant_id=t.id AND"
                             + " a.status='ACTIVE' AND"
                             + " a.role='TENANT_ADMIN') AS admins FROM"
-                            + " taska.tenants t JOIN"
+                            + " taska.tenants t LEFT JOIN"
                             + " taska.tenant_memberships m ON"
                             + " m.tenant_id=t.id AND m.user_id=:actor WHERE"
-                            + " t.id=:tenant AND t.lifecycle<>'DELETED' AND"
+                            + " t.id=:tenant AND t.lifecycle<>'DELETED' AND (:administrative OR ("
                             + " m.status='ACTIVE' AND"
-                            + " m.version::text=:generation")
+                            + " m.version::text=:generation))")
                     .bind("actor", UUID.fromString(actor.actorId()))
                     .bind("tenant", UUID.fromString(actor.tenantId()))
                     .bind("generation", c.getMembershipGeneration())
+                    .bind("administrative", administrative)
                     .fetch()
                     .one()
                     .map(
@@ -96,14 +98,21 @@ public final class TenantCapabilities {
                                   .setRestrictionVersion(row.get("restriction_version").toString())
                                   .setTenantId(actor.tenantId())
                                   .setUserId(actor.actorId())
-                                  .setState(Membership.StateValue.STATE_ACTIVE)
-                                  .setRole(Membership.RoleValue.valueOf("ROLE_" + row.get("role")))
-                                  .setVersion(row.get("version").toString())
-                                  .setTenantMembershipVersion(row.get("version").toString())
+                                  .setState(row.get("status") == null
+                                          ? Membership.StateValue.STATE_UNSPECIFIED
+                                          : Membership.StateValue.valueOf(
+                                              "STATE_" + row.get("status")))
+                                  .setRole(row.get("role") == null
+                                          ? Membership.RoleValue.ROLE_UNSPECIFIED
+                                          : Membership.RoleValue.valueOf("ROLE_" + row.get("role")))
+                                  .setVersion(Objects.toString(row.get("version"), "0"))
+                                  .setTenantMembershipVersion(row.get("generation").toString())
                                   .setIsOwner(
                                       UUID.fromString(actor.actorId()).equals(row.get("owner_id")))
                                   .setJoinedAt(
-                                      ((OffsetDateTime) row.get("joined_at"))
+                                      row.get("joined_at") == null
+                                          ? ""
+                                          : ((OffsetDateTime) row.get("joined_at"))
                                           .toInstant()
                                           .toString())
                                   .build();
@@ -140,6 +149,9 @@ public final class TenantCapabilities {
                                   new RpcContextSecurity.Policy(true, false))
                               .flatMap(
                                   actor -> {
+                                    if (AdministrativeAccess.selectedWeb(RpcContextBridge.details(context).getContext())
+                                        && (!actor.getGlobalAdmin() || !actor.getWebMfa()))
+                                      return Mono.error(denied());
                                     if (!actor.getActorUserId().equals(context.actorId())
                                         || !actor
                                             .getActorGeneration()
@@ -231,6 +243,10 @@ public final class TenantCapabilities {
                                                                   var claims =
                                                                       RpcContextBridge.details(
                                                                           context);
+                                                                  if (AdministrativeAccess.selectedWeb(claims.getContext())) {
+                                                                    integrity.put(Action.MEMBERSHIP_LEAVE, Set.of(ErrorCode.ERROR_CODE_SCOPE_DENIED));
+                                                                    integrity.put(Action.PAT_CREATE, Set.of(ErrorCode.ERROR_CODE_SCOPE_DENIED));
+                                                                  }
                                                                   var channel =
                                                                       "MCP"
                                                                               .equals(

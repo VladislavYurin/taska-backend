@@ -208,10 +208,19 @@ message CreateTenantInvitationRpcRequest {
   MutationOptions mutation = 4;
 }
 
+message MutateTenantInvitationRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string invitation_id = 3;
+  MutationOptions mutation = 4;
+}
+
 // Приватная сверка существующего участника: auth-service возвращает только идентификатор аккаунта.
 message FindInvitationAccountRequest {
   RequestContext context = 100;
   string email = 1;
+  optional string invitation_id = 2;
+  optional string token_version = 3;
 }
 
 message FindInvitationAccountResponse { optional string user_id = 1; }
@@ -230,6 +239,117 @@ message ValidateInvitationProjectsResponse { repeated string project_ids = 1; }
 
 service InvitationProjectService {
   rpc Validate(ValidateInvitationProjectsRequest) returns (ValidateInvitationProjectsResponse);
+  rpc ApplyGrant(ApplyInvitationProjectGrantRequest) returns (ApplyInvitationProjectGrantResult);
+}
+
+// Токен передаётся только в закрытом теле подписанного запроса.
+message TenantInvitationAccessRequest {
+  RequestContext context = 100;
+  string token = 1;
+}
+message TenantInvitationPreview {
+  string tenant_name = 1;
+  string invited_email_masked = 2;
+  string expires_at = 3;
+  bool requires_account = 4;
+  bool acceptance_open = 5;
+}
+message InvitationRegistrationGrant { string grant_id = 1; }
+message ExistingInvitationSession {
+  string user_id = 1;
+  string session_id = 2;
+  CredentialKind credential_kind = 3;
+  string account_generation = 4;
+}
+message AcceptTenantInvitationRpcRequest {
+  RequestContext context = 100;
+  string token = 1;
+  string idempotency_key = 2;
+  oneof proof {
+    ExistingInvitationSession web_session = 3;
+    string registration_grant_id = 4;
+  }
+}
+message GrantedInvitationProject {
+  string project_id = 1;
+  string project_name = 2;
+  ProjectGrant.RoleValue role = 3;
+}
+message SkippedProjectGrant {
+  enum ReasonValue {
+    REASON_UNSPECIFIED = 0;
+    REASON_PROJECT_REMOVED = 1;
+    REASON_PROJECT_UNAVAILABLE = 2;
+  }
+  string project_id = 1;
+  ReasonValue reason = 2;
+}
+message TenantInvitationAcceptance {
+  Membership membership = 1;
+  repeated GrantedInvitationProject granted_projects = 2;
+  repeated SkippedProjectGrant skipped_projects = 3;
+}
+service TenantInvitationAccessService {
+  rpc Preview(TenantInvitationAccessRequest) returns (TenantInvitationPreview);
+  rpc BeginRegistration(TenantInvitationAccessRequest) returns (InvitationRegistrationGrant);
+  rpc Accept(AcceptTenantInvitationRpcRequest) returns (TenantInvitationAcceptance);
+}
+
+message StageInvitationRegistrationRequest {
+  RequestContext context = 100;
+  string invitation_id = 1;
+  string token_version = 2;
+  string recipient_email = 3;
+  string expires_at = 4;
+}
+message RegisterInvitationAccountRequest {
+  RequestContext context = 100;
+  string grant_id = 1;
+  string display_name = 2;
+  string password = 3;
+  bool terms_accepted = 4;
+}
+message ResolveInvitationInviteeRequest {
+  RequestContext context = 100;
+  string invitation_id = 1;
+  string token_version = 2;
+  string recipient_email = 3;
+  oneof proof {
+    ExistingInvitationSession web_session = 4;
+    string registration_grant_id = 5;
+  }
+}
+message InvitationInvitee {
+  string user_id = 1;
+  string display_name = 2;
+  string email = 3;
+}
+message ActivateInvitationAccountRequest {
+  RequestContext context = 100;
+  string invitation_id = 1;
+  string grant_id = 2;
+  string user_id = 3;
+}
+service InvitationRegistrationService {
+  rpc Stage(StageInvitationRegistrationRequest) returns (InvitationRegistrationGrant);
+  rpc Register(RegisterInvitationAccountRequest) returns (InvitationRegistrationGrant);
+  rpc ResolveInvitee(ResolveInvitationInviteeRequest) returns (InvitationInvitee);
+  rpc Activate(ActivateInvitationAccountRequest) returns (InvitationInvitee);
+}
+
+message ApplyInvitationProjectGrantRequest {
+  RequestContext context = 100;
+  string invitation_id = 1;
+  string user_id = 2;
+  string inviter_id = 3;
+  string membership_version = 4;
+  ProjectGrant grant = 5;
+}
+message ApplyInvitationProjectGrantResult {
+  oneof result {
+    GrantedInvitationProject granted = 1;
+    SkippedProjectGrant skipped = 2;
+  }
 }
 
 message Membership {
@@ -322,6 +442,8 @@ message LeaveTenantRpcRequest {
 service TenantService {
   rpc ListTenantInvitations(ListTenantInvitationsRpcRequest) returns (InvitationPage);
   rpc CreateTenantInvitation(CreateTenantInvitationRpcRequest) returns (Invitation);
+  rpc ResendTenantInvitation(MutateTenantInvitationRpcRequest) returns (Invitation);
+  rpc RevokeTenantInvitation(MutateTenantInvitationRpcRequest) returns (Invitation);
   rpc TransferTenantOwnership(TransferTenantOwnershipRpcRequest) returns (Tenant);
   rpc SetTenantMemberRole(SetTenantMemberRoleRpcRequest) returns (Membership);
   rpc SetTenantMemberState(SetTenantMemberStateRpcRequest) returns (Membership);
@@ -332,6 +454,7 @@ service TenantService {
   rpc GetTenantOperation(GetTenantOperationRpcRequest) returns (Operation);
   rpc CreateTenant(CreateTenantRpcRequest) returns (CreateTenantResponse);
   rpc ListTenants(ListTenantsRpcRequest) returns (TenantPage);
+  rpc ListAdministrativeTenants(ListTenantsRpcRequest) returns (TenantPage);
   rpc GetTenant(GetTenantRpcRequest) returns (Tenant);
   // Current owner or trusted GLOBAL_ADMIN only. With the current version,
   // the same name returns the current Tenant without advancing its version.

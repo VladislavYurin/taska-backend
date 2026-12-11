@@ -319,6 +319,7 @@ class GrpcIssueWorklogServiceClientTest {
         Mockito.when(issueServiceStub.listIssueWorklogs(ArgumentMatchers.any(ListIssueWorklogsRequest.class)))
                 .thenReturn(Mono.just(ListIssueWorklogsResponse.newBuilder()
                         .setPage(3).setPageSize(2).setTotalCount(10).setHasMore(true).setMaxFutureDays(0)
+                        .setLatestWorkDate("2026-12-09")
                         .addWorklogs(worklog().setAuthor(UserSummaryResponse.newBuilder().setId(USER_ID).setDisplayName("Former author")).build())
                         .addWorklogs(worklog().setId(secondWorklogId).setSpentMinutes(30).build())
                         .build()));
@@ -331,6 +332,7 @@ class GrpcIssueWorklogServiceClientTest {
                     Assertions.assertThat(result.getTotalCount()).isEqualTo(10);
                     Assertions.assertThat(result.getHasMore()).isTrue();
                     Assertions.assertThat(result.getMaxFutureDays()).isZero();
+                    Assertions.assertThat(result.getLatestWorkDate()).isEqualTo(LocalDate.of(2026, 12, 9));
                     Assertions.assertThat(result.getItems().get(0).getVersion()).isEqualTo(1);
                     Assertions.assertThat(result.getItems().get(0).getAuthor().getDisplayName()).isEqualTo("Former author");
                     Assertions.assertThat(result.getItems().get(1).getAuthor()).isNull();
@@ -368,6 +370,7 @@ class GrpcIssueWorklogServiceClientTest {
                 .assertNext(result -> {
                     var json = JsonMapper.builder().build().valueToTree(result);
                     Assertions.assertThat(json.has("maxFutureDays")).isFalse();
+                    Assertions.assertThat(json.has("latestWorkDate")).isFalse();
                     Assertions.assertThat(json.path("items").get(0).has("version")).isFalse();
                 })
                 .verifyComplete();

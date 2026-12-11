@@ -236,7 +236,11 @@ public final class TenantDecisionFacts {
   }
 
   public Mono<Void> access(VerifiedTenantContext c) {
-    return actor(c).then(reads.actorMembership(c)).then();
+    return actor(c).flatMap(a ->
+                webAdministrative(a, c)
+                    ? reads.memberships(
+                        UUID.fromString(c.tenantId()), List.of(UUID.fromString(c.actorId())))
+                    : reads.actorMembership(c)).then();
   }
 
   public Mono<Frame> current() {
@@ -254,14 +258,15 @@ public final class TenantDecisionFacts {
 
   /** RPC задаётся константой handler: короткие action вроде get не уникальны между сервисами. */
   public Mono<Frame> currentForRpc(String scope, String rpc) {
-    return current(scope, false, rpc);
+    return current(scope, true, rpc);
   }
 
   private static boolean webAdministrative(RpcActorFacts actor, VerifiedTenantContext c) {
     return actor.getGlobalAdmin()
         && actor.getWebMfa()
-        && RpcContextBridge.details(c).getContext().getCredentialKind()
-            == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL;
+        && ru.taska.security.tenant.AdministrativeAccess.selectedWeb(
+            RpcContextBridge.details(c).getContext())
+            ;
   }
 
   private Mono<Frame> current(String scope, boolean administrative) {
@@ -327,10 +332,35 @@ public final class TenantDecisionFacts {
                                                               throw new DomainException(
                                                                   DomainStatus.UNAVAILABLE,
                                                                   "Current facts expired");
+                                                            if (members.getTenantLifecycle()
+                                                                    == Tenant.LifecycleValue
+                                                                        .LIFECYCLE_DELETED
+                                                                || members.getTenantLifecycle()
+                                                                    == Tenant.LifecycleValue
+                                                                        .LIFECYCLE_DELETING)
+                                                              throw denied("INVALID_STATE");
                                                             return new Frame(
                                                                 c,
                                                                 actor,
-                                                                members.getItems(0).getMembership(),
+                                                                members.getItems(0).getFound()
+                                                                    ? members
+                                                                        .getItems(0)
+                                                                        .getMembership()
+                                                                    : MembershipSnapshot
+                                                                        .newBuilder()
+                                                                        .setTenantId(c.tenantId())
+                                                                        .setUserId(c.actorId())
+                                                                        .setVersion("0")
+                                                                        .setTenantMembershipVersion(
+                                                                            members
+                                                                                .getTenantMembershipVersion())
+                                                                        .addAllIndependentRestrictions(
+                                                                            members
+                                                                                .getIndependentRestrictionsList())
+                                                                        .setRestrictionVersion(
+                                                                            members
+                                                                                .getRestrictionVersion())
+                                                                        .build(),
                                                                 members.getTenantLifecycle(),
                                                                 values.getT2().view().snapshot(),
                                                                 plan,

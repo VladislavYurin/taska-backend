@@ -1,4 +1,4 @@
-"""TAS-558: отзыв подключений через Gateway, Auth и собственный OAuth Server."""
+"""TAS-558 и TAS-563: отзыв подключений через Gateway, Auth и собственный OAuth Server."""
 import uuid
 
 import e2e as e
@@ -35,9 +35,20 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
     def scenarios(self):
         actor, tenants = self.seed()
         (first, first_company), (second, _) = tenants
-        foreign, app, other_app = (str(uuid.uuid4()) for _ in range(3))
+        foreign, app, other_app, departed = (str(uuid.uuid4()) for _ in range(4))
         self.sql('auth_db', "INSERT INTO taska.users(id,email,display_name,status,global_role) VALUES"
                  "('%s','foreign-apps@harness.invalid','Foreign owner','ACTIVE','USER');" % foreign)
+        self.sql('tenant_db', """
+            BEGIN;
+            INSERT INTO taska.tenants (
+              id, name, owner_id, lifecycle, creation_kind, plan_version_id,
+              creation_actor_id, creation_request_hash, creation_operation_id)
+            SELECT '%s','Former company','%s','ACTIVE','FREE',plan_version_id,
+                   '%s',decode('00','hex'),'%s' FROM taska.tenants WHERE id='%s';
+            INSERT INTO taska.tenant_memberships (tenant_id,user_id,role,status)
+            VALUES ('%s','%s','TENANT_ADMIN','ACTIVE'),('%s','%s','MEMBER','REMOVED');
+            COMMIT;
+            """ % (departed, foreign, foreign, uuid.uuid4(), first, departed, foreign, departed, actor))
         for app_id in (app, other_app):
             self.sql('oauth_db', """
                 INSERT INTO oauth2_registered_client (
@@ -46,10 +57,10 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
                 VALUES ('%s','%s','Owned app','none','authorization_code',
                         'https://app.owned.invalid/oauth/callback','read','{}','{}');
                 """ % (app_id, app_id))
-        for tenant in (None, first, second):
+        for tenant in (None, first, second, departed):
             self.grant(actor, app, tenant)
         self.grant(actor, other_app)
-        self.grant(foreign, app)
+        self.grant(foreign, app, second)
         self.sql('oauth_db', "INSERT INTO oauth2_authorization_consent VALUES ('%s','%s','SCOPE_read');"
                  % (app, actor))
 
@@ -66,23 +77,32 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
             return self.sql('oauth_db', "SELECT count(*) FROM oauth2_authorization_consent"
                             " WHERE registered_client_id='%s' AND principal_name='%s';" % (app, actor)).strip()
 
-        e.require(connections(owner) == {(app, None), (app, first), (app, second), (other_app, None)},
-                  'Owned connections did not include both tenant scopes and the global scope')
+        expected = {(app, None), (app, first), (app, second), (app, departed), (other_app, None)}
+        e.require(connections(owner) == expected, 'Owned connections did not include all scopes')
         owner.expect('DELETE', path + '/without-tenant', 204)
         owner.expect('DELETE', path + '/without-tenant', 204)
-        e.require(connections(owner) == {(app, first), (app, second), (other_app, None)}
-                  and connections(other) == {(app, None)} and consent() == '1',
-                  'Global revoke changed the tenant connections, consent, or another owner')
-        first_company.expect('DELETE', path + '?tenantId=' + second, 403)
-        e.require(connections(owner) == {(app, first), (app, second), (other_app, None)},
-                  'Tenant mismatch changed connections')
-        first_company.expect('DELETE', path + '?tenantId=' + first, 204)
-        e.require(connections(owner) == {(app, second), (other_app, None)} and consent() == '1',
-                  'Tenant revoke changed another scope')
+        expected.remove((app, None))
+        e.require(connections(owner) == expected and connections(other) == {(app, second)}
+                  and consent() == '1', 'Global revoke changed the tenant connections, consent, or another owner')
+
+        first_company.expect('DELETE', path + '?tenantId=' + second, 204)
+        first_company.expect('DELETE', path + '?tenantId=' + second, 204)
+        expected.remove((app, second))
+        e.require(connections(owner) == expected and connections(other) == {(app, second)}
+                  and consent() == '1', 'Cross-tenant revoke changed another scope, consent, or another owner')
+        other.expect('DELETE', path + '?tenantId=' + first, 204)
+        e.require(connections(owner) == expected, 'Another account revoked the owner connection')
+
+        owner.expect('DELETE', path + '?tenantId=' + departed, 204)
+        expected.remove((app, departed))
+        e.require(connections(owner) == expected and consent() == '1',
+                  'Global session failed to revoke only a connection after membership removal')
+
         owner.expect('DELETE', path, 204)
-        e.require(connections(owner) == {(other_app, None)} and connections(other) == {(app, None)}
+        e.require(connections(owner) == {(other_app, None)} and connections(other) == {(app, second)}
                   and consent() == '0', 'Legacy all-scope revoke changed its contract')
-        return {'withoutTenantOnly': 'PASS', 'tenantAndAllScopes': 'PASS', 'ownerIsolation': 'PASS'}
+        return {'withoutTenantOnly': 'PASS', 'crossTenantOwnerRevoke': 'PASS',
+                'removedMembershipRevoke': 'PASS', 'ownerIsolation': 'PASS', 'allScopes': 'PASS'}
 
 
 if __name__ == '__main__':

@@ -17,15 +17,43 @@ message AccessSession {
   TokenTypeValue token_type = 6;
   int64 expires_in = 7;
   bool mfa_verified = 8;
+  bool administrative = 9;
 }
 message PasswordLoginRequest { string email = 1; string password = 2; }
-message LoginResult { oneof result { AccessSession access_session = 1; } }
+message MfaChallenge {
+  enum PurposeValue { PURPOSE_UNSPECIFIED = 0; PURPOSE_ADMIN_LOGIN = 1; }
+  enum DeliveryValue { DELIVERY_UNSPECIFIED = 0; DELIVERY_EMAIL = 1; }
+  string challenge_id = 1;
+  PurposeValue purpose = 2;
+  string expires_at = 3;
+  DeliveryValue delivery = 4;
+  string masked_destination = 5;
+  int64 retry_after_seconds = 6;
+}
+message LoginResult {
+  oneof result {
+    AccessSession access_session = 1;
+    MfaChallenge mfa_challenge = 2;
+  }
+}
 message StartWebSessionRpcRequest {
   RequestContext context = 1;
   PasswordLoginRequest payload = 2;
   MutationOptions mutation = 3;
 }
 message RefreshSessionRequest { string refresh_token = 1; }
+message MfaVerifyRequest { string code = 1; }
+message VerifyAdminMfaRpcRequest {
+  RequestContext context = 1;
+  string challenge_id = 2;
+  MfaVerifyRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+message ResendAdminMfaRpcRequest {
+  RequestContext context = 1;
+  string challenge_id = 2;
+  MutationOptions mutation = 3;
+}
 message RefreshWebSessionRpcRequest {
   RequestContext context = 1;
   RefreshSessionRequest payload = 2;
@@ -50,6 +78,8 @@ service AuthSessionService {
   rpc RevokeWebSession(RevokeWebSessionRpcRequest) returns (google.protobuf.Empty);
   rpc StartWebSession(StartWebSessionRpcRequest) returns (LoginResult);
   rpc RefreshWebSession(RefreshWebSessionRpcRequest) returns (AccessSession);
+  rpc VerifyAdminMfa(VerifyAdminMfaRpcRequest) returns (AccessSession);
+  rpc ResendAdminMfa(ResendAdminMfaRpcRequest) returns (MfaChallenge);
   rpc CreateTenantSession(CreateTenantSessionRpcRequest) returns (AccessSession);
   rpc RevokeTenantSession(RevokeTenantSessionRpcRequest) returns (google.protobuf.Empty);
 }

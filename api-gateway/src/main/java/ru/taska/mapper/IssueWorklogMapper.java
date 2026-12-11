@@ -58,6 +58,7 @@ public class IssueWorklogMapper {
         dto.setTotalCount(response.getTotalCount());
         dto.setHasMore(response.getHasMore());
         dto.setMaxFutureDays(response.hasMaxFutureDays() ? response.getMaxFutureDays() : null);
+        dto.setLatestWorkDate(response.hasLatestWorkDate() ? LocalDate.parse(response.getLatestWorkDate()) : null);
         dto.setItems(response.getWorklogsList().stream()
                 .map(this::toRestIssueWorklog)
                 .toList());

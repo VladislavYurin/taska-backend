@@ -69,6 +69,23 @@ public class TenantController implements TenantApi {
         .map(ResponseEntity::ok);
   }
 
+  @org.springframework.web.bind.annotation.GetMapping("/api/v1/admin/tenants")
+  public Mono<ResponseEntity<TenantPageDto>> listAdministrativeTenants(
+      @org.springframework.web.bind.annotation.RequestParam(required = false) String cursor,
+      @org.springframework.web.bind.annotation.RequestParam(required = false) Integer limit,
+      ServerWebExchange exchange) {
+    noStore(exchange);
+    int size = limit == null ? 50 : limit;
+    if (size < 1 || size > 100 || (cursor != null && (cursor.isEmpty() || cursor.length() > 2048)))
+      return Mono.error(validation("page", "INVALID_PAGE"));
+    return executor
+        .execute(
+            exchange,
+            EndpointSecurity.PROTECTED,
+            context -> tenantClient.listTenants(cursor, size, context, true))
+        .map(ResponseEntity::ok);
+  }
+
   @Override
   public Mono<ResponseEntity<TenantDto>> getTenant(UUID tenantId, ServerWebExchange exchange) {
     noStore(exchange);

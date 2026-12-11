@@ -3,6 +3,7 @@ package ru.taska.oauth;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.MfaChallenge;
 import ru.taska.dto.AuthResponseDto;
 import ru.taska.util.DisplayNames;
 import java.util.Locale;
@@ -18,7 +19,7 @@ public class OAuthFlowService {
     private final OAuthProviderCatalog providers;
     private final ru.taska.security.oauth.OAuthBridgeProperties bridge;
     public record Start(String authorizationUrl, String state, String browserToken) { }
-    public record Exchange(AuthResponseDto session, String signupToken, OAuthIdentity identity, String returnTo) { }
+    public record Exchange(AuthResponseDto session, MfaChallenge challenge, String signupToken, OAuthIdentity identity, String returnTo) { }
     public Mono<Start> start(String provider, String returnTo) { return start(provider, returnTo, "ui", null); }
     public Mono<Start> start(String provider, String returnTo, String requestedTarget, String binding) {
         return Mono.defer(() -> {
@@ -58,9 +59,11 @@ public class OAuthFlowService {
     public Mono<Exchange> exchange(String code, String requestId) {
         return store.claimGrant("EXCHANGE", code).flatMap(grant -> {
             providers.require(grant.identity().provider());
-            return accounts.signIn(grant.identity(), null, requestId)
-                .flatMap(session -> session.isPresent() ? Mono.just(new Exchange(session.get(), null, null, grant.returnTo()))
-                        : store.grant("SIGNUP", grant.identity(), grant.returnTo()).map(token -> new Exchange(null, token, grant.identity(), grant.returnTo())));
+            return accounts.signInWeb(grant.identity(), requestId)
+                .flatMap(result -> result.isPresent()
+                        ? Mono.just(new Exchange(result.get().session(), result.get().challenge(), null, null, grant.returnTo()))
+                        : store.grant("SIGNUP", grant.identity(), grant.returnTo())
+                            .map(token -> new Exchange(null, null, token, grant.identity(), grant.returnTo())));
         });
     }
     public Mono<AuthResponseDto> signup(String token, String displayName, String requestId) {

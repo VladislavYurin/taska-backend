@@ -48,6 +48,23 @@ class OAuthIntegrationTest extends AbstractIT {
     }
     @AfterEach void close() { try { fake.assertHealthy(); } finally { fake.close(); } }
 
+    @Test
+    void nativeAdminCannotObtainLegacySocialSession() {
+        var saved = users.save(User.builder().email(UUID.randomUUID() + "@example.test")
+                .displayName("Администратор").status(UserStatus.ACTIVE).globalRole(GlobalRole.GLOBAL_ADMIN)
+                .build()).block(TIMEOUT);
+        var identity = new OAuthIdentity("google", UUID.randomUUID().toString(), saved.getEmail(), "Admin");
+        org.springframework.test.util.ReflectionTestUtils.setField(accounts, "nativeWebSessions", true);
+        try {
+            reason(() -> accounts.signIn(identity, null, "native-admin").block(TIMEOUT), "MFA_REQUIRED");
+            reason(() -> accounts.signInSubject(identity, "native-admin-subject").block(TIMEOUT), "MFA_REQUIRED");
+            assertThat(count("SELECT count(*) FROM taska.refresh_tokens WHERE user_id=:id", saved.getId()))
+                    .isZero();
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(accounts, "nativeWebSessions", false);
+        }
+    }
+
     @Test void allProvidersCreateUserOnlyAfterNameAndRepeatLoginUsesStableSubject(CapturedOutput output) {
         for (String provider : List.of("google", "github", "apple")) {
             String subject = provider.equals("github") ? "123456789" : UUID.randomUUID().toString();

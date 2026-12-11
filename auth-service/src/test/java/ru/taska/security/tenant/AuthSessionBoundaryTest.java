@@ -44,7 +44,8 @@ class AuthSessionBoundaryTest {
   final WebSessionStore store = mock(WebSessionStore.class);
   final TenantAccessIssuer issuer = mock(TenantAccessIssuer.class);
   final AuthSessionGrpcService service =
-      new AuthSessionGrpcService(mock(AuthService.class), store, issuer);
+      new AuthSessionGrpcService(mock(AuthService.class), store, issuer,
+          mock(ru.taska.security.session.AdminMfaStore.class));
 
   TrustedTenantContext global() {
     return TrustedTenantContext.newBuilder()

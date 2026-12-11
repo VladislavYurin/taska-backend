@@ -65,13 +65,13 @@ public class User {
     @Builder.Default
     private long profileVersion = 1;
 
-    /** Credential generation is owned by atomic security transitions, never entity save. */
+    /** Версию учётных данных меняют атомарные операции безопасности. */
     @Column("auth_version")
     @org.springframework.data.annotation.ReadOnlyProperty
     @Builder.Default
     private long authVersion = 1;
 
-    /** Classic JWT recovery generation; administrative unblock retains its existing semantics. */
+    /** Версия classic JWT после восстановления пароля. */
     @Column("password_version")
     @org.springframework.data.annotation.ReadOnlyProperty
     @Builder.Default

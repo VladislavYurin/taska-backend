@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Profile;
 import ru.taska.capability.ManagedDomainReads;
 import ru.taska.config.props.IssueProperties;
+import ru.taska.domain.WorklogDatePolicy;
 import ru.taska.issuestorage.IssueRecipientRpc;
 import ru.taska.issuestorage.ProjectRecipientClient;
 import ru.taska.issuestorage.TenantIssueAccess;
@@ -51,7 +52,8 @@ public class IssueMetadataConfiguration {
       TenantIssueMetadataStore issues,
       TenantIssueAccess access,
       ManagedDomainReads reads,
-      IssueProperties properties) {
+      IssueProperties properties,
+      WorklogDatePolicy datePolicy) {
     return new ru.taska.issuestorage.TenantIssueSubresourceApi(
         new ru.taska.issuestorage.TenantIssueSubresourceStore(
             new TenantTransactionExecutor(factory), json, Clock.systemUTC()),
@@ -60,7 +62,6 @@ public class IssueMetadataConfiguration {
         new ru.taska.issuestorage.IssueAuthorClient(reads),
         properties.pagination().defaultPageSize(),
         properties.pagination().maxPageSize(),
-        properties.maxFutureDays(),
-        Clock.systemDefaultZone());
+        datePolicy);
   }
 }

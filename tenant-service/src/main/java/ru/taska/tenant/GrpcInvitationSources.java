@@ -29,13 +29,21 @@ final class GrpcInvitationSources implements TenantInvitations.Sources {
 
   @Override
   public Mono<Optional<UUID>> account(UUID tenant, String email) {
+    return account(tenant, email, null, null);
+  }
+
+  Mono<Optional<UUID>> account(UUID tenant, String email, UUID invitation, UUID version) {
     return Mono.defer(() -> {
       var reads = reads();
       return reads.service(
           "membership", "auth-service",
           InvitationAccountServiceGrpc.getFindMethod().getFullMethodName(),
           "findInvitationAccount", tenant, Set.of("invitation:resolve"),
-          c -> FindInvitationAccountRequest.newBuilder().setContext(c).setEmail(email).build(),
+          c -> {
+            var request = FindInvitationAccountRequest.newBuilder().setContext(c).setEmail(email);
+            if (invitation != null) request.setInvitationId(invitation.toString()).setTokenVersion(version.toString());
+            return request.build();
+          },
           (q, auth) -> ReactorInvitationAccountServiceGrpc.newReactorStub(reads.channel("auth-service"))
               .withInterceptors(auth).find(q))
           .map(result -> result.hasUserId()

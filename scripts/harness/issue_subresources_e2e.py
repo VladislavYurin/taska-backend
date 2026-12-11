@@ -1,6 +1,6 @@
 """TAS-362: comments/worklogs через REST, подписанный RPC и реальные tenant PostgreSQL."""
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, timedelta
 from threading import Barrier
 from concurrent.futures import ThreadPoolExecutor
 
@@ -78,8 +78,8 @@ class IssueSubresourcesLocal(IssueAclLocal):
         e.require(self.subresource_state(tenant, issue) == before, 'Comment replay changed effects')
         mismatch = owner.expect('POST', path + '/comments', 409, {'body': 'Другое содержимое'}, headers).json()
         e.require(mismatch['details']['code'] == 'IDEMPOTENCY_KEY_REUSED', 'Idempotency conflict lost its code')
-        today = datetime.now(timezone.utc).date()
-        work_body = {'spentMinutes': 30, 'workDate': (today + timedelta(days=3)).isoformat(),
+        latest_work_date = owner.expect('GET', path + '/worklogs', 200).json()['latestWorkDate']
+        work_body = {'spentMinutes': 30, 'workDate': latest_work_date,
                      'comment': 'Приватный учёт'}
         work_headers = {'Idempotency-Key': str(uuid.uuid4())}
         work = owner.expect('POST', path + '/worklogs', 201, work_body, work_headers).json()
@@ -88,8 +88,10 @@ class IssueSubresourcesLocal(IssueAclLocal):
         e.require(self.subresource_state(tenant, issue) == before, 'Worklog replay doubled totals')
         listed_worklogs = owner.expect('GET', path + '/worklogs', 200).json()
         e.require(work['version'] == 1 and listed_worklogs['items'][0]['version'] == work['version']
-                  and listed_worklogs['maxFutureDays'] == 3, 'Worklog page lost its version or date limit')
-        future = (today + timedelta(days=4)).isoformat()
+                  and listed_worklogs['maxFutureDays'] == 3
+                  and listed_worklogs['latestWorkDate'] == latest_work_date,
+                  'Worklog page lost its version or date limit')
+        future = (date.fromisoformat(latest_work_date) + timedelta(days=1)).isoformat()
         before_validation = self.subresource_state(tenant, issue)
         invalid = owner.expect('POST', path + '/worklogs', 400, {**work_body, 'workDate': future}).json()
         e.require(invalid.get('details', {}).get('code') == 'INVALID_WORK_DATE', 'Future create lost validation cause')
@@ -133,7 +135,8 @@ class IssueSubresourcesLocal(IssueAclLocal):
         for resource in (comment_path, work_path):
             denied = client.expect('DELETE', resource, 403).json()
             e.require(denied['details']['code'] == 'RESOURCE_AUTHOR_REQUIRED'
-                      and denied['message'] != denied['details']['code'], 'Author refusal lost its code or message')
+                      and denied['message'] == 'Only the author may modify this entry',
+                      'Author refusal lost its code or English message')
         e.require(self.subresource_state(tenant, issue) == before, 'Foreign author refusal changed state')
         member_comment_key = {'Idempotency-Key': str(uuid.uuid4())}
         authored = client.expect('POST', path + '/comments', 200, comment_body, member_comment_key).json()

@@ -6,6 +6,7 @@ import io.grpc.Status;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import ru.taska.api.b2b.v1.LoginResult;
 import ru.taska.api.b2b.v1.Tenant;
 
 /** Explicit public projection: adding an internal proto field never publishes it automatically. */
@@ -17,7 +18,8 @@ public final class TenantRestViews {
           Map.entry(
               "AccessSession",
               "session_id user_id tenant_id access_token refresh_token token_type expires_in"
-                  + " mfa_verified"),
+                  + " mfa_verified administrative"),
+          Map.entry("MfaChallenge", "challenge_id purpose expires_at delivery masked_destination retry_after_seconds"),
           Map.entry("CreateTenantResponse", "tenant operation"),
           Map.entry(
               "Operation",
@@ -29,6 +31,11 @@ public final class TenantRestViews {
               + " version issued_at last_sent_at"),
           Map.entry("InvitationPage", "items next_cursor"),
           Map.entry("ProjectGrant", "project_id role"),
+          Map.entry("TenantInvitationPreview",
+              "tenant_name invited_email_masked expires_at requires_account acceptance_open"),
+          Map.entry("TenantInvitationAcceptance", "membership granted_projects skipped_projects"),
+          Map.entry("GrantedInvitationProject", "project_id project_name role"),
+          Map.entry("SkippedProjectGrant", "project_id reason"),
           Map.entry("QuotaSnapshot", "tenant_id version quotas as_of"),
           Map.entry("QuotaUsage", "kind used reserved limit unlimited project_id version"),
           Map.entry("PlanVersionPage", "items next_cursor"),
@@ -51,6 +58,13 @@ public final class TenantRestViews {
                   + " restrictions limits features paid_through issued_at"));
 
   public static Object rest(Message value) {
+    if (value instanceof LoginResult login) {
+      return switch (login.getResultCase()) {
+        case ACCESS_SESSION -> rest(login.getAccessSession());
+        case MFA_CHALLENGE -> rest(login.getMfaChallenge());
+        case RESULT_NOT_SET -> throw invalid();
+      };
+    }
     if (value instanceof Tenant tenant) return TenantRegistryClient.toRestTenant(tenant);
     if (value instanceof ru.taska.api.b2b.v1.QuotaSnapshot snapshot) {
       var aggregate = snapshot.toBuilder().clearQuotas();

@@ -2,16 +2,29 @@ package ru.taska.tenant;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.time.*;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.*;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
-import ru.taska.entitlement.*;
-import ru.taska.exception.*;
+import ru.taska.api.b2b.v1.Entitlement;
+import ru.taska.api.b2b.v1.GetTenantQuotasRpcRequest;
+import ru.taska.api.b2b.v1.QuotaLimit;
+import ru.taska.api.b2b.v1.QuotaSnapshot;
+import ru.taska.api.b2b.v1.QuotaUsage;
+import ru.taska.api.b2b.v1.TenantTaskQuotaSummary;
+import ru.taska.entitlement.EntitlementProjection;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
 import ru.taska.r2dbc.TenantTransactionExecutor;
 import ru.taska.security.tenant.VerifiedTenantContext;
 
@@ -135,13 +148,22 @@ public final class SeatQuotaStore {
   /** Объединяет проверку приглашения, резерв и запись доставки на одном соединении. */
   <T> Mono<T> admitInvitation(
       UUID tenant, BiFunction<DatabaseClient, InvitationReservation, Mono<T>> work) {
+    return admitInvitation(tenant, false, work);
+  }
+
+  <T> Mono<T> admitInvitation(
+      UUID tenant,
+      boolean administrative,
+      BiFunction<DatabaseClient, InvitationReservation, Mono<T>> work) {
     return terms(tenant).flatMap(
         terms -> transactions.execute(
             db -> lock(db, tenant).then(Mono.defer(() -> {
-              // Резерв привязан к UUID приглашения. Ключ запроса хранится с актором
-              // в той же транзакции, чтобы одинаковые ключи разных администраторов были независимы.
-              InvitationReservation reserve =
-                  (invitation, expiry) -> reserveLocked(db, tenant, new Grant(false), terms,
+              // Резерв привязан к UUID приглашения. Ключ запроса хранится с
+                                      // актором
+                                      // в той же транзакции, чтобы одинаковые ключи разных
+                                      // администраторов были независимы.
+                                      InvitationReservation reserve =
+                  (invitation, expiry) -> reserveLocked(db, tenant, new Grant(administrative), terms,
                       invitation, invitation, expiry.truncatedTo(ChronoUnit.MICROS));
               return work.apply(db, reserve);
             }))));
@@ -213,150 +235,152 @@ public final class SeatQuotaStore {
     Objects.requireNonNull(membershipMutation);
     return authorized(
         Command.COMMIT,
-        (tenant, grant) ->
-            transactions.execute(
-                db ->
-                    lock(db, tenant)
-                        .then(refresh(db, tenant))
-                        .flatMap(
-                            before ->
-                                required(db, tenant, operation, reservation, fence)
-                                    .flatMap(
-                                        current -> {
-                                          if (current.state().equals("COMMITTED"))
-                                            return member.equals(current.resource())
-                                                ? Mono.just(current)
-                                                : Mono.error(
-                                                    fail(
-                                                        DomainStatus.ALREADY_EXISTS,
-                                                        "IDEMPOTENCY_CONFLICT"));
-                                          if (!current.state().equals("ACTIVE")
-                                              || !clock.instant().isBefore(current.expiresAt()))
-                                            return Mono.error(
-                                                fail(
-                                                    DomainStatus.FAILED_PRECONDITION,
-                                                    "RESERVATION_EXPIRED"));
-                                          // An old valid invitation can be accepted during
-                                          // financial READ_ONLY
-                                          // (L03).
-                                          // Current pause/block/purpose authority is still
-                                          // mandatory,
-                                          // independent of billing.
-                                          return Mono.defer(() -> membershipMutation.apply(db))
-                                              .then(
-                                                  db.sql(
-                                                          "SELECT version FROM"
-                                                              + " taska.tenant_memberships WHERE"
-                                                              + " tenant_id=:t AND user_id=:member"
-                                                              + " AND status IN"
-                                                              + " ('ACTIVE','SUSPENDED')")
-                                                      .bind("t", tenant)
-                                                      .bind("member", member)
-                                                      .map((r, m) -> r.get("version", Long.class))
-                                                      .one()
-                                                      .switchIfEmpty(
-                                                          Mono.error(
-                                                              fail(
-                                                                  DomainStatus.FAILED_PRECONDITION,
-                                                                  "MEMBERSHIP_REQUIRED"))))
+        (tenant, grant) -> transactions.execute(db -> lock(db, tenant).then(
+            commitInvitationLocked(db, tenant, operation, reservation, fence, member, membershipMutation))));
+  }
+
+  /** Фиксирует членство и место в транзакции приглашения под блокировкой компании. */
+  Mono<Reservation> commitInvitationLocked(
+      DatabaseClient db, UUID tenant, UUID operation, UUID reservation, long fence, UUID member,
+      Function<DatabaseClient, Mono<Void>> membershipMutation) {
+    return refresh(db, tenant)
+        .flatMap(
+            before ->
+                required(db, tenant, operation, reservation, fence)
+                    .flatMap(
+                        current -> {
+                          if (current.state().equals("COMMITTED"))
+                            return member.equals(current.resource())
+                                ? Mono.just(current)
+                                : Mono.error(
+                                    fail(
+                                        DomainStatus.ALREADY_EXISTS,
+                                        "IDEMPOTENCY_CONFLICT"));
+                          if (!current.state().equals("ACTIVE")
+                              || !clock.instant().isBefore(current.expiresAt()))
+                            return Mono.error(
+                                fail(
+                                    DomainStatus.FAILED_PRECONDITION,
+                                    "RESERVATION_EXPIRED"));
+                          // Старое действующее приглашение принимается при финансовом READ_ONLY.
+                          // Пауза, блокировка и полномочия проверяются отдельно от биллинга.
+                          return Mono.defer(() -> membershipMutation.apply(db))
+                              .then(
+                                  db.sql(
+                                          "SELECT version FROM"
+                                              + " taska.tenant_memberships WHERE"
+                                              + " tenant_id=:t AND user_id=:member"
+                                              + " AND status IN"
+                                              + " ('ACTIVE','SUSPENDED')")
+                                      .bind("t", tenant)
+                                      .bind("member", member)
+                                      .map((r, m) -> r.get("version", Long.class))
+                                      .one()
+                                      .switchIfEmpty(
+                                          Mono.error(
+                                              fail(
+                                                  DomainStatus.FAILED_PRECONDITION,
+                                                  "MEMBERSHIP_REQUIRED"))))
+                              .flatMap(
+                                  ownerVersion ->
+                                      db.sql(
+                                              """
+                                              INSERT INTO taska.quota_effects(tenant_id,operation_id,resource,scope_id,effect_kind,
+                                                amount,resource_id,owner_version,applied_at) VALUES(:t,:op,'SEAT',:t,'COMMIT',1,:member,:version,:now)
+                                              """)
+                                          .bind("t", tenant)
+                                          .bind("op", operation)
+                                          .bind("member", member)
+                                          .bind("version", ownerVersion)
+                                          .bind("now", offset(clock.instant()))
+                                          .fetch()
+                                          .rowsUpdated())
+                              .then(
+                                  Mono.defer(
+                                      () ->
+                                          db.sql(
+                                                  "UPDATE taska.quota_reservations SET"
+                                                      + " state='COMMITTED',resource_id=:member,committed_at=:now,version=version+1"
+                                                      + " WHERE tenant_id=:t AND id=:id AND"
+                                                      + " state='ACTIVE' AND fence=:fence AND"
+                                                      + " expires_at>:now")
+                                              .bind("member", member)
+                                              .bind("now", offset(clock.instant()))
+                                              .bind("t", tenant)
+                                              .bind("id", reservation)
+                                              .bind("fence", fence)
+                                              .fetch()
+                                              .rowsUpdated()
                                               .flatMap(
-                                                  ownerVersion ->
-                                                      db.sql(
-                                                              """
-                                                              INSERT INTO taska.quota_effects(tenant_id,operation_id,resource,scope_id,effect_kind,
-                                                                amount,resource_id,owner_version,applied_at) VALUES(:t,:op,'SEAT',:t,'COMMIT',1,:member,:version,:now)
-                                                              """)
-                                                          .bind("t", tenant)
-                                                          .bind("op", operation)
-                                                          .bind("member", member)
-                                                          .bind("version", ownerVersion)
-                                                          .bind("now", offset(clock.instant()))
-                                                          .fetch()
-                                                          .rowsUpdated())
-                                              .then(
-                                                  Mono.defer(
-                                                      () ->
-                                                          db.sql(
-                                                                  "UPDATE taska.quota_reservations"
-                                                                      + " SET state='COMMITTED',resource_id=:member,committed_at=:now,version=version+1"
-                                                                      + " WHERE tenant_id=:t AND"
-                                                                      + " id=:id AND state='ACTIVE'"
-                                                                      + " AND fence=:fence AND"
-                                                                      + " expires_at>:now")
-                                                              .bind("member", member)
-                                                              .bind("now", offset(clock.instant()))
-                                                              .bind("t", tenant)
-                                                              .bind("id", reservation)
-                                                              .bind("fence", fence)
-                                                              .fetch()
-                                                              .rowsUpdated()
-                                                              .flatMap(
-                                                                  rows ->
-                                                                      rows == 1
-                                                                          ? Mono.<Void>empty()
-                                                                          : Mono.error(
-                                                                              fail(
-                                                                                  DomainStatus
-                                                                                      .FAILED_PRECONDITION,
-                                                                                  "RESERVATION_EXPIRED")))))
-                                              .then(refresh(db, tenant))
-                                              .flatMap(
-                                                  after ->
-                                                      after.used() > add(before.used(), 1)
-                                                              || add(after.used(), after.reserved())
-                                                                  > add(
-                                                                      before.used(),
-                                                                      before.reserved())
-                                                          ? Mono.error(
+                                                  rows ->
+                                                      rows == 1
+                                                          ? Mono.<Void>empty()
+                                                          : Mono.error(
                                                               fail(
-                                                                  DomainStatus.FAILED_PRECONDITION,
-                                                                  "MEMBERSHIP_EXCEEDS_RESERVATION"))
-                                                          : reservation(db, tenant, operation));
-                                        }))));
+                                                                  DomainStatus
+                                                                      .FAILED_PRECONDITION,
+                                                                  "RESERVATION_EXPIRED")))))
+                              .then(refresh(db, tenant))
+                              .flatMap(
+                                  after ->
+                                      after.used() > add(before.used(), 1)
+                                              || add(after.used(), after.reserved())
+                                                  > add(
+                                                      before.used(),
+                                                      before.reserved())
+                                          ? Mono.error(
+                                              fail(
+                                                  DomainStatus.FAILED_PRECONDITION,
+                                                  "MEMBERSHIP_EXCEEDS_RESERVATION"))
+                                          : reservation(db, tenant, operation));
+                        }));
   }
 
   /** Releases only a pending reservation, never usage belonging to an existing membership. */
   public Mono<Reservation> release(UUID operation, UUID reservation, long fence) {
     return authorized(
         Command.RELEASE,
-        (tenant, grant) ->
-            transactions.execute(
-                db ->
-                    lock(db, tenant)
-                        .then(refresh(db, tenant))
-                        .then(
-                            reservation(db, tenant, operation)
-                                .switchIfEmpty(
-                                    Mono.error(
-                                        fail(DomainStatus.NOT_FOUND, "RESERVATION_NOT_FOUND"))))
-                        .flatMap(
-                            current -> {
-                              if (!current.id().equals(reservation)) return Mono.error(invalid());
-                              if (current.state().equals("RELEASED")
-                                  || current.state().equals("EXPIRED"))
-                                return fence == current.fence() - 1
-                                    ? Mono.just(current)
-                                    : Mono.error(
-                                        fail(DomainStatus.FAILED_PRECONDITION, "STALE_FENCE"));
-                              if (current.fence() != fence)
-                                return Mono.error(
-                                    fail(DomainStatus.FAILED_PRECONDITION, "STALE_FENCE"));
-                              if (!current.state().equals("ACTIVE"))
-                                return Mono.error(
-                                    fail(
-                                        DomainStatus.FAILED_PRECONDITION, "RESERVATION_COMMITTED"));
-                              return db.sql(
-                                      "UPDATE taska.quota_reservations SET"
-                                          + " state='RELEASED',fence=fence+1,released_at=:now,version=version+1"
-                                          + " WHERE tenant_id=:t AND id=:id")
-                                  .bind("now", offset(clock.instant()))
-                                  .bind("t", tenant)
-                                  .bind("id", reservation)
-                                  .fetch()
-                                  .rowsUpdated()
-                                  .then(refresh(db, tenant))
-                                  .then(reservation(db, tenant, operation));
-                            })));
+        (tenant, grant) -> transactions.execute(db -> lock(db, tenant)
+            .then(releaseInvitationLocked(db, tenant, operation, reservation, fence))));
+  }
+
+  /** Освобождает бронь приглашения в транзакции владельца под блокировкой компании. */
+  Mono<Reservation> releaseInvitationLocked(
+      DatabaseClient db, UUID tenant, UUID operation, UUID reservation, long fence) {
+    return refresh(db, tenant)
+        .then(
+            reservation(db, tenant, operation)
+                .switchIfEmpty(
+                    Mono.error(
+                        fail(DomainStatus.NOT_FOUND, "RESERVATION_NOT_FOUND"))))
+        .flatMap(
+            current -> {
+              if (!current.id().equals(reservation)) return Mono.error(invalid());
+              if (current.state().equals("RELEASED")
+                  || current.state().equals("EXPIRED"))
+                return fence == current.fence() - 1
+                    ? Mono.just(current)
+                    : Mono.error(
+                        fail(DomainStatus.FAILED_PRECONDITION, "STALE_FENCE"));
+              if (current.fence() != fence)
+                return Mono.error(
+                    fail(DomainStatus.FAILED_PRECONDITION, "STALE_FENCE"));
+              if (!current.state().equals("ACTIVE"))
+                return Mono.error(
+                    fail(
+                        DomainStatus.FAILED_PRECONDITION, "RESERVATION_COMMITTED"));
+              return db.sql(
+                      "UPDATE taska.quota_reservations SET"
+                          + " state='RELEASED',fence=fence+1,released_at=:now,version=version+1"
+                          + " WHERE tenant_id=:t AND id=:id")
+                  .bind("now", offset(clock.instant()))
+                  .bind("t", tenant)
+                  .bind("id", reservation)
+                  .fetch()
+                  .rowsUpdated()
+                  .then(refresh(db, tenant))
+                  .then(reservation(db, tenant, operation));
+            });
   }
 
   public Mono<QuotaSnapshot> get(GetTenantQuotasRpcRequest request) {
@@ -649,6 +673,19 @@ public final class SeatQuotaStore {
   }
 
   private Mono<Void> reader(DatabaseClient db, UUID tenant, String actor) {
+    return VerifiedTenantContext.current()
+        .flatMap(
+            c -> {
+              var claims = ru.taska.security.tenant.RpcContextBridge.details(c).getContext();
+              if (tenant.toString().equals(c.tenantId())
+                  && actor.equals(c.actorId())
+                  && ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims)
+                  && c.scopes().contains("read")) return Mono.empty();
+              return memberReader(db, tenant, actor);
+            });
+  }
+
+  private Mono<Void> memberReader(DatabaseClient db, UUID tenant, String actor) {
     return db.sql(
             "SELECT user_id FROM taska.tenant_memberships WHERE tenant_id=:t AND user_id=:actor AND"
                 + " status='ACTIVE'")
@@ -660,7 +697,7 @@ public final class SeatQuotaStore {
         .then();
   }
 
-  private Mono<Void> lock(DatabaseClient db, UUID tenant) {
+  Mono<Void> lock(DatabaseClient db, UUID tenant) {
     return db.sql("SELECT id FROM taska.tenants WHERE id=:t AND lifecycle<>'DELETED' FOR UPDATE")
         .bind("t", tenant)
         .fetch()

@@ -7,6 +7,7 @@ import reactor.core.publisher.Mono;
 import ru.taska.api.auth.v1.PreviewInvitationRequest;
 import ru.taska.api.auth.v1.PreviewInvitationResponse;
 import ru.taska.api.auth.v1.ReactorAuthServiceGrpc;
+import ru.taska.api.b2b.v1.MfaChallenge;
 import ru.taska.api.oauth.v1.ExchangeOAuthRequest;
 import ru.taska.api.oauth.v1.ExchangeOAuthResponse;
 import ru.taska.api.oauth.v1.ReactorOAuthServiceGrpc;
@@ -21,7 +22,9 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** Response values must survive a service-first rollout without losing a consumed one-time code. */
 class Tas443OpenResponseValuesTest {
@@ -51,12 +54,33 @@ class Tas443OpenResponseValuesTest {
                 ExchangeOAuthResponse.newBuilder().setStatus("FUTURE_STEP").setReturnTo("/projects")
                         .setSignup(OAuthSignup.newBuilder().setSignupToken("one-time-signup")
                                 .setEmail("person@example.invalid").setProvider("FUTURE_PROVIDER")).build()));
-        var response = new GrpcOAuthClient(stub, mock(AuthMapper.class))
+        var response = new GrpcOAuthClient(stub, mock(AuthMapper.class), JsonMapper.builder().build())
                 .exchange(new OAuthExchangeRequestDto().code("one-time-code"), "unknown", context).block();
         assertThat(response.getStatus()).isEqualTo("FUTURE_STEP");
         assertThat(response.getSignup().getProvider()).isEqualTo("FUTURE_PROVIDER");
         assertThat(response.getSignup().getSignupToken()).isEqualTo("one-time-signup");
         assertThat(JsonMapper.builder().build().writeValueAsString(response)).contains("FUTURE_STEP", "FUTURE_PROVIDER");
         verify(stub).exchangeOAuth(any(ExchangeOAuthRequest.class));
+    }
+    @Test
+    void exposesAdminChallengeWithoutAccessOrRefreshTokens() {
+        var stub = mock(ReactorOAuthServiceGrpc.ReactorOAuthServiceStub.class);
+        when(stub.withDeadlineAfter(anyLong(), any(TimeUnit.class))).thenReturn(stub);
+        String id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        when(stub.exchangeOAuth(any(ExchangeOAuthRequest.class))).thenReturn(Mono.just(
+                ExchangeOAuthResponse.newBuilder().setStatus("MFA_REQUIRED").setReturnTo("/projects")
+                        .setMfaChallenge(MfaChallenge.newBuilder().setChallengeId(id)
+                                .setPurpose(MfaChallenge.PurposeValue.PURPOSE_ADMIN_LOGIN)
+                                .setDelivery(MfaChallenge.DeliveryValue.DELIVERY_EMAIL)
+                                .setExpiresAt("2026-01-01T10:00:00Z").setMaskedDestination("a***@example.invalid")
+                                .setRetryAfterSeconds(60)).build()));
+        var json = JsonMapper.builder().build();
+        var result = new GrpcOAuthClient(stub, mock(AuthMapper.class), json)
+                .exchange(new OAuthExchangeRequestDto().code("one-time-code"), "unknown", context).block();
+        assertThat(result.getStatus()).isEqualTo("MFA_REQUIRED");
+        assertThat(result.getMfaChallenge().getChallengeId().toString()).isEqualTo(id);
+        assertThat(result.getSession()).isNull();
+        assertThat(result.getSignup()).isNull();
+        assertThat(json.writeValueAsString(result)).doesNotContain("accessToken", "refreshToken");
     }
 }

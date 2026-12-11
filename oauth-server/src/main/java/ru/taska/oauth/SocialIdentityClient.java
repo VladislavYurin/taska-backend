@@ -8,16 +8,18 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import mapper.GrpcErrorDetails;
 import org.springframework.stereotype.Component;
-import ru.taska.api.auth.oauth.v1.*;
-import ru.taska.api.auth.v1.*;
-import ru.taska.api.common.v1.*;
+import ru.taska.api.auth.oauth.v1.ClaimOAuthSignInRequest;
+import ru.taska.api.auth.oauth.v1.OAuthIdentityServiceGrpc;
+import ru.taska.api.common.v1.Header;
+import ru.taska.api.common.v1.UserContext;
+import ru.taska.api.common.v1.UserStatus;
 import security.OAuthServiceCredentials;
 
 /** Private service-identity channel: a social grant establishes a browser session, never API tokens. */
 @Component
 public class SocialIdentityClient {
   private static final Set<String> REASONS = Set.of("STATE_INVALID", "SIGNUP_REQUIRED", "ACCOUNT_BLOCKED",
-      "ACCOUNT_LOCKED", "EMAIL_NOT_VERIFIED", "PROVIDER_UNAVAILABLE", "PROVIDER_CANCELLED");
+      "ACCOUNT_LOCKED", "EMAIL_NOT_VERIFIED", "PROVIDER_UNAVAILABLE", "PROVIDER_CANCELLED", "MFA_REQUIRED");
   private final OAuthIdentityServiceGrpc.OAuthIdentityServiceBlockingStub stub;
   private final OAuthServerProperties policy;
 

@@ -45,6 +45,7 @@ class TenantCapabilitiesIntegrationTest {
       billingOffline = new AtomicBoolean();
   final AtomicInteger identityReads = new AtomicInteger(), sourceReads = new AtomicInteger();
   final AtomicReference<Instant> credentialEnd = new AtomicReference<>();
+  final AtomicBoolean administrative = new AtomicBoolean();
   TenantCapabilities capabilities;
 
   static ConnectionFactory factory(String user, String password) {
@@ -186,6 +187,7 @@ class TenantCapabilitiesIntegrationTest {
                     .setActorUserId(c.getActorUserId())
                     .setActorGeneration(c.getActorGeneration())
                     .setCredentialId(c.getCredentialId())
+                    .setGlobalAdmin(administrative.get()).setWebMfa(administrative.get())
                     .setSessionId(c.getSessionId())
                     .addAllScopes(c.getScopesList())
                     .setExpiresAt(end.toString())
@@ -269,6 +271,23 @@ class TenantCapabilitiesIntegrationTest {
         .filter(i -> i.getAction().equals(action.wire()))
         .findFirst()
         .orElseThrow();
+  }
+
+  @Test
+  void selectedNonMemberAdminHasBusinessAccessButNoSelfMembershipOrUserTokenAuthority() {
+    administrative.set(true);
+    UUID outsider = UUID.randomUUID();
+    var claims = claims(outsider, A, "1").toBuilder().clearMembershipGeneration()
+        .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_TENANT_SET)
+            .addTenantIds(A.toString())).setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY).build();
+    var result = RegistryTestContext.withClaims(claims, capabilities.get(A.toString())).block(WAIT);
+    assertTrue(item(result, Action.PROJECT_CREATE).getAllowed());
+    assertFalse(item(result, Action.MEMBERSHIP_LEAVE).getAllowed());
+    assertFalse(item(result, Action.PAT_CREATE).getAllowed());
+    assertEquals("0", result.getMembershipVersion());
+    administrative.set(false);
+    assertThrows(DomainException.class, () -> RegistryTestContext.withClaims(claims,
+        capabilities.get(A.toString())).block(WAIT));
   }
 
   @Test

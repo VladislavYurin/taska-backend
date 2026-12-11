@@ -468,7 +468,7 @@ public final class TenantRegistryService {
   private static boolean administrativeRead(TrustedTenantContext claims, UUID tenant) {
     boolean credential =
         switch (claims.getCredentialKind()) {
-          case CREDENTIAL_KIND_WEB_GLOBAL ->
+          case CREDENTIAL_KIND_WEB_GLOBAL , CREDENTIAL_KIND_WEB_TENANT ->
               claims.hasSessionId() && !claims.getSessionId().isBlank();
           case CREDENTIAL_KIND_ADMIN_PAT, CREDENTIAL_KIND_ADMIN_OAUTH ->
               claims.hasCredentialId()
