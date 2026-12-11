@@ -77,6 +77,28 @@ final class RpcMessageClaims {
           || (route.mutation() && c.getAdministrativeLevel() != AdminGrant.LevelValue.LEVEL_MODIFY))
         throw Status.PERMISSION_DENIED.asRuntimeException();
     }
+    if (route.scope().equals("OPERATOR_ADMIN_EMAIL")) {
+      boolean operator =
+          c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_SERVICE
+              && !c.hasActorUserId()
+              && !c.hasSessionId()
+              && c.getIssuerService().equals("taska-operator")
+              && c.getServiceIdentity().equals("taska-operator")
+              && c.getServicePurpose().equals("ADMIN_EMAIL_RECOVERY")
+              && Set.copyOf(c.getScopesList()).equals(Set.of("admin-email:recover"));
+      boolean web =
+          c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+              && c.hasActorUserId()
+              && c.hasSessionId()
+              && c.getSessionId().equals(c.getCredentialId())
+              && Set.copyOf(c.getScopesList()).equals(Set.of("account:write"));
+      if (c.hasTenantId()
+          || c.hasGrantId()
+          || c.hasGrantGeneration()
+          || c.hasMembershipGeneration()
+          || hasAdministrativeClaims(c)
+          || !(operator || web)) throw Status.PERMISSION_DENIED.asRuntimeException();
+    }
     // Исключение относится только к чтениям профиля; управление credentials остаётся web-only.
     boolean profileRead =
         !route.mutation() && rpc.startsWith("ru.taska.profile.v1.ProfileService/");

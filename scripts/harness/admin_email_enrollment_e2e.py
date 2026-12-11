@@ -97,6 +97,16 @@ class AdminEmailEnrollmentLocal(AdminEmailMfaLocal):
         recovery_code = self.enrollment_code(mailbox, new_email)
         self.operator('confirm', actor, challenge=recovery['challengeId'], code=recovery_code, **web)
         authed.expect('GET', '/api/v1/users/me', 401)
+        e.require(self.sql('auth_db', "SELECT email='%s' AND email_verified_at IS NOT NULL FROM taska.users WHERE id='%s'" %
+                           (new_email, actor)).strip() == 't', 'Recovery did not set the confirmed address')
+        after = client.expect('POST', self.start, 200, dict(password, email=new_email), self.mutation_headers()).json()
+        after_code = self.wait_mail(mailbox, new_email, 1)
+        after_session = client.expect('POST', self.mfa + after['challengeId'] + '/verify', 200,
+                                     {'code': after_code}, self.mutation_headers()).json()
+        e.Http(self.state['origin'], after_session['accessToken']).expect('GET', '/api/v1/users/me', 200)
+        e.require(self.sql('auth_db', "SELECT used_at IS NOT NULL FROM taska.email_change_challenges WHERE id='%s'" %
+                           c['challengeId']).strip() == 't', 'Original enrollment code was not consumed')
+
         e.require(self.sql('auth_db', "SELECT count(*) FROM taska.admin_email_audit WHERE result='SUCCEEDED'").strip() == '2',
                   'Expected one audit result per confirmed enrollment')
         return {'operatorMtlsSignedAdapter': 'PASS', 'smtpDestinationProof': 'PASS', 'idempotentConfirmation': 'PASS',

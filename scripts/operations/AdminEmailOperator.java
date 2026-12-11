@@ -79,6 +79,10 @@ public final class AdminEmailOperator implements AutoCloseable {
                       .setCredential(value("token"))
                       .build())
               .getBinding();
+      if (binding.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+          || !binding.hasActorUserId()
+          || !binding.hasSessionId())
+        throw new IllegalArgumentException("Expected a global web session");
       Instant now = Instant.now();
       var request =
           RequestContext.newBuilder()
