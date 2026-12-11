@@ -630,4 +630,190 @@ class EmailChangeStoreIntegrationTest {
       assertEquals(user + "@example.invalid", user().get("email"));
     }
   }
+
+  AdminEmailStore adminStore() {
+    return new AdminEmailStore(db, tx, store, clock);
+  }
+
+  AdminEmailStore.Authority operator() {
+    return new AdminEmailStore.Authority("service:taska-operator", null, null);
+  }
+
+  void makeAdmin() {
+    sql("UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='" + user + "'");
+  }
+
+  EmailChangeChallenge enroll(String destination, UUID key) {
+    return adminStore()
+        .start(operator(), user, destination, "CASE-481 verified operator", key)
+        .block(WAIT);
+  }
+
+  @Test
+  void operatorEnrollmentConfirmsSameAddressAndRevokesSessionsOnce() {
+    makeAdmin();
+    var before = user();
+    UUID startKey = UUID.randomUUID();
+    var c = enroll(user + "@example.invalid", startKey);
+    assertEquals("ADMIN_EMAIL_ENROLLMENT", c.getPurpose());
+    assertEquals(c, enroll(user + "@example.invalid", startKey));
+    var proof = prepared(c.getChallengeId(), PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT);
+    assertTrue(proof.getActive());
+    assertEquals(user + "@example.invalid", proof.getEmail());
+    assertFalse(
+        store
+            .prepare(
+                PreparePrivateDeliveryRequest.newBuilder()
+                    .setIdentityId(c.getChallengeId())
+                    .setSecretRef(c.getChallengeId())
+                    .setEventId(UUID.randomUUID().toString())
+                    .setPurpose(PrivateDeliveryPurpose.CHANGE_EMAIL)
+                    .build())
+            .block(WAIT)
+            .getActive());
+    UUID key = UUID.randomUUID();
+    var admin = adminStore();
+    admin
+        .confirm(operator(), user, UUID.fromString(c.getChallengeId()), proof.getSecret(), key)
+        .block(WAIT);
+    admin
+        .confirm(operator(), user, UUID.fromString(c.getChallengeId()), proof.getSecret(), key)
+        .block(WAIT);
+    assertNotNull(user().get("email_verified_at"));
+    assertEquals(
+        ((Number) before.get("auth_version")).longValue() + 1,
+        ((Number) user().get("auth_version")).longValue());
+    assertEquals(1, count("SELECT count(*) FROM taska.web_sessions WHERE state='ACTIVE'"));
+    assertEquals(2, count("SELECT count(*) FROM taska.admin_email_audit"));
+    assertFalse(
+        prepared(c.getChallengeId(), PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT).getActive());
+    fails(
+        "RESOURCE_NOT_FOUND",
+        admin.confirm(
+            operator(),
+            user,
+            UUID.fromString(c.getChallengeId()),
+            proof.getSecret(),
+            UUID.randomUUID()));
+    String audit =
+        db.sql("SELECT string_agg(reason||initiator||result,',') FROM taska.admin_email_audit")
+            .map((r, m) -> r.get(0, String.class))
+            .one()
+            .block(WAIT);
+    assertFalse(audit.contains(proof.getSecret()));
+    assertFalse(audit.contains("@"));
+  }
+
+  @Test
+  void operatorRecoveryChangesAddressAndInvalidatesEarlierCodes() {
+    makeAdmin();
+    var first = enroll("first@example.invalid", UUID.randomUUID());
+    String oldCode =
+        prepared(first.getChallengeId(), PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT).getSecret();
+    var next = enroll("recovered@example.invalid", UUID.randomUUID());
+    assertFalse(
+        prepared(first.getChallengeId(), PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT)
+            .getActive());
+    fails(
+        "RESOURCE_NOT_FOUND",
+        adminStore()
+            .confirm(
+                operator(),
+                user,
+                UUID.fromString(first.getChallengeId()),
+                oldCode,
+                UUID.randomUUID()));
+    String code =
+        prepared(next.getChallengeId(), PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT).getSecret();
+    fails(
+        "OPERATOR_REQUIRED",
+        store.confirm(
+            user, session, UUID.fromString(next.getChallengeId()), code, UUID.randomUUID()));
+    adminStore()
+        .confirm(operator(), user, UUID.fromString(next.getChallengeId()), code, UUID.randomUUID())
+        .block(WAIT);
+    assertEquals("recovered@example.invalid", user().get("email"));
+    assertNotNull(user().get("email_verified_at"));
+  }
+
+  @Test
+  void enrollmentWrongCodesCommitAndSameKeyDoesNotBurnAttempts() {
+    makeAdmin();
+    var c = enroll("recovered@example.invalid", UUID.randomUUID());
+    String code =
+        prepared(c.getChallengeId(), PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT).getSecret();
+    String wrong = code.equals("00000000") ? "11111111" : "00000000";
+    UUID key = UUID.randomUUID(), id = UUID.fromString(c.getChallengeId());
+    fails("VALIDATION_FAILED", adminStore().confirm(operator(), user, id, wrong, key));
+    fails("VALIDATION_FAILED", adminStore().confirm(operator(), user, id, wrong, key));
+    assertEquals(1, count("SELECT attempts FROM taska.email_change_challenges"));
+    for (int i = 1; i < 5; i++)
+      fails(
+          "VALIDATION_FAILED",
+          adminStore().confirm(operator(), user, id, wrong, UUID.randomUUID()));
+    fails(
+        "CONFIRMATION_EXPIRED",
+        adminStore().confirm(operator(), user, id, code, UUID.randomUUID()));
+    assertNull(user().get("email_verified_at"));
+    assertEquals(user + "@example.invalid", user().get("email"));
+  }
+
+  @Test
+  void enrollmentRejectsUserTargetsExpiredCodesAndOccupiedAddresses() {
+    fails(
+        "RESOURCE_NOT_FOUND",
+        adminStore().start(operator(), user, "new@example.invalid", "CASE-481", UUID.randomUUID()));
+    makeAdmin();
+    fails(
+        "EMAIL_IN_USE",
+        adminStore()
+            .start(operator(), user, other + "@example.invalid", "CASE-481", UUID.randomUUID()));
+    var c = enroll("recovered@example.invalid", UUID.randomUUID());
+    String code =
+        prepared(c.getChallengeId(), PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT).getSecret();
+    instant.updateAndGet(i -> i.plusSeconds(600));
+    fails(
+        "CONFIRMATION_EXPIRED",
+        adminStore()
+            .confirm(
+                operator(), user, UUID.fromString(c.getChallengeId()), code, UUID.randomUUID()));
+    assertNull(user().get("email_verified_at"));
+  }
+
+  @Test
+  void onlyOtherCurrentMfaAdminCanRecoverAndRoleRevocationFencesConfirm() {
+    makeAdmin();
+    var a = new AdminEmailStore.Authority("user:" + other, other, otherSession);
+    fails(
+        "OPERATOR_REQUIRED",
+        adminStore().start(a, user, "new@example.invalid", "CASE-481", UUID.randomUUID()));
+    sql(
+        "UPDATE taska.users SET global_role='GLOBAL_ADMIN',email_verified_at=now() WHERE id='"
+            + other
+            + "'");
+    fails(
+        "OPERATOR_REQUIRED",
+        adminStore().start(a, user, "new@example.invalid", "CASE-481", UUID.randomUUID()));
+    sql(
+        "UPDATE taska.web_sessions SET assurance='ADMIN_EMAIL_MFA' WHERE id='"
+            + otherSession
+            + "'");
+    var c =
+        adminStore()
+            .start(a, user, "new@example.invalid", "CASE-481", UUID.randomUUID())
+            .block(WAIT);
+    String code =
+        prepared(c.getChallengeId(), PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT).getSecret();
+    fails(
+        "RESOURCE_NOT_FOUND",
+        adminStore()
+            .confirm(
+                operator(), user, UUID.fromString(c.getChallengeId()), code, UUID.randomUUID()));
+    sql("UPDATE taska.users SET global_role='USER' WHERE id='" + other + "'");
+    fails(
+        "OPERATOR_REQUIRED",
+        adminStore()
+            .confirm(a, user, UUID.fromString(c.getChallengeId()), code, UUID.randomUUID()));
+    assertEquals(user + "@example.invalid", user().get("email"));
+  }
 }

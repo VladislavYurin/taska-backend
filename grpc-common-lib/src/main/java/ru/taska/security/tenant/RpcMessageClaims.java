@@ -86,7 +86,9 @@ final class RpcMessageClaims {
       throw Status.PERMISSION_DENIED.withDescription("Требуется web-сессия аккаунта")
           .asRuntimeException(GrpcErrorDetails.encode(Map.of("reason", "SESSION_REQUIRED")));
     String scope =
-        route.scope().equals("TENANT_STORAGE_ADMISSION")
+        route.scope().equals("OPERATOR_ADMIN_EMAIL")
+            ? "admin-email:recover"
+            : route.scope().equals("TENANT_STORAGE_ADMISSION")
             ? storageAdmissionScope(request)
             : route.scope().equals("GLOBAL_TENANT_LIST")
                 ? "tenants:select"

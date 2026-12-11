@@ -310,6 +310,7 @@ public class NativeDeliveryWorker {
                     case ACCOUNT_CONFIRMATION -> "Подтверждение аккаунта Taska";
                     case CHANGE_EMAIL -> "Подтверждение нового email Taska";
                     case EMAIL_CHANGE_SECURITY -> "Email аккаунта Taska изменён";
+                    case ADMIN_EMAIL_ENROLLMENT -> "Подтверждение почты администратора Taska";
                     case ADMIN_LOGIN -> "Подтверждение входа Taska";
                     case DELETE_ACCOUNT -> "Подтверждение удаления аккаунта Taska";
                     default -> throw NativeNotificationPolicy.unavailable();

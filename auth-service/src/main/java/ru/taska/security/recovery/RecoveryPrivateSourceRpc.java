@@ -47,7 +47,8 @@ public class RecoveryPrivateSourceRpc
     if (deletion != null && q.getPurpose() == PrivateDeliveryPurpose.DELETE_ACCOUNT)
       return deletion.prepare(q);
     return email != null
-            && (q.getPurpose() == PrivateDeliveryPurpose.CHANGE_EMAIL
+            && (q.getPurpose() == PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT
+                || q.getPurpose() == PrivateDeliveryPurpose.CHANGE_EMAIL
                 || q.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)
         ? email.prepare(q)
         : store.prepare(q);
