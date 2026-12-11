@@ -97,7 +97,7 @@ public final class EmailChangeStore {
     return s.fetch().one();
   }
 
-  private Mono<Void> lock(String value) {
+  Mono<Void> lock(String value) {
     return db.sql("SELECT pg_advisory_xact_lock(hashtextextended(:v,479))")
         .bind("v", value)
         .fetch()
@@ -151,7 +151,7 @@ public final class EmailChangeStore {
         .subscribeOn(Schedulers.boundedElastic());
   }
 
-  private record Result(
+  record Result(
       String error, String field, EmailChangeChallenge challenge, Map<String, String> details) {
     Result(String error, String field, EmailChangeChallenge challenge) {
       this(error, field, challenge, Map.of());
@@ -187,7 +187,7 @@ public final class EmailChangeStore {
     }
   }
 
-  private <T> Mono<T> unwrap(Result r, java.util.function.Function<EmailChangeChallenge, T> value) {
+  <T> Mono<T> unwrap(Result r, java.util.function.Function<EmailChangeChallenge, T> value) {
     if (r.error().isEmpty()) return Mono.just(value.apply(r.challenge()));
     if (r.details().isEmpty())
       return Mono.error(r.field().isEmpty() ? error(r.error()) : invalid(r.field(), "MISMATCH"));
@@ -201,7 +201,7 @@ public final class EmailChangeStore {
     return keys.mac(kid, "EMAIL_RECEIPT\n" + op + "\n" + actor + "\n" + body);
   }
 
-  private Mono<Result> replay(UUID key, String op, UUID actor, String body) {
+  Mono<Result> replay(UUID key, String op, UUID actor, String body) {
     return row(
             "SELECT * FROM taska.email_change_receipts WHERE id=:id AND expires_at>:now",
             Map.of("id", key, "now", time(now())))
@@ -233,7 +233,7 @@ public final class EmailChangeStore {
             });
   }
 
-  private Mono<Result> save(UUID key, String op, UUID actor, String body, Result result) {
+  Mono<Result> save(UUID key, String op, UUID actor, String body, Result result) {
     var c = result.challenge();
     String kid = keys.activeId();
     String json =
@@ -320,7 +320,7 @@ public final class EmailChangeStore {
         .one();
   }
 
-  private static String email(String raw) {
+  static String email(String raw) {
     if (raw == null || raw.isBlank()) throw invalid("newEmail", "REQUIRED");
     if (raw == null || raw.length() > 320) throw invalid("newEmail");
     String e = raw.strip().toLowerCase(Locale.ROOT);
@@ -328,14 +328,15 @@ public final class EmailChangeStore {
     return e;
   }
 
-  private Mono<Boolean> occupied(String email) {
+  Mono<Boolean> occupied(String email) {
     return row("SELECT id FROM taska.users WHERE lower(btrim(email))=:e", Map.of("e", email))
         .hasElement();
   }
 
   private String code(Map<String, Object> c) {
     String seed =
-        "CHANGE_EMAIL\n"
+        c.get("purpose")
+            + "\n"
             + c.get("id")
             + "\n"
             + c.get("user_id")
@@ -369,7 +370,7 @@ public final class EmailChangeStore {
     return result;
   }
 
-  private String codeHash(Map<String, Object> c, String candidate) {
+  String codeHash(Map<String, Object> c, String candidate) {
     return keys.mac(
         (String) c.get("key_id"),
         "EMAIL_CODE_HASH\n" + c.get("id") + "\n" + c.get("revision") + "\n" + candidate);
@@ -380,7 +381,7 @@ public final class EmailChangeStore {
     int at = e.indexOf('@');
     return EmailChangeChallenge.newBuilder()
         .setChallengeId(c.get("id").toString())
-        .setPurpose("CHANGE_EMAIL")
+        .setPurpose((String) c.get("purpose"))
         .setExpiresAt(instant(c, "expires_at").toString())
         .setDelivery("EMAIL")
         .setMaskedDestination(e.substring(0, 1) + "***" + e.substring(at))
@@ -507,10 +508,15 @@ public final class EmailChangeStore {
   }
 
   private Mono<Result> issue(UUID actor, Map<String, Object> user, String target) {
+    return issue(actor, user, target, "CHANGE_EMAIL");
+  }
+
+  Mono<Result> issue(UUID actor, Map<String, Object> user, String target, String purpose) {
     UUID id = UUID.randomUUID();
     Instant now = now();
     var c = new HashMap<String, Object>();
     c.put("id", id);
+    c.put("purpose", purpose);
     c.put("user_id", actor);
     c.put("pending_email", target);
     c.put("revision", 0);
@@ -530,11 +536,11 @@ public final class EmailChangeStore {
         .then(
             exec(
                 "INSERT INTO"
-                    + " taska.email_change_challenges(id,user_id,pending_email,old_email,auth_version,contact_version,password_version,key_id,revision,code_hash,created_at,expires_at,sent_at)"
-                    + " VALUES(:id,:user_id,:pending_email,:old,:auth_version,:contact_version,"
+                    + " taska.email_change_challenges(id,purpose,user_id,pending_email,old_email,auth_version,contact_version,password_version,key_id,revision,code_hash,created_at,expires_at,sent_at)"
+                    + " VALUES(:id,:purpose,:user_id,:pending_email,:old,:auth_version,:contact_version,"
                     + ":password_version,:key_id,:revision,:hash,:now,:expires_at,:sent_at)",
                 bindings))
-        .then(privateEvent(actor, id, "CHANGE_EMAIL", 0, now.plusSeconds(600)))
+        .then(privateEvent(actor, id, purpose, 0, now.plusSeconds(600)))
         .thenReturn(new Result("", "", view(c)));
   }
 
@@ -545,7 +551,7 @@ public final class EmailChangeStore {
         Map.of("id", id, "u", actor));
   }
 
-  private Result inactive(Map<String, Object> c, Map<String, Object> u) {
+  Result inactive(Map<String, Object> c, Map<String, Object> u) {
     if (c.get("used_at") != null || c.get("revoked_at") != null)
       return Result.fail("RESOURCE_NOT_FOUND");
     if (!now().isBefore(instant(c, "expires_at")) || n(c, "attempts") >= 5)
@@ -676,7 +682,7 @@ public final class EmailChangeStore {
             time(expires)));
   }
 
-  private Mono<Void> change(UUID actor, UUID key, Map<String, Object> c, Map<String, Object> user) {
+  Mono<Void> change(UUID actor, UUID key, Map<String, Object> c, Map<String, Object> user) {
     Instant now = now();
     UUID event = UUID.randomUUID();
     var notice =
@@ -758,6 +764,7 @@ public final class EmailChangeStore {
           if (!q.getIdentityId().equals(q.getSecretRef())
               || !Set.of(
                       PrivateDeliveryPurpose.CHANGE_EMAIL,
+                      PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT,
                       PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)
                   .contains(q.getPurpose())) return Mono.just(base.build());
           UUID ref = UUID.fromString(q.getSecretRef()), event = UUID.fromString(q.getEventId());
@@ -783,7 +790,11 @@ public final class EmailChangeStore {
                           || n(c, "attempts") >= 5
                           || !now.isBefore(instant(c, "expires_at"))
                           || !Set.of("ACTIVE", "LOCKED").contains(c.get("status"))
-                          || "GLOBAL_ADMIN".equals(c.get("global_role"))
+                          || (q.getPurpose() == PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT
+                              ? !"GLOBAL_ADMIN".equals(c.get("global_role"))
+                                  || !"ACTIVE".equals(c.get("status"))
+                              : "GLOBAL_ADMIN".equals(c.get("global_role")))
+                          || !q.getPurpose().name().equals(c.get("purpose"))
                           || n(c, "auth_version") != n(c, "current_auth")
                           || n(c, "contact_version") != n(c, "current_contact")
                           || n(c, "password_version") != n(c, "current_password")

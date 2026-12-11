@@ -1368,6 +1368,24 @@
       "mutation": true,
       "action": "resendAccountEmailChange",
       "requestClass": "ru.taska.api.b2b.v1.ResendEmailChangeRequest"
+    },
+    {
+      "rpc": "ru.taska.b2b.v1.AdminEmailEnrollmentService/Start",
+      "audience": "auth-service",
+      "scope": "OPERATOR_ADMIN_EMAIL",
+      "tenantRequired": false,
+      "mutation": true,
+      "action": "startAdminEmailEnrollment",
+      "requestClass": "ru.taska.api.b2b.v1.StartAdminEmailRequest"
+    },
+    {
+      "rpc": "ru.taska.b2b.v1.AdminEmailEnrollmentService/Confirm",
+      "audience": "auth-service",
+      "scope": "OPERATOR_ADMIN_EMAIL",
+      "tenantRequired": false,
+      "mutation": true,
+      "action": "confirmAdminEmailEnrollment",
+      "requestClass": "ru.taska.api.b2b.v1.ConfirmAdminEmailRequest"
     }
   ]
 }

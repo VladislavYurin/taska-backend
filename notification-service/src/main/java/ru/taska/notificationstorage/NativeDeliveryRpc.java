@@ -108,6 +108,7 @@ public class NativeDeliveryRpc
                               PrivateDeliveryPurpose.ACCOUNT_RECOVERY,
                               PrivateDeliveryPurpose.ACCOUNT_CONFIRMATION,
                               PrivateDeliveryPurpose.ADMIN_LOGIN,
+                              PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT,
                               PrivateDeliveryPurpose.CHANGE_EMAIL,
                               PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY,
                               PrivateDeliveryPurpose.DELETE_ACCOUNT)
