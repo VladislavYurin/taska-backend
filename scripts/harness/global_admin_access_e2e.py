@@ -84,6 +84,7 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
         e.require(self.sql('billing_db', "SELECT jsonb_agg(to_jsonb(s) ORDER BY tenant_id)::text FROM taska.subscriptions s;").strip() == financial, 'Business bypass fabricated finance')
         e.require(self.sql('tenant_db', "SELECT count(*) FROM taska.tenant_restrictions WHERE tenant_id='%s' AND active;" % tenant).strip() == '2', 'Bypass removed blocking reason')
         e.require(int(self.sql('tenant_db', "SELECT count(*) FROM taska.administrative_request_audit WHERE tenant_id='%s' AND actor_id='%s' AND result='SUCCEEDED';" % (tenant, admin_id)).strip()) > 0, 'Tenant request audit lost the real actor')
+        e.require(int(self.sql('tenant_db', "SELECT count(*) FROM taska.administrative_request_audit WHERE tenant_id='%s' AND actor_id='%s' AND action='getTenantCapabilities' AND result='SUCCEEDED';" % (tenant, admin_id)).strip()) > 0, 'Capabilities audit did not inherit the verified context')
         e.require(int(self.sql('project_db', "SELECT count(*) FROM taska.project_authorization_audit WHERE actor_id='%s';" % admin_id).strip()) > 0, 'Actual admin project audit missing')
         public = e.Http(self.state['origin'])
         refreshed = public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,

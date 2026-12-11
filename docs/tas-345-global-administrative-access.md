@@ -29,6 +29,8 @@ owner pause, platform block and business limits. Actual usage/reservations still
 The current tenant lifecycle, referenced-resource existence, last administrator and
 owner protection, If-Match, idempotency and schema invariants remain mandatory.
 No membership, project role, successful payment or resolved restriction is fabricated.
+Capabilities expose membershipVersion=0 when there is no caller membership; self-leave
+and personal tenant-token issuance remain unavailable in an administrative session.
 The signed administrative scope may be narrowed during delegation but cannot gain write
 scope or MODIFY level. Native quota writes also require MODIFY even where replay
 consumption is handled by domain receipts rather than the transport mutation flag.
