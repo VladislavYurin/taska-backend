@@ -55,11 +55,24 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
         path = '/api/v1/projects/' + project
         current.expect('GET', path, 200)
         self.ready_workflow(current, project)
+        current.expect('POST', '/api/v1/projects', 201,
+            {'projectKey': 'OVER', 'name': 'Honest over-quota usage'},
+            {'Idempotency-Key': str(uuid.uuid4())})
+        e.require(self.sql('tenant_db', "SELECT used||'/'||reserved FROM taska.quota_counters WHERE tenant_id='%s' AND resource='PROJECT';" % tenant).strip() == '2/0', 'Administrative bypass hid usage or leaked reservation')
+        quotas = current.expect('GET', root + '/quotas', 200).json()
+        project_quota = next(q for q in quotas['quotas'] if q['kind'] == 'PROJECT')
+        e.require(int(project_quota['used']) > int(project_quota['limit']), 'Over-quota usage was not reported honestly')
+        self.sql('tenant_db', "INSERT INTO taska.tenant_restrictions(tenant_id,kind,source_id,active,version,created_by,reason_code,created_at) VALUES('%s','PLATFORM_BLOCK','00000000-0000-4000-8000-000000000002',true,1,'%s','PLATFORM_BLOCK',now());" % (tenant, actor))
+        self.sql('tenant_db', "INSERT INTO taska.platform_configuration_versions(key,version,value_type,value,effective_at,changed_by,created_at) SELECT key,2,value_type,'false'::jsonb,now(),'%s',now() FROM taska.platform_configuration_definitions WHERE key IN ('PROJECT_CREATION','WORKFLOW_CONFIGURATION','ISSUE_TYPE_CONFIGURATION','READ_WHILE_RESTRICTED');" % actor)
+        current.expect('PATCH', path, 200, {'name': 'Current admin bypasses disabled flags'})
+        current.expect('GET', path + '/workflows', 200)
+        owner.expect('GET', path, 403)
         task = current.expect('POST', path + '/issues', 201,
             {'issueType': 'TASK', 'summary': 'Admin without membership', 'priority': 'MEDIUM'},
             {'Idempotency-Key': str(uuid.uuid4())}).json()['id']
         current.expect('GET', '/api/v1/issues/' + task, 200)
         current.expect('GET', root + '/quotas', 200)
+        current.expect('GET', root + '/capabilities', 200)
         member = self.user('admin-target-member@harness.invalid')
         self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('%s','%s','MEMBER','ACTIVE');" % (tenant, member))
         listed = current.expect('GET', root + '/members', 200).json()
@@ -68,7 +81,8 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
             {'role':'TENANT_ADMIN'}, self.headers(membership['version']))
         e.require(self.sql('tenant_db', "SELECT count(*) FROM taska.tenant_memberships WHERE user_id='%s';" % admin_id).strip() == '0', 'Admin was enrolled as member')
         e.require(self.sql('billing_db', "SELECT jsonb_agg(to_jsonb(s) ORDER BY tenant_id)::text FROM taska.subscriptions s;").strip() == financial, 'Business bypass fabricated finance')
-        e.require(self.sql('tenant_db', "SELECT count(*) FROM taska.tenant_restrictions WHERE tenant_id='%s' AND active;" % tenant).strip() == '1', 'Bypass removed blocking reason')
+        e.require(self.sql('tenant_db', "SELECT count(*) FROM taska.tenant_restrictions WHERE tenant_id='%s' AND active;" % tenant).strip() == '2', 'Bypass removed blocking reason')
+        e.require(int(self.sql('tenant_db', "SELECT count(*) FROM taska.administrative_request_audit WHERE tenant_id='%s' AND actor_id='%s' AND result='SUCCEEDED';" % (tenant, admin_id)).strip()) > 0, 'Tenant request audit lost the real actor')
         e.require(int(self.sql('project_db', "SELECT count(*) FROM taska.project_authorization_audit WHERE actor_id='%s';" % admin_id).strip()) > 0, 'Actual admin project audit missing')
         self.sql('auth_db', "UPDATE taska.users SET global_role='USER' WHERE id='%s';" % admin_id)
         e.require(current.request('GET', path).status in (401,403), 'Revoked global role retained access')

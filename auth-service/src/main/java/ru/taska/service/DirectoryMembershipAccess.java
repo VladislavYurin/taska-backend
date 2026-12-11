@@ -35,13 +35,23 @@ public class DirectoryMembershipAccess {
                     "Tenant membership verification is unavailable"
             ));
         }
-        return grpcMembershipAuthority.current(parseResponseUuid(tenantId), user.getId())
+        return Mono.deferContextual(context -> {
+            if (context.hasKey(ru.taska.security.tenant.VerifiedTenantContext.class)) {
+                var verified = ru.taska.security.tenant.VerifiedTenantContext.require(context);
+                var claims = ru.taska.security.tenant.RpcContextBridge.details(verified).getContext();
+                if (tenantId.equals(verified.tenantId()) && user.getId().toString().equals(verified.actorId())
+                        && user.getGlobalRole() == ru.taska.domain.GlobalRole.GLOBAL_ADMIN
+                        && ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims))
+                    return grpcMembershipAuthority.administrativeTarget(parseResponseUuid(tenantId), user.getId());
+            }
+            return grpcMembershipAuthority.current(parseResponseUuid(tenantId), user.getId())
                 .switchIfEmpty(Mono.error(new DomainException(
                         DomainStatus.PERMISSION_DENIED,
                         "Tenant membership is required",
                         Map.of("reason", "TENANT_MEMBERSHIP_REQUIRED")
                 )))
                 .then();
+        });
     }
 
     private static UUID parseResponseUuid(String value) {

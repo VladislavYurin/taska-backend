@@ -704,6 +704,9 @@ public class TenantConfiguration {
                   TenantServiceGrpc.getListTenantsMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(false, false)),
               java.util.Map.entry(
+                  TenantServiceGrpc.getListAdministrativeTenantsMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, false)),
+              java.util.Map.entry(
                   TenantServiceGrpc.getPauseTenantMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
               java.util.Map.entry(

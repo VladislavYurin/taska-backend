@@ -292,21 +292,6 @@ public final class WebSessionStore {
                                         ((Number) web.get("auth_version")).longValue(),
                                         secret,
                                         now))
-                                .then(
-                                    administrative
-                                        ? db.sql(
-                                                """
-                                                INSERT INTO taska.administrative_session_audit(id,actor_id,tenant_id,session_id,action,result)
-                                                VALUES(:key,:actor,:tenant,:session,'SELECT_TENANT','ISSUED')
-                                                """)
-                                            .bind("key", key)
-                                            .bind("actor", userId)
-                                            .bind("tenant", tenantId)
-                                            .bind("session", session)
-                                            .fetch()
-                                            .rowsUpdated()
-                                            .then()
-                                        : Mono.empty())
                                 .thenReturn(
                                     new Issued(
                                         webSessionId,
@@ -318,7 +303,14 @@ public final class WebSessionStore {
                                         secret.raw(),
                                         expires,
                                         ((Number) web.get("auth_version")).longValue(),
-                                        now, "ADMIN_EMAIL_MFA".equals(web.get("assurance")))));
+                                        now, "ADMIN_EMAIL_MFA".equals(web.get("assurance")))))
+                        .flatMap(issued -> administrative ? db.sql("""
+                            INSERT INTO taska.administrative_session_audit(id,actor_id,tenant_id,session_id,request_key,action,result)
+                            VALUES(:id,:actor,:tenant,:session,:key,'SELECT_TENANT','SELECTED')
+                            """)
+                          .bind("id", UUID.randomUUID()).bind("actor", userId)
+                          .bind("tenant", tenantId).bind("session", issued.sessionId()).bind("key", key)
+                          .fetch().rowsUpdated().thenReturn(issued) : Mono.just(issued));
                   })
               .as(tx::transactional);
         });

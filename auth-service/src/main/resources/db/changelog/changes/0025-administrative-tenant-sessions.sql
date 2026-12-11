@@ -9,6 +9,7 @@ CREATE TABLE taska.administrative_session_audit (
  actor_id uuid NOT NULL REFERENCES taska.users(id),
  tenant_id uuid NOT NULL,
  session_id uuid NOT NULL REFERENCES taska.tenant_sessions(id),
+ request_key uuid NOT NULL,
  action text NOT NULL,
  result text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()

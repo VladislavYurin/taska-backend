@@ -438,7 +438,7 @@ public Mono<Void> administrativeTarget(UUID tenant, UUID user) {
     org.junit.jupiter.api.Assertions.assertTrue(rotated.administrative());
     assertEquals(A, rotated.tenantId());
     assertEquals(
-        1L,
+        2L,
         db.sql("SELECT count(*) FROM taska.administrative_session_audit")
             .map((row, meta) -> row.get(0, Long.class))
             .one()

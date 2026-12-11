@@ -43,9 +43,10 @@ public final class AdministrativeAccess {
 
   public static boolean registeredResource(String rpc, String action, boolean mutation) {
     var route = RpcRoutePolicies.all().get(rpc);
+    boolean directory = Set.of("ru.taska.profile.v1.ProfileService/GetUserDetailsByIds",
+        "ru.taska.profile.v1.ProfileService/GetAvatarDownloadUrl").contains(rpc) && !mutation;
     return route != null
-        && route.tenantRequired()
-        && RESOURCE_SCOPES.contains(route.scope())
+        && (directory || (route.tenantRequired() && RESOURCE_SCOPES.contains(route.scope())))
         && route.action().equals(action)
         && route.mutation() == mutation;
   }
