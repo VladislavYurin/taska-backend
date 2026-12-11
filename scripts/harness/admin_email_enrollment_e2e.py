@@ -92,6 +92,12 @@ class AdminEmailEnrollmentLocal(AdminEmailMfaLocal):
         other_code = self.wait_mail(mailbox, other_password['email'], 1)
         other_session = client.expect('POST', self.mfa + other_login['challengeId'] + '/verify', 200,
                                       {'code': other_code}, self.mutation_headers()).json()
+        e.require(other != actor and other_session['mfaVerified'], 'Recovery actor is not another completed-MFA account')
+        e.require(self.sql('auth_db', "SELECT u.global_role='GLOBAL_ADMIN' AND w.assurance='ADMIN_EMAIL_MFA' "
+                           "AND w.state='ACTIVE' AND w.revoked_at IS NULL FROM taska.users u JOIN taska.web_sessions w "
+                           "ON w.user_id=u.id WHERE u.id='%s' AND w.id='%s'" %
+                           (other, str(uuid.UUID(other_session['sessionId'])))).strip() == 't',
+                  'Recovery actor is not a current MFA administrator')
         web = {'issuer': 'api-gateway', 'token': other_session['accessToken']}
         recovery = self.operator('start', actor, email=new_email, reason='CASE-482 lost email verified admin', **web)
         recovery_code = self.enrollment_code(mailbox, new_email)

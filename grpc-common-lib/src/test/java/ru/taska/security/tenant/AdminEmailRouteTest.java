@@ -54,5 +54,13 @@ class AdminEmailRouteTest {
             .setCredentialId(session);
     assertDoesNotThrow(() -> validate(web));
     assertThrows(StatusRuntimeException.class, () -> validate(web.clone().clearSessionId()));
+    assertThrows(
+        StatusRuntimeException.class, () -> validate(web.clone().setIssuerService("auth-service")));
+    assertThrows(
+        StatusRuntimeException.class,
+        () -> validate(web.clone().setServiceIdentity("taska-operator")));
+    assertThrows(
+        StatusRuntimeException.class,
+        () -> validate(web.clone().setServicePurpose("ADMIN_EMAIL_RECOVERY")));
   }
 }

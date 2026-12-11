@@ -88,6 +88,9 @@ final class RpcMessageClaims {
               && Set.copyOf(c.getScopesList()).equals(Set.of("admin-email:recover"));
       boolean web =
           c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+              && c.getIssuerService().equals("api-gateway")
+              && c.getServiceIdentity().isEmpty()
+              && c.getServicePurpose().isEmpty()
               && c.hasActorUserId()
               && c.hasSessionId()
               && c.getSessionId().equals(c.getCredentialId())
