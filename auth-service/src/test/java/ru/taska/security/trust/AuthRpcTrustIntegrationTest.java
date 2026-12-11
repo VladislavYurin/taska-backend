@@ -276,6 +276,84 @@ class AuthRpcTrustIntegrationTest {
   }
 
   @Test
+  void durableAdministrativeSessionRequiresCurrentRoleMfaAndExactTarget() throws Exception {
+    fixture.edges.add(
+        new ManagedRpcTrust.Edge(
+            "api-gateway",
+            "tenant-service",
+            GET_TENANT,
+            "getTenant",
+            Set.of("WEB_TENANT"),
+            Set.of("read", "write"),
+            "USER",
+            Set.of(),
+            "BOUND",
+            Set.of()));
+    fixture.write();
+    backend = backend();
+    var original =
+        webAdminTargetContext(
+            "tenant-service", "getTenant", AdminGrant.LevelValue.LEVEL_MODIFY, "read");
+    var c =
+        original.toBuilder()
+            .setContext(
+                original.getContext().toBuilder()
+                    .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+                    .setSessionId(session.toString())
+                    .setCredentialId(session.toString()))
+            .build();
+    var policy = new RpcContextSecurity.Policy(true, false);
+    assertFalse(backend.allowed(c, GET_TENANT, policy).block(WAIT));
+    sql("UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='" + actor + "'");
+    sql("UPDATE taska.web_sessions SET assurance='ADMIN_EMAIL_MFA' WHERE id='" + web + "'");
+    assertFalse(backend.allowed(c, GET_TENANT, policy).block(WAIT));
+    sql(
+        "UPDATE taska.tenant_sessions SET administrative=true,membership_version=0 WHERE id='"
+            + session
+            + "'");
+    member = 0;
+    assertTrue(backend.allowed(c, GET_TENANT, policy).block(WAIT));
+    assertTrue(backend.actorFacts(c, GET_TENANT, policy).block(WAIT).getGlobalAdmin());
+    String reserve = "ru.taska.b2b.v1.QuotaAuthorityService/ReserveQuota";
+    fixture.edges.add(
+        new ManagedRpcTrust.Edge(
+            "api-gateway",
+            "tenant-service",
+            reserve,
+            "reserveQuota",
+            Set.of("WEB_TENANT"),
+            Set.of("read", "write"),
+            "USER",
+            Set.of(),
+            "BOUND",
+            Set.of()));
+    fixture.write();
+    backend = backend();
+    var limited =
+        c.toBuilder()
+            .setContext(
+                c.getContext().toBuilder()
+                    .setAction("reserveQuota")
+                    .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_READ))
+            .build();
+    // Native quota receipts use transport mutation=false; semantic writes still require MODIFY.
+    assertFalse(backend.allowed(limited, reserve, policy).block(WAIT));
+    var widened =
+        limited.toBuilder().setContext(limited.getContext().toBuilder().addScopes("write")).build();
+    assertFalse(backend.allowed(widened, reserve, policy).block(WAIT));
+    var foreign =
+        c.toBuilder()
+            .setContext(c.getContext().toBuilder().setTenantId(UUID.randomUUID().toString()))
+            .build();
+    assertFalse(backend.allowed(foreign, GET_TENANT, policy).block(WAIT));
+    sql("UPDATE taska.web_sessions SET assurance='PASSWORD' WHERE id='" + web + "'");
+    assertFalse(backend.allowed(c, GET_TENANT, policy).block(WAIT));
+    sql("UPDATE taska.web_sessions SET assurance='ADMIN_EMAIL_MFA' WHERE id='" + web + "'");
+    sql("UPDATE taska.users SET global_role='USER' WHERE id='" + actor + "'");
+    assertFalse(backend.allowed(c, GET_TENANT, policy).block(WAIT));
+  }
+
+  @Test
   void currentSessionAccountAndMembershipAreRequiredOnEveryReadAndWrite() {
     var c = context();
     assertEquals(true, backend.allowed(c, RPC, POLICY).block(WAIT));

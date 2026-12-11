@@ -454,6 +454,7 @@ service TenantService {
   rpc GetTenantOperation(GetTenantOperationRpcRequest) returns (Operation);
   rpc CreateTenant(CreateTenantRpcRequest) returns (CreateTenantResponse);
   rpc ListTenants(ListTenantsRpcRequest) returns (TenantPage);
+  rpc ListAdministrativeTenants(ListTenantsRpcRequest) returns (TenantPage);
   rpc GetTenant(GetTenantRpcRequest) returns (Tenant);
   // Current owner or trusted GLOBAL_ADMIN only. With the current version,
   // the same name returns the current Tenant without advancing its version.

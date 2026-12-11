@@ -400,4 +400,76 @@ class WebSessionStoreIntegrationTest {
         .verify(WAIT);
     assertNotNull(store.rotate(next.refreshToken(), UUID.randomUUID()).block(WAIT));
   }
+WebSessionStore administrativeStore() {
+    return new WebSessionStore(
+        db,
+        tx,
+        Clock.systemUTC(),
+        new SecureRandom(),
+        Duration.ofHours(8),
+        new WebSessionStore.MembershipAuthority() {
+          public Mono<Long> current(UUID tenant, UUID user) {
+            return Mono.empty();
+          }
+public Mono<Void> administrativeTarget(UUID tenant, UUID user) {
+            return active.contains(tenant) && USER.equals(user)
+                ? Mono.empty()
+                : Mono.error(new DomainException(DomainStatus.NOT_FOUND, "TENANT_NOT_FOUND"));
+          }
+        },
+        receiptKey);
+  }
+
+  @Test
+  void administrativeSelectionHasNoMembershipAndSurvivesRotationAndReplay() {
+    db.sql("UPDATE taska.users SET global_role='GLOBAL_ADMIN',email_verified_at=now() WHERE id=:u")
+        .bind("u", USER)
+        .fetch()
+        .rowsUpdated()
+        .block(WAIT);
+    var admin = administrativeStore();
+    var web = admin.openVerifiedAdmin(USER, 1).block(WAIT);
+    UUID key = UUID.randomUUID();
+    var selected = admin.openTenant(USER, web.webSessionId(), A, key).block(WAIT);
+    org.junit.jupiter.api.Assertions.assertTrue(selected.administrative());
+    assertEquals(0, selected.membershipVersion());
+    assertEquals(selected, admin.openTenant(USER, web.webSessionId(), A, key).block(WAIT));
+    var rotated = admin.rotate(selected.refreshToken(), UUID.randomUUID()).block(WAIT);
+    org.junit.jupiter.api.Assertions.assertTrue(rotated.administrative());
+    assertEquals(A, rotated.tenantId());
+    assertEquals(
+        2L,
+        db.sql("SELECT count(*) FROM taska.administrative_session_audit")
+            .map((row, meta) -> row.get(0, Long.class))
+            .one()
+            .block(WAIT));
+    db.sql("UPDATE taska.users SET global_role='USER' WHERE id=:u")
+        .bind("u", USER)
+        .fetch()
+        .rowsUpdated()
+        .block(WAIT);
+    rejected(admin.rotate(rotated.refreshToken(), UUID.randomUUID()));
+    rejected(admin.openTenant(USER, web.webSessionId(), A, UUID.randomUUID()));
+  }
+
+  @Test
+  void administrativeSelectionRejectsIncompleteMfaAndUnknownTarget() {
+    var web = store.openGlobal(USER, "PASSWORD").block(WAIT);
+    db.sql("UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id=:u")
+        .bind("u", USER)
+        .fetch()
+        .rowsUpdated()
+        .block(WAIT);
+    rejected(administrativeStore().openTenant(USER, web.webSessionId(), A, UUID.randomUUID()));
+    var verified = administrativeStore().openVerifiedAdmin(USER, 1).block(WAIT);
+    rejected(
+        administrativeStore()
+            .openTenant(USER, verified.webSessionId(), UUID.randomUUID(), UUID.randomUUID()));
+    assertEquals(
+        0L,
+        db.sql("SELECT count(*) FROM taska.administrative_session_audit")
+            .map((row, meta) -> row.get(0, Long.class))
+            .one()
+            .block(WAIT));
+  }
 }

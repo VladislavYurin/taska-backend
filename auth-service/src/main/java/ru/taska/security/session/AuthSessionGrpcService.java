@@ -62,7 +62,8 @@ public class AuthSessionGrpcService
             .setRefreshToken(issued.refreshToken())
             .setTokenType(AccessSession.TokenTypeValue.TOKEN_TYPE_Bearer)
             .setExpiresIn(issuer.expiresIn(issued))
-            .setMfaVerified(issued.mfaVerified());
+            .setMfaVerified(issued.mfaVerified())
+            .setAdministrative(issued.administrative());
     if (issued.tenantId() != null) result.setTenantId(issued.tenantId().toString());
     return result.build();
   }

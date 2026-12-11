@@ -720,6 +720,22 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "administrative-access-0024",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0024-administrative-access.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

@@ -37,7 +37,7 @@ Harness объединяет инструкции, доступные инстр
 | События и уведомления | `common-lib`, `kafka-lib`, `notification-service` | атомарность outbox, дедупликация, каналы; [Telegram](../tas-387-telegram-notifications.md), [native delivery](../../notification-service/TENANT-DELIVERY.md) |
 | Метки и watchers | [Native metadata TAS-363](../../issue-service/LABELS-WATCHERS.md), issue/project/auth/root | Scoped FK/RLS, current target/recipients, atomic history/outbox, native RPC и owned E2E |
 | Файлы | `storage-lib`, `auth-service`, `issue-service` | presigned URL, confirm, размер/MIME, доступ и очистка объектов |
-| Администрирование | [admin-service](../../admin-service/README.md) | session-only guards, безопасное чтение, аудит, повтор outbox |
+| Администрирование | [Native GLOBAL_ADMIN](../tas-345-global-administrative-access.md), [admin-service](../../admin-service/README.md) | Current role/MFA, administrative tenant selection, business bypass, честные квоты и аудит; classic admin reads/outbox |
 | MCP | [mcp-server](../../mcp-server/README.md) | schemas, catalog snapshot, scopes, owner isolation, REST dispatch |
 | OAuth AS | `oauth-server`, `auth-service`, `api-gateway`, `mcp-server` | [AS и доверие](../tas-413-oauth-backend.md), discovery, PKCE, consent, revocation |
 | Социальный вход | `oauth-server`, `auth-service`, `api-gateway` | [provider flow](../tas-424-oauth.md), [сценарии](../tas-447-social-sign-in-scenarios.md) |

@@ -175,6 +175,8 @@ public final class GatewayCredentialResolver {
               boolean tenant = "WEB_TENANT".equals(c.get("kind", String.class));
               boolean global = "WEB_GLOBAL".equals(c.get("kind", String.class));
               if (!tenant && !global) return Mono.error(rejected());
+              boolean administrative = Boolean.TRUE.equals(c.get("administrative", Boolean.class));
+              if (administrative && !tenant) return Mono.error(rejected());
               Object rawScopes = c.get("scopes");
               if (!(rawScopes instanceof List<?> supplied) || supplied.isEmpty())
                 return Mono.error(rejected());
@@ -187,7 +189,10 @@ public final class GatewayCredentialResolver {
                 scopes.add(value);
               }
               String memberClaim = c.get("membership_generation", String.class);
-              if (tenant && (memberClaim == null || !memberClaim.matches("[1-9][0-9]*")))
+              if (tenant && !administrative
+                  && (memberClaim == null || !memberClaim.matches("[1-9][0-9]*")))
+                return Mono.error(rejected());
+              if (administrative && memberClaim != null)
                 return Mono.error(rejected());
               UUID company = tenant ? id(c.get("tenant_id", String.class)) : null;
               if (global && c.containsKey("tenant_id")) return Mono.error(rejected());
@@ -209,19 +214,20 @@ public final class GatewayCredentialResolver {
                               : CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL);
               String query =
                   tenant
-                      ? "SELECT s.membership_version,u.global_role,w.assurance FROM"
-                          + " taska.tenant_sessions s JOIN taska.web_sessions w ON"
-                          + " w.id=s.web_session_id AND w.user_id=s.user_id JOIN taska.users u ON"
+                      ? "SELECT s.membership_version,s.administrative,u.global_role,w.assurance"
+                            + " FROM taska.tenant_sessions s JOIN taska.web_sessions w ON"
+                            + " w.id=s.web_session_id AND w.user_id=s.user_id JOIN taska.users u ON"
                           + " u.id=s.user_id WHERE s.id=:sid AND s.user_id=:user AND"
                           + " s.tenant_id=:tenant AND s.revoked_at IS NULL AND s.expires_at>:now"
                           + " AND w.state='ACTIVE' AND w.revoked_at IS NULL AND w.expires_at>:now"
                           + " AND w.auth_version=:version AND u.auth_version=:version AND"
                           + " u.status='ACTIVE'"
-                      : "SELECT 0::bigint AS membership_version,u.global_role,w.assurance FROM"
-                          + " taska.web_sessions w JOIN taska.users u ON u.id=w.user_id WHERE"
-                          + " w.id=:sid AND w.user_id=:user AND w.state='ACTIVE' AND w.revoked_at"
-                          + " IS NULL AND w.expires_at>:now AND w.auth_version=:version AND"
-                          + " u.auth_version=:version AND u.status='ACTIVE'";
+                      : "SELECT 0::bigint AS membership_version,false AS"
+                            + " administrative,u.global_role,w.assurance FROM taska.web_sessions w"
+                            + " JOIN taska.users u ON u.id=w.user_id WHERE w.id=:sid AND"
+                            + " w.user_id=:user AND w.state='ACTIVE' AND w.revoked_at IS NULL AND"
+                            + " w.expires_at>:now AND w.auth_version=:version AND"
+                            + " u.auth_version=:version AND u.status='ACTIVE'";
               var q =
                   db.sql(query)
                       .bind("sid", session)
@@ -234,11 +240,17 @@ public final class GatewayCredentialResolver {
                           new SessionFacts(
                               r.get("membership_version", Long.class),
                               r.get("global_role", String.class),
-                              r.get("assurance", String.class)))
+                              r.get("assurance", String.class),
+                              Boolean.TRUE.equals(r.get("administrative", Boolean.class))))
                   .one()
                   .switchIfEmpty(Mono.error(rejected()))
                   .flatMap(
                       facts -> {
+                        if (facts.administrative() != administrative) return Mono.error(rejected());
+                        if (administrative
+                            && (!"GLOBAL_ADMIN".equals(facts.globalRole())
+                                || !"ADMIN_EMAIL_MFA".equals(facts.assurance())))
+                          return Mono.error(rejected());
                         if ("GLOBAL_ADMIN".equals(facts.globalRole())
                             && !"ADMIN_EMAIL_MFA".equals(facts.assurance()))
                           return Mono.error(new DomainException(DomainStatus.PERMISSION_DENIED, "MFA_REQUIRED",
@@ -275,6 +287,23 @@ public final class GatewayCredentialResolver {
                         }
                         if (!tenant)
                           return profile(user, binding.addAllScopes(scopes).build(), null);
+                        if (administrative) {
+                          var selected =
+                              binding
+                                  .setTenantId(company.toString())
+                                  .setAdministrativeScope(
+                                      AdminScope.newBuilder()
+                                          .setKind(AdminScope.KindValue.KIND_TENANT_SET)
+                                          .addTenantIds(company.toString()))
+                                  .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY)
+                                  .addAllScopes(scopes)
+                                  .build();
+                          if (!ru.taska.security.tenant.AdministrativeAccess.selectedWeb(selected))
+                            return Mono.error(rejected());
+                          return memberships
+                              .administrativeTarget(company, user)
+                              .then(profile(user, selected, null));
+                        }
                         long claimed = Long.parseLong(memberClaim);
                         if (!facts.membershipGeneration().equals(claimed))
                           return Mono.error(rejected());
@@ -332,7 +361,7 @@ public final class GatewayCredentialResolver {
     return Set.of("getTenant", "getProjectDeletion").contains(action) ? "read" : "write";
   }
 
-  private record SessionFacts(Long membershipGeneration, String globalRole, String assurance) {}
+  private record SessionFacts(Long membershipGeneration, String globalRole, String assurance, boolean administrative) {}
 
   private Mono<GatewayCredential> profile(UUID user, TrustedTenantContext binding, String token) {
     return users

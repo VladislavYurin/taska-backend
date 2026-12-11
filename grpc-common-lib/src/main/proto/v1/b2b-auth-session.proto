@@ -17,6 +17,7 @@ message AccessSession {
   TokenTypeValue token_type = 6;
   int64 expires_in = 7;
   bool mfa_verified = 8;
+  bool administrative = 9;
 }
 message PasswordLoginRequest { string email = 1; string password = 2; }
 message MfaChallenge {

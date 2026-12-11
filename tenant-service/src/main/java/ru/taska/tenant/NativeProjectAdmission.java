@@ -98,7 +98,7 @@ public final class NativeProjectAdmission implements ProjectQuotaStore.Policy {
     }
     if (command == ProjectQuotaStore.Command.RESERVE_NEW)
       return facts
-          .current("write")
+          .currentAdministrative("write")
           .flatMap(
               f ->
                   facts
@@ -106,13 +106,16 @@ public final class NativeProjectAdmission implements ProjectQuotaStore.Policy {
                       .map(d -> grant(d.businessBypass())));
     if (command == ProjectQuotaStore.Command.REPLAY || command == ProjectQuotaStore.Command.COMMIT)
       return facts
-          .current("write")
+          .currentAdministrative("write")
           .flatMap(
               f ->
                   accepted(c, operation, true, command == ProjectQuotaStore.Command.COMMIT)
                       .then(facts.acceptedCreation(f, operation))
                       .map(d -> grant(d.businessBypass())));
-    return Mono.zip(facts.actor(c), reads.actorMembership(c))
+    return Mono.zip(facts.actor(c), ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claim)
+                ? reads.memberships(
+                    UUID.fromString(c.tenantId()), java.util.List.of(UUID.fromString(c.actorId())))
+                : reads.actorMembership(c))
         .flatMap(
             primary -> {
               var m = primary.getT2();

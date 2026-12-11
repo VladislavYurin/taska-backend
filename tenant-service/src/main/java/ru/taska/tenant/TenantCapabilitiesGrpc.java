@@ -12,6 +12,12 @@ import ru.taska.security.tenant.RpcContextBridge;
 public class TenantCapabilitiesGrpc
     extends ReactorTenantCapabilitiesServiceGrpc.TenantCapabilitiesServiceImplBase {
   private final ObjectProvider<TenantCapabilities> capabilities;
+  @org.springframework.beans.factory.annotation.Autowired
+  private AdministrativeRequestAudit audit;
+
+  private <T> Mono<T> audited(Mono<T> work) {
+    return audit == null ? work : audit.record(work);
+  }
 
   public TenantCapabilitiesGrpc(ObjectProvider<TenantCapabilities> capabilities) {
     this.capabilities = capabilities;
@@ -20,7 +26,7 @@ public class TenantCapabilitiesGrpc
   @Override
   public Mono<Capabilities> getTenantCapabilities(Mono<GetTenantCapabilitiesRpcRequest> request) {
     return RpcContextBridge.inbound(
-            request.flatMap(
+            audited(request.flatMap(
                 r -> {
                   var service = capabilities.getIfAvailable();
                   return service == null
@@ -28,7 +34,7 @@ public class TenantCapabilitiesGrpc
                           new DomainException(
                               DomainStatus.UNAVAILABLE, "Current capability sources unavailable"))
                       : service.get(r.getTenantId());
-                }))
+                })))
         .onErrorMap(DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
   }

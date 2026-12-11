@@ -81,6 +81,11 @@ public class TenantRegistryClient implements AutoCloseable {
   }
 
   public Mono<TenantPageDto> listTenants(String cursor, int limit, GatewayContext context) {
+    return listTenants(cursor, limit, context, false);
+  }
+
+  public Mono<TenantPageDto> listTenants(
+      String cursor, int limit, GatewayContext context, boolean administrative) {
     return Mono.defer(
             () -> {
               var guard = security.getIfAvailable();
@@ -97,18 +102,23 @@ public class TenantRegistryClient implements AutoCloseable {
               var request =
                   ListTenantsRpcRequest.newBuilder()
                       .setContext(
-                          guard.delegate(parent, "tenant-service", "listTenants", LIST_SCOPES))
+                          guard.delegate(parent, "tenant-service", administrative ? "listAdministrativeTenants" : "listTenants", LIST_SCOPES))
                       .setPage(page)
                       .build();
               String rpc =
-                  ru.taska.api.b2b.v1.TenantServiceGrpc.getListTenantsMethod().getFullMethodName();
+                  administrative
+                      ? ru.taska.api.b2b.v1.TenantServiceGrpc.getListAdministrativeTenantsMethod()
+                          .getFullMethodName()
+                      : ru.taska.api.b2b.v1.TenantServiceGrpc.getListTenantsMethod().getFullMethodName();
               return signedCall(
                       guard,
                       parent,
                       request,
                       rpc,
                       new RpcContextSecurity.Policy(false, false),
-                      headers -> stub(headers).listTenants(request))
+                      headers -> administrative
+                              ? stub(headers).listAdministrativeTenants(request)
+                              : stub(headers).listTenants(request))
                   .map(result -> toRestPage(result, limit));
             })
         .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());

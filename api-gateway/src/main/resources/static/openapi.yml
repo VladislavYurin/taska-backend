@@ -5980,6 +5980,44 @@ paths:
         '503': {$ref: '#/components/responses/ErrorResponse'}
         default: {$ref: '#/components/responses/ErrorResponse'}
 
+  /api/v1/admin/tenants:
+    get:
+      operationId: listAdministrativeTenants
+      tags: [tenant]
+      summary: List companies for the current global administrator
+      description: >-
+        Current GLOBAL_ADMIN with completed email MFA and WEB_GLOBAL session only.
+        Reads company metadata without membership. No caller membership is fabricated.
+        Keyset order (createdAt,id), excludes DELETED. Every successful page is audited.
+      x-pat-scope: session
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema: {type: string, minLength: 1, maxLength: 2048}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Current active memberships, with no shared cache.
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantPageDto'
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+        default: {$ref: '#/components/responses/ErrorResponse'}
+
   /api/v1/tenants/{tenantId}/pause:
     put:
       operationId: pauseTenant
@@ -7869,6 +7907,9 @@ components:
           maximum: 900
         mfaVerified:
           type: boolean
+        administrative:
+          type: boolean
+          description: Explicit administrative tenant session without company membership. Requires current GLOBAL_ADMIN and completed MFA.
       required:
       - sessionId
       - userId
@@ -8863,7 +8904,7 @@ components:
         actorUserId: {type: string, format: uuid}
         policyVersion: {type: string, minLength: 1, maxLength: 100}
         entitlementVersion: {type: string, pattern: '^[1-9][0-9]*$'}
-        membershipVersion: {type: string, pattern: '^[1-9][0-9]*$'}
+        membershipVersion: {type: string, pattern: '^(0|[1-9][0-9]{0,18})$', description: "0 for an administrative session without caller membership; otherwise the actual membership version."}
         flagVersion: {type: string, minLength: 1, maxLength: 100, description: Opaque hash of the complete versioned public configuration; never a maximum per-key version.}
         evaluatedAt: {type: string, format: date-time}
         effectiveAt: {type: string, format: date-time}

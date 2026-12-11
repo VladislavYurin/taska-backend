@@ -70,7 +70,9 @@ public final class ProjectOwnerPolicy implements ProjectQuotaOwner.Policy {
           .then(use == ProjectQuotaOwner.Use.OPEN ? activeCompany(c, operation) : Mono.empty());
     }
     if (!c.scopes().contains("write") && !c.scopes().contains("read")) return Mono.error(denied());
-    return Mono.zip(facts.actor(c), reads.actorMembership(c))
+    return Mono.zip(facts.actor(c), (ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claim)
+                          ? reads.memberships(UUID.fromString(c.tenantId()), java.util.List.of(UUID.fromString(c.actorId())))
+                          : reads.actorMembership(c)))
         .flatMap(
             primary -> {
               var member = primary.getT2();

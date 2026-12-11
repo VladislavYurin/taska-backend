@@ -524,6 +524,25 @@ class SeatQuotaIntegrationTest {
   }
 
   @Test
+  void administrativeInvitationAdmissionCountsReservationBeyondLimitWithoutWideningOrdinaryAdmission() {
+    limit.set(1);
+    UUID invitation = UUID.randomUUID();
+    assertThrows(DomainException.class, () -> as(A, store.admitInvitation(A,
+        (db, reserve) -> reserve.reserve(invitation, NOW.plusSeconds(600)))).block(WAIT));
+    var first = as(A, store.admitInvitation(A, true,
+        (db, reserve) -> reserve.reserve(invitation, NOW.plusSeconds(600)))).block(WAIT);
+    var replay = as(A, store.admitInvitation(A, true,
+        (db, reserve) -> reserve.reserve(invitation, NOW.plusSeconds(600)))).block(WAIT);
+    assertEquals(first.id(), replay.id());
+    assertEquals("1", usage(A).getUsed());
+    assertEquals("1", usage(A).getReserved());
+    assertEquals("1", usage(A).getLimit());
+    assertThrows(DomainException.class, () -> as(A, store.admitInvitation(A,
+        (db, reserve) -> reserve.reserve(UUID.randomUUID(), NOW.plusSeconds(600)))).block(WAIT));
+    assertEquals("0", usage(B).getReserved());
+  }
+
+  @Test
   void explicitScopedBypassStillCountsRealUsageAndOrdinaryRetryCannotBypass() {
     limit.set(1);
     assertThrows(DomainException.class, () -> reserve(A, UUID.randomUUID()));

@@ -974,6 +974,105 @@ class TenantMembershipIntegrationTest {
   }
 
   @Test
+  void administrativeCatalogRequiresPrimaryMfaAndDoesNotInventMembership() {
+    var identities = org.mockito.Mockito.mock(ru.taska.security.tenant.RpcTrustBackend.class);
+    var facts =
+        new java.util.concurrent.atomic.AtomicReference<>(
+            ru.taska.api.b2b.v1.RpcActorFacts.newBuilder()
+                .setActorUserId(FOREIGN.toString())
+                .setActorGeneration("3")
+                .setGlobalAdmin(true)
+                .setWebMfa(true)
+                .build());
+    org.mockito.Mockito.when(
+            identities.actorFacts(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any()))
+        .thenAnswer(call -> Mono.just(facts.get()));
+    var lists =
+        new TenantListService(
+            raw,
+            TransactionalOperator.create(new R2dbcTransactionManager(pool)),
+            cursor,
+            identities);
+    var claims =
+        globalList(FOREIGN, id(779).toString()).toBuilder()
+            .setAction("listAdministrativeTenants")
+            .build();
+    var request =
+        ListTenantsRpcRequest.newBuilder().setPage(PageRequest.newBuilder().setLimit(1)).build();
+    var first = as(claims, lists.list(request)).block(WAIT);
+    assertEquals(1, first.getItemsCount());
+    assertFalse(first.getItems(0).hasMembership());
+    assertTrue(first.hasNextCursor());
+    var second =
+        as(
+                claims,
+                lists.list(
+                    request.toBuilder()
+                        .setPage(request.getPage().toBuilder().setCursor(first.getNextCursor()))
+                        .build()))
+            .block(WAIT);
+    assertNotEquals(first.getItems(0).getId(), second.getItems(0).getId());
+    facts.set(facts.get().toBuilder().setWebMfa(false).build());
+    rejects(DomainStatus.PERMISSION_DENIED, as(claims, lists.list(request)));
+    facts.set(facts.get().toBuilder().setWebMfa(true).setGlobalAdmin(false).build());
+    rejects(DomainStatus.PERMISSION_DENIED, as(claims, lists.list(request)));
+  }
+
+  @Test
+  void selectedAdministratorCanManageMembersWithoutBecomingOne() {
+    var selected =
+        writer(FOREIGN, A, "1", "setTenantMemberRole").toBuilder()
+            .clearMembershipGeneration()
+            .setCredentialId(human(FOREIGN, A, "1", "writer-" + FOREIGN).getSessionId())
+            .setAdministrativeScope(
+                ru.taska.api.b2b.v1.AdminScope.newBuilder()
+                    .setKind(ru.taska.api.b2b.v1.AdminScope.KindValue.KIND_TENANT_SET)
+                    .addTenantIds(A.toString()))
+            .setAdministrativeLevel(ru.taska.api.b2b.v1.AdminGrant.LevelValue.LEVEL_MODIFY)
+            .build();
+    var membership = get(A, SHARED).block(WAIT);
+    var changed =
+        role(
+                selected,
+                SHARED,
+                "ROLE_TENANT_ADMIN",
+                membership.getVersion(),
+                UUID.randomUUID().toString())
+            .block(WAIT);
+    assertEquals(Membership.RoleValue.ROLE_TENANT_ADMIN, changed.getRole());
+    rejects(
+        DomainStatus.ABORTED,
+        role(
+            selected,
+            SHARED,
+            "ROLE_MEMBER",
+            membership.getVersion(),
+            UUID.randomUUID().toString()));
+    rejects(
+        DomainStatus.PERMISSION_DENIED,
+        role(
+            selected.toBuilder().clearAdministrativeScope().clearAdministrativeLevel().build(),
+            SHARED,
+            "ROLE_MEMBER",
+            changed.getVersion(),
+            UUID.randomUUID().toString()));
+    var listed =
+        as(
+                selected.toBuilder().setAction("listTenantMembers").build(),
+                service.list(
+                    ListTenantMembersRpcRequest.newBuilder().setTenantId(A.toString()).build()))
+            .block(WAIT);
+    assertTrue(
+        listed.getItemsList().stream().noneMatch(m -> m.getUserId().equals(FOREIGN.toString())));
+    rejects(
+        DomainStatus.FAILED_PRECONDITION,
+        role(selected, OWNER, "ROLE_MEMBER", "1", UUID.randomUUID().toString()));
+  }
+
+  @Test
   void listTenantsIsActorScopedKeysetPagedAndImmediatelyReflectsRename() {
     UUID listActor = UUID.randomUUID();
     assertEquals(

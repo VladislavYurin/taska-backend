@@ -1,6 +1,4 @@
 package ru.taska.tenant;
-
-import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -19,7 +17,9 @@ import ru.taska.exception.DomainStatus;
 import ru.taska.security.tenant.RpcContextBridge;
 import ru.taska.security.tenant.VerifiedTenantContext;
 
-/** Fresh actor-scoped tenant metadata read through the dedicated RLS-protected database function. */
+/**
+ * Fresh actor-scoped tenant metadata read through the dedicated RLS-protected database function.
+ */
 final class TenantListService {
   private static final int DEFAULT_LIMIT = 50;
   private static final int MAX_LIMIT = 100;
@@ -27,6 +27,17 @@ final class TenantListService {
   private final DatabaseClient database;
   private final TransactionalOperator transactions;
   private final MembershipCursor cursors;
+
+  private ru.taska.security.tenant.RpcTrustBackend identities;
+
+  TenantListService(
+      DatabaseClient db,
+      TransactionalOperator tx,
+      MembershipCursor cursors,
+      ru.taska.security.tenant.RpcTrustBackend identities) {
+    this(db, tx, cursors);
+    this.identities = identities;
+  }
 
   TenantListService(
       DatabaseClient database, TransactionalOperator transactions, MembershipCursor cursors) {
@@ -43,7 +54,8 @@ final class TenantListService {
         .flatMap(
             verified -> {
               TrustedTenantContext claims = RpcContextBridge.details(verified).getContext();
-              if (!"listTenants".equals(verified.action())
+              boolean administrative = "listAdministrativeTenants".equals(verified.action());
+              if (!(administrative || "listTenants".equals(verified.action()))
                   || verified.actorId() == null
                   || verified.tenantId() != null
                   || claims.hasTenantId()
@@ -69,20 +81,46 @@ final class TenantListService {
               cursors.requireConfigured();
               UUID actor = TenantRegistryService.uuid(verified.actorId());
               long actorGeneration = Long.parseLong(claims.getActorGeneration());
-              String binding = binding(verified, claims, limit);
+              String binding = binding(verified, claims, limit)+ (administrative ? ":admin" : "");
               MembershipCursor.Position position =
                   page.hasCursor() ? cursors.decode(page.getCursor(), binding) : null;
               if (position != null && position.generation() != actorGeneration)
                 return Mono.error(
                     TenantRegistryService.fail(DomainStatus.INVALID_ARGUMENT, "VALIDATION_FAILED"));
 
-              return transactions.transactional(
+              Mono<Void> authorization =
+                  administrative
+                      ? (identities == null
+                          ? Mono.error(
+                              TenantRegistryService.fail(
+                                  DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"))
+                          : identities
+                              .actorFacts(
+                                  RpcContextBridge.details(verified),
+                                  "ru.taska.b2b.v1.TenantService/ListAdministrativeTenants",
+                                  new ru.taska.security.tenant.RpcContextSecurity.Policy(
+                                      false, false))
+                              .doOnNext(
+                                  f -> {
+                                    if (!f.getGlobalAdmin()
+                                        || !f.getWebMfa()
+                                        || !f.getActorUserId().equals(verified.actorId())
+                                        || !f.getActorGeneration()
+                                            .equals(claims.getActorGeneration()))
+                                      throw TenantRegistryService.fail(
+                                          DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED");
+                                  })
+                              .then())
+                      : Mono.empty();
+              return authorization.then(
+                  transactions.transactional(
                   database
                       .sql("SELECT set_config('app.actor_id',:actor,true)")
                       .bind("actor", actor.toString())
                       .fetch()
                       .one()
-                      .then(fetch(actor, position, binding, actorGeneration, limit)));
+                      .then(fetch(actor, position, binding, actorGeneration, limit,
+                                  administrative))));
             });
   }
 
@@ -91,15 +129,19 @@ final class TenantListService {
       MembershipCursor.Position position,
       String binding,
       long actorGeneration,
-      int limit) {
+      int limit,
+      boolean administrative) {
     var query =
         database
             .sql(
                 "SELECT id,name,owner_id,lifecycle,created_at,version,owner_version,"
                     + "plan_version_id,creation_operation_id,creation_kind,"
                     + "creation_closure_reason,creation_closed_at,creation_deadline_at,"
-                    + "pending_first_payment,actor_membership_role,actor_membership_status,"
-                    + "actor_membership_version,independent_restrictions,restriction_version FROM taska.list_tenants_for_actor("
+                    + "pending_first_payment,actor_membership_role,actor_membership_status,actor_membership_version,independent_restrictions,restriction_version"
+                    + " FROM taska."
+                    + (administrative
+                        ? "list_tenants_for_administrator("
+                        : "list_tenants_for_actor(")
                     + ":actor,:after_created_at,:after_tenant_id,:fetch_limit)")
             .bind("actor", actor)
             .bind("fetch_limit", limit + 1);
@@ -133,7 +175,9 @@ final class TenantListService {
     var result = TenantPage.newBuilder();
     int visible = Math.min(limit, rows.size());
     for (Map<String, Object> row : rows.subList(0, visible))
-      result.addItems(TenantRegistryService.withCaller(row, actor));
+      result.addItems(row.get("actor_membership_role") == null
+              ? TenantRegistryService.tenant(row)
+              : TenantRegistryService.withCaller(row, actor));
     if (rows.size() > limit) {
       var last = rows.get(limit - 1);
       result.setNextCursor(

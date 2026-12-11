@@ -42,7 +42,8 @@ public final class TenantMembershipMutationService {
       long expected,
       byte[] hash,
       boolean leave,
-      String actorGeneration) {}
+      String actorGeneration,
+      boolean administrative) {}
 
   private final SeatQuotaStore seats;
 
@@ -169,6 +170,8 @@ public final class TenantMembershipMutationService {
                         || !action.equals(verified.action()))
                       throw TenantRegistryService.fail(
                           DomainStatus.PERMISSION_DENIED, "TENANT_MISMATCH");
+                    boolean administrative =
+                        !leave && ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims);
                     boolean credential =
                         switch (claims.getCredentialKind()) {
                           case CREDENTIAL_KIND_WEB_TENANT ->
@@ -181,8 +184,9 @@ public final class TenantMembershipMutationService {
                         || verified.actorId() == null
                         || !verified.scopes().contains("write")
                         || claims.getActorGeneration().isBlank()
-                        || !claims.hasMembershipGeneration()
-                        || claims.getMembershipGeneration().isBlank())
+                        || (!administrative
+                            && (!claims.hasMembershipGeneration()
+                        || claims.getMembershipGeneration().isBlank())))
                       throw TenantRegistryService.fail(
                           DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED");
                     if (!leave && !mutation.hasExpectedVersion())
@@ -232,7 +236,8 @@ public final class TenantMembershipMutationService {
                         expected,
                         hash,
                         leave,
-                        claims.getMembershipGeneration());
+                        claims.getMembershipGeneration(),
+                        administrative);
                   });
         });
   }
@@ -254,26 +259,31 @@ public final class TenantMembershipMutationService {
                 return Mono.error(
                     TenantRegistryService.fail(DomainStatus.FAILED_PRECONDITION, "INVALID_STATE"));
               UUID owner = (UUID) tenant.get("owner_id");
-              Mono<Result> fresh =
-                  member(db, c.tenant(), c.actor())
+              Mono<Void> authorized =
+                  c.administrative()
+                      ? Mono.empty()
+                      : member(db, c.tenant(), c.actor())
                       .switchIfEmpty(
                           Mono.error(
                               TenantRegistryService.fail(
                                   DomainStatus.NOT_FOUND, "TENANT_NOT_FOUND")))
-                      .flatMap(
+                      .doOnNext(
                           actor -> {
                             if (!"ACTIVE".equals(actor.get("status")))
-                              return Mono.error(
-                                  TenantRegistryService.fail(
-                                      DomainStatus.PERMISSION_DENIED, "MEMBERSHIP_INACTIVE"));
+                              throw TenantRegistryService.fail(
+                                      DomainStatus.PERMISSION_DENIED, "MEMBERSHIP_INACTIVE");
                             if (!actor.get("version").toString().equals(c.actorGeneration()))
-                              return Mono.error(
-                                  TenantRegistryService.fail(
-                                      DomainStatus.UNAUTHENTICATED, "TOKEN_REVOKED"));
+                              throw TenantRegistryService.fail(
+                                      DomainStatus.UNAUTHENTICATED, "TOKEN_REVOKED");
                             if (!c.leave() && !"TENANT_ADMIN".equals(actor.get("role")))
-                              return Mono.error(
-                                  TenantRegistryService.fail(
-                                      DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED"));
+                              throw TenantRegistryService.fail(
+                                      DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED");
+                              })
+                          .then();
+                            Mono<Result> fresh =
+                  authorized.then(
+                      Mono.defer(
+                          () -> {
                             Mono<Result> previous = c.leave() ? Mono.empty() : replay(db, c, owner);
                             return previous.switchIfEmpty(
                                 member(db, c.tenant(), c.target())
@@ -282,7 +292,7 @@ public final class TenantMembershipMutationService {
                                             TenantRegistryService.fail(
                                                 DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")))
                                     .flatMap(target -> change(db, c, target, owner)));
-                          });
+                          }));
               // A successful self-leave revokes the actor's membership generation. The same signed
               // request can only retrieve its own saved receipt; it cannot perform another
               // mutation.
@@ -415,12 +425,11 @@ public final class TenantMembershipMutationService {
               changed
                   ? db.sql(
                           "UPDATE taska.tenant_memberships SET role=:role,status=:status,"
-                              + " version=version+1,"
-                              + " suspended_at=CASE WHEN :suspended THEN :now WHEN :active THEN NULL"
-                              + " ELSE suspended_at END,"
-                              + " removed_at=CASE WHEN :removed THEN :now ELSE removed_at END"
-                              + " WHERE tenant_id=:tenant AND user_id=:target"
-                              + " RETURNING tenant_id,user_id,role,status,version")
+                              + " version=version+1, suspended_at=CASE WHEN :suspended THEN :now"
+                              + " WHEN :active THEN NULL ELSE suspended_at END, removed_at=CASE"
+                              + " WHEN :removed THEN :now ELSE removed_at END WHERE"
+                              + " tenant_id=:tenant AND user_id=:target RETURNING"
+                              + " tenant_id,user_id,role,status,version")
                       .bind("role", newRole)
                       .bind("status", newStatus)
                       .bind("suspended", "SUSPENDED".equals(newStatus))
@@ -455,10 +464,10 @@ public final class TenantMembershipMutationService {
                                             + "(:id,:tenant,'MEMBERSHIP',:target,:version,'TenantMembershipChanged',2,"
                                             + "jsonb_build_object('tenantId',:tenant::text,'userId',:target::text,"
                                             + "'actorId',:actor::text,'role',:role,'status',:status,'result','SUCCEEDED',"
-                                            + "'previousVersion',:previousVersion,"
-                                            + "'revokedAt',CASE WHEN :revokesAccess"
-                                            + " THEN to_jsonb(:now::timestamptz) ELSE NULL END,"
-                                            + "'cleanupScopes',CAST(:cleanupScopes AS jsonb)),"
+                                            + "'previousVersion',:previousVersion,'revokedAt',CASE"
+                                            + " WHEN :revokesAccess THEN"
+                                            + " to_jsonb(:now::timestamptz) ELSE NULL"
+                                            + " END,'cleanupScopes',CAST(:cleanupScopes AS jsonb)),"
                                             + ":operation,'NEW',:now)")
                                     .bind("id", UUID.randomUUID())
                                     .bind("tenant", c.tenant())
@@ -547,7 +556,9 @@ public final class TenantMembershipMutationService {
         .collect(java.util.stream.Collectors.joining(",", "[", "]"));
   }
 
-  /** Keeps the SEAT projection identical to the authoritative membership rows in this transaction. */
+  /**
+   * Keeps the SEAT projection identical to the authoritative membership rows in this transaction.
+   */
   private static Mono<Void> refreshSeatUsage(DatabaseClient db, UUID tenant, Instant now) {
     return db.sql(
             "INSERT INTO taska.quota_counters(tenant_id,resource,scope_id)"

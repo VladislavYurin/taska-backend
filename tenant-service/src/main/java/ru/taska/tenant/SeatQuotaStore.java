@@ -148,13 +148,22 @@ public final class SeatQuotaStore {
   /** Объединяет проверку приглашения, резерв и запись доставки на одном соединении. */
   <T> Mono<T> admitInvitation(
       UUID tenant, BiFunction<DatabaseClient, InvitationReservation, Mono<T>> work) {
+    return admitInvitation(tenant, false, work);
+  }
+
+  <T> Mono<T> admitInvitation(
+      UUID tenant,
+      boolean administrative,
+      BiFunction<DatabaseClient, InvitationReservation, Mono<T>> work) {
     return terms(tenant).flatMap(
         terms -> transactions.execute(
             db -> lock(db, tenant).then(Mono.defer(() -> {
-              // Резерв привязан к UUID приглашения. Ключ запроса хранится с актором
-              // в той же транзакции, чтобы одинаковые ключи разных администраторов были независимы.
-              InvitationReservation reserve =
-                  (invitation, expiry) -> reserveLocked(db, tenant, new Grant(false), terms,
+              // Резерв привязан к UUID приглашения. Ключ запроса хранится с
+                                      // актором
+                                      // в той же транзакции, чтобы одинаковые ключи разных
+                                      // администраторов были независимы.
+                                      InvitationReservation reserve =
+                  (invitation, expiry) -> reserveLocked(db, tenant, new Grant(administrative), terms,
                       invitation, invitation, expiry.truncatedTo(ChronoUnit.MICROS));
               return work.apply(db, reserve);
             }))));
@@ -290,11 +299,10 @@ public final class SeatQuotaStore {
                                   Mono.defer(
                                       () ->
                                           db.sql(
-                                                  "UPDATE taska.quota_reservations"
-                                                      + " SET state='COMMITTED',resource_id=:member,committed_at=:now,version=version+1"
-                                                      + " WHERE tenant_id=:t AND"
-                                                      + " id=:id AND state='ACTIVE'"
-                                                      + " AND fence=:fence AND"
+                                                  "UPDATE taska.quota_reservations SET"
+                                                      + " state='COMMITTED',resource_id=:member,committed_at=:now,version=version+1"
+                                                      + " WHERE tenant_id=:t AND id=:id AND"
+                                                      + " state='ACTIVE' AND fence=:fence AND"
                                                       + " expires_at>:now")
                                               .bind("member", member)
                                               .bind("now", offset(clock.instant()))
@@ -665,6 +673,19 @@ public final class SeatQuotaStore {
   }
 
   private Mono<Void> reader(DatabaseClient db, UUID tenant, String actor) {
+    return VerifiedTenantContext.current()
+        .flatMap(
+            c -> {
+              var claims = ru.taska.security.tenant.RpcContextBridge.details(c).getContext();
+              if (tenant.toString().equals(c.tenantId())
+                  && actor.equals(c.actorId())
+                  && ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims)
+                  && c.scopes().contains("read")) return Mono.empty();
+              return memberReader(db, tenant, actor);
+            });
+  }
+
+  private Mono<Void> memberReader(DatabaseClient db, UUID tenant, String actor) {
     return db.sql(
             "SELECT user_id FROM taska.tenant_memberships WHERE tenant_id=:t AND user_id=:actor AND"
                 + " status='ACTIVE'")
