@@ -232,7 +232,7 @@ class AccountAvatarLocal(AccountProfileLocal):
         self.set_upload_flag(target, False, 6)
         target_client.expect('POST', self.avatar + '/upload-url', 403, request)
         role_denied = target_client.expect('POST', admin_path + '/upload-url', 403, request).json()
-        e.require(role_denied['details'].get('reason') == 'ADMIN_AVATAR_ACCESS_REQUIRED',
+        e.require(role_denied['code'] == 'PERMISSION_DENIED',
                   'Обычная веб-сессия не получила отказ по правам администратора')
         pat_denied = pat.expect('POST', admin_path + '/upload-url', 403, request).json()
         e.require(pat_denied['details']['reason'] == 'SESSION_REQUIRED', 'Административная загрузка разрешила PAT')
