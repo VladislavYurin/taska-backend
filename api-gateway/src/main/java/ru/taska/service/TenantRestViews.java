@@ -18,7 +18,7 @@ public final class TenantRestViews {
           Map.entry(
               "AccessSession",
               "session_id user_id tenant_id access_token refresh_token token_type expires_in"
-                  + " mfa_verified"),
+                  + " mfa_verified administrative"),
           Map.entry("MfaChallenge", "challenge_id purpose expires_at delivery masked_destination retry_after_seconds"),
           Map.entry("CreateTenantResponse", "tenant operation"),
           Map.entry(

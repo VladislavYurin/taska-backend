@@ -361,6 +361,7 @@ message AccessSession {
   TokenTypeValue token_type = 6;
   int64 expires_in = 7;
   bool mfa_verified = 8;
+  bool administrative = 9;
 }
 
 message PasswordLoginRequest {
@@ -1620,6 +1621,7 @@ service EntitlementService { rpc GetEntitlementSnapshot(GetEntitlementSnapshotRe
 service TenantService {
   rpc CreateTenant(CreateTenantRpcRequest) returns (CreateTenantResponse);
   rpc ListTenants(ListTenantsRpcRequest) returns (TenantPage);
+  rpc ListAdministrativeTenants(ListTenantsRpcRequest) returns (TenantPage);
   rpc GetTenant(GetTenantRpcRequest) returns (Tenant);
   // Current owner or trusted GLOBAL_ADMIN only. With the current version,
   // the same name returns the current Tenant without advancing its version.

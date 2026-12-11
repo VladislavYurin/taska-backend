@@ -95,6 +95,43 @@ paths:
       parameters:
       - $ref: '#/components/parameters/Cursor'
       - $ref: '#/components/parameters/Limit'
+  /api/v1/admin/tenants:
+    get:
+      operationId: listAdministrativeTenants
+      summary: List companies for the current global administrator
+      description: |
+        Current GLOBAL_ADMIN with completed email MFA and WEB_GLOBAL session only.
+        Reads company metadata without membership. No caller membership is fabricated.
+        Keyset order (createdAt,id), excludes DELETED. Every successful page is audited.
+      tags:
+      - Tenant
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas:
+      - TAS-345
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantPage'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '429':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+      security:
+      - bearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
   /api/v1/tenants/{tenantId}:
     get:
       operationId: getTenant
@@ -5168,6 +5205,9 @@ components:
           maximum: 900
         mfaVerified:
           type: boolean
+        administrative:
+          type: boolean
+          description: Current GLOBAL_ADMIN with completed MFA; selected tenant without membership.
       required:
       - sessionId
       - userId

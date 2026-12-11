@@ -135,7 +135,10 @@ public final class TenantCreationLifecycle {
                                 lock(db, tenant)
                                     .flatMap(
                                         row ->
-                                            owner(db, tenant, actor, row)
+                                            (ru.taska.security.tenant.AdministrativeAccess
+                                                        .selectedWeb(claims)
+                                                    ? Mono.<Void>empty()
+                                                    : owner(db, tenant, actor, row))
                                                 .then(
                                                     receipt(
                                                         db,

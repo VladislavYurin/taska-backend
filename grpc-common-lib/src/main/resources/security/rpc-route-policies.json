@@ -1091,6 +1091,15 @@
       "requestClass": "ru.taska.api.b2b.v1.ListTenantsRpcRequest"
     },
     {
+      "rpc": "ru.taska.b2b.v1.TenantService/ListAdministrativeTenants",
+      "audience": "tenant-service",
+      "scope": "GLOBAL_TENANT_LIST",
+      "tenantRequired": false,
+      "mutation": false,
+      "action": "listAdministrativeTenants",
+      "requestClass": "ru.taska.api.b2b.v1.ListTenantsRpcRequest"
+    },
+    {
       "rpc": "ru.taska.b2b.v1.TenantService/RenameTenant",
       "audience": "tenant-service",
       "scope": "TENANT_OWNER_OR_ADMIN",

@@ -38,7 +38,8 @@ final class RpcMessageClaims {
     if (route.scope().equals("TENANT_OWNER_OR_ADMIN")) {
       if (hasAdministrativeClaims(c)) {
         var scope = c.getAdministrativeScope();
-        if (c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+        if ((c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+            && c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
             || !c.hasTenantId()
             || c.hasGrantId()
             || c.hasGrantGeneration()

@@ -140,12 +140,16 @@ public final class TenantProvisioning {
                                 db.sql(
                                         """
                                         SELECT o.* FROM taska.tenant_operations o JOIN taska.tenants t ON t.id=o.tenant_id
-                                        JOIN taska.tenant_memberships m ON m.tenant_id=t.id AND m.user_id=:actor
-                                        WHERE o.tenant_id=:tenant AND o.id=:id AND o.actor_id=:actor AND m.status='ACTIVE' AND t.lifecycle<>'DELETED'
+                                        LEFT JOIN taska.tenant_memberships m ON m.tenant_id=t.id AND m.user_id=:actor
+                                        WHERE o.tenant_id=:tenant AND o.id=:id AND (:administrative OR (o.actor_id=:actor AND m.status='ACTIVE')) AND t.lifecycle<>'DELETED'
                                         """)
                                     .bind("tenant", tenant)
                                     .bind("id", id)
                                     .bind("actor", uuid(v.actorId()))
+                                    .bind(
+                                        "administrative",
+                                        ru.taska.security.tenant.AdministrativeAccess.selectedWeb(
+                                            c))
                                     .fetch()
                                     .one()
                                     .switchIfEmpty(

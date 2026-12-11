@@ -60,6 +60,13 @@ public final class TenantAccessIssuer {
     if (session.tenantId() == null)
       builder.claim("scopes", List.of("tenants:select", "tenants:create", "account:read", "account:write"));
     else
+      if (session.administrative()) {
+      if (!session.mfaVerified()) throw new IllegalStateException("Administrative MFA required");
+      builder
+          .claim("tenant_id", session.tenantId().toString())
+          .claim("administrative", true)
+          .claim("scopes", List.of("read", "write"));
+    } else
       builder
           .claim("tenant_id", session.tenantId().toString())
           .claim("membership_generation", Long.toString(session.membershipVersion()))

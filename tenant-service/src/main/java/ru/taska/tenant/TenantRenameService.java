@@ -125,7 +125,7 @@ public final class TenantRenameService {
   static boolean administrative(TrustedTenantContext claims, UUID tenant) {
     boolean credential =
         switch (claims.getCredentialKind()) {
-          case CREDENTIAL_KIND_WEB_GLOBAL ->
+          case CREDENTIAL_KIND_WEB_GLOBAL , CREDENTIAL_KIND_WEB_TENANT ->
               claims.hasSessionId() && !claims.getSessionId().isBlank();
           case CREDENTIAL_KIND_ADMIN_PAT, CREDENTIAL_KIND_ADMIN_OAUTH ->
               claims.hasCredentialId()
@@ -245,14 +245,14 @@ public final class TenantRenameService {
               changed
                   ? db.sql(
                           """
-                          INSERT INTO taska.outbox_events
-                            (id,tenant_id,aggregate_type,aggregate_id,aggregate_version,event_type,
-                             schema_version,payload,operation_id,status,created_at)
-                          VALUES (:id,:tenant,'TENANT',:tenant,:version,'TenantRenamed',1,
-                            jsonb_build_object('tenantId',:tenant::text,'actorId',:actor::text,
-                              'version',:version::text,'operationId',:operation::text),
-                            :operation,'NEW',:now)
-                          """)
+                              INSERT INTO taska.outbox_events
+                                (id,tenant_id,aggregate_type,aggregate_id,aggregate_version,event_type,
+                                 schema_version,payload,operation_id,status,created_at)
+                              VALUES (:id,:tenant,'TENANT',:tenant,:version,'TenantRenamed',1,
+                                jsonb_build_object('tenantId',:tenant::text,'actorId',:actor::text,
+                                  'version',:version::text,'operationId',:operation::text),
+                                :operation,'NEW',:now)
+                              """)
                       .bind("id", UUID.randomUUID())
                       .bind("tenant", row.get("id"))
                       .bind("actor", actor)
@@ -265,12 +265,12 @@ public final class TenantRenameService {
               .then(
                   db.sql(
                           """
-                          INSERT INTO taska.tenant_rename_audit
-                            (id,tenant_id,actor_id,administrative,result,old_name,new_name,
-                             tenant_version,operation_id,created_at)
-                          VALUES (:id,:tenant,:actor,:admin,:result,:oldName,:newName,
-                            :version,:operation,:now)
-                          """)
+                              INSERT INTO taska.tenant_rename_audit
+                                (id,tenant_id,actor_id,administrative,result,old_name,new_name,
+                                 tenant_version,operation_id,created_at)
+                              VALUES (:id,:tenant,:actor,:admin,:result,:oldName,:newName,
+                                :version,:operation,:now)
+                              """)
                       .bind("id", UUID.randomUUID())
                       .bind("tenant", row.get("id"))
                       .bind("actor", actor)
@@ -285,12 +285,12 @@ public final class TenantRenameService {
               .then(
                   db.sql(
                           """
-                          INSERT INTO taska.idempotency_records
-                            (tenant_id,actor_id,operation_code,key,request_hash,operation_id,
-                             state,response,created_at,expires_at)
-                          VALUES (:tenant,:actor,:operation,:key,:hash,:id,'SUCCEEDED',
-                            jsonb_build_object('tenant',:result::text),:now,:expires)
-                          """)
+                              INSERT INTO taska.idempotency_records
+                                (tenant_id,actor_id,operation_code,key,request_hash,operation_id,
+                                 state,response,created_at,expires_at)
+                              VALUES (:tenant,:actor,:operation,:key,:hash,:id,'SUCCEEDED',
+                                jsonb_build_object('tenant',:result::text),:now,:expires)
+                              """)
                       .bind("tenant", row.get("id"))
                       .bind("actor", actor)
                       .bind("operation", operation)

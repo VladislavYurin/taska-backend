@@ -74,7 +74,8 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
               boolean tenant = c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_TENANT;
               boolean global = c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL;
               boolean pat = c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_USER_PAT;
-              boolean targetAdmin = global && c.hasTenantId();
+              boolean administrativeTenant = tenant && c.hasAdministrativeScope();
+              boolean targetAdmin = global && c.hasTenantId()|| administrativeTenant;
               boolean administrativeClaims =
                   c.hasAdministrativeScope()
                       || c.hasAdministrativeLevel()
@@ -84,7 +85,8 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
                 if (!targetAdmin || !validWebAdminTarget(request, rpc, policy))
                   return Mono.just(false);
               }
-              if ((tenant || pat) && (!c.hasTenantId() || !c.hasMembershipGeneration()))
+              if ((tenant || pat) && !administrativeTenant
+                  && (!c.hasTenantId() || !c.hasMembershipGeneration()))
                 return Mono.just(false);
               if (global
                   && !targetAdmin
@@ -106,7 +108,18 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
                           : Set.of("read", "write"))
                       .containsAll(scopes)) return Mono.just(false);
               String sql;
-              if (targetAdmin) {
+              if (administrativeTenant) {
+                sql =
+                    "SELECT (u.global_role='GLOBAL_ADMIN' AND w.assurance='ADMIN_EMAIL_MFA') AS"
+                        + " allowed FROM taska.tenant_sessions s JOIN taska.web_sessions w ON"
+                        + " w.id=s.web_session_id AND w.user_id=s.user_id JOIN taska.users u ON"
+                        + " u.id=s.user_id WHERE s.id=:credential AND s.user_id=:user AND"
+                        + " s.tenant_id=:tenant AND s.administrative AND s.membership_version=0 AND"
+                        + " s.revoked_at IS NULL AND s.expires_at>:now AND w.state='ACTIVE' AND"
+                        + " w.revoked_at IS NULL AND w.expires_at>:now AND"
+                        + " w.auth_version=:generation AND u.auth_version=:generation AND"
+                        + " u.status='ACTIVE'";
+              } else if (targetAdmin) {
                 sql =
                     "SELECT (u.global_role='GLOBAL_ADMIN' AND w.assurance='ADMIN_EMAIL_MFA') AS"
                         + " allowed FROM taska.web_sessions w JOIN taska.users u ON"
@@ -132,11 +145,12 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
                         + " JOIN taska.web_sessions w ON w.id=s.web_session_id AND"
                         + " w.user_id=s.user_id JOIN taska.users u ON u.id=s.user_id WHERE"
                         + " s.id=:credential AND s.user_id=:user AND s.tenant_id=:tenant AND"
-                        + " s.membership_version=:memberVersion AND s.revoked_at IS NULL AND"
-                        + " s.expires_at>:now AND w.state='ACTIVE' AND w.revoked_at IS NULL AND"
-                        + " w.expires_at>:now AND w.auth_version=:generation AND"
-                        + " u.auth_version=:generation AND u.status='ACTIVE'"
-                        + " AND (u.global_role<>'GLOBAL_ADMIN' OR w.assurance='ADMIN_EMAIL_MFA')";
+                        + " s.membership_version=:memberVersion AND NOT s.administrative AND"
+                        + " s.revoked_at IS NULL AND s.expires_at>:now AND w.state='ACTIVE' AND"
+                        + " w.revoked_at IS NULL AND w.expires_at>:now AND"
+                        + " w.auth_version=:generation AND u.auth_version=:generation AND"
+                        + " u.status='ACTIVE' AND (u.global_role<>'GLOBAL_ADMIN' OR"
+                        + " w.assurance='ADMIN_EMAIL_MFA')";
               } else {
                 sql =
                     "SELECT"
@@ -145,8 +159,8 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
                         + " u.id=w.user_id WHERE w.id=:credential AND w.user_id=:user AND"
                         + " w.state='ACTIVE' AND w.revoked_at IS NULL AND w.expires_at>:now AND"
                         + " w.auth_version=:generation AND u.auth_version=:generation AND"
-                        + " u.status='ACTIVE'"
-                        + " AND (u.global_role<>'GLOBAL_ADMIN' OR w.assurance='ADMIN_EMAIL_MFA')";
+                        + " u.status='ACTIVE' AND (u.global_role<>'GLOBAL_ADMIN' OR"
+                        + " w.assurance='ADMIN_EMAIL_MFA')";
               }
               var query =
                   db.sql(sql)
@@ -155,7 +169,7 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
                       .bind("now", clock.instant())
                       .bind("generation", generation);
               if (tenant || pat) query = query.bind("tenant", id(c.getTenantId()));
-              if (tenant)
+              if (tenant&& !administrativeTenant)
                 query = query.bind("memberVersion", Long.parseLong(c.getMembershipGeneration()));
               if (pat)
                 query =
@@ -172,7 +186,7 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
                   .defaultIfEmpty(false)
                   .flatMap(
                       valid -> {
-                        if (!valid || global) return Mono.just(valid);
+                        if (!valid || global|| administrativeTenant) return Mono.just(valid);
                         long expected = Long.parseLong(c.getMembershipGeneration());
                         return memberships
                             .current(id(c.getTenantId()), user)
@@ -198,15 +212,7 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
   private static boolean validWebAdminTarget(
       RequestContext request, String rpc, RpcContextSecurity.Policy policy) {
     var c = request.getContext();
-    if (!c.hasTenantId()
-        || !c.hasAdministrativeScope()
-        || !c.hasAdministrativeLevel()
-        || c.hasGrantId()
-        || c.hasGrantGeneration()
-        || c.hasMembershipGeneration()
-        || c.getManageGlobalAccounts()
-        || !c.hasSessionId()
-        || !c.getSessionId().equals(c.getCredentialId())) return false;
+    if (!ru.taska.security.tenant.AdministrativeAccess.selectedWeb(c)) return false;
     var target = id(c.getTenantId()).toString();
     var scope = c.getAdministrativeScope();
     if (scope.getKind() != AdminScope.KindValue.KIND_TENANT_SET
@@ -217,15 +223,20 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
         scopes.equals(Set.of("read"))
             && c.getAdministrativeLevel() == AdminGrant.LevelValue.LEVEL_READ;
     boolean modify =
-        scopes.equals(Set.of("read", "write"))
+        scopes.contains("write")
             && c.getAdministrativeLevel() == AdminGrant.LevelValue.LEVEL_MODIFY;
-    if (!readOnly && !modify) return false;
+    boolean read =
+        scopes.contains("read")
+            && c.getAdministrativeLevel() == AdminGrant.LevelValue.LEVEL_MODIFY;
+    if (!readOnly && !modify&& !read) return false;
     if ("gatewayRequest".equals(rpc))
-      return "gatewayRequest".equals(c.getAction()) && policy.mutation() == modify;
+      return "gatewayRequest".equals(c.getAction()) && (!policy.mutation() || modify);
     if ("ru.taska.b2b.v1.ProjectDeletionService/GetDeletion".equals(rpc))
       return "getProjectDeletion".equals(c.getAction()) && !policy.mutation();
     if (TENANT_SERVICE_RPC.concat("GetTenant").equals(rpc))
       return "getTenant".equals(c.getAction()) && !policy.mutation();
+    if (ru.taska.security.tenant.AdministrativeAccess.registeredResource(
+        rpc, c.getAction(), policy.mutation())) return !policy.mutation() || modify;
     var mutations =
         Map.of(
             TENANT_SERVICE_RPC.concat("RenameTenant"),
@@ -242,7 +253,12 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
             "revokeTenantInvitation",
             "ru.taska.b2b.v1.PlatformService/SetPlatformBlock",
             "setPlatformBlock");
-    return Objects.equals(mutations.get(rpc), c.getAction()) && modify && policy.mutation();
+    if (Objects.equals(mutations.get(rpc), c.getAction()) && modify && policy.mutation())
+      return true;
+    return ru.taska.security.tenant.AdministrativeAccess.nativeResource(
+            rpc, c.getAction(), policy.mutation())
+        && ((!policy.mutation() && !ru.taska.security.tenant.AdministrativeAccess.nativeWrite(rpc))
+            || modify);
   }
 
   public Mono<RpcActorFacts> actorFacts(
@@ -275,7 +291,11 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
                         + " taska.web_sessions w ON w.user_id=u.id JOIN taska.tenant_sessions s ON"
                         + " s.web_session_id=w.id AND s.user_id=u.id WHERE u.id=:actor AND"
                         + " u.auth_version=:generation AND u.status='ACTIVE' AND s.id=:credential"
-                        + " AND s.tenant_id=:tenant AND s.membership_version=:member_generation AND"
+                        + " AND s.tenant_id=:tenant AND "
+                        + (c.hasAdministrativeScope()
+                            ? "s.administrative AND s.membership_version=0"
+                            : "NOT s.administrative AND s.membership_version=:member_generation")
+                        + " AND"
                         + " s.revoked_at IS NULL AND s.expires_at>:now AND w.state='ACTIVE' AND"
                         + " w.revoked_at IS NULL AND w.expires_at>:now AND"
                         + " w.auth_version=:generation";
@@ -294,7 +314,7 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
                       .bind("credential", id(c.getCredentialId()))
                       .bind("now", clock.instant());
               if (pat || tenant) q = q.bind("tenant", id(c.getTenantId()));
-              if (tenant)
+              if (tenant&& !c.hasAdministrativeScope())
                 q = q.bind("member_generation", Long.parseLong(c.getMembershipGeneration()));
               if (pat)
                 q =

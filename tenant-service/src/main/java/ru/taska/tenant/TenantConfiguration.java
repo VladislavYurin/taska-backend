@@ -198,12 +198,15 @@ public class TenantConfiguration {
 
   @Bean
   @DependsOn("safeRuntimeRole")
-  TenantListService tenantListService(ConnectionFactory factory, MembershipCursor cursors) {
+  TenantListService tenantListService(ConnectionFactory factory, MembershipCursor cursors,
+      org.springframework.beans.factory.ObjectProvider<ru.taska.security.tenant.RpcTrustBackend>
+          identities) {
     return new TenantListService(
         org.springframework.r2dbc.core.DatabaseClient.create(factory),
         org.springframework.transaction.reactive.TransactionalOperator.create(
             new org.springframework.r2dbc.connection.R2dbcTransactionManager(factory)),
-        cursors);
+        cursors,
+        identities.getIfAvailable());
   }
 
   @Bean

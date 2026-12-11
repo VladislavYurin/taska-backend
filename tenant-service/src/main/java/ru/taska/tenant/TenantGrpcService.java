@@ -28,6 +28,12 @@ import ru.taska.security.tenant.RpcContextBridge;
 
 @Service
 public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServiceImplBase {
+  @org.springframework.beans.factory.annotation.Autowired private AdministrativeRequestAudit audit;
+
+  private <T> Mono<T> audited(Mono<T> work) {
+    return audit == null ? work : audit.record(work);
+  }
+
   private final TenantRegistryService registry;
   private final TenantMembershipService memberships;
   private final SeatQuotaStore quotas;
@@ -54,7 +60,8 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
   public Mono<Tenant> transferTenantOwnership(
       Mono<ru.taska.api.b2b.v1.TransferTenantOwnershipRpcRequest> request) {
     return RpcContextBridge.inbound(
-            request.flatMap(
+            audited(
+                request.flatMap(
                 q -> {
                   var store =
                       ownershipTransfers == null ? null : ownershipTransfers.getIfAvailable();
@@ -63,7 +70,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
                         new ru.taska.exception.DomainException(
                             ru.taska.exception.DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
                   return store.transfer(q);
-                }))
+                })))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -72,7 +79,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
   @Override
   public Mono<ru.taska.api.b2b.v1.QuotaSnapshot> getTenantQuotas(
       Mono<ru.taska.api.b2b.v1.GetTenantQuotasRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(quotas::get))
+    return RpcContextBridge.inbound(audited(request.flatMap(quotas::get)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -80,7 +87,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
 
   @Override
   public Mono<CreateTenantResponse> createTenant(Mono<CreateTenantRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(registry::create))
+    return RpcContextBridge.inbound(audited(request.flatMap(registry::create)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -88,15 +95,20 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
 
   @Override
   public Mono<TenantPage> listTenants(Mono<ListTenantsRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(registry::listTenants))
+    return RpcContextBridge.inbound(audited(request.flatMap(registry::listTenants)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
   }
 
   @Override
+  public Mono<TenantPage> listAdministrativeTenants(Mono<ListTenantsRpcRequest> request) {
+    return listTenants(request);
+  }
+
+  @Override
   public Mono<Operation> getTenantOperation(Mono<GetTenantOperationRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(registry::getOperation))
+    return RpcContextBridge.inbound(audited(request.flatMap(registry::getOperation)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -105,7 +117,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
   @Override
   public Mono<Tenant> cancelTenantCreation(
       Mono<ru.taska.api.b2b.v1.CancelTenantCreationRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(registry::cancelCreation))
+    return RpcContextBridge.inbound(audited(request.flatMap(registry::cancelCreation)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -113,7 +125,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
 
   @Override
   public Mono<Tenant> pauseTenant(Mono<ru.taska.api.b2b.v1.PauseTenantRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(registry::pause))
+    return RpcContextBridge.inbound(audited(request.flatMap(registry::pause)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -121,7 +133,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
 
   @Override
   public Mono<Tenant> resumeTenant(Mono<ru.taska.api.b2b.v1.ResumeTenantRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(registry::resume))
+    return RpcContextBridge.inbound(audited(request.flatMap(registry::resume)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -129,7 +141,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
 
   @Override
   public Mono<Tenant> renameTenant(Mono<ru.taska.api.b2b.v1.RenameTenantRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(registry::rename))
+    return RpcContextBridge.inbound(audited(request.flatMap(registry::rename)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -137,7 +149,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
 
   @Override
   public Mono<Tenant> getTenant(Mono<GetTenantRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(registry::get))
+    return RpcContextBridge.inbound(audited(request.flatMap(registry::get)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -145,7 +157,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
 
   @Override
   public Mono<Invitation> createTenantInvitation(Mono<CreateTenantInvitationRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(invitations::create))
+    return RpcContextBridge.inbound(audited(request.flatMap(invitations::create)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -154,7 +166,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
   @Override
   public Mono<Invitation> resendTenantInvitation(
       Mono<MutateTenantInvitationRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(invitations::resend))
+    return RpcContextBridge.inbound(audited(request.flatMap(invitations::resend)))
         .onErrorMap(ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
   }
@@ -162,14 +174,14 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
   @Override
   public Mono<Invitation> revokeTenantInvitation(
       Mono<MutateTenantInvitationRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(invitations::revoke))
+    return RpcContextBridge.inbound(audited(request.flatMap(invitations::revoke)))
         .onErrorMap(ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
   }
 
   @Override
   public Mono<InvitationPage> listTenantInvitations(Mono<ListTenantInvitationsRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(invitations::list))
+    return RpcContextBridge.inbound(audited(request.flatMap(invitations::list)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -177,7 +189,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
 
   @Override
   public Mono<MembershipPage> listTenantMembers(Mono<ListTenantMembersRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(memberships::list))
+    return RpcContextBridge.inbound(audited(request.flatMap(memberships::list)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -185,7 +197,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
 
   @Override
   public Mono<Membership> setTenantMemberRole(Mono<SetTenantMemberRoleRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(mutations::setRole))
+    return RpcContextBridge.inbound(audited(request.flatMap(mutations::setRole)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -193,7 +205,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
 
   @Override
   public Mono<Membership> setTenantMemberState(Mono<SetTenantMemberStateRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(mutations::setState))
+    return RpcContextBridge.inbound(audited(request.flatMap(mutations::setState)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -201,7 +213,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
 
   @Override
   public Mono<Operation> removeTenantMember(Mono<RemoveTenantMemberRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(mutations::remove))
+    return RpcContextBridge.inbound(audited(request.flatMap(mutations::remove)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
@@ -209,7 +221,7 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
 
   @Override
   public Mono<Operation> leaveTenant(Mono<LeaveTenantRpcRequest> request) {
-    return RpcContextBridge.inbound(request.flatMap(mutations::leave))
+    return RpcContextBridge.inbound(audited(request.flatMap(mutations::leave)))
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
