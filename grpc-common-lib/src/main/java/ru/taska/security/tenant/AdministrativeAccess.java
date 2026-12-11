@@ -69,6 +69,19 @@ public final class AdministrativeAccess {
             java.util.Map.entry("TenantService/RemoveTenantMember", "removeTenantMember"),
             java.util.Map.entry(
                 "TenantCapabilitiesService/GetTenantCapabilities", "getTenantCapabilities"),
+            java.util.Map.entry("ProjectQuotaOwnerService/Inspect", "projectQuotaInspect"),
+            java.util.Map.entry("ProjectQuotaOwnerService/Cancel", "projectQuotaCancel"),
+            java.util.Map.entry("ProjectQuotaOwnerService/Open", "projectQuotaOpen"),
+            java.util.Map.entry("ProjectQuotaOwnerService/Inventory", "projectQuotaInventory"),
+            java.util.Map.entry("ProjectInitializationService/Describe", "describeProjectInitialization"),
+            java.util.Map.entry("ProjectWorkflowBootstrapService/Ensure", "initializeProjectWorkflow"),
+            java.util.Map.entry("ProjectWorkflowBootstrapService/Cancel", "cancelProjectWorkflow"),
+            java.util.Map.entry("ProjectWorkflowBootstrapService/Read", "readProjectWorkflows"),
+            java.util.Map.entry("ProjectQuotaReadService/GetTenantTaskQuotaSummary", "getTenantTaskQuotaSummary"),
+            java.util.Map.entry("StorageQuotaOwnerService/Inspect", "storageQuotaInspect"),
+            java.util.Map.entry("StorageQuotaOwnerService/Cancel", "storageQuotaCancel"),
+            java.util.Map.entry("StorageQuotaOwnerService/Activate", "storageQuotaActivate"),
+            java.util.Map.entry("StorageQuotaOwnerService/Manifests", "storageQuotaManifests"),
             java.util.Map.entry("QuotaAuthorityService/ReserveQuota", "reserveQuota"),
             java.util.Map.entry("QuotaAuthorityService/CommitQuota", "commitQuota"),
             java.util.Map.entry("QuotaAuthorityService/ReleaseQuota", "releaseQuota"),
@@ -83,6 +96,7 @@ public final class AdministrativeAccess {
   public static boolean nativeWrite(String rpc) {
     return Set.of(
             "ReserveQuota",
+            "Cancel", "Open", "Ensure", "Activate",
             "CommitQuota",
             "ReleaseQuota",
             "ReleaseStorageUsage",
