@@ -502,6 +502,21 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "project-administrative-creation-0015",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0015-administrative-creation.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

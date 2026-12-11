@@ -38,11 +38,12 @@ public class DirectoryMembershipAccess {
         return Mono.deferContextual(context -> {
             if (context.hasKey(ru.taska.security.tenant.VerifiedTenantContext.class)) {
                 var verified = ru.taska.security.tenant.VerifiedTenantContext.require(context);
-                var claims = ru.taska.security.tenant.RpcContextBridge.details(verified).getContext();
-                if (tenantId.equals(verified.tenantId()) && user.getId().toString().equals(verified.actorId())
-                        && user.getGlobalRole() == ru.taska.domain.GlobalRole.GLOBAL_ADMIN
-                        && ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims))
-                    return grpcMembershipAuthority.administrativeTarget(parseResponseUuid(tenantId), user.getId());
+                if (user.getGlobalRole() == ru.taska.domain.GlobalRole.GLOBAL_ADMIN
+                        && tenantId.equals(verified.tenantId()) && user.getId().toString().equals(verified.actorId())) {
+                    var claims = ru.taska.security.tenant.RpcContextBridge.details(verified).getContext();
+                    if (ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims))
+                        return grpcMembershipAuthority.administrativeTarget(parseResponseUuid(tenantId), user.getId());
+                }
             }
             return grpcMembershipAuthority.current(parseResponseUuid(tenantId), user.getId())
                 .switchIfEmpty(Mono.error(new DomainException(

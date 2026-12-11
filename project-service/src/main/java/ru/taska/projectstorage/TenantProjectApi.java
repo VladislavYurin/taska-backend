@@ -84,7 +84,7 @@ public final class TenantProjectApi {
   }
 
   public Mono<Frame> frame(String scope) {
-    return facts.current(scope);
+    return facts.currentAdministrative(scope);
   }
 
   static UUID uuid(String id) {
