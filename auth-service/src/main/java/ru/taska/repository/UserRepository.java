@@ -20,6 +20,17 @@ public interface UserRepository extends ReactiveCrudRepository<User, UUID> {
     @Query("SELECT * FROM taska.users WHERE lower(btrim(email)) = lower(btrim(:email))")
     Mono<User> findByEmail(String email);
 
+    @Modifying
+    @Query("""
+            UPDATE taska.users u SET free_verified_contact_version=u.contact_version
+              FROM taska.invite_tokens t
+             WHERE u.id=:userId AND t.user_id=u.id AND t.token_hash=:tokenHash AND t.used_at IS NOT NULL
+               AND t.free_issued_contact_version=u.contact_version AND u.global_role='USER'
+               AND u.created_via='SIGNUP' AND u.status='ACTIVE' AND u.account_deleted_at IS NULL
+            """)
+    Mono<Integer> confirmFreeSignup(UUID userId, String tokenHash);
+
+
     @Query("SELECT * FROM taska.users WHERE lower(btrim(email)) = :email FOR UPDATE")
     Mono<User> findByCanonicalEmailForUpdate(String email);
 

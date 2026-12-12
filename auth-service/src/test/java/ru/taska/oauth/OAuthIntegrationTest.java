@@ -204,7 +204,13 @@ class OAuthIntegrationTest extends AbstractIT {
         var second = users.save(User.builder().email(UUID.randomUUID() + "@example.test").displayName("Second").status(UserStatus.ACTIVE).build()).block(TIMEOUT);
         String subject = UUID.randomUUID().toString();
         signIn("google", subject, first.getEmail());
+        String proof = "SELECT count(*) FROM taska.users WHERE id=:id AND free_verified_contact_version=contact_version";
+        assertThat(count(proof, first.getId())).isOne();
+        database.sql("UPDATE taska.users SET free_verified_contact_version=NULL WHERE id=:u")
+                .bind("u", first.getId()).then().block(TIMEOUT);
         var again = signIn("google", subject, second.getEmail());
+        assertThat(count(proof, first.getId())).isZero();
+        assertThat(count(proof, second.getId())).isZero();
         assertThat(auth.validateAccessToken(again.session().getAccessToken()).block(TIMEOUT).getUserId()).isEqualTo(first.getId().toString());
         assertThat(users.findById(first.getId()).block(TIMEOUT).getEmail()).isEqualTo(first.getEmail());
         assertThat(count("SELECT count(*) FROM taska.credentials WHERE user_id=:id", second.getId())).isZero();

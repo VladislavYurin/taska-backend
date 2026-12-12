@@ -254,6 +254,7 @@ public class AuthServiceImpl implements AuthService {
                 .switchIfEmpty(Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid or expired token")))
                 .flatMap(user -> inviteTokenRepository.markTokenAsUsedIfValid(tokenHash)
                         .flatMap(updated -> updated == 1 ? activateInvitedUser(user, newPassword, requestId, normalizedName)
+                                .then(userRepository.confirmFreeSignup(user.getId(), tokenHash)).then()
                                 : Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "Invalid or expired token"))))
                 .then();
     }

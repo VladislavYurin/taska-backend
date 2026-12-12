@@ -1,0 +1,637 @@
+{
+  "services": {
+    "auth-service": {
+      "environment": {
+        "TASKA_RPC_CONTEXT_ENABLED": "true",
+        "TASKA_RPC_TRUST_SNAPSHOT": "/run/taska-trust/trust.json",
+        "TASKA_RPC_TRUST_SIGNING_KEY": "/run/identity/active.signing.json",
+        "TASKA_RPC_TLS_CA_CERTIFICATE": "/run/identity/ca.crt",
+        "TASKA_RPC_TLS_CERTIFICATE": "/run/identity/tls.crt",
+        "TASKA_RPC_TLS_PRIVATE_KEY": "/run/identity/tls.key",
+        "TASKA_RPC_TRUST_AUTH_HOST": "auth-service",
+        "TASKA_RPC_TRUST_AUTH_PORT": "9090",
+        "TASKA_RPC_TRUST_TENANT_HOST": "tenant-service",
+        "TASKA_RPC_TRUST_TENANT_PORT": "9099",
+        "TASKA_RPC_TRUST_BILLING_HOST": "billing-service",
+        "TASKA_RPC_TRUST_BILLING_PORT": "9100",
+        "SPRING_CONFIG_ADDITIONAL_LOCATION": "file:/run/identity/application.properties",
+        "TASKA_DOMAIN_AUTH_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_PROJECT_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_ISSUE_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_WORKFLOW_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_NOTIFICATION_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_TENANT_SERVICE_PORT": "9099",
+        "TASKA_DOMAIN_BILLING_SERVICE_PORT": "9100",
+        "SPRING_GRPC_SERVER_SSL_ENABLED": "true",
+        "SPRING_GRPC_SERVER_SSL_SECURE": "true",
+        "SPRING_GRPC_SERVER_SSL_BUNDLE": "rpc",
+        "SPRING_GRPC_SERVER_SSL_CLIENT_AUTH": "REQUIRE",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_CERTIFICATE": "file:/run/identity/tls.crt",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_PRIVATE_KEY": "file:/run/identity/tls.key",
+        "SPRING_SSL_BUNDLE_PEM_RPC_TRUSTSTORE_CERTIFICATE": "file:/run/identity/ca.crt",
+        "SPRING_PROFILES_ACTIVE": "tenant-storage",
+        "TASKA_B2B_SESSIONS_ENABLED": "true",
+        "TASKA_B2B_TENANT_OAUTH_ENABLED": "true",
+        "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",
+        "SPRING_GRPC_SERVER_PORT": "9090",
+        "AUTH_GRPC_PORT": "9090",
+        "PROJECT_GRPC_PORT": "9090",
+        "ISSUE_GRPC_PORT": "9090",
+        "WORKFLOW_GRPC_PORT": "9090",
+        "NOTIFICATION_GRPC_PORT": "9090",
+        "TENANT_GRPC_PORT": "9099",
+        "BILLING_GRPC_PORT": "9100",
+        "TASKA_B2B_TENANT_TOKENS_ENABLED": "true",
+        "TASKA_B2B_ACCOUNT_SECURITY_DISPATCH_ENABLED": "true"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "target": "/run/identity",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/auth-service",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "target": "/run/taska-trust",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/trust",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "api-gateway": {
+      "environment": {
+        "TASKA_RPC_CONTEXT_ENABLED": "true",
+        "TASKA_RPC_TRUST_SNAPSHOT": "/run/taska-trust/trust.json",
+        "TASKA_RPC_TRUST_SIGNING_KEY": "/run/identity/active.signing.json",
+        "TASKA_RPC_TLS_CA_CERTIFICATE": "/run/identity/ca.crt",
+        "TASKA_RPC_TLS_CERTIFICATE": "/run/identity/tls.crt",
+        "TASKA_RPC_TLS_PRIVATE_KEY": "/run/identity/tls.key",
+        "TASKA_RPC_TRUST_AUTH_HOST": "auth-service",
+        "TASKA_RPC_TRUST_AUTH_PORT": "9090",
+        "TASKA_RPC_TRUST_TENANT_HOST": "tenant-service",
+        "TASKA_RPC_TRUST_TENANT_PORT": "9099",
+        "TASKA_RPC_TRUST_BILLING_HOST": "billing-service",
+        "TASKA_RPC_TRUST_BILLING_PORT": "9100",
+        "SPRING_CONFIG_ADDITIONAL_LOCATION": "file:/run/identity/application.properties",
+        "TASKA_DOMAIN_AUTH_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_PROJECT_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_ISSUE_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_WORKFLOW_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_NOTIFICATION_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_TENANT_SERVICE_PORT": "9099",
+        "TASKA_DOMAIN_BILLING_SERVICE_PORT": "9100",
+        "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",
+        "AUTH_GRPC_PORT": "9090",
+        "PROJECT_GRPC_PORT": "9090",
+        "ISSUE_GRPC_PORT": "9090",
+        "WORKFLOW_GRPC_PORT": "9090",
+        "NOTIFICATION_GRPC_PORT": "9090",
+        "TENANT_GRPC_PORT": "9099",
+        "BILLING_GRPC_PORT": "9100"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "target": "/run/identity",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/api-gateway",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "target": "/run/taska-trust",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/trust",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "depends_on": {
+        "tenant-service": {
+          "condition": "service_healthy"
+        },
+        "billing-service": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "tenant-service": {
+      "image": "${TASKA_TENANT_IMAGE:?Supply digest-pinned native image}",
+      "networks": [
+        "taskanetwork"
+      ],
+      "restart": "unless-stopped",
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "wget -qO- http://localhost:8089/actuator/health/readiness | grep -q '\"status\":\"UP\"'"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 12
+      },
+      "environment": {
+        "TASKA_RPC_CONTEXT_ENABLED": "true",
+        "TASKA_RPC_TRUST_SNAPSHOT": "/run/taska-trust/trust.json",
+        "TASKA_RPC_TRUST_SIGNING_KEY": "/run/identity/active.signing.json",
+        "TASKA_RPC_TLS_CA_CERTIFICATE": "/run/identity/ca.crt",
+        "TASKA_RPC_TLS_CERTIFICATE": "/run/identity/tls.crt",
+        "TASKA_RPC_TLS_PRIVATE_KEY": "/run/identity/tls.key",
+        "TASKA_RPC_TRUST_AUTH_HOST": "auth-service",
+        "TASKA_RPC_TRUST_AUTH_PORT": "9090",
+        "TASKA_RPC_TRUST_TENANT_HOST": "tenant-service",
+        "TASKA_RPC_TRUST_TENANT_PORT": "9099",
+        "TASKA_RPC_TRUST_BILLING_HOST": "billing-service",
+        "TASKA_RPC_TRUST_BILLING_PORT": "9100",
+        "SPRING_CONFIG_ADDITIONAL_LOCATION": "file:/run/identity/application.properties",
+        "TASKA_DOMAIN_AUTH_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_PROJECT_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_ISSUE_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_WORKFLOW_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_NOTIFICATION_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_TENANT_SERVICE_PORT": "9099",
+        "TASKA_DOMAIN_BILLING_SERVICE_PORT": "9100",
+        "SPRING_GRPC_SERVER_SSL_ENABLED": "true",
+        "SPRING_GRPC_SERVER_SSL_SECURE": "true",
+        "SPRING_GRPC_SERVER_SSL_BUNDLE": "rpc",
+        "SPRING_GRPC_SERVER_SSL_CLIENT_AUTH": "REQUIRE",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_CERTIFICATE": "file:/run/identity/tls.crt",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_PRIVATE_KEY": "file:/run/identity/tls.key",
+        "SPRING_SSL_BUNDLE_PEM_RPC_TRUSTSTORE_CERTIFICATE": "file:/run/identity/ca.crt",
+        "TASKA_FREE_ENABLED": "true",
+        "TASKA_FREE_PIN_FILE": "/run/identity/hsm.pin",
+        "TASKA_FREE_ASSESSMENT_FILE": "/run/identity/free-purpose.properties",
+        "TASKA_FREE_ACTIVE_VERSION": "${TASKA_FREE_ACTIVE_VERSION:?Supply active key version}",
+        "TASKA_FREE_MATCHING_VERSIONS": "${TASKA_FREE_MATCHING_VERSIONS:?Supply retained key versions}",
+        "JAVA_TOOL_OPTIONS": "-Djava.security.properties=/run/identity/java.security",
+        "TENANT_SERVER_PORT": "8089",
+        "TENANT_GRPC_SERVER_PORT": "9099",
+        "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",
+        "SPRING_GRPC_SERVER_PORT": "9099",
+        "AUTH_GRPC_PORT": "9090",
+        "PROJECT_GRPC_PORT": "9090",
+        "ISSUE_GRPC_PORT": "9090",
+        "WORKFLOW_GRPC_PORT": "9090",
+        "NOTIFICATION_GRPC_PORT": "9090",
+        "TENANT_GRPC_PORT": "9099",
+        "BILLING_GRPC_PORT": "9100"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "target": "/run/identity",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/tenant-service",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "target": "/run/taska-trust",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/trust",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "billing-service": {
+      "image": "${TASKA_BILLING_IMAGE:?Supply digest-pinned native image}",
+      "networks": [
+        "taskanetwork"
+      ],
+      "restart": "unless-stopped",
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "wget -qO- http://localhost:8090/actuator/health/readiness | grep -q '\"status\":\"UP\"'"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 12
+      },
+      "environment": {
+        "TASKA_RPC_CONTEXT_ENABLED": "true",
+        "TASKA_RPC_TRUST_SNAPSHOT": "/run/taska-trust/trust.json",
+        "TASKA_RPC_TRUST_SIGNING_KEY": "/run/identity/active.signing.json",
+        "TASKA_RPC_TLS_CA_CERTIFICATE": "/run/identity/ca.crt",
+        "TASKA_RPC_TLS_CERTIFICATE": "/run/identity/tls.crt",
+        "TASKA_RPC_TLS_PRIVATE_KEY": "/run/identity/tls.key",
+        "TASKA_RPC_TRUST_AUTH_HOST": "auth-service",
+        "TASKA_RPC_TRUST_AUTH_PORT": "9090",
+        "TASKA_RPC_TRUST_TENANT_HOST": "tenant-service",
+        "TASKA_RPC_TRUST_TENANT_PORT": "9099",
+        "TASKA_RPC_TRUST_BILLING_HOST": "billing-service",
+        "TASKA_RPC_TRUST_BILLING_PORT": "9100",
+        "SPRING_CONFIG_ADDITIONAL_LOCATION": "file:/run/identity/application.properties",
+        "TASKA_DOMAIN_AUTH_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_PROJECT_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_ISSUE_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_WORKFLOW_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_NOTIFICATION_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_TENANT_SERVICE_PORT": "9099",
+        "TASKA_DOMAIN_BILLING_SERVICE_PORT": "9100",
+        "SPRING_GRPC_SERVER_SSL_ENABLED": "true",
+        "SPRING_GRPC_SERVER_SSL_SECURE": "true",
+        "SPRING_GRPC_SERVER_SSL_BUNDLE": "rpc",
+        "SPRING_GRPC_SERVER_SSL_CLIENT_AUTH": "REQUIRE",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_CERTIFICATE": "file:/run/identity/tls.crt",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_PRIVATE_KEY": "file:/run/identity/tls.key",
+        "SPRING_SSL_BUNDLE_PEM_RPC_TRUSTSTORE_CERTIFICATE": "file:/run/identity/ca.crt",
+        "BILLING_SERVER_PORT": "8090",
+        "BILLING_GRPC_SERVER_PORT": "9100",
+        "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",
+        "SPRING_GRPC_SERVER_PORT": "9100",
+        "AUTH_GRPC_PORT": "9090",
+        "PROJECT_GRPC_PORT": "9090",
+        "ISSUE_GRPC_PORT": "9090",
+        "WORKFLOW_GRPC_PORT": "9090",
+        "NOTIFICATION_GRPC_PORT": "9090",
+        "TENANT_GRPC_PORT": "9099",
+        "BILLING_GRPC_PORT": "9100"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "target": "/run/identity",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/billing-service",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "target": "/run/taska-trust",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/trust",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "project-service": {
+      "environment": {
+        "TASKA_RPC_CONTEXT_ENABLED": "true",
+        "TASKA_RPC_TRUST_SNAPSHOT": "/run/taska-trust/trust.json",
+        "TASKA_RPC_TRUST_SIGNING_KEY": "/run/identity/active.signing.json",
+        "TASKA_RPC_TLS_CA_CERTIFICATE": "/run/identity/ca.crt",
+        "TASKA_RPC_TLS_CERTIFICATE": "/run/identity/tls.crt",
+        "TASKA_RPC_TLS_PRIVATE_KEY": "/run/identity/tls.key",
+        "TASKA_RPC_TRUST_AUTH_HOST": "auth-service",
+        "TASKA_RPC_TRUST_AUTH_PORT": "9090",
+        "TASKA_RPC_TRUST_TENANT_HOST": "tenant-service",
+        "TASKA_RPC_TRUST_TENANT_PORT": "9099",
+        "TASKA_RPC_TRUST_BILLING_HOST": "billing-service",
+        "TASKA_RPC_TRUST_BILLING_PORT": "9100",
+        "SPRING_CONFIG_ADDITIONAL_LOCATION": "file:/run/identity/application.properties",
+        "TASKA_DOMAIN_AUTH_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_PROJECT_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_ISSUE_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_WORKFLOW_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_NOTIFICATION_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_TENANT_SERVICE_PORT": "9099",
+        "TASKA_DOMAIN_BILLING_SERVICE_PORT": "9100",
+        "SPRING_GRPC_SERVER_SSL_ENABLED": "true",
+        "SPRING_GRPC_SERVER_SSL_SECURE": "true",
+        "SPRING_GRPC_SERVER_SSL_BUNDLE": "rpc",
+        "SPRING_GRPC_SERVER_SSL_CLIENT_AUTH": "REQUIRE",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_CERTIFICATE": "file:/run/identity/tls.crt",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_PRIVATE_KEY": "file:/run/identity/tls.key",
+        "SPRING_SSL_BUNDLE_PEM_RPC_TRUSTSTORE_CERTIFICATE": "file:/run/identity/ca.crt",
+        "SPRING_PROFILES_ACTIVE": "tenant-storage",
+        "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",
+        "SPRING_GRPC_SERVER_PORT": "9090",
+        "AUTH_GRPC_PORT": "9090",
+        "PROJECT_GRPC_PORT": "9090",
+        "ISSUE_GRPC_PORT": "9090",
+        "WORKFLOW_GRPC_PORT": "9090",
+        "NOTIFICATION_GRPC_PORT": "9090",
+        "TENANT_GRPC_PORT": "9099",
+        "BILLING_GRPC_PORT": "9100"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "target": "/run/identity",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/project-service",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "target": "/run/taska-trust",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/trust",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "workflow-service": {
+      "environment": {
+        "TASKA_RPC_CONTEXT_ENABLED": "true",
+        "TASKA_RPC_TRUST_SNAPSHOT": "/run/taska-trust/trust.json",
+        "TASKA_RPC_TRUST_SIGNING_KEY": "/run/identity/active.signing.json",
+        "TASKA_RPC_TLS_CA_CERTIFICATE": "/run/identity/ca.crt",
+        "TASKA_RPC_TLS_CERTIFICATE": "/run/identity/tls.crt",
+        "TASKA_RPC_TLS_PRIVATE_KEY": "/run/identity/tls.key",
+        "TASKA_RPC_TRUST_AUTH_HOST": "auth-service",
+        "TASKA_RPC_TRUST_AUTH_PORT": "9090",
+        "TASKA_RPC_TRUST_TENANT_HOST": "tenant-service",
+        "TASKA_RPC_TRUST_TENANT_PORT": "9099",
+        "TASKA_RPC_TRUST_BILLING_HOST": "billing-service",
+        "TASKA_RPC_TRUST_BILLING_PORT": "9100",
+        "SPRING_CONFIG_ADDITIONAL_LOCATION": "file:/run/identity/application.properties",
+        "TASKA_DOMAIN_AUTH_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_PROJECT_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_ISSUE_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_WORKFLOW_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_NOTIFICATION_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_TENANT_SERVICE_PORT": "9099",
+        "TASKA_DOMAIN_BILLING_SERVICE_PORT": "9100",
+        "SPRING_GRPC_SERVER_SSL_ENABLED": "true",
+        "SPRING_GRPC_SERVER_SSL_SECURE": "true",
+        "SPRING_GRPC_SERVER_SSL_BUNDLE": "rpc",
+        "SPRING_GRPC_SERVER_SSL_CLIENT_AUTH": "REQUIRE",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_CERTIFICATE": "file:/run/identity/tls.crt",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_PRIVATE_KEY": "file:/run/identity/tls.key",
+        "SPRING_SSL_BUNDLE_PEM_RPC_TRUSTSTORE_CERTIFICATE": "file:/run/identity/ca.crt",
+        "SPRING_PROFILES_ACTIVE": "tenant-storage",
+        "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",
+        "SPRING_GRPC_SERVER_PORT": "9090",
+        "AUTH_GRPC_PORT": "9090",
+        "PROJECT_GRPC_PORT": "9090",
+        "ISSUE_GRPC_PORT": "9090",
+        "WORKFLOW_GRPC_PORT": "9090",
+        "NOTIFICATION_GRPC_PORT": "9090",
+        "TENANT_GRPC_PORT": "9099",
+        "BILLING_GRPC_PORT": "9100"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "target": "/run/identity",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/workflow-service",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "target": "/run/taska-trust",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/trust",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "issue-service": {
+      "environment": {
+        "TASKA_RPC_CONTEXT_ENABLED": "true",
+        "TASKA_RPC_TRUST_SNAPSHOT": "/run/taska-trust/trust.json",
+        "TASKA_RPC_TRUST_SIGNING_KEY": "/run/identity/active.signing.json",
+        "TASKA_RPC_TLS_CA_CERTIFICATE": "/run/identity/ca.crt",
+        "TASKA_RPC_TLS_CERTIFICATE": "/run/identity/tls.crt",
+        "TASKA_RPC_TLS_PRIVATE_KEY": "/run/identity/tls.key",
+        "TASKA_RPC_TRUST_AUTH_HOST": "auth-service",
+        "TASKA_RPC_TRUST_AUTH_PORT": "9090",
+        "TASKA_RPC_TRUST_TENANT_HOST": "tenant-service",
+        "TASKA_RPC_TRUST_TENANT_PORT": "9099",
+        "TASKA_RPC_TRUST_BILLING_HOST": "billing-service",
+        "TASKA_RPC_TRUST_BILLING_PORT": "9100",
+        "SPRING_CONFIG_ADDITIONAL_LOCATION": "file:/run/identity/application.properties",
+        "TASKA_DOMAIN_AUTH_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_PROJECT_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_ISSUE_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_WORKFLOW_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_NOTIFICATION_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_TENANT_SERVICE_PORT": "9099",
+        "TASKA_DOMAIN_BILLING_SERVICE_PORT": "9100",
+        "SPRING_GRPC_SERVER_SSL_ENABLED": "true",
+        "SPRING_GRPC_SERVER_SSL_SECURE": "true",
+        "SPRING_GRPC_SERVER_SSL_BUNDLE": "rpc",
+        "SPRING_GRPC_SERVER_SSL_CLIENT_AUTH": "REQUIRE",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_CERTIFICATE": "file:/run/identity/tls.crt",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_PRIVATE_KEY": "file:/run/identity/tls.key",
+        "SPRING_SSL_BUNDLE_PEM_RPC_TRUSTSTORE_CERTIFICATE": "file:/run/identity/ca.crt",
+        "SPRING_PROFILES_ACTIVE": "tenant-storage",
+        "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",
+        "SPRING_GRPC_SERVER_PORT": "9090",
+        "AUTH_GRPC_PORT": "9090",
+        "PROJECT_GRPC_PORT": "9090",
+        "ISSUE_GRPC_PORT": "9090",
+        "WORKFLOW_GRPC_PORT": "9090",
+        "NOTIFICATION_GRPC_PORT": "9090",
+        "TENANT_GRPC_PORT": "9099",
+        "BILLING_GRPC_PORT": "9100"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "target": "/run/identity",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/issue-service",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "target": "/run/taska-trust",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/trust",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "notification-service": {
+      "environment": {
+        "TASKA_RPC_CONTEXT_ENABLED": "true",
+        "TASKA_RPC_TRUST_SNAPSHOT": "/run/taska-trust/trust.json",
+        "TASKA_RPC_TRUST_SIGNING_KEY": "/run/identity/active.signing.json",
+        "TASKA_RPC_TLS_CA_CERTIFICATE": "/run/identity/ca.crt",
+        "TASKA_RPC_TLS_CERTIFICATE": "/run/identity/tls.crt",
+        "TASKA_RPC_TLS_PRIVATE_KEY": "/run/identity/tls.key",
+        "TASKA_RPC_TRUST_AUTH_HOST": "auth-service",
+        "TASKA_RPC_TRUST_AUTH_PORT": "9090",
+        "TASKA_RPC_TRUST_TENANT_HOST": "tenant-service",
+        "TASKA_RPC_TRUST_TENANT_PORT": "9099",
+        "TASKA_RPC_TRUST_BILLING_HOST": "billing-service",
+        "TASKA_RPC_TRUST_BILLING_PORT": "9100",
+        "SPRING_CONFIG_ADDITIONAL_LOCATION": "file:/run/identity/application.properties",
+        "TASKA_DOMAIN_AUTH_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_PROJECT_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_ISSUE_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_WORKFLOW_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_NOTIFICATION_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_TENANT_SERVICE_PORT": "9099",
+        "TASKA_DOMAIN_BILLING_SERVICE_PORT": "9100",
+        "SPRING_GRPC_SERVER_SSL_ENABLED": "true",
+        "SPRING_GRPC_SERVER_SSL_SECURE": "true",
+        "SPRING_GRPC_SERVER_SSL_BUNDLE": "rpc",
+        "SPRING_GRPC_SERVER_SSL_CLIENT_AUTH": "REQUIRE",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_CERTIFICATE": "file:/run/identity/tls.crt",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_PRIVATE_KEY": "file:/run/identity/tls.key",
+        "SPRING_SSL_BUNDLE_PEM_RPC_TRUSTSTORE_CERTIFICATE": "file:/run/identity/ca.crt",
+        "SPRING_PROFILES_ACTIVE": "tenant-storage",
+        "NOTIFICATION_NATIVE_DELIVERY_SCHEDULER_ENABLED": "true",
+        "NOTIFICATION_NATIVE_DELIVERY_TENANTS": "${TASKA_NATIVE_DELIVERY_TENANTS:?Supply allowlisted tenant IDs}",
+        "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",
+        "SPRING_GRPC_SERVER_PORT": "9090",
+        "AUTH_GRPC_PORT": "9090",
+        "PROJECT_GRPC_PORT": "9090",
+        "ISSUE_GRPC_PORT": "9090",
+        "WORKFLOW_GRPC_PORT": "9090",
+        "NOTIFICATION_GRPC_PORT": "9090",
+        "TENANT_GRPC_PORT": "9099",
+        "BILLING_GRPC_PORT": "9100",
+        "NOTIFICATION_NATIVE_DELIVERY_INVITATION_JOIN_URL": "${TASKA_NATIVE_JOIN_URL:?Supply verified invitation landing URL}"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "target": "/run/identity",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/notification-service",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "target": "/run/taska-trust",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/trust",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "admin-service": {
+      "environment": {
+        "TASKA_RPC_CONTEXT_ENABLED": "true",
+        "TASKA_RPC_TRUST_SNAPSHOT": "/run/taska-trust/trust.json",
+        "TASKA_RPC_TRUST_SIGNING_KEY": "/run/identity/active.signing.json",
+        "TASKA_RPC_TLS_CA_CERTIFICATE": "/run/identity/ca.crt",
+        "TASKA_RPC_TLS_CERTIFICATE": "/run/identity/tls.crt",
+        "TASKA_RPC_TLS_PRIVATE_KEY": "/run/identity/tls.key",
+        "TASKA_RPC_TRUST_AUTH_HOST": "auth-service",
+        "TASKA_RPC_TRUST_AUTH_PORT": "9090",
+        "TASKA_RPC_TRUST_TENANT_HOST": "tenant-service",
+        "TASKA_RPC_TRUST_TENANT_PORT": "9099",
+        "TASKA_RPC_TRUST_BILLING_HOST": "billing-service",
+        "TASKA_RPC_TRUST_BILLING_PORT": "9100",
+        "SPRING_CONFIG_ADDITIONAL_LOCATION": "file:/run/identity/application.properties",
+        "TASKA_DOMAIN_AUTH_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_PROJECT_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_ISSUE_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_WORKFLOW_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_NOTIFICATION_SERVICE_PORT": "9090",
+        "TASKA_DOMAIN_TENANT_SERVICE_PORT": "9099",
+        "TASKA_DOMAIN_BILLING_SERVICE_PORT": "9100",
+        "SPRING_GRPC_SERVER_SSL_ENABLED": "true",
+        "SPRING_GRPC_SERVER_SSL_SECURE": "true",
+        "SPRING_GRPC_SERVER_SSL_BUNDLE": "rpc",
+        "SPRING_GRPC_SERVER_SSL_CLIENT_AUTH": "REQUIRE",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_CERTIFICATE": "file:/run/identity/tls.crt",
+        "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_PRIVATE_KEY": "file:/run/identity/tls.key",
+        "SPRING_SSL_BUNDLE_PEM_RPC_TRUSTSTORE_CERTIFICATE": "file:/run/identity/ca.crt",
+        "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",
+        "SPRING_GRPC_SERVER_PORT": "9090",
+        "AUTH_GRPC_PORT": "9090",
+        "PROJECT_GRPC_PORT": "9090",
+        "ISSUE_GRPC_PORT": "9090",
+        "WORKFLOW_GRPC_PORT": "9090",
+        "NOTIFICATION_GRPC_PORT": "9090",
+        "TENANT_GRPC_PORT": "9099",
+        "BILLING_GRPC_PORT": "9100"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "target": "/run/identity",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/admin-service",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "target": "/run/taska-trust",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/trust",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "oauth-server": {
+      "environment": {
+        "TASKA_RPC_TLS_CA_CERTIFICATE": "/run/identity/ca.crt",
+        "TASKA_RPC_TLS_CERTIFICATE": "/run/identity/tls.crt",
+        "TASKA_RPC_TLS_PRIVATE_KEY": "/run/identity/tls.key",
+        "OAUTH_TENANT_GRANTS_ENABLED": "true",
+        "OAUTH_APPLICATION_CONNECT_URI": "${OAUTH_APPLICATION_CONNECT_URI:?Supply verified HTTPS /connect}",
+        "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",
+        "AUTH_GRPC_PORT": "9090"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "target": "/run/identity",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/oauth-server",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    },
+    "mcp-server": {
+      "environment": {
+        "TASKA_RPC_TLS_CA_CERTIFICATE": "/run/identity/ca.crt",
+        "TASKA_RPC_TLS_CERTIFICATE": "/run/identity/tls.crt",
+        "TASKA_RPC_TLS_PRIVATE_KEY": "/run/identity/tls.key",
+        "TASKA_RPC_CONTEXT_ENABLED": "true",
+        "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",
+        "AUTH_GRPC_PORT": "9090"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "target": "/run/identity",
+          "source": "${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/mcp-server",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ]
+    }
+  }
+}

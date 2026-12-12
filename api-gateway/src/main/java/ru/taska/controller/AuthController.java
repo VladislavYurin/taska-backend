@@ -33,6 +33,14 @@ public class AuthController implements AuthApi {
     private final GrpcAuthServiceClient grpcAuthServiceClient;
     private final UserService userService;
     private final GatewayRequestExecutor executor;
+    @org.springframework.beans.factory.annotation.Value("${taska.rpc.context.enabled:false}")
+    private boolean nativeSessions;
+
+    private static <T> Mono<T> nativeSessionRequired() {
+        return Mono.error(new ru.taska.exception.DomainException(
+                ru.taska.exception.DomainStatus.PERMISSION_DENIED, "Web session required",
+                java.util.Map.of("code", "SESSION_REQUIRED")));
+    }
     private final ru.taska.security.SignupClientAddress signupAddress;
 
     @Override
@@ -66,7 +74,7 @@ public class AuthController implements AuthApi {
     @Override
     public Mono<ResponseEntity<LoginResponseDto>> login(Mono<LoginRequestDto> loginRequestDto, ServerWebExchange exchange) {
         return executor.execute(exchange, PUBLIC, context ->
-                grpcAuthServiceClient.login(loginRequestDto, context)
+                nativeSessions ? nativeSessionRequired() : grpcAuthServiceClient.login(loginRequestDto, context)
                         .map(ResponseEntity::ok)
         );
     }
@@ -84,7 +92,7 @@ public class AuthController implements AuthApi {
     @Override
     public Mono<ResponseEntity<RefreshResponseDto>> refresh(Mono<RefreshRequestDto> refreshRequestDto, ServerWebExchange exchange) {
         return executor.execute(exchange, PUBLIC, context ->
-                grpcAuthServiceClient.refresh(refreshRequestDto, context)
+                nativeSessions ? nativeSessionRequired() : grpcAuthServiceClient.refresh(refreshRequestDto, context)
                         .map(ResponseEntity::ok)
         );
     }

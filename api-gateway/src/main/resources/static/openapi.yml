@@ -214,14 +214,16 @@ paths:
         Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
         Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
         Аккаунт без PASSWORD с устаревшей/неподходящей сессией получает 403 REAUTHENTICATION_REQUIRED.
-        Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        Восьмизначный код подтверждает новый адрес для FREE. Можно указать свой текущий адрес,
+        если он ещё не подтверждён для FREE. Тогда confirm только подтверждает адрес без смены contact_version,
+        события и уведомления о смене. Чужой или уже подтверждённый текущий адрес даёт 409 EMAIL_IN_USE на start и confirm.
         details.violation и violations.code различают REQUIRED (пусто), FORMAT (формат), MISMATCH (пароль/код), REAUTH_REQUIRED (нужен повторный вход).
         TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
         пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
         Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний resend — 429 RATE_LIMITED с точным оставшимся Retry-After (округление вверх до секунды);
         исчерпанный — 429 RATE_LIMITED с details.reason RESEND_LIMIT без Retry-After. Challenge включает resendsRemaining (0–3).
         Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
-        Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
+        При смене адреса confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
       security:
       - bearerAuth: []
       parameters:
@@ -272,14 +274,16 @@ paths:
         Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
         Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
         Аккаунт без PASSWORD с устаревшей/неподходящей сессией получает 403 REAUTHENTICATION_REQUIRED.
-        Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        Восьмизначный код подтверждает новый адрес для FREE. Можно указать свой текущий адрес,
+        если он ещё не подтверждён для FREE. Тогда confirm только подтверждает адрес без смены contact_version,
+        события и уведомления о смене. Чужой или уже подтверждённый текущий адрес даёт 409 EMAIL_IN_USE на start и confirm.
         details.violation и violations.code различают REQUIRED (пусто), FORMAT (формат), MISMATCH (пароль/код), REAUTH_REQUIRED (нужен повторный вход).
         TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
         пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
         Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний resend — 429 RATE_LIMITED с точным оставшимся Retry-After (округление вверх до секунды);
         исчерпанный — 429 RATE_LIMITED с details.reason RESEND_LIMIT без Retry-After. Challenge включает resendsRemaining (0–3).
         Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
-        Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
+        При смене адреса confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
       security:
       - bearerAuth: []
       parameters:
@@ -326,14 +330,16 @@ paths:
         Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
         Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
         Аккаунт без PASSWORD с устаревшей/неподходящей сессией получает 403 REAUTHENTICATION_REQUIRED.
-        Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        Восьмизначный код подтверждает новый адрес для FREE. Можно указать свой текущий адрес,
+        если он ещё не подтверждён для FREE. Тогда confirm только подтверждает адрес без смены contact_version,
+        события и уведомления о смене. Чужой или уже подтверждённый текущий адрес даёт 409 EMAIL_IN_USE на start и confirm.
         details.violation и violations.code различают REQUIRED (пусто), FORMAT (формат), MISMATCH (пароль/код), REAUTH_REQUIRED (нужен повторный вход).
         TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
         пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
         Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний resend — 429 RATE_LIMITED с точным оставшимся Retry-After (округление вверх до секунды);
         исчерпанный — 429 RATE_LIMITED с details.reason RESEND_LIMIT без Retry-After. Challenge включает resendsRemaining (0–3).
         Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
-        Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
+        При смене адреса confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
       security:
       - bearerAuth: []
       parameters:
@@ -1138,6 +1144,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LoginResponseDto'
+        '403':
+          description: >-
+            В доверенном режиме SESSION_REQUIRED возвращается до проверки пользователя и токена.
+            Используйте POST /api/v1/auth/web-sessions для входа и POST /api/v1/auth/web-sessions/refresh
+            для обновления. В прежнем режиме сохраняется PERMISSION_DENIED.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
+            application/json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
         default:
           $ref: '#/components/responses/ErrorResponse'
 
@@ -1163,6 +1179,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RefreshResponseDto'
+        '403':
+          description: >-
+            В доверенном режиме SESSION_REQUIRED возвращается до проверки пользователя и токена.
+            Используйте POST /api/v1/auth/web-sessions для входа и POST /api/v1/auth/web-sessions/refresh
+            для обновления. В прежнем режиме сохраняется PERMISSION_DENIED.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
+            application/json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
         default:
           $ref: '#/components/responses/ErrorResponse'
 
@@ -5898,7 +5924,11 @@ paths:
     post:
       operationId: createTenant
       x-tas-536-ready-contract: >-
-        Текущий WEB_GLOBAL, tenants:create. PAID создаётся асинхронно; FREE требует configured identity/HMAC/purpose providers и без них отвечает 503 без записи компании.
+        Текущий WEB_GLOBAL, tenants:create. PAID создаётся асинхронно. Для FREE нужны подтверждение текущей
+        почты, HMAC и действующая цель обработки. Отсутствие подтверждения даёт 422 CONFIRMATION_REQUIRED.
+        Обычный пользователь может подтвердить свой адрес через email-changes.
+        Повторное использование FREE даёт 409 FREE_ELIGIBILITY_USED.
+        Недоступные поставщики дают 503 без записи компании.
       summary: createTenant
       tags:
       - Tenant Management

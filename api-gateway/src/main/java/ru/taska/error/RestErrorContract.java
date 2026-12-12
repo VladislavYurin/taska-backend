@@ -74,6 +74,9 @@ final class RestErrorContract {
   static boolean usesProblemContract(ServerWebExchange exchange, Map<String, String> details) {
     String path = exchange.getRequest().getPath().pathWithinApplication().value();
     if (COMPANY_PATHS.stream().anyMatch(path::matches)) return true;
+    if ("SESSION_REQUIRED".equals(details.get("code"))
+        && exchange.getRequest().getMethod() == org.springframework.http.HttpMethod.POST
+        && path.matches("/api/v1/auth/(?:login|refresh)")) return true;
 
     // Эти новые ошибки lifecycle опубликованы рядом с прежним контрактом проекта.
     String code = details.getOrDefault("code", details.get("reason"));
