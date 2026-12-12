@@ -971,6 +971,21 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "billing-refund-debit-binding-0094",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0094-refund-debit-binding.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }
