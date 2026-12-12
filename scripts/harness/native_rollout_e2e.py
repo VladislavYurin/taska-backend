@@ -1,5 +1,8 @@
 """TAS-561. Five local apps, isolated databases, fresh trust, synthetic purpose and SoftHSM only."""
+import hashlib
 import os
+import secrets
+import uuid
 import shutil
 import time
 
@@ -81,6 +84,40 @@ class NativeRolloutLocal(TenantManagementLocal):
         return self.sql('tenant_db', 'SELECT (SELECT count(*) FROM taska.tenants),'
                         '(SELECT count(*) FROM taska.free_eligibility_ledger);').strip()
 
+    def signup(self, public, tag):
+        # Model only delivery of a signup link in this fresh auth_db. Activation, password
+        # verification and session issuance use the actual gateway and primary auth service.
+        actor, token = str(uuid.uuid4()), secrets.token_urlsafe(32)
+        email, password = tag + '@harness.invalid', 'Fu1!' + secrets.token_hex(18)
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        self.sql('auth_db', """
+            INSERT INTO taska.users(id,email,display_name,status,global_role,created_via)
+                VALUES('%s','%s','Owned signup','INVITED','USER','SIGNUP');
+            INSERT INTO taska.invite_tokens(user_id,token_hash,created_at,expires_at)
+                VALUES('%s','%s',now(),now()+interval '10 minutes');
+            """ % (actor, email, actor, digest))
+        public.expect('POST', '/api/v1/auth/invitations/accept', 204, {'token': token, 'newPassword': password})
+        session = public.expect('POST', '/api/v1/auth/web-sessions', 200,
+                                {'email': email, 'password': password}, self.headers()).json()
+        e.require(session.get('userId') == actor and not session.get('mfaVerified'),
+                  'Signup did not yield an ordinary native web session')
+        return actor, e.Http(self.state['origin'], session['accessToken'], timeout=60)
+
+    def await_active(self, owner, actor, company, operation):
+        end = time.monotonic() + 120
+        while time.monotonic() < end:
+            path = '/api/v1/tenants/' + company + '/operations/' + operation
+            if owner.expect('GET', path, 200).json()['state'] == 'SUCCEEDED':
+                break
+            time.sleep(2)
+        else:
+            raise e.Failure('FREE did not finish provisioning')
+        bound = self.sql('tenant_db', "SELECT count(*) FROM taska.free_eligibility_ledger l "
+                         "JOIN taska.tenants t ON t.id=l.bound_tenant_id WHERE t.id='%s' AND "
+                         "l.first_user_id='%s' AND l.digest_key_version=1 AND t.lifecycle='ACTIVE';"
+                         % (company, actor)).strip()
+        e.require(bound == '1', 'Missing active company or marker')
+
     def scenarios(self):
         initial = e.ASSERTIONS
         public = e.Http(self.state['origin'])
@@ -100,8 +137,7 @@ class NativeRolloutLocal(TenantManagementLocal):
         error = owner.expect('POST', root, 422, body, self.headers()).json()
         e.require(error['code'] == 'CONFIRMATION_REQUIRED' and self.counts() == '0|0',
                   'Unverified identity consumed an opportunity')
-        # Synthetic proof only in a newly created auth_db. No mailbox or stage credentials.
-        self.sql('auth_db', "UPDATE taska.users SET free_verified_contact_version=contact_version WHERE id='%s';" % actor)
+        actor, owner = self.signup(public, 'owned-first')
         self.assessment.write_text('purpose=FREE_ELIGIBILITY\n')
         error = owner.expect('POST', root, 503, body, self.headers()).json()
         e.require(error['code'] == 'POLICY_NOT_CONFIGURED' and self.counts() == '0|0',
@@ -113,23 +149,22 @@ class NativeRolloutLocal(TenantManagementLocal):
         company, operation = created['tenant']['id'], created['operation']['id']
         e.require(replay['tenant']['id'] == company and replay['operation']['id'] == operation
                   and created['tenant']['creationKind'] == 'FREE', 'Replay failed')
-        end = time.monotonic() + 120
-        while time.monotonic() < end:
-            path = root + '/' + company + '/operations/' + operation
-            if owner.expect('GET', path, 200).json()['state'] == 'SUCCEEDED':
-                break
-            time.sleep(2)
-        else:
-            raise e.Failure('FREE did not finish provisioning')
-        bound = self.sql('tenant_db', "SELECT count(*) FROM taska.free_eligibility_ledger l "
-                         "JOIN taska.tenants t ON t.id=l.bound_tenant_id WHERE t.id='%s' AND "
-                         "l.first_user_id='%s' AND l.digest_key_version=1 AND t.lifecycle='ACTIVE';"
-                         % (company, actor)).strip()
-        e.require(bound == '1', 'Missing active company or marker')
+        self.await_active(owner, actor, company, operation)
         error = owner.expect('POST', root, 409, {**body, 'name': 'Second owned FREE'}, self.headers()).json()
         e.require(error['code'] == 'FREE_ELIGIBILITY_USED' and self.counts() == '1|1',
                   'Second FREE consumed another opportunity')
+        other_actor, other = self.signup(public, 'owned-second')
+        result = other.expect('POST', root, 202, {**body, 'name': 'Independent FREE'}, self.headers()).json()
+        foreign, second = result['tenant']['id'], result['operation']['id']
+        self.await_active(other, other_actor, foreign, second)
+        e.require(foreign != company and self.counts() == '2|2', 'Companies or identities were conflated')
+        for client, own, denied_company, denied_operation in [(owner, company, foreign, second),
+                                                            (other, foreign, company, operation)]:
+            listing = client.expect('GET', root, 200).json()['items']
+            e.require([item['id'] for item in listing] == [own], 'Foreign company in owner listing')
+            client.expect('GET', root + '/' + denied_company + '/operations/' + denied_operation, 404)
         return {'classicDenied': 'PASS', 'primaryProof': 'PASS', 'approvalFence': 'PASS',
+                'nativeSignupAndLogin': 'PASS', 'twoIndependentCompanies': 'PASS',
                 'freeProvisioningAndReplay': 'PASS', 'singleOpportunity': 'PASS',
                 'testCount': e.ASSERTIONS - initial}
 

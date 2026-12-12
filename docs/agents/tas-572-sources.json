@@ -64,7 +64,7 @@
     {
       "number": 385,
       "task": "TAS-569",
-      "commit": "e74af28085c59f898daa612d9bf602b23e80bce2"
+      "commit": "8b435522acfffb9fa7b36019057250ec7001e58c"
     },
     {
       "number": 386,
@@ -224,12 +224,12 @@
     {
       "number": 419,
       "task": "TAS-474",
-      "commit": "2916e326532bd3485cc24cb2487163550055a83b"
+      "commit": "f2ecbb31261217ed838f6ae2d2d87ada52b542a6"
     },
     {
       "number": 420,
       "task": "TAS-561",
-      "commit": "ee55d92308be342980fdc2f046ea39afc997bd2c"
+      "commit": "a637e51329dab3e33b62e309c59219c018d366bf"
     }
   ]
 }
