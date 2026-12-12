@@ -767,6 +767,46 @@ class TenantProjectStorageIntegrationTest {
   }
 
   @Test
+  void deletionTriggerIsBoundToTheMigratorAndCannotBeReusedByTheApplication() {
+    var boundary = raw.sql("""
+        SELECT current_user AS caller, owner.rolname AS owner_name,
+               owner.rolcanlogin OR owner.rolsuper OR owner.rolbypassrls AS privileged,
+               fn.prosecdef AND fn.proconfig @> ARRAY['search_path=pg_catalog'] AS confined,
+               src.relrowsecurity AND src.relforcerowsecurity AS forced_rls,
+               has_function_privilege(current_user,fn.oid,'EXECUTE') AS callable,
+               has_table_privilege(current_user,'taska.project_deletion_work',
+                 'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER') AS writable
+          FROM pg_catalog.pg_trigger tr
+          JOIN pg_catalog.pg_class src ON src.oid=tr.tgrelid
+          JOIN pg_catalog.pg_proc fn ON fn.oid=tr.tgfoid
+          JOIN pg_catalog.pg_roles owner ON owner.oid=fn.proowner
+         WHERE tr.tgrelid='taska.project_deletion_operations'::regclass
+           AND tr.tgfoid='taska.track_project_deletion()'::regprocedure
+           AND tr.tgname='track_project_deletion'
+        """).fetch().one().block(WAIT);
+    assertNotNull(boundary);
+    assertEquals("taska_project_app", boundary.get("caller"));
+    assertEquals("taska_project_migrator", boundary.get("owner_name"));
+    assertEquals(false, boundary.get("privileged"));
+    assertEquals(true, boundary.get("confined"));
+    assertEquals(true, boundary.get("forced_rls"));
+    assertEquals(false, boundary.get("callable"));
+    assertEquals(false, boundary.get("writable"));
+
+    var project = create(A, "BOUNDARY");
+    var deletion = new ProjectDeletions(store, lifecycleApi(true, false),
+        org.mockito.Mockito.mock(ProjectDeletions.Owners.class));
+    var op = as(A, ACTOR, deletion.start(deleteRequest(
+        project, UUID.randomUUID(), project.getVersion(), "BOUNDARY"))).block(WAIT);
+    assertEquals(0L, as(B, ACTOR, tx.execute(db -> db.sql("""
+        UPDATE taska.project_deletion_operations SET state='SUCCEEDED'
+         WHERE tenant_id=:tenant AND id=:id
+        """).bind("tenant", A).bind("id", UUID.fromString(op.getId()))
+        .fetch().rowsUpdated())).block(WAIT));
+    assertEquals(List.of(A), new ru.taska.projectbootstrap.ProjectDeletionDirectory(pool).page(null).block(WAIT));
+  }
+
+  @Test
   void onlyCommittedUnfinishedDeletionsAreDiscoverableWithoutTenantAuthority() {
     var directory = new ru.taska.projectbootstrap.ProjectDeletionDirectory(pool);
     var p = create(A, "FIRST");
