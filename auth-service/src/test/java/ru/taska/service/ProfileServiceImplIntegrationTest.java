@@ -442,9 +442,28 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
                 .thenReturn(Mono.just(MembershipValidationBatch.newBuilder().setTenantId(tenant).addItems(target).build()));
         assertThat(profileService.getAvatarDownloadUrl(userId)
                 .contextWrite(c -> c.put(VerifiedTenantContext.class, context)).block()).isNotBlank();
+        var valid = MembershipValidationBatch.newBuilder().setTenantId(tenant).addItems(target).build();
+        var otherTenant = UUID.randomUUID().toString();
+        for (var inconsistent : List.of(
+                valid.toBuilder().clearItems().build(),
+                valid.toBuilder().setTenantId(otherTenant).build(),
+                valid.toBuilder().setItems(0, target.clone().setUserId(actor.toString())).build(),
+                valid.toBuilder().setItems(0, target.clone().clearMembership()).build(),
+                valid.toBuilder().setItems(0, target.clone().setMembership(
+                        target.getMembership().toBuilder().setTenantId(otherTenant))).build(),
+                valid.toBuilder().setItems(0, target.clone().setMembership(
+                        target.getMembership().toBuilder().setUserId(actor.toString()))).build(),
+                valid.toBuilder().setTenantMembershipVersion("2").build())) {
+            when(tenantClient.batchValidateMemberships(tenant, List.of(userId)))
+                    .thenReturn(Mono.just(inconsistent));
+            StepVerifier.create(profileService.getAvatarDownloadUrl(userId)
+                            .contextWrite(c -> c.put(VerifiedTenantContext.class, context)))
+                    .expectErrorSatisfies(error -> assertThat(((DomainException) error).getStatus())
+                            .isEqualTo(DomainStatus.UNAVAILABLE)).verify();
+        }
         when(tenantClient.batchValidateMemberships(tenant, List.of(userId)))
                 .thenReturn(Mono.just(MembershipValidationBatch.newBuilder().setTenantId(tenant)
-                        .addItems(target.setFound(false)).build()));
+                        .addItems(target.setFound(false).clearMembership()).build()));
         StepVerifier.create(profileService.getAvatarDownloadUrl(userId)
                         .contextWrite(c -> c.put(VerifiedTenantContext.class, context)))
                 .expectErrorSatisfies(error -> assertThat(((DomainException) error).getStatus())

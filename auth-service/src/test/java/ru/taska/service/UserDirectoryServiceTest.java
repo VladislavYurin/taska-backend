@@ -465,6 +465,21 @@ class UserDirectoryServiceTest {
                 .toList();
     }
 
+    @Test
+    @DisplayName("При нарушении порядка членств каталог не подписывает аватары")
+    void reorderedMembershipsCannotAuthorizeDirectoryRows() {
+        when(tenantClient.batchValidateMemberships(eq(TENANT_A.toString()), anyList()))
+                .thenAnswer(call -> {
+                    List<UUID> ids = call.getArgument(1);
+                    return Mono.just(membershipBatch(TENANT_A, ids.reversed()));
+                });
+        StepVerifier.create(searchA("Иван", 0, 50))
+                .expectErrorSatisfies(error -> assertEquals(DomainStatus.UNAVAILABLE,
+                        assertInstanceOf(DomainException.class, error).getStatus()))
+                .verify();
+        verifyNoInteractions(storage);
+    }
+
     private void assertDenied(Throwable error) {
         var exception = assertInstanceOf(DomainException.class, error);
         assertEquals(

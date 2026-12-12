@@ -107,6 +107,7 @@ public class UserDirectoryService {
                                                                             .map(UserDetailsDto::userId)
                                                                             .toList();
                                                                     return grpcTenantServiceClient.batchValidateMemberships(tenantId, uuids)
+                                                                            .map(batch -> DirectoryMembershipAccess.checkedBatch(tenantId, uuids, batch))
                                                                             .switchIfEmpty(Mono.error(new DomainException(
                                                                                     DomainStatus.UNAVAILABLE,
                                                                                     "Tenant service returned no membership batch"
