@@ -884,6 +884,19 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "issue-comment-channel-tas578",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_issue_migrator; ALTER TABLE taska.issue_comments ADD COLUMN channel varchar(32) CHECK (channel IN ('UI','API_TOKEN','MCP'));"
+            }
+          }
+        ]
+      }
     }
   ]
 }
