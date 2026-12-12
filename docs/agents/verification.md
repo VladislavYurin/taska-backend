@@ -262,3 +262,7 @@ TAS-335 требует сборки Gateway, Root, auth, project и notification
 ### TAS-371
 
 `python3 -B scripts/harness/cutover_drill.py` проверяет смену идентичности и сохранность двух новых версий в одноразовой среде. CLI и протокол — в [описании R01](../../scripts/harness/CLEAN-START.md). Проверки возобновления включены в harness.tests.
+
+### TAS-374
+
+`python3 -B scripts/harness/restore_drill.py` восстанавливает A при доступной B в одноразовом PostgreSQL. [Команды R02 и границы доказательства](../../scripts/harness/TENANT-RESTORE.md). Проверки отказа и повторов включены в harness.tests.
