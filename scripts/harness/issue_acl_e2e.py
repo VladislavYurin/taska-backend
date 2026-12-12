@@ -11,6 +11,12 @@ from workflow_acl_e2e import WorkflowAclLocal
 
 
 class IssueAclLocal(WorkflowAclLocal):
+    def prepare_extra_databases(self):
+        super().prepare_extra_databases()
+        self.edge('issue-service', 'auth-service', 'ru.taska.b2b.v1.ProjectDirectoryService/Profiles',
+                  'readProjectProfiles', ['SERVICE'], ['memberships:read', 'profiles:read'], 'membership')
+        self.refresh()
+
     def start_applications(self):
         # Последовательный запуск ограничивает пиковую память семи JVM в локальном Docker.
         for name in ('auth-service', 'tenant-service', 'billing-service', 'project-service',
