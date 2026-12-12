@@ -779,8 +779,7 @@ class TenantMembershipIntegrationTest {
     assertEquals(1L, count("SELECT count(*) n FROM taska.membership_audit"));
   }
 
-  @Test
-  void reclaimedInvitationCountsOneTechnicalFailureAndIgnoresTheOldOwner() throws Exception {
+  private UUID queuedInvitation() {
     var event = UUID.randomUUID();
     operator.sql(
         """
@@ -808,7 +807,44 @@ class TenantMembershipIntegrationTest {
         SELECT :event,tenant_id,id,secret_ref,expires_at,now() FROM pending
         """)
         .bind("tenant",A).bind("event",event).bind("inviter",OWNER).then().block(WAIT);
+    return event;
+  }
 
+  @Test
+  void failedReceiptCommitIsNotASecondTransportFailure() {
+    var event = queuedInvitation();
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var reads = org.mockito.Mockito.mock(ru.taska.capability.ManagedDomainReads.class, invocation -> {
+      if (!"service".equals(invocation.getMethod().getName()))
+        return org.mockito.Answers.RETURNS_DEFAULTS.answer(invocation);
+      calls.incrementAndGet();
+      return Mono.just(ru.taska.api.b2b.v1.PrivateDeliveryReceipt.newBuilder()
+          .setEventId(event.toString()).build());
+    });
+    var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+    beans.addBean("reads", reads);
+    var worker = new InvitationDeliveryWorker(
+        raw, beans.getBeanProvider(ru.taska.capability.ManagedDomainReads.class));
+    // Reject only success acks. Reinterpreting the write failure as a transport failure
+    // would permit a second ack, advance the retry counter and swallow the database error.
+    operator.sql("ALTER TABLE taska.invitation_private_dispatch ADD CONSTRAINT test_receipt_write "
+        + "CHECK(enqueued_at IS NULL)").then().block(WAIT);
+    try {
+      var failure = assertThrows(org.springframework.dao.DataAccessException.class,
+          () -> worker.poll().block(WAIT));
+      assertEquals("23514", ((io.r2dbc.spi.R2dbcException) failure.getMostSpecificCause()).getSqlState());
+      assertEquals(1, calls.get());
+      assertEquals(1L, count("SELECT count(*) n FROM taska.invitation_private_dispatch "
+          + "WHERE technical_failures=0 AND enqueued_at IS NULL AND work_failure IS NULL"));
+    } finally {
+      operator.sql("ALTER TABLE taska.invitation_private_dispatch DROP CONSTRAINT test_receipt_write")
+          .then().block(WAIT);
+    }
+  }
+
+  @Test
+  void reclaimedInvitationCountsOneTechnicalFailureAndIgnoresTheOldOwner() throws Exception {
+    var event = queuedInvitation();
     var entered = new java.util.concurrent.CountDownLatch(1);
     var delayed = reactor.core.publisher.Sinks.<Object>one();
     var calls = new java.util.concurrent.atomic.AtomicInteger();

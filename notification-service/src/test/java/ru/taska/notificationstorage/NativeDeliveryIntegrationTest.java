@@ -423,6 +423,27 @@ class NativeDeliveryIntegrationTest {
         .map((r,m)->r.get("n",Long.class)).one().block(WAIT));
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(ints = {1, 10})
+  void expiredInvitationRemainsVisibleUntilUnknownSendIsReconciled(int attempts) {
+    producer(A, rpc().enqueue(privateRequest(UUID.randomUUID()), true));
+    var job = claim(A, NativeDeliveryStore.Queue.INVITATION).getFirst();
+    when(source.prepare(any())).thenAnswer(i -> Mono.just(prepared(i.getArgument(0))));
+    when(transport.send(any())).thenReturn(Mono.error(new java.util.concurrent.TimeoutException()));
+    run(A, worker.attempt(job));
+    assertEquals("ACCEPTED", status(job));
+    assertEquals(0L, ambiguousMail(A));
+    sql("UPDATE taska.invitation_email_deliveries SET attempts=" + attempts
+        + ",expires_at=now()-interval '1 second',lease_until=now()-interval '1 second' WHERE id='"
+        + job.id() + "'");
+    assertEquals(1L, ambiguousMail(A));
+    assertTrue(claim(A, NativeDeliveryStore.Queue.INVITATION).isEmpty());
+    assertEquals(attempts == 10 ? "FAILED" : "CANCELLED", status(job));
+    assertEquals(1L, ambiguousMail(A));
+    assertEquals(0L, ambiguousMail(B));
+    verify(transport, times(1)).send(any());
+  }
+
   @Test
   void primaryOutageRetriesWithoutSendAndBudgetExhausts() {
     enqueue(A, UUID.randomUUID(), false);
