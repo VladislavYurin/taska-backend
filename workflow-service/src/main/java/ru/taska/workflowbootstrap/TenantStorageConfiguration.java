@@ -97,6 +97,7 @@ public class TenantStorageConfiguration {
     if (security != null) {
       var policies =
           new java.util.HashMap<String, ru.taska.security.tenant.RpcContextSecurity.Policy>();
+    policies.put(ru.taska.api.b2b.v1.TenantCleanupGrpc.getCleanMethod().getFullMethodName(),new ru.taska.security.tenant.RpcContextSecurity.Policy(true,true));
       // Register only the native WorkflowService methods implemented by this profile.
       ru.taska.security.tenant.RpcRoutePolicies.policies("workflow-service").forEach((rpc, policy) -> {
         if (rpc.startsWith("ru.taska.workflow.v1.WorkflowService/")) policies.put(rpc, policy);

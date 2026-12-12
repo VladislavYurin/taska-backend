@@ -33,6 +33,9 @@ class TenantDeletionLocal(AccountDeletionLocal):
                       ['SERVICE'], ['tenant:close'], 'TENANT_CLEANUP')
         self.refresh()
 
+    def before_closure(self, actor, clients):
+        pass
+
     def scenarios(self):
         actor, clients = self.seed()
         tenant, owner = clients[0]
@@ -50,6 +53,7 @@ class TenantDeletionLocal(AccountDeletionLocal):
                 except e.Blocked as exc:
                     if probe == 2 or 'readiness deadline exceeded' not in str(exc):
                         raise
+        self.before_closure(actor, clients)
         root = '/api/v1/tenants/' + tenant
         request = {'channel': 'EMAIL'}
         key = {'Idempotency-Key': str(uuid.uuid4())}

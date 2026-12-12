@@ -16,6 +16,7 @@ import ru.taska.security.tenant.*;
 public class RecoveryInterceptor implements ServerInterceptor {
   private static final Map<String, RpcContextSecurity.Policy> POLICIES =
       Map.ofEntries(
+          Map.entry(ru.taska.api.b2b.v1.TenantCleanupGrpc.getCleanMethod().getFullMethodName(),new RpcContextSecurity.Policy(true,true)),
           Map.entry(PasswordRecoveryServiceGrpc.getRequestPasswordRecoveryMethod().getFullMethodName(), new RpcContextSecurity.Policy(false, true)),
           Map.entry(PasswordRecoveryServiceGrpc.getCompletePasswordRecoveryMethod().getFullMethodName(), new RpcContextSecurity.Policy(false, true)),
           Map.entry(PasswordRecoveryServiceGrpc.getRunOutboxMethod().getFullMethodName(), new RpcContextSecurity.Policy(false, false)),

@@ -592,6 +592,7 @@ public class TenantConfiguration {
       return new TenantServerInterceptor(
           security,
           Map.ofEntries(
+              Map.entry(ru.taska.api.b2b.v1.TenantCleanupAuthorityGrpc.getInspectMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,false)),
               Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getGetTenantExportMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,false)),
               Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getCreateTenantExportMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true)),
               Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getDownloadTenantExportMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,false)),

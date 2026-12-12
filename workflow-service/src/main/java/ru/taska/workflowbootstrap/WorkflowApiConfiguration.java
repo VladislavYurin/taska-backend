@@ -27,6 +27,7 @@ import tools.jackson.databind.ObjectMapper;
 @ConditionalOnExpression(
     "${taska.rpc.context.enabled:false} && '${taska.rpc.trust.snapshot:}' != ''")
 @Import({
+  ru.taska.workflowstorage.WorkflowTenantCleanup.class,
   TenantWorkflowGrpc.class,
   ru.taska.workflowstorage.WorkflowProjectCleanup.class,
   ru.taska.workflowstorage.TenantCreatedTypeBindingGrpc.class,

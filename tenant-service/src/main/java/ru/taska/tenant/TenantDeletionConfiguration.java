@@ -26,12 +26,17 @@ class TenantDeletionConfiguration {
   }
 
   @Bean
+  TenantCleanupCoordinator cleanupCoordinator(TenantTransactionExecutor tx,SeatQuotaStore seats,ManagedDomainReads reads) {
+    return new TenantCleanupCoordinator(tx,seats,TenantCleanupCoordinator.clients(reads));
+  }
+
+  @Bean
   TenantDeletionWorker deletionWorker(
       DatabaseClient db,
       TenantTransactionExecutor tx,
       ManagedServiceContexts contexts,
-      TenantDeletionSources sources) {
-    return new TenantDeletionWorker(db, tx, contexts, sources);
+      TenantDeletionSources sources,TenantCleanupCoordinator cleanup) {
+    return new TenantDeletionWorker(db,tx,contexts,sources,cleanup);
   }
 }
 
@@ -40,6 +45,7 @@ final class TenantDeletionWorker {
   private final TenantTransactionExecutor tx;
   private final ManagedServiceContexts contexts;
   private final TenantDeletionSources remote;
+  private final TenantCleanupCoordinator cleanup;
 
   private record Job(UUID tenant, UUID id) {}
 
@@ -48,6 +54,11 @@ final class TenantDeletionWorker {
       TenantTransactionExecutor tx,
       ManagedServiceContexts contexts,
       TenantDeletionSources remote) {
+    this(routing,tx,contexts,remote,null);
+  }
+  TenantDeletionWorker(DatabaseClient routing,TenantTransactionExecutor tx,ManagedServiceContexts contexts,
+                       TenantDeletionSources remote,TenantCleanupCoordinator cleanup){
+    this.cleanup=cleanup;
     this.routing = routing;
     this.tx = tx;
     this.contexts = contexts;
@@ -119,6 +130,7 @@ final class TenantDeletionWorker {
                             .bind("pending", result.getPendingFinance())
                             .fetch()
                             .rowsUpdated()))
+        .flatMap(updated -> cleanup==null?Mono.empty():cleanup.advance(tenant,id))
         .then();
   }
 }

@@ -24,6 +24,7 @@ import ru.taska.security.tenant.RpcTrustBackend;
 @ConditionalOnExpression(
     "${taska.rpc.context.enabled:false} && '${taska.rpc.trust.snapshot:}' != ''")
 @Import({
+  ru.taska.issuestorage.IssueTenantCleanup.class,
   ru.taska.issuestorage.IssueExportGrpc.class,
   TenantIssueGrpc.class,
   ru.taska.issuestorage.TenantAttachmentGrpc.class,
