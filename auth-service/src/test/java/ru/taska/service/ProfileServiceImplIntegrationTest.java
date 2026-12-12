@@ -359,7 +359,7 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
         )).thenReturn(Mono.empty());
 
         var batchBuilder = MembershipValidationBatch.newBuilder()
-                .setTenantId(tenantIdValue);
+                .setTenantId(tenantIdValue).setTenantMembershipVersion("1");
 
         for (UUID requestedId : requestedIds) {
             batchBuilder.addItems(
@@ -368,7 +368,7 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
                             .setFound(true)
                             .setMembership(
                                     MembershipSnapshot.newBuilder()
-                                            .setTenantId(tenantIdValue)
+                                            .setTenantId(tenantIdValue).setTenantMembershipVersion("1")
                                             .setUserId(requestedId.toString())
                                             .setState(
                                                     Membership.StateValue.STATE_ACTIVE
@@ -437,15 +437,20 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
                 .thenReturn(Mono.empty());
         var target = MembershipValidation.newBuilder().setUserId(userId.toString()).setFound(true)
                 .setMembership(MembershipSnapshot.newBuilder().setTenantId(tenant).setUserId(userId.toString())
+                        .setTenantMembershipVersion("1")
                         .setState(Membership.StateValue.STATE_ACTIVE));
         when(tenantClient.batchValidateMemberships(tenant, List.of(userId)))
-                .thenReturn(Mono.just(MembershipValidationBatch.newBuilder().setTenantId(tenant).addItems(target).build()));
+                .thenReturn(Mono.just(MembershipValidationBatch.newBuilder().setTenantId(tenant).setTenantMembershipVersion("1").addItems(target).build()));
         assertThat(profileService.getAvatarDownloadUrl(userId)
                 .contextWrite(c -> c.put(VerifiedTenantContext.class, context)).block()).isNotBlank();
-        var valid = MembershipValidationBatch.newBuilder().setTenantId(tenant).addItems(target).build();
+        var valid = MembershipValidationBatch.newBuilder().setTenantId(tenant).setTenantMembershipVersion("1").addItems(target).build();
         var otherTenant = UUID.randomUUID().toString();
         for (var inconsistent : List.of(
                 valid.toBuilder().clearItems().build(),
+                valid.toBuilder().setItems(0, target.clone().setFound(false)).build(),
+                valid.toBuilder().clearTenantMembershipVersion().setItems(0,
+                        target.clone().setMembership(target.getMembership().toBuilder()
+                                .clearTenantMembershipVersion())).build(),
                 valid.toBuilder().setTenantId(otherTenant).build(),
                 valid.toBuilder().setItems(0, target.clone().setUserId(actor.toString())).build(),
                 valid.toBuilder().setItems(0, target.clone().clearMembership()).build(),
@@ -462,7 +467,7 @@ class ProfileServiceImplIntegrationTest extends AbstractIT {
                             .isEqualTo(DomainStatus.UNAVAILABLE)).verify();
         }
         when(tenantClient.batchValidateMemberships(tenant, List.of(userId)))
-                .thenReturn(Mono.just(MembershipValidationBatch.newBuilder().setTenantId(tenant)
+                .thenReturn(Mono.just(MembershipValidationBatch.newBuilder().setTenantId(tenant).setTenantMembershipVersion("1")
                         .addItems(target.setFound(false).clearMembership()).build()));
         StepVerifier.create(profileService.getAvatarDownloadUrl(userId)
                         .contextWrite(c -> c.put(VerifiedTenantContext.class, context)))
