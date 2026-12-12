@@ -25,6 +25,32 @@ public final class GrpcInitialPaymentDelivery
     this.client = new SignedQuotaClient(security, clock, "billing-service", "tenant-service");
   }
 
+  public static PaymentSettlementDependencies.InitialPaymentDelivery managed(
+      ru.taska.capability.ManagedDomainReads reads) {
+    return (tenant, decision) ->
+        reads.service(
+            "billing",
+            "tenant-service",
+            TenantCreationLifecycleServiceGrpc.getApplyTenantInitialPaymentDecisionMethod()
+                .getFullMethodName(),
+            "applyTenantInitialPaymentDecision",
+            tenant,
+            java.util.Set.of("write"),
+            true,
+            c ->
+                ApplyTenantInitialPaymentDecisionRequest.newBuilder()
+                    .setContext(c)
+                    .setTenantId(tenant.toString())
+                    .setDecisionId(decision.toString())
+                    .build(),
+            (request, auth) ->
+                ReactorTenantCreationLifecycleServiceGrpc.newReactorStub(
+                        reads.channel("tenant-service"))
+                    .withInterceptors(auth)
+                    .withDeadlineAfter(5, TimeUnit.SECONDS)
+                    .applyTenantInitialPaymentDecision(request));
+  }
+
   public Mono<TenantInitialPaymentResult> deliver(UUID tenant, UUID decision) {
     return client.call(
         tenant,

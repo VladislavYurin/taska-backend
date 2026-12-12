@@ -1249,14 +1249,11 @@ class TenantProvisioningRpcIntegrationTest {
         .then()
         .block(WAIT);
     var decisionStub =
-        new java.util.concurrent.atomic.AtomicReference<
-            ReactorPaymentSettlementServiceGrpc.ReactorPaymentSettlementServiceStub>();
+        new java.util.concurrent.atomic.AtomicReference<TenantCreationDecisions.Authority>();
     var realLifecycle =
         new TenantCreationLifecycle(
             new TenantTransactionExecutor(pools.get(0)),
-            (tenantId, decision) ->
-                new GrpcInitialPaymentDecisions(decisionStub.get(), tenantTrust, CLOCK)
-                    .resolve(tenantId, decision),
+            (tenantId, decision) -> decisionStub.get().resolve(tenantId, decision),
             CLOSURE_CLOCK);
     int rootPort =
         server(
@@ -1318,11 +1315,8 @@ class TenantProvisioningRpcIntegrationTest {
         new PaymentSettlementDependencies.VerifiedPaymentFact(
             t, invoice, op, "fixture-v1", normalized);
     var deliveries = new java.util.concurrent.atomic.AtomicInteger();
-    var actualDelivery =
-        new GrpcInitialPaymentDelivery(
-            ReactorTenantCreationLifecycleServiceGrpc.newReactorStub(rootChannel),
-            billingSigner,
-            CLOCK);
+    var managedReads = managed("billing-service", billingSigner, "tenant-service", rootChannel);
+    var actualDelivery = GrpcInitialPaymentDelivery.managed(managedReads);
     var rootAuthority =
         new GrpcTenantPaymentState(
             ReactorTenantPaymentStateServiceGrpc.newReactorStub(rootChannel), billingSigner, CLOCK);
@@ -1344,6 +1338,9 @@ class TenantProvisioningRpcIntegrationTest {
               .block(WAIT);
         };
     var initialRoot = readRoot.get();
+    // Administrative confirmation does not supply a service parent. Managed transports
+    // must establish an independent signed identity for this exact tenant and RPC.
+    assertEquals(initialRoot, GrpcTenantPaymentState.managed(managedReads).current(t).block(WAIT));
     assertEquals("1", initialRoot.getRestrictionVersion());
     assertEquals(List.of(), initialRoot.getIndependentRestrictionsList());
     // Independent root reasons survive a verified payment and Root activation.
@@ -1382,7 +1379,12 @@ class TenantProvisioningRpcIntegrationTest {
             interceptor(new BillingConfiguration(), billingSigner, "registrySecurity"),
             new PaymentSettlementGrpc(settlement));
     decisionStub.set(
-        ReactorPaymentSettlementServiceGrpc.newReactorStub(channel("tenant-service", billingPort)));
+        GrpcInitialPaymentDecisions.managed(
+            managed(
+                "tenant-service",
+                tenantTrust,
+                "billing-service",
+                channel("tenant-service", billingPort))));
     var rpc =
         PaymentSettlementServiceGrpc.newBlockingStub(channel("billing-service", billingPort))
             .withDeadlineAfter(15, TimeUnit.SECONDS);
@@ -1478,5 +1480,27 @@ class TenantProvisioningRpcIntegrationTest {
             .one()
             .block(WAIT));
     closureNow.set(CLOCK.instant());
+  }
+
+  private static ru.taska.capability.ManagedDomainReads managed(
+      String issuer, RpcContextSecurity guard, String audience, ManagedChannel channel) {
+    var trust = org.mockito.Mockito.mock(ru.taska.security.tenant.ManagedRpcTrust.class);
+    org.mockito.Mockito.when(trust.snapshot())
+        .thenReturn(
+            new ru.taska.security.tenant.ManagedRpcTrust.Snapshot(
+                1,
+                1,
+                "fixture",
+                CLOCK.instant(),
+                CLOCK.instant().plusSeconds(120),
+                Map.of(
+                    issuer,
+                    new ru.taska.security.tenant.ManagedRpcTrust.Service("1", java.util.Set.of())),
+                List.of(),
+                List.of()));
+    return new ru.taska.capability.ManagedDomainReads(
+        new ru.taska.security.tenant.ManagedServiceContexts(issuer, trust, guard),
+        guard,
+        Map.of(audience, channel));
   }
 }
