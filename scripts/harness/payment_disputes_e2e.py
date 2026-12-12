@@ -21,19 +21,31 @@ class DisputeLocal(BillingProfileLocal):
     def observed(self, tenant, invoice):
         # The HTTP scenario starts after provider ingestion. ProviderInboxIntegrationTest
         # separately exercises authenticated delivery, account binding and ordering.
-        dispute, inbox = (str(uuid.uuid4()) for _ in range(2))
+        dispute, inbox, proof = (str(uuid.uuid4()) for _ in range(3))
         self.sql('billing_db', f"""
           BEGIN;
           INSERT INTO taska.disputes(id,tenant_id,invoice_id,payment_id,allocation_id,external_reference,
                    amount_minor,currency,state,opened_at)
             SELECT '{dispute}',tenant_id,invoice_id,payment_fact_id,id,'owned-dispute',amount_minor,'EUR','OPEN',now()
               FROM taska.payment_allocations WHERE tenant_id='{tenant}' AND invoice_id='{invoice}';
+          INSERT INTO taska.provider_pay_routes(provider,provider_account_id,environment,provider_payment_id,
+              tenant_id,invoice_id,operation_id,merchant_profile_version,created_at)
+            SELECT p.provider,p.provider_account_id,'TEST',p.external_fact_id,p.tenant_id,i.id,i.operation_id,'owned',now()
+              FROM taska.payment_facts p JOIN taska.disputes d ON d.payment_id=p.id AND d.tenant_id=p.tenant_id
+              JOIN taska.invoices i ON i.id=d.invoice_id AND i.tenant_id=d.tenant_id
+              WHERE d.id='{dispute}' AND d.tenant_id='{tenant}';
+          INSERT INTO taska.provider_payment_proofs(id,provider,provider_account_id,environment,provider_payment_id,
+              tenant_id,invoice_id,operation_id,merchant_profile_version,amount_minor,currency,
+              occurred_at,observed_at,evidence_digest)
+            SELECT '{proof}',provider,provider_account_id,environment,provider_payment_id,tenant_id,invoice_id,
+              operation_id,merchant_profile_version,2000,'EUR',now(),now(),repeat('b',64)
+              FROM taska.provider_pay_routes WHERE tenant_id='{tenant}' AND invoice_id='{invoice}';
           INSERT INTO taska.provider_inbox(id,provider,provider_account_id,environment,event_id,payload_digest,
-              observation,signature_verified,state,reason_code,assigned_tenant_id,received_at,next_attempt_at,processed_at)
+              observation,signature_verified,state,reason_code,assigned_tenant_id,evidence_id,received_at,next_attempt_at,processed_at)
             SELECT '{inbox}',provider,provider_account_id,'TEST','owned-event',repeat('a',64),
               jsonb_build_object('kind','DISPUTE','externalId','owned-dispute','outcome','WON',
                 'paymentId',external_fact_id,'invoiceId','{invoice}','amount',amount_minor,'currency',currency),
-              true,'APPLIED','DISPUTE_OBSERVED','{tenant}',now(),now(),now()
+              true,'APPLIED','DISPUTE_OBSERVED','{tenant}','{proof}',now(),now(),now()
               FROM taska.payment_facts WHERE tenant_id='{tenant}' AND id=(
                 SELECT payment_id FROM taska.disputes WHERE id='{dispute}');
           INSERT INTO taska.dispute_observations(tenant_id,dispute_id,inbox_id,event_id,observed_outcome,occurred_at)
