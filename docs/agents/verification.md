@@ -265,3 +265,15 @@ TAS-335 требует сборки Gateway, Root, auth, project и notification
 ### TAS-482
 
 Для [финансовых документов](../../billing-service/INVOICE-DOCUMENTS.md) проверить InvoiceIntegrationTest, InvoiceStreamTest, TenantManagementHttpTest, ApiContractIntegrationTest, ArchiveCaseIntegrationTest, PlatformAuditReceiptIntegrationTest и GatewayCredentialResolverIntegrationTest. Для защищённого RPC — `python3 scripts/harness/invoice_documents_e2e.py`.
+
+### TAS-369
+
+`python3 scripts/harness/clean_start_e2e.py` независимо проверяет SQL шести native tenant-схем под прикладными ролями PostgreSQL, повторные A/B и отказ на NULL и чужую связь. Использовать вместе с UserInitializerTest, GatewayCredentialResolverIntegrationTest и [инструкцией чистого запуска](../../scripts/harness/CLEAN-START.md).
+
+### TAS-371
+
+`python3 -B scripts/harness/cutover_drill.py` проверяет смену идентичности и сохранность двух новых версий в одноразовой среде. CLI и протокол — в [описании R01](../../scripts/harness/CLEAN-START.md). Проверки возобновления включены в harness.tests.
+
+### TAS-374
+
+`python3 -B scripts/harness/restore_drill.py` восстанавливает A при доступной B в одноразовом PostgreSQL. [Команды R02 и границы доказательства](../../scripts/harness/TENANT-RESTORE.md). Проверки отказа и повторов включены в harness.tests.
