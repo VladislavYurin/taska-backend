@@ -7046,6 +7046,290 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
+  /api/v1/tenants/{tenantId}/cancel-creation:
+    post:
+      operationId: cancelTenantCreation
+      x-tas-536-ready-contract: >-
+        Собственник подтверждает отмену в WEB_GLOBAL с tenants:create или в WEB_TENANT с write. Требуется текущая версия компании.
+      summary: Отменить создание компании
+      description: >-
+        Собственник подтверждает отмену в WEB_GLOBAL с tenants:create или в WEB_TENANT с write. Требуется текущая версия компании.
+      tags: [Tenant Management]
+      security:
+        - bearerAuth: []
+      x-pat-scope: session
+      parameters:
+        - $ref: '#/components/parameters/CompanyPathId'
+        - $ref: '#/components/parameters/CompanyIdempotencyKey'
+        - $ref: '#/components/parameters/CompanyIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmedActionDto'
+      responses:
+        '200':
+          description: Текущее состояние
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/tenants/{tenantId}/members/{userId}/role:
+    patch:
+      operationId: setTenantMemberRole
+      x-tas-536-ready-contract: >-
+        Текущий TENANT_ADMIN с write в выбранной компании. Действуют защита владельца и последнего администратора и проверка версии членства.
+      summary: Изменить роль участника
+      description: >-
+        Текущий TENANT_ADMIN с write в выбранной компании. Действуют защита владельца и последнего администратора и проверка версии членства.
+      tags: [Tenant Management]
+      security:
+        - bearerAuth: []
+      x-pat-scope: session
+      parameters:
+        - $ref: '#/components/parameters/CompanyPathId'
+        - $ref: '#/components/parameters/CompanyMemberUserId'
+        - $ref: '#/components/parameters/CompanyIdempotencyKey'
+        - $ref: '#/components/parameters/CompanyIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeMemberRoleRequestDto'
+      responses:
+        '200':
+          description: Текущее состояние
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantMembershipChangeDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/tenants/{tenantId}/members/{userId}/state:
+    patch:
+      operationId: setTenantMemberState
+      x-tas-536-ready-contract: >-
+        Текущий TENANT_ADMIN с write в выбранной компании. Приостановка и восстановление проверяют версию членства.
+      summary: Изменить состояние участника
+      description: >-
+        Текущий TENANT_ADMIN с write в выбранной компании. Приостановка и восстановление проверяют версию членства.
+      tags: [Tenant Management]
+      security:
+        - bearerAuth: []
+      x-pat-scope: session
+      parameters:
+        - $ref: '#/components/parameters/CompanyPathId'
+        - $ref: '#/components/parameters/CompanyMemberUserId'
+        - $ref: '#/components/parameters/CompanyIdempotencyKey'
+        - $ref: '#/components/parameters/CompanyIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeMemberStateRequestDto'
+      responses:
+        '200':
+          description: Текущее состояние
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantMembershipChangeDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/tenants/{tenantId}/members/{userId}:
+    delete:
+      operationId: removeTenantMember
+      x-tas-536-ready-contract: >-
+        Текущий TENANT_ADMIN с write и версией членства. Владелец и последний активный администратор защищены.
+      summary: Исключить участника
+      description: >-
+        Текущий TENANT_ADMIN с write и версией членства. Владелец и последний активный администратор защищены.
+      tags: [Tenant Management]
+      security:
+        - bearerAuth: []
+      x-pat-scope: session
+      parameters:
+        - $ref: '#/components/parameters/CompanyPathId'
+        - $ref: '#/components/parameters/CompanyMemberUserId'
+        - $ref: '#/components/parameters/CompanyIdempotencyKey'
+        - $ref: '#/components/parameters/CompanyIfMatch'
+      responses:
+        '202':
+          description: Результат операции над членством
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/tenants/{tenantId}/leave:
+    post:
+      operationId: leaveTenant
+      x-tas-536-ready-contract: >-
+        Пользователь выходит только сам с write и confirmed=true. If-Match не требуется. Владелец предварительно передаёт владение.
+      summary: Выйти из компании
+      description: >-
+        Пользователь выходит только сам с write и confirmed=true. If-Match не требуется. Владелец предварительно передаёт владение.
+      tags: [Tenant Management]
+      security:
+        - bearerAuth: []
+      x-pat-scope: session
+      parameters:
+        - $ref: '#/components/parameters/CompanyPathId'
+        - $ref: '#/components/parameters/CompanyIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmedActionDto'
+      responses:
+        '202':
+          description: Результат операции над членством
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/tenants/{tenantId}/quotas:
+    get:
+      operationId: getTenantQuotas
+      x-tas-536-ready-contract: >-
+        Текущий участник выбранной компании с read. Возвращаются только SEAT, PROJECT и STORAGE_BYTES. Квота созданий задач требует отдельной проверки прав проекта.
+      summary: Получить суммарные квоты компании
+      description: >-
+        Текущий участник выбранной компании с read. Возвращаются только SEAT, PROJECT и STORAGE_BYTES. Квота созданий задач требует отдельной проверки прав проекта.
+      tags: [Tenant Management]
+      security:
+        - bearerAuth: []
+      x-pat-scope: session
+      parameters:
+        - $ref: '#/components/parameters/CompanyPathId'
+      responses:
+        '200':
+          description: Текущее состояние
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaSnapshotDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
   /api/v1/tenants/{tenantId}/members:
     get:
       operationId: listTenantMembers
@@ -9228,6 +9512,29 @@ components:
       schema:
         type: string
         pattern: '^PLATFORM$'
+    CompanyPathId:
+      name: tenantId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    CompanyMemberUserId:
+      name: userId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    CompanyIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Один канонический UUID в нижнем регистре. При повторе той же команды ключ сохраняется.
+      schema: {type: string, format: uuid}
+    CompanyIfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Версия изменяемой записи в двойных кавычках, от 0 до 9223372036854775807. Отсутствие заголовка даёт 428, устаревшая версия даёт 412.
+      schema: {type: string, pattern: '^"(0|[1-9][0-9]{0,18})"$'}
+      example: '"12"'
     OAuthProviderPath:
       name: provider
       in: path
@@ -10025,6 +10332,23 @@ components:
       - expiresIn
       - mfaVerified
       x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    TenantMembershipChangeDto:
+      type: object
+      additionalProperties: false
+      description: >-
+        Ответ на изменение членства без чтения профиля из auth-service.
+        displayName и email передаются пустыми. Для актуального профиля используется listTenantMembers.
+      required: [id, tenantId, userId, role, state, isOwner, version, displayName, email]
+      properties:
+        id: {type: string, format: uuid}
+        tenantId: {type: string, format: uuid}
+        userId: {type: string, format: uuid}
+        role: {$ref: '#/components/schemas/TenantMembershipRole'}
+        state: {$ref: '#/components/schemas/TenantMembershipState'}
+        isOwner: {type: boolean}
+        version: {type: string, pattern: '^(0|[1-9][0-9]{0,18})$'}
+        displayName: {type: string, maxLength: 0}
+        email: {type: string, maxLength: 0}
     ChangeMemberRoleRequestDto:
       type: object
       additionalProperties: false
