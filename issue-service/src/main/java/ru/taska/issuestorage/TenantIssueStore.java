@@ -196,6 +196,12 @@ public final class TenantIssueStore {
               }));
     }
 
+    Mono<TenantIssueQueries.ListPage> list(
+        TenantIssueQueries.Search q, TenantIssueAccess.ReadBatch batch) {
+      return query(
+          batch, q.projects(), () -> new TenantIssueQuerySql(db, tenant, this::snapshot).list(q, json));
+    }
+
     Mono<TenantIssueQueries.Page> search(
         TenantIssueQueries.Search q, TenantIssueAccess.ReadBatch batch) {
       return query(
