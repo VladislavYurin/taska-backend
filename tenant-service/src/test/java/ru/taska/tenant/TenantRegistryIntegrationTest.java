@@ -1507,6 +1507,7 @@ class TenantRegistryIntegrationTest {
     var q=CreateTenantExportRpcRequest.newBuilder().setTenantId(t.toString())
        .setPayload(ExportRequest.newBuilder().setFormat(ExportRequest.FormatValue.FORMAT_JSON_ZIP))
        .setMutation(MutationOptions.newBuilder().setIdempotencyKey(UUID.randomUUID().toString())).build();
+    var scheduler=new ru.taska.jobs.TenantWorkScheduler(raw,"EXPORT");
     var creator=restrictionClaims(OWNER,t,"createTenantExport",false);
     var queued=RegistryTestContext.withClaims(creator,exports.create(q)).block(WAIT);
     assertEquals(Export.StateValue.STATE_QUEUED,queued.getState());
@@ -1521,7 +1522,7 @@ class TenantRegistryIntegrationTest {
     var download=restrictionClaims(OWNER,t,"downloadTenantExport",false);
     rejects(DomainStatus.NOT_FOUND,RegistryTestContext.withClaims(download,exports.download(dl)));
     scope.set(List.of(project,other));
-    RegistryTestContext.withClaims(creator,worker.run(t,id)).block(WAIT);
+    RegistryTestContext.withClaims(creator,scheduler.run(1,List.of(t),worker::dispatch)).block(WAIT);
     var ready=RegistryTestContext.withClaims(reader,exports.get(get)).block(WAIT);
     assertEquals(Export.StateValue.STATE_READY,ready.getState());
     assertTrue(ready.hasDownloadPath());
@@ -1529,7 +1530,7 @@ class TenantRegistryIntegrationTest {
     byte[] data=RegistryTestContext.withClaims(download,exports.download(dl)).block(WAIT);
     assertEquals(data.length,Long.parseLong(ready.getSizeBytes()));
     org.mockito.Mockito.verify(source,org.mockito.Mockito.never()).page(t,other.getProjectId(),null,false);
-    RegistryTestContext.withClaims(creator,worker.publish(t,id,UUID.randomUUID(),new byte[]{9})).block(WAIT);
+    RegistryTestContext.withClaims(creator,scheduler.run(1,List.of(t),lease -> worker.publish(t,id,UUID.randomUUID(),new byte[]{9},lease))).block(WAIT);
     assertEquals(ready,RegistryTestContext.withClaims(reader,exports.get(get)).block(WAIT));
     scope.set(List.of(other));
     rejects(DomainStatus.PERMISSION_DENIED,RegistryTestContext.withClaims(download,exports.download(dl)));
@@ -1541,7 +1542,7 @@ class TenantRegistryIntegrationTest {
     assertFalse(expired.hasDownloadPath());
     rejects(DomainStatus.NOT_FOUND,RegistryTestContext.withClaims(download,exports.download(dl)));
     operator.sql("UPDATE taska.tenant_export_dispatch SET due_at=now() WHERE id=:id").bind("id",id).then().block(WAIT);
-    RegistryTestContext.withClaims(creator,worker.run(t,id)).block(WAIT);
+    RegistryTestContext.withClaims(creator,scheduler.run(1,List.of(t),worker::dispatch)).block(WAIT);
     assertEquals(0,count("tenant_export_dispatch"));
     assertTrue(operator.sql("SELECT archive IS NULL AS gone FROM taska.tenant_exports WHERE id=:id")
       .bind("id",id).map((r,m)->r.get("gone",Boolean.class)).one().block(WAIT));

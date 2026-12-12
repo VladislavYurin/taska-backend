@@ -5,6 +5,7 @@ import java.util.*;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import reactor.core.publisher.Mono;
+import ru.taska.jobs.TenantWorkScheduler;
 import ru.taska.r2dbc.TenantTransactionExecutor;
 import ru.taska.security.tenant.*;
 
@@ -36,40 +37,59 @@ final class TenantExportWorker {
     this.limit = limit;
   }
 
-  private record Candidate(UUID tenant, UUID id) {}
-
   @Scheduled(fixedDelayString = "${taska.exports.poll-ms:2000}")
   public Mono<Void> poll() {
     return Mono.defer(
-        () ->
-            routing
-                .sql(
-                    """
-                    SELECT tenant_id,id FROM taska.tenant_export_dispatch WHERE due_at<=clock_timestamp()
-                    ORDER BY due_at,id LIMIT 1
-                    """)
-                .map(
-                    (r, m) ->
-                        new Candidate(r.get("tenant_id", UUID.class), r.get("id", UUID.class)))
-                .one()
-                .flatMap(
-                    row ->
-                        contexts
-                            .authorize(
-                                "EXPORT_BUILD",
-                                "tenant-service",
-                                RPC,
-                                "runTenantExport",
-                                row.tenant(),
-                                Set.of("export:build"),
-                                new RpcContextSecurity.Policy(true, true))
-                            .flatMap(
-                                c -> RpcContextBridge.install(run(row.tenant(), row.id()), c))));
+            () ->
+                new TenantWorkScheduler(routing, "EXPORT")
+                    .run(
+                        1,
+                        lease ->
+                            contexts
+                                .authorize(
+                                    "EXPORT_BUILD",
+                                    "tenant-service",
+                                    RPC,
+                                    "runTenantExport",
+                                    lease.tenantId(),
+                                    Set.of("export:build"),
+                                    new RpcContextSecurity.Policy(true, true))
+                                .flatMap(c -> RpcContextBridge.install(dispatch(lease), c))))
+        .then();
   }
 
-  Mono<Void> run(UUID tenant, UUID id) {
+  Mono<Void> dispatch(TenantWorkScheduler.Lease lease) {
+    var tenant = lease.tenantId();
+    return routing
+        .sql(
+            "SELECT id FROM taska.tenant_export_dispatch WHERE tenant_id=:t AND "
+                + "due_at<=clock_timestamp() ORDER BY due_at,id LIMIT 1")
+        .bind("t", tenant)
+        .map((r, m) -> r.get("id", UUID.class))
+        .one()
+        .flatMap(id -> run(tenant, id, lease))
+        .then(
+            routing
+                .sql(
+                    "SELECT due_at FROM taska.tenant_export_dispatch WHERE tenant_id=:t "
+                        + "ORDER BY due_at,id LIMIT 1")
+                .bind("t", tenant)
+                .map((r, m) -> r.get("due_at", OffsetDateTime.class).toInstant())
+                .one()
+                .doOnNext(lease::next))
+        .then();
+  }
+
+  private <R> Mono<R> fenced(
+      TenantWorkScheduler.Lease partition,
+      java.util.function.Function<DatabaseClient, Mono<R>> work) {
+    return tx.execute(db -> partition.fence(db).then(Mono.defer(() -> work.apply(db))));
+  }
+
+  private Mono<Void> run(UUID tenant, UUID id, TenantWorkScheduler.Lease partition) {
     UUID lease = UUID.randomUUID();
-    return tx.execute(
+    return fenced(
+            partition,
             db ->
                 db.sql(
                         """
@@ -103,8 +123,8 @@ final class TenantExportWorker {
                                 .build(scope, job.files()))
                     .flatMap(data -> service.current(job).thenReturn(data))
                     .timeout(Duration.ofMinutes(5))
-                    .flatMap(data -> publish(tenant, id, lease, data))
-                    .onErrorResume(error -> retry(tenant, id, lease)));
+                    .flatMap(data -> publish(tenant, id, lease, data, partition))
+                    .onErrorResume(error -> retry(tenant, id, lease, partition)));
   }
 
   private Mono<Boolean> expire(DatabaseClient db, UUID tenant, UUID id) {
@@ -129,8 +149,10 @@ final class TenantExportWorker {
         .then();
   }
 
-  Mono<Void> publish(UUID tenant, UUID id, UUID lease, byte[] data) {
-    return tx.execute(
+  Mono<Void> publish(
+      UUID tenant, UUID id, UUID lease, byte[] data, TenantWorkScheduler.Lease partition) {
+    return fenced(
+        partition,
         db ->
             db.sql(
                     """
@@ -155,8 +177,9 @@ final class TenantExportWorker {
                 .then());
   }
 
-  private Mono<Void> retry(UUID tenant, UUID id, UUID lease) {
-    return tx.execute(
+  private Mono<Void> retry(UUID tenant, UUID id, UUID lease, TenantWorkScheduler.Lease partition) {
+    return fenced(
+        partition,
         db ->
             db.sql(
                     """
