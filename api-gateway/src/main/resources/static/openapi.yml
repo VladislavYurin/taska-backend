@@ -5089,6 +5089,7 @@ paths:
             format: date
             example: "2026-10-31"
           description: Конец периода (дата в формате yyyy-MM-dd, UTC, включительно — до конца дня). Не может быть раньше createdAtFrom
+        - $ref: '#/components/parameters/AdminReadScope'
       responses:
         '200':
           description: Данные успешно получены
@@ -5226,7 +5227,9 @@ paths:
       description: >-
         Допускает FAILED либо PROCESSING с ненулевым processingStartedAt строго раньше текущего времени
         минус ADMIN_OUTBOX_RETRY_STUCK_THRESHOLD (по умолчанию 10 минут). NEW и PUBLISHED не допускаются.
-        retryable из сводки является снимком; состояние проверяется повторно, включая атомарный UPDATE.
+        retryable из сводки является снимком. Состояние проверяется повторно при атомарном UPDATE.
+        В trusted-режиме нужен MODIFY, для project и issue требуется выбранная административная сессия компании.
+        В журнал пишутся коды результата и идентификаторы без текста произвольной причины и содержимого события.
       operationId: retryOutboxEvent
       tags:
         - admin
@@ -5248,7 +5251,7 @@ paths:
           schema:
             type: string
             format: uuid
-
+        - $ref: '#/components/parameters/AdminReadScope'
       requestBody:
         required: true
         content:
@@ -7255,7 +7258,7 @@ components:
       in: header
       required: false
       description: >-
-        В trusted-режиме для чтения платформенных таблиц через WEB_GLOBAL требуется PLATFORM,
+        В trusted-режиме для платформенных таблиц, журнала и повтора событий auth через WEB_GLOBAL требуется PLATFORM,
         текущая роль GLOBAL_ADMIN и MFA. Для выбранной административной сессии WEB_TENANT
         заголовок отсутствует, выборка и итоги ограничены выбранной компанией.
         Заголовок не выдаёт права и не расширяет доступ. Доступные таблицы и поля возвращает каталог.

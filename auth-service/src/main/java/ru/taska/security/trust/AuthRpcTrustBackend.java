@@ -19,6 +19,7 @@ import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.RpcActorFacts;
 import ru.taska.security.session.WebSessionStore;
 import ru.taska.security.tenant.AdminQueryAccess;
+import ru.taska.security.tenant.AdminAuditAccess;
 import ru.taska.security.tenant.ManagedRpcTrust;
 import ru.taska.security.tenant.RpcContextSecurity;
 import ru.taska.security.tenant.RpcTrustBackend;
@@ -66,6 +67,8 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
             () -> {
               if (!trust.allowed(request, rpc, policy)) return Mono.just(false);
               var c = request.getContext();
+              if (AdminAuditAccess.registered(rpc)
+                  && !AdminAuditAccess.permits(c, rpc, policy.mutation())) return Mono.just(false);
               if (AdminQueryAccess.registered(rpc, c.getAction())
                   && (policy.mutation() || !AdminQueryAccess.permits(c))) return Mono.just(false);
               if (c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_SERVICE)
@@ -78,9 +81,10 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
               boolean global = c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL;
               boolean pat = c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_USER_PAT;
               boolean administrativeTenant = tenant && c.hasAdministrativeScope();
-              boolean platformQuery = AdminQueryAccess.platformWeb(c) && !policy.mutation()
+              boolean platformQuery = AdminQueryAccess.platformWeb(c, policy.mutation())
                   && (("gatewayRequest".equals(rpc) && "gatewayRequest".equals(c.getAction()))
-                      || AdminQueryAccess.registered(rpc, c.getAction()));
+                      || AdminAuditAccess.registered(rpc)
+                      || (!policy.mutation() && AdminQueryAccess.registered(rpc, c.getAction())));
               boolean targetAdmin = global && c.hasTenantId() || administrativeTenant || platformQuery;
               boolean administrativeClaims =
                   c.hasAdministrativeScope()
@@ -237,6 +241,7 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
     if (!readOnly && !modify&& !read) return false;
     if ("gatewayRequest".equals(rpc))
       return "gatewayRequest".equals(c.getAction()) && (!policy.mutation() || modify);
+    if (AdminAuditAccess.registered(rpc)) return AdminAuditAccess.permits(c, rpc, policy.mutation());
     if (AdminQueryAccess.registered(rpc, c.getAction()))
       return !policy.mutation() && AdminQueryAccess.permits(c);
     if ("ru.taska.b2b.v1.ProjectDeletionService/GetDeletion".equals(rpc))

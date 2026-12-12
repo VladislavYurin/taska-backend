@@ -16,6 +16,8 @@ import ru.taska.domain.GatewayTokenKind;
 import ru.taska.domain.GatewayUserContext;
 import ru.taska.domain.GlobalRole;
 import ru.taska.mapper.ContextMapper;
+import ru.taska.security.tenant.AdminAuditAccess;
+import ru.taska.security.tenant.AdminQueryAccess;
 import ru.taska.transport.grpc.GrpcAuthServiceClient;
 
 /**
@@ -293,23 +295,32 @@ public class GatewayContextFactory {
                             .setIssuedAt(now.toString())
                             .setExpiresAt(now.plusSeconds(30).toString())
                             .setAssertionId(java.util.UUID.randomUUID().toString());
+                    boolean query = isAdminRead(path, method);
+                    boolean journal = ("GET".equals(method) || "HEAD".equals(method))
+                        && "/api/v1/readonly/audit-entries".equals(path);
+                    var retryTarget = java.util.regex.Pattern
+                        .compile("/api/v1/admin/outbox/(auth|issue|project)/[^/]+/retry").matcher(path);
+                    boolean retry = "POST".equals(method) && retryTarget.matches();
                     var adminScope = exchange.getRequest().getHeaders().getOrEmpty("X-Admin-Scope");
                     if (!adminScope.isEmpty()) {
                       if (!adminScope.equals(java.util.List.of("PLATFORM"))
-                          || !isAdminRead(path, method)
+                          || !(query || journal || retry)
                           || user.globalRole() != GlobalRole.GLOBAL_ADMIN
                           || binding.hasTenantId() || binding.hasAdministrativeScope()
                           || binding.getCredentialKind()
                               != ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL)
                         return Mono.error(denied("ADMIN_SCOPE_DENIED"));
                       // This is a requested scope. The next online authorization checks role and MFA.
-                      claims.clearScopes().addScopes("read")
+                      claims.clearScopes().addScopes(retry ? "write" : "read")
                           .setAdministrativeScope(ru.taska.api.b2b.v1.AdminScope.newBuilder()
                               .setKind(ru.taska.api.b2b.v1.AdminScope.KindValue.KIND_PLATFORM))
-                          .setAdministrativeLevel(ru.taska.api.b2b.v1.AdminGrant.LevelValue.LEVEL_READ);
+                          .setAdministrativeLevel(retry
+                              ? ru.taska.api.b2b.v1.AdminGrant.LevelValue.LEVEL_MODIFY
+                              : ru.taska.api.b2b.v1.AdminGrant.LevelValue.LEVEL_READ);
                     }
-                    if (isAdminRead(path, method)
-                        && !ru.taska.security.tenant.AdminQueryAccess.permits(claims.build()))
+                    if ((query && !AdminQueryAccess.permits(claims.build()))
+                        || (journal && !AdminAuditAccess.platformRead(claims.build()))
+                        || (retry && !AdminAuditAccess.retry(claims.build(), retryTarget.group(1))))
                       return Mono.error(denied("ADMIN_SCOPE_DENIED"));
                     var header =
                         ru.taska.api.common.v1.Header.newBuilder()

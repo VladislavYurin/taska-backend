@@ -61,7 +61,13 @@ final class RpcMessageClaims {
         throw Status.PERMISSION_DENIED.asRuntimeException();
       }
     }
-    if (AdminQueryAccess.registered(rpc, c.getAction())) {
+    if (AdminAuditAccess.registered(rpc)) {
+      if (!AdminAuditAccess.permits(c, rpc, route.mutation())
+          || (AdminAuditAccess.RETRY.equals(rpc)
+              && (!(request instanceof ru.taska.api.admin.v1.RetryOutboxEventRequest retry)
+                  || !AdminAuditAccess.retry(c, retry.getBody().getServiceKey()))))
+        throw Status.PERMISSION_DENIED.asRuntimeException();
+    } else if (AdminQueryAccess.registered(rpc, c.getAction())) {
       if (!AdminQueryAccess.permits(c)) throw Status.PERMISSION_DENIED.asRuntimeException();
     } else if (route.scope().equals("ADMIN_EXPLICIT_SCOPE")) {
       if (!c.hasAdministrativeScope()
@@ -176,6 +182,9 @@ final class RpcMessageClaims {
 
   private static void check(
       Message message, TrustedTenantContext c, String requestId, String rpc, boolean selfUserId) {
+    // This optional actor_user_id is a filter on historical rows, never the current caller.
+    if (AdminAuditAccess.LIST.equals(rpc)
+        && message instanceof ru.taska.api.admin.v1.ListAuditEntriesRequestBody) return;
     // Proto3 omits default strings from getAllFields(): required actor bindings cannot rely on it.
     for (var f : message.getDescriptorForType().getFields()) {
       boolean user =

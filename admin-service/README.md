@@ -22,6 +22,19 @@ Backend для platform admin console.
 
 Пользовательские PAT/OAuth и обычные tenant-роли доступа не получают. Для административного гранта нужен явный `PLATFORM` либо непустой набор с выбранной компанией. Выдачу и онлайн-проверку административных PAT/OAuth ведёт TAS-499. До её реализации провайдер отказывает таким credentials. В classic сохраняются прежние права, проекции и маскирование.
 
+## Платформенный аудит и повтор outbox
+
+`GET /api/v1/readonly/audit-entries` в trusted-режиме доступен только с `WEB_GLOBAL`, явным `X-Admin-Scope: PLATFORM` и READ. Фильтр `actorUserId` относится к историческим записям. Право просматривать журнал не следует из владения компанией. Поля `oldValue` и `newValue` ограничены техническими сведениями. Приватный текст legacy-записей и содержимое квитанций не возвращаются.
+
+`POST /api/v1/admin/outbox/{service}/{eventId}/retry` требует MODIFY. Для `auth` применяется PLATFORM, для `project` и `issue` выбрана административная сессия соответствующей компании. Чужой eventId неотличим от отсутствующего. Проверка актуальной роли, MFA и сессии обязательна при каждом вызове. Действие не меняет блокировку аккаунта, membership и историю задач.
+
+1. Применить в admin_db [миграцию 0005](src/main/resources/db/changelog/changes/0005-platform-audit.sql). Ранее записанные операции получают канал LEGACY и неизвестное поколение 0. Для прикладной роли журнала оставить INSERT и SELECT. UPDATE блокирует триггер. Квитанции защищены от DELETE. Будущая процедура хранения разрабатывается отдельно.
+2. Обновить auth-service, admin-service и gateway. В managed trust для `api-gateway → admin-service` разрешить `ru.taska.admin.v1.AdminService/ListAuditEntries` с `listAuditEntries`, `WEB_GLOBAL / read / NONE` и `RetryOutboxEvent` с `retryOutboxEvent`, `WEB_GLOBAL / write / NONE` и `WEB_TENANT / read,write / BOUND`. Для `gatewayRequest` дополнительно требуется `WEB_GLOBAL / write / NONE`. Все правила имеют purpose USER. Откат приложений совместим с добавочными полями, перед откатом убрать новые правила.
+3. Для scoped retry в сервисных БД выдать отдельным ролям SELECT по `id, tenant_id, status, attempts, processing_started_at` и UPDATE только по `status, last_error_message, processing_started_at`. Для глобальной auth_db исключить отсутствующий `tenant_id`. В tenant-БД нужны принудительная RLS и policy с `app.tenant_id`. Чтение payload не требуется.
+4. Перед UPDATE в admin_db записывается `RETRY_OUTBOX_REQUESTED`. В БД владельца один запрос блокирует исходную строку, проверяет статус и срок и меняет только техническое состояние. Вторая запись `RETRY_OUTBOX_EVENT` связывается через `operation_id` с результатом SUCCEEDED, REJECTED, NOT_FOUND или UNKNOWN. Нет общей транзакции двух БД. Если осталась только первая запись или результат UNKNOWN, сверить исходный eventId и статус владельца перед дальнейшими действиями. Отправка запроса заново вслепую недопустима.
+
+`case_id` и `case_event_key` задают уникальную квитанцию случая, для `DELIVERY_PERMIT_CONSUMED` дополнительно уникален `permit_id`. Оба конфликта возвращают 23505. Для некорректной формы и изменения квитанции ожидается 23514. `details_json` содержит только поля разрешённого типа события. Выдачу архива реализует TAS-482, решения о хранении относятся к TAS-520.
+
 ## Read-only доступ к БД сервисов
 
 `admin-service` поднимает **5 отдельных** R2DBC connection + pool к:

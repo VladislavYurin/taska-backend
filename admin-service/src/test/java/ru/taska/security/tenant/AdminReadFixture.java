@@ -9,11 +9,17 @@ public final class AdminReadFixture {
     private AdminReadFixture() {}
 
     public static <T> Mono<T> query(UUID tenant, String action, Mono<T> read) {
-        String actor = UUID.randomUUID().toString();
+        return call(tenant, action, false, UUID.randomUUID(), UUID.randomUUID().toString(), read);
+    }
+
+    public static <T> Mono<T> call(UUID tenant, String action, boolean modify, UUID actorId,
+                                  String requestId, Mono<T> read) {
+        String actor = actorId.toString();
         String session = UUID.randomUUID().toString();
         var c = TrustedTenantContext.newBuilder().setActorUserId(actor).setSessionId(session)
-                .setCredentialId(session).setAction(action).addScopes("read")
-                .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_READ);
+                .setIssuerService("api-gateway").setAudienceService("admin-service").setActorGeneration("2")
+                .setCredentialId(session).setAction(action).addScopes(modify ? "write" : "read")
+                .setAdministrativeLevel(modify ? AdminGrant.LevelValue.LEVEL_MODIFY : AdminGrant.LevelValue.LEVEL_READ);
         if (tenant == null) {
             c.setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL)
                     .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_PLATFORM));
@@ -24,6 +30,6 @@ public final class AdminReadFixture {
         }
         byte[] wire = RequestContext.newBuilder().setContext(c).build().toByteArray();
         return RpcContextBridge.install(read, new VerifiedTenantContext(actor, c.getTenantId(),
-                UUID.randomUUID().toString(), action, Set.of("read"), wire));
+                requestId, action, Set.of(modify ? "write" : "read"), wire));
     }
 }

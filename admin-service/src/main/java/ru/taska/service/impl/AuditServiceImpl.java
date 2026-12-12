@@ -49,7 +49,7 @@ public class AuditServiceImpl implements AuditService {
         return auditLogRepository.save(auditLog)
                 .doOnError(ex -> log.error(
                         "[{}] Failed to save audit record. Action: {}, TargetService: {}",
-                        dto.getRequestId(), dto.getAction(), dto.getTargetService(), ex
+                        dto.getRequestId(), dto.getAction(), dto.getTargetService()
                 ))
                 .then();
     }

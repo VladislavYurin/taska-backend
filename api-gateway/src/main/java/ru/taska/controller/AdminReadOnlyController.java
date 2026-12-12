@@ -132,6 +132,7 @@ public class AdminReadOnlyController implements AdminApi {
             OutboxServiceTypeDto service,
             UUID eventId,
             Mono<RetryOutboxEventRequestDto> request,
+            String xAdminScope,
             ServerWebExchange exchange
     ) {
         return executor.execute(
@@ -167,6 +168,7 @@ public class AdminReadOnlyController implements AdminApi {
             String requestId,
             LocalDate createdAtFrom,
             LocalDate createdAtTo,
+            String xAdminScope,
             ServerWebExchange exchange) {
 
         return executor.execute(exchange, EndpointSecurity.GLOBAL_ADMIN_REQUIRED, context ->

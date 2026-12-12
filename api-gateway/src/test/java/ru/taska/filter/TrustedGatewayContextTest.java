@@ -144,7 +144,13 @@ class TrustedGatewayContextTest {
     fixture.role = GlobalRole.GLOBAL_ADMIN;
     assertThrows(io.grpc.StatusRuntimeException.class, () -> platform(path));
     assertThrows(io.grpc.StatusRuntimeException.class, () -> platform(path, "PLATFORM", "PLATFORM"));
-    assertThrows(io.grpc.StatusRuntimeException.class, () -> platform("/api/v1/readonly/audit-entries", "PLATFORM"));
+    var retry = retryAsGlobal("auth", "PLATFORM");
+    assertTrue(AdminAuditAccess.retry(RpcContextBridge.details(retry.verified()).getContext(), "auth"));
+    assertThrows(io.grpc.StatusRuntimeException.class, () -> retryAsGlobal("auth"));
+    assertThrows(io.grpc.StatusRuntimeException.class, () -> retryAsGlobal("project", "PLATFORM"));
+    var audit = platform("/api/v1/readonly/audit-entries", "PLATFORM").verified();
+    assertTrue(AdminAuditAccess.platformRead(RpcContextBridge.details(audit).getContext()));
+    assertThrows(io.grpc.StatusRuntimeException.class, () -> platform("/api/v1/readonly/audit-entries"));
     for (String route : List.of(path, "/api/v1/readonly/auth/users", "/api/v1/readonly/auth/users/id",
         "/api/v1/readonly/outbox/problematic-summary")) {
       var verified = platform(route, "PLATFORM").verified();
@@ -158,6 +164,15 @@ class TrustedGatewayContextTest {
         .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_READ)).build();
     assertThrows(io.grpc.StatusRuntimeException.class, () -> platform(path, "PLATFORM"));
     assertEquals(tenant, platform(path).verified().tenantId());
+    assertThrows(io.grpc.StatusRuntimeException.class, () -> platform("/api/v1/readonly/audit-entries"));
+  }
+
+  GatewayContext retryAsGlobal(String owner, String... values) {
+    var request = MockServerHttpRequest.post("/api/v1/admin/outbox/" + owner + "/" + UUID.randomUUID() + "/retry")
+        .header("Authorization", "Bearer credential-fixture");
+    if (values.length > 0) request.header("X-Admin-Scope", values);
+    return factory.buildContext(UUID.randomUUID().toString(), MockServerWebExchange.from(request),
+        EndpointSecurity.GLOBAL_ADMIN_REQUIRED).block();
   }
 
   GatewayContext platform(String path, String... values) {

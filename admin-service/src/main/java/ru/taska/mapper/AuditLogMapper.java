@@ -29,6 +29,11 @@ public class AuditLogMapper {
         AuditLog auditLog = new AuditLog();
 
         auditLog.setRequestId(dto.getRequestId());
+        auditLog.setTenantId(dto.getTenantId());
+        auditLog.setGrantId(dto.getGrantId());
+        if (dto.getOperationId() != null) auditLog.setOperationId(dto.getOperationId());
+        if (dto.getActorAuthVersion() != null) auditLog.setActorAuthVersion(dto.getActorAuthVersion());
+        if (dto.getChannel() != null) auditLog.setChannel(dto.getChannel());
         auditLog.setActorUserId(dto.getActorUserId());
         auditLog.setActorDisplayName(dto.getActorDisplayName());
         auditLog.setActorEmail(dto.getActorEmail());

@@ -22,6 +22,10 @@ public final class AdminQueryAccess {
   }
 
   public static boolean platformWeb(TrustedTenantContext c) {
+    return platformWeb(c, false);
+  }
+
+  public static boolean platformWeb(TrustedTenantContext c, boolean mutation) {
     return c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
         && !c.hasTenantId() && !c.hasMembershipGeneration()
         && !c.hasGrantId() && !c.hasGrantGeneration() && !c.getManageGlobalAccounts()
@@ -29,14 +33,21 @@ public final class AdminQueryAccess {
         && c.getSessionId().equals(c.getCredentialId())
         && c.getAdministrativeScope().getKind() == AdminScope.KindValue.KIND_PLATFORM
         && c.getAdministrativeScope().getTenantIdsCount() == 0
-        && c.getAdministrativeLevel() == AdminGrant.LevelValue.LEVEL_READ
-        && c.getScopesList().equals(java.util.List.of("read"));
+        && c.getAdministrativeLevel() == (mutation
+            ? AdminGrant.LevelValue.LEVEL_MODIFY : AdminGrant.LevelValue.LEVEL_READ)
+        && c.getScopesList().equals(java.util.List.of(mutation ? "write" : "read"));
   }
 
   public static boolean permits(TrustedTenantContext c) {
-    if (!c.getScopesList().contains("read") || !canonical(c.getActorUserId()) || !canonical(c.getCredentialId()))
+    return permits(c, false);
+  }
+
+  static boolean permits(TrustedTenantContext c, boolean mutation) {
+    if (!c.getScopesList().contains(mutation ? "write" : "read")
+        || !canonical(c.getActorUserId()) || !canonical(c.getCredentialId())
+        || (mutation && c.getAdministrativeLevel() != AdminGrant.LevelValue.LEVEL_MODIFY))
       return false;
-    if (platformWeb(c)) return true;
+    if (platformWeb(c, mutation)) return true;
     if (c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
       return AdministrativeAccess.selectedWeb(c) && canonical(c.getTenantId());
     if (c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_ADMIN_PAT
