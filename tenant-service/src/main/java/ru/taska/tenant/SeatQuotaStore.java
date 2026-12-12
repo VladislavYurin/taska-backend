@@ -414,77 +414,84 @@ public final class SeatQuotaStore {
                   || !"getTenantQuotas".equals(context.action())
                   || !context.scopes().contains("read"))
                 return Mono.error(fail(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED"));
-              return currentGrant(context)
-                  .then(transactions.execute(db -> reader(db, tenant, context.actorId()).thenReturn(true)))
-                  .then(
-                      Mono.zip(
-                          terms(tenant),
-                          taskSummary(tenant),
-                          projectUsage(tenant),
-                          storageUsage(tenant)))
-                  .flatMap(
-                      pair -> {
-                        var terms = pair.getT1();
-                        var task = pair.getT2();
-                        var project = pair.getT3();
-                        var storageBytes = pair.getT4();
-                        if (terms.version() < Long.parseLong(task.getEntitlementVersion()))
-                          return Mono.error(fail(DomainStatus.UNAVAILABLE, "ENTITLEMENT_STALE"));
-                        return currentGrant(context).then(transactions.execute(
-                            db ->
-                                lock(db, tenant)
-                                    .then(reader(db, tenant, context.actorId()))
-                                    .then(refresh(db, tenant))
-                                    .flatMap(
-                                        counter -> {
-                                          if (terms.version() < counter.entitlement())
-                                            return Mono.error(
-                                                fail(
-                                                    DomainStatus.UNAVAILABLE, "ENTITLEMENT_STALE"));
-                                          return observe(db, tenant, terms.version())
-                                              .then(
-                                                  observeTasks(
-                                                      db,
-                                                      tenant,
-                                                      Long.parseLong(task.getVersion())))
-                                              .then(
-                                                  observeProjects(
-                                                      db,
-                                                      tenant,
-                                                      Long.parseLong(project.getVersion())))
-                                              .then(
-                                                  observeStorage(
-                                                      db,
-                                                      tenant,
-                                                      Long.parseLong(storageBytes.getVersion())))
-                                              .then(refresh(db, tenant));
-                                        })
-                                    .map(
-                                        counter -> {
-                                          var usage =
-                                              QuotaUsage.newBuilder()
-                                                  .setKind(QuotaUsage.KindValue.KIND_SEAT)
-                                                  .setUsed(Long.toString(counter.used()))
-                                                  .setReserved(Long.toString(counter.reserved()))
-                                                  .setVersion(Long.toString(counter.version()))
-                                                  .setUnlimited(terms.limit().getUnlimited());
-                                          if (terms.limit().hasLimit())
-                                            usage.setLimit(terms.limit().getLimit());
-                                          return QuotaSnapshot.newBuilder()
-                                              .setTenantId(tenant.toString())
-                                              .setVersion(Long.toString(counter.version()))
-                                              .addQuotas(usage)
-                                              .addQuotas(taskUsage(terms.snapshot(), task))
-                                              .addQuotas(
-                                                  projectUsageWithTerms(project, terms.snapshot()))
-                                              .addQuotas(
-                                                  storageUsageWithTerms(
-                                                      storageBytes, terms.snapshot()))
-                                              .setAsOf(clock.instant().toString())
-                                              .build();
-                                        })));
-                      });
+              var authorized = currentGrant(context)
+                  .then(transactions.execute(db -> reader(db, tenant, context.actorId()).thenReturn(true)));
+              if (AdminIntegrationAccess.integration(RpcContextBridge.details(context).getContext())) {
+                // Both local usage stores refresh their ledgers. Join one tenant transaction so
+                // revocation rolls back PROJECT and STORAGE_BYTES observations as well as SEAT.
+                // Never run concurrent queries on the shared R2DBC connection.
+                return authorized.then(Mono.zip(terms(tenant), taskSummary(tenant)))
+                    .flatMap(remote -> transactions.execute(db ->
+                        projectUsage(tenant)
+                            .flatMap(project -> storageUsage(tenant)
+                                .flatMap(bytes -> snapshot(tenant, context, remote.getT1(),
+                                    remote.getT2(), project, bytes)))));
+              }
+              return authorized.then(Mono.zip(terms(tenant), taskSummary(tenant),
+                      projectUsage(tenant), storageUsage(tenant)))
+                  .flatMap(pair -> snapshot(tenant, context, pair.getT1(), pair.getT2(),
+                      pair.getT3(), pair.getT4()));
             });
+  }
+
+  private Mono<QuotaSnapshot> snapshot(
+      UUID tenant, VerifiedTenantContext context, Terms terms, TenantTaskQuotaSummary task,
+      QuotaUsage project, QuotaUsage storageBytes) {
+    if (terms.version() < Long.parseLong(task.getEntitlementVersion()))
+      return Mono.error(fail(DomainStatus.UNAVAILABLE, "ENTITLEMENT_STALE"));
+    return currentGrant(context).then(transactions.execute(
+        db ->
+            lock(db, tenant)
+                .then(reader(db, tenant, context.actorId()))
+                .then(refresh(db, tenant))
+                .flatMap(
+                    counter -> {
+                      if (terms.version() < counter.entitlement())
+                        return Mono.error(
+                            fail(
+                                DomainStatus.UNAVAILABLE, "ENTITLEMENT_STALE"));
+                      return observe(db, tenant, terms.version())
+                          .then(
+                              observeTasks(
+                                  db,
+                                  tenant,
+                                  Long.parseLong(task.getVersion())))
+                          .then(
+                              observeProjects(
+                                  db,
+                                  tenant,
+                                  Long.parseLong(project.getVersion())))
+                          .then(
+                              observeStorage(
+                                  db,
+                                  tenant,
+                                  Long.parseLong(storageBytes.getVersion())))
+                          .then(refresh(db, tenant));
+                    })
+                .map(
+                    counter -> {
+                      var usage =
+                          QuotaUsage.newBuilder()
+                              .setKind(QuotaUsage.KindValue.KIND_SEAT)
+                              .setUsed(Long.toString(counter.used()))
+                              .setReserved(Long.toString(counter.reserved()))
+                              .setVersion(Long.toString(counter.version()))
+                              .setUnlimited(terms.limit().getUnlimited());
+                      if (terms.limit().hasLimit())
+                        usage.setLimit(terms.limit().getLimit());
+                      return QuotaSnapshot.newBuilder()
+                          .setTenantId(tenant.toString())
+                          .setVersion(Long.toString(counter.version()))
+                          .addQuotas(usage)
+                          .addQuotas(taskUsage(terms.snapshot(), task))
+                          .addQuotas(
+                              projectUsageWithTerms(project, terms.snapshot()))
+                          .addQuotas(
+                              storageUsageWithTerms(
+                                  storageBytes, terms.snapshot()))
+                          .setAsOf(clock.instant().toString())
+                          .build();
+                    })));
   }
 
   private Mono<QuotaUsage> projectUsage(UUID tenant) {
@@ -698,7 +705,7 @@ public final class SeatQuotaStore {
                         .one()));
   }
 
-  /** Recheck after remote usage reads, before touching counters. No RPC inside a SQL transaction. */
+  /** Recheck after remote usage reads, before committing any local quota observations. */
   private Mono<Void> currentGrant(VerifiedTenantContext context) {
     var request = RpcContextBridge.details(context);
     var claims = request.getContext();

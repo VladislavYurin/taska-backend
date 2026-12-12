@@ -690,10 +690,15 @@ class SeatQuotaIntegrationTest {
           checks.incrementAndGet();
           return Mono.just(allowed.get());
         });
-    store = withStorage(t -> Mono.fromSupplier(() -> {
-      if (revokeWhileReading.get()) allowed.set(false);
-      return projectUsage().toBuilder().setKind(QuotaUsage.KindValue.KIND_STORAGE_BYTES).build();
-    }), primary);
+    // The real storage owner refreshes its ledger as part of a read. Force an actual nested
+    // PostgreSQL write before revocation, then assert the complete tenant transaction rolls back.
+    store = withStorage(t -> tx.execute(db -> db.sql(
+            "INSERT INTO taska.quota_counters(tenant_id,resource,scope_id)"
+                + " VALUES(:t,'STORAGE_BYTES',:t) ON CONFLICT DO NOTHING")
+        .bind("t", t).fetch().rowsUpdated().map(updated -> {
+          if (revokeWhileReading.get()) allowed.set(false);
+          return projectUsage().toBuilder().setKind(QuotaUsage.KindValue.KIND_STORAGE_BYTES).build();
+        })), primary);
     for (var invalid : List.of(
         claims.toBuilder().clearScopes().addScopes("write").build(),
         claims.toBuilder().setIssuerService("billing-service").build(),
@@ -723,6 +728,7 @@ class SeatQuotaIntegrationTest {
       assertEquals("1", snapshot.getQuotas(0).getUsed());
     }
     assertEquals(7, checks.get());
+    assertEquals(2, count("quota_counters"));
     assertEquals(2, count("tenant_memberships"));
   }
 
