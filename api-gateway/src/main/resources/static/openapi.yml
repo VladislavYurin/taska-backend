@@ -6244,6 +6244,115 @@ paths:
         '429': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
         default: {$ref: '#/components/responses/ErrorResponse'}
+  /api/v1/tenants/{tenantId}/deletion-challenges:
+    post:
+      operationId: createTenantDeletionChallenge
+      summary: Запросить одноразовый код удаления компании
+      tags:
+      - tenant
+      x-pat-scope: write
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmationChallenge'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeletionChallengeRequest'
+  /api/v1/tenants/{tenantId}/deletion:
+    post:
+      operationId: deleteTenant
+      summary: Подтвердить необратимое удаление компании
+      tags:
+      - tenant
+      x-pat-scope: write
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      description: Logical offboarding/tombstone proceeds after authorisation; physical purge requires ES_V1;
+        missing/corrupt policy holds purge only, never restores access. Confirmed name + explicit confirmation + purpose-bound code. Platform
+        block/dispute deny ordinary owner; owner pause allowed.
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      - name: If-Match
+        in: header
+        required: true
+        schema: {type: string, pattern: '^"[1-9][0-9]{0,18}"$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteTenantRequest'
   /api/v1/tenants/{tenantId}/ownership-transfer:
     post:
       operationId: transferTenantOwnership
@@ -7803,6 +7912,73 @@ components:
             $ref: '#/components/schemas/RestErrorResponse'
 
   schemas:
+    ConfirmationChallenge:
+      type: object
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        purpose:
+          type: string
+          enum:
+          - DELETE_TENANT
+          - DELETE_ACCOUNT
+          - CHANGE_EMAIL
+        expiresAt:
+          type: string
+          format: date-time
+        delivery:
+          type: string
+          enum:
+          - EMAIL
+          - TELEGRAM
+        maskedDestination:
+          type: string
+          minLength: 1
+          maxLength: 254
+      required:
+      - challengeId
+      - purpose
+      - expiresAt
+      - delivery
+      - maskedDestination
+    DeletionChallengeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        channel:
+          type: string
+          enum:
+          - EMAIL
+          - TELEGRAM
+      required:
+      - channel
+    DeleteTenantRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 8
+          maxLength: 8
+          pattern: ^[0-9]{8}$
+        confirmed:
+          type: boolean
+          enum:
+          - true
+        confirmedName:
+          type: string
+          minLength: 1
+          maxLength: 120
+      required:
+      - challengeId
+      - code
+      - confirmed
+      - confirmedName
     EmailChangeStartRequest:
       type: object
       additionalProperties: false

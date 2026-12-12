@@ -439,7 +439,45 @@ message LeaveTenantRpcRequest {
   MutationOptions mutation = 4;
 }
 
+message ConfirmationChallenge {
+  enum PurposeValue { PURPOSE_UNSPECIFIED = 0; PURPOSE_DELETE_TENANT = 1; PURPOSE_DELETE_ACCOUNT = 2; PURPOSE_CHANGE_EMAIL = 3; }
+  enum DeliveryValue { DELIVERY_UNSPECIFIED = 0; DELIVERY_EMAIL = 1; DELIVERY_TELEGRAM = 2; }
+  string challenge_id = 1;
+  PurposeValue purpose = 2;
+  string expires_at = 3;
+  DeliveryValue delivery = 4;
+  string masked_destination = 5;
+}
+
+message DeletionChallengeRequest {
+  enum ChannelValue { CHANNEL_UNSPECIFIED = 0; CHANNEL_EMAIL = 1; CHANNEL_TELEGRAM = 2; }
+  ChannelValue channel = 1;
+}
+
+message DeleteTenantRequest {
+  string challenge_id = 1;
+  string code = 2;
+  bool confirmed = 3;
+  string confirmed_name = 4;
+}
+
+message CreateTenantDeletionChallengeRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  DeletionChallengeRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+
+message DeleteTenantRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  DeleteTenantRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+
 service TenantService {
+  rpc CreateTenantDeletionChallenge(CreateTenantDeletionChallengeRpcRequest) returns (ConfirmationChallenge);
+  rpc DeleteTenant(DeleteTenantRpcRequest) returns (Operation);
   rpc ListTenantInvitations(ListTenantInvitationsRpcRequest) returns (InvitationPage);
   rpc CreateTenantInvitation(CreateTenantInvitationRpcRequest) returns (Invitation);
   rpc ResendTenantInvitation(MutateTenantInvitationRpcRequest) returns (Invitation);

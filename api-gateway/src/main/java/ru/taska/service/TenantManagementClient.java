@@ -19,6 +19,11 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.CreateTenantDeletionChallengeRpcRequest;
+import ru.taska.api.b2b.v1.DeleteTenantRpcRequest;
+import ru.taska.api.b2b.v1.ConfirmationChallenge;
+import ru.taska.api.b2b.v1.DeleteTenantRequest;
+import ru.taska.api.b2b.v1.DeletionChallengeRequest;
 import ru.taska.api.b2b.v1.AccessSession;
 import ru.taska.api.b2b.v1.AccountEmailChangeServiceGrpc;
 import ru.taska.api.b2b.v1.AuthSessionServiceGrpc;
@@ -943,5 +948,23 @@ public class TenantManagementClient implements AutoCloseable {
                       .withInterceptors(auth)
                       .resend(q));
         });
+  }
+
+  public Mono<ConfirmationChallenge> createTenantDeletionChallenge(UUID id,DeletionChallengeRequest body,MutationOptions mutation,GatewayContext c){
+    tenant(c,id,false);
+    return call(c,"tenant-service","createTenantDeletionChallenge",
+        TenantServiceGrpc.getCreateTenantDeletionChallengeMethod().getFullMethodName(),
+        scopes(c,true,""),true,true,ctx -> CreateTenantDeletionChallengeRpcRequest.newBuilder().setContext(ctx)
+           .setTenantId(id.toString()).setPayload(body).setMutation(mutation).build(),
+        (q,auth) -> tenants(auth).createTenantDeletionChallenge(q));
+  }
+
+  public Mono<Operation> deleteTenant(UUID id,DeleteTenantRequest body,MutationOptions mutation,GatewayContext c){
+    tenant(c,id,false);
+    return call(c,"tenant-service","deleteTenant",
+        TenantServiceGrpc.getDeleteTenantMethod().getFullMethodName(),
+        scopes(c,true,""),true,true,ctx -> DeleteTenantRpcRequest.newBuilder().setContext(ctx)
+           .setTenantId(id.toString()).setPayload(body).setMutation(mutation).build(),
+        (q,auth) -> tenants(auth).deleteTenant(q));
   }
 }

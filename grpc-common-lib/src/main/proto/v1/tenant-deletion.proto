@@ -1,0 +1,29 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+import "v1/tenant-registry.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+
+message TenantConfirmationRequest {
+  RequestContext context = 1;
+  string actor_id = 2;
+  string operation_key = 3;
+  int64 tenant_version = 4;
+  string channel = 5;
+  string challenge_id = 6;
+  string code = 7;
+}
+message TenantConfirmationResult { bool accepted = 1; }
+service TenantConfirmationService {
+  rpc Start(TenantConfirmationRequest) returns (ConfirmationChallenge);
+  rpc Consume(TenantConfirmationRequest) returns (TenantConfirmationResult);
+}
+message TenantBillingClosureRequest {
+  RequestContext context = 1;
+  string operation_id = 2;
+}
+message TenantBillingClosureResult { bool renewal_stopped = 1; bool pending_finance = 2; }
+service TenantBillingClosureService {
+  rpc StopRenewal(TenantBillingClosureRequest) returns (TenantBillingClosureResult);
+}

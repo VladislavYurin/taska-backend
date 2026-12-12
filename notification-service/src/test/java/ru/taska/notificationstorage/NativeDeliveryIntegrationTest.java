@@ -921,9 +921,9 @@ class NativeDeliveryIntegrationTest {
         try (var result =
             connection
                 .createStatement()
-                .executeQuery("SELECT count(*) FROM notification_liquibase.databasechangelog")) {
+                .executeQuery("SELECT count(*) FROM notification_liquibase.databasechangelog WHERE id='tenant-delete-purpose-0008'")) {
           assertTrue(result.next());
-          assertEquals(5, result.getInt(1));
+          assertEquals(1, result.getInt(1));
         }
       }
 

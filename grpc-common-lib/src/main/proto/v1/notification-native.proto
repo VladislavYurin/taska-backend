@@ -66,6 +66,7 @@ enum PrivateDeliveryPurpose {
   EMAIL_CHANGE_SECURITY = 7;
   DELETE_ACCOUNT = 8;
   ADMIN_EMAIL_ENROLLMENT = 9;
+  DELETE_TENANT = 10;
 }
 message EnqueuePrivateDeliveryRequest {
   RequestContext context = 100;

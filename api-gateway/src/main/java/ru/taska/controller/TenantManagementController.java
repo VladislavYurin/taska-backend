@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.DeleteTenantRequest;
+import ru.taska.api.b2b.v1.DeletionChallengeRequest;
 import ru.taska.api.b2b.v1.ChangeMemberRoleRequest;
 import ru.taska.api.b2b.v1.ChangeMemberStateRequest;
 import ru.taska.api.b2b.v1.CreateInvitationRequest;
@@ -376,5 +378,38 @@ public class TenantManagementController {
       @RequestParam(required = false, defaultValue = "50") int limit,
       ServerWebExchange e) {
     return response(e, 200, EndpointSecurity.PUBLIC, c -> client.plans(cursor, limit));
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/deletion-challenges")
+  public Mono<ResponseEntity<Object>> createTenantDeletionChallenge(@PathVariable UUID tenantId,ServerWebExchange e) {
+    return response(e,201,EndpointSecurity.PROTECTED,c -> {
+       var mutation=TenantRestInput.mutation(e,false);
+       return TenantRestInput.body(e,Set.of("channel")).flatMap(b -> {
+         var channel=switch(TenantRestInput.text(b,"channel",16)){
+           case "EMAIL" -> DeletionChallengeRequest.ChannelValue.CHANNEL_EMAIL;
+           case "TELEGRAM" -> DeletionChallengeRequest.ChannelValue.CHANNEL_TELEGRAM;
+           default -> throw TenantRestInput.invalid("channel");
+         };
+         return client.createTenantDeletionChallenge(tenantId,DeletionChallengeRequest.newBuilder()
+             .setChannel(channel).build(),mutation,c);
+       });
+    });
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/deletion")
+  public Mono<ResponseEntity<Object>> deleteTenant(@PathVariable UUID tenantId,ServerWebExchange e) {
+    return response(e,202,EndpointSecurity.PROTECTED,c -> {
+       var mutation=TenantRestInput.mutation(e,true);
+       return TenantRestInput.body(e,Set.of("challengeId","code","confirmed","confirmedName")).flatMap(b -> {
+         if (!TenantRestInput.confirmed(b)) throw TenantRestInput.invalid("confirmed");
+         var code=TenantRestInput.text(b,"code",8);
+         if(!code.matches("[0-9]{8}"))throw TenantRestInput.invalid("code");
+         var payload=DeleteTenantRequest.newBuilder().setConfirmed(true).setCode(code)
+             .setConfirmedName(TenantRestInput.text(b,"confirmedName",120))
+             .setChallengeId(TenantRestInput.uuid(TenantRestInput.text(b,"challengeId",36),"challengeId").toString())
+             .build();
+         return client.deleteTenant(tenantId,payload,mutation,c);
+       });
+    });
   }
 }

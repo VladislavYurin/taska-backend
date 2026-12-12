@@ -752,6 +752,22 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "tenant-deletion-0034",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0034-tenant-deletion.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

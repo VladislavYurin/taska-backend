@@ -595,6 +595,8 @@ public class TenantConfiguration {
                   ru.taska.api.b2b.v1.ContentQuotaServiceGrpc.getGetContentStorageQuotaMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),
+              java.util.Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getCreateTenantDeletionChallengeMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true)),
+              java.util.Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getDeleteTenantMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true)),
               java.util.Map.entry(
                   ru.taska.api.b2b.v1.TenantServiceGrpc.getTransferTenantOwnershipMethod()
                       .getFullMethodName(),
