@@ -186,6 +186,45 @@ class AutopayIntegrationTest {
   }
 
   @Test
+  void withdrawalChecksOwnerGenerationUnderLockBeforeRevocationAndOnReplay() {
+    consent(true, "active", 1);
+    var calls = new AtomicInteger();
+    var switchAt = new AtomicInteger(2);
+    PaymentSettlementDependencies.TenantAuthority root = tenant ->
+        restrictionState(tenant).map(state -> {
+          if (calls.incrementAndGet() == switchAt.get()) ownerVersion.addAndGet(2);
+          return state.toBuilder().setOwnerId(OWNER_A.toString())
+              .setOwnerVersion(Long.toString(ownerVersion.get()))
+              .setOwnershipTransferPending(false).build();
+        });
+    store = new AutopayStore(fixture.f.store, new AutopayConfiguration.ClosedPolicy(root),
+        null, fixture.f.clock, root);
+    long events = count("outbox_events");
+    long audits = count("autopay_authorization_audit");
+    for (int step : java.util.List.of(2, 3)) {
+      calls.set(0);
+      switchAt.set(step);
+      var error = denied(store.consent(request(false, "remove", 2)), DomainStatus.FAILED_PRECONDITION);
+      assertEquals("INVALID_STATE", error.getDetails().get("code"));
+      assertEquals(2, version());
+      assertEquals(1, count("autopay_mandates WHERE state='ACTIVE'"));
+      assertEquals(1, count("idempotency_records"));
+      assertEquals(events, count("outbox_events"));
+      assertEquals(audits, count("autopay_authorization_audit"));
+    }
+    var withdrawn = consent(false, "remove", 2);
+    assertEquals(AutopayMandate.StateValue.STATE_DISABLED, withdrawn.getState());
+    calls.set(0);
+    switchAt.set(2);
+    long written = count("autopay_authorization_audit");
+    denied(store.consent(request(false, "remove", 2)), DomainStatus.FAILED_PRECONDITION);
+    assertEquals(written, count("autopay_authorization_audit"));
+    assertEquals(withdrawn, consent(false, "remove", 2));
+    assertEquals(2, count("idempotency_records"));
+    assertEquals(3, version());
+  }
+
+  @Test
   void withdrawalRemainsAvailableWithoutProviderAndCannotReactivateAnOldConsent() {
     var original = consent(true, "active", 1);
     var root = (PaymentSettlementDependencies.TenantAuthority) tenant ->

@@ -62,7 +62,7 @@ public final class SubscriptionPlanChanges {
                                   db ->
                                       subscriptions
                                           .lock(db, tenant)
-                                          .then(current(c, Command.CHANGE))
+                                          .then(recheck(c, Command.CHANGE, grant))
                                           .flatMap(
                                               lockedGrant ->
                                                   byKey(db, tenant, uuid(c.actorId()), key)
@@ -76,7 +76,7 @@ public final class SubscriptionPlanChanges {
                                                                   fail(
                                                                       DomainStatus.ALREADY_EXISTS,
                                                                       "IDEMPOTENCY_CONFLICT"));
-                                                            return current(c, Command.REPLAY)
+                                                            return recheck(c, Command.REPLAY, lockedGrant)
                                                                 .thenReturn(previous);
                                                           })
                                                       .switchIfEmpty(
@@ -696,13 +696,14 @@ public final class SubscriptionPlanChanges {
         .flatMap(
             c ->
                 current(c, command)
-                    .then(
-                        subscriptions.command(
+                    .flatMap(
+                        grant -> subscriptions.command(
                             c,
                             tenant,
                             action,
                             key,
                             c.actorId() + "\n" + expected,
+                            recheck(c, command, grant).then(),
                             db ->
                                 subscriptions
                                     .lock(db, tenant)
@@ -714,7 +715,7 @@ public final class SubscriptionPlanChanges {
                                                 fail(
                                                     DomainStatus.FAILED_PRECONDITION,
                                                     "PAID_SUBSCRIPTION_REQUIRED"));
-                                          return current(c, command)
+                                          return recheck(c, command, grant)
                                               .then(noPreparedFree(db, tenant))
                                               .then(
                                                   db.sql(
@@ -813,9 +814,17 @@ public final class SubscriptionPlanChanges {
         .then(operation(db, tenant(row), id(row)));
   }
 
+  private Mono<Grant> recheck(VerifiedTenantContext c, Command cmd, Grant expected) {
+    return current(c, cmd)
+        .doOnNext(
+            current -> {
+              if (!expected.equals(current))
+                throw fail(DomainStatus.FAILED_PRECONDITION, "INVALID_STATE");
+            });
+  }
+
   private Mono<Grant> current(VerifiedTenantContext c, Command cmd) {
-    return policy
-        .require(c, cmd)
+    return Mono.defer(() -> policy.require(c, cmd))
         .timeout(Duration.ofSeconds(5))
         .switchIfEmpty(Mono.error(fail(DomainStatus.UNAVAILABLE, "PLAN_POLICY_UNAVAILABLE")));
   }

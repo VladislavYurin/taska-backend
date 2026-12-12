@@ -145,6 +145,17 @@ public final class SubscriptionStore {
       String key,
       String input,
       Function<DatabaseClient, Mono<Subscription>> work) {
+    return command(v, tenant, op, key, input, Mono.empty(), work);
+  }
+
+  Mono<Subscription> command(
+      VerifiedTenantContext v,
+      UUID tenant,
+      String op,
+      String key,
+      String input,
+      Mono<Void> authorizeReplay,
+      Function<DatabaseClient, Mono<Subscription>> work) {
     if (key == null || !key.matches("[A-Za-z0-9._:-]{1,128}")) throw invalid();
     byte[] hash = digest(input);
     return transactions.execute(
@@ -183,7 +194,7 @@ public final class SubscriptionStore {
               .fetch()
               .all()
               .then(
-                  previous.switchIfEmpty(
+                  previous.flatMap(receipt -> authorizeReplay.thenReturn(receipt)).switchIfEmpty(
                       Mono.defer(() -> work.apply(db))
                           .flatMap(
                               result -> {

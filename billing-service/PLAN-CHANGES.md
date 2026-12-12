@@ -72,7 +72,11 @@ TAS-576 binds the default `PlanChangeDependencies.Policy` to a current GetTenant
 from tenant-service. Install the Root addition before Billing. The financial owner check still
 requires current actor/membership or an exact selected web administrator with MODIFY.
 A tenant mismatch, absent owner/version/transfer proof, pending transfer or inactive company
-prevents an owner change command. The finance recovery profile keeps payment expiry and quota
+prevents an owner change command. Within a plan change, renewal command or consent request,
+Billing compares the initial owner ID and version with each subsequent Root result, including
+the check before returning an existing receipt. A transfer back to the same owner changes the
+version and stops that request with INVALID_STATE. A fresh request obtains its own proof and
+can read a completed result if currently authorized. The finance recovery profile keeps payment expiry and quota
 restrictions from preventing renewal management. The active period and FREE admission rules
 remain owned by Billing and Root respectively. Set up the signed mTLS billing purpose with
 GetTenantPaymentState and financial read authority before activation. A disabled autopay
