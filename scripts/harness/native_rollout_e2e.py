@@ -17,7 +17,7 @@ class NativeRolloutLocal(TenantManagementLocal):
 
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
-        env['JAVA_TOOL_OPTIONS'] = '-Xms64m -Xmx256m -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1'
+        env['JAVA_TOOL_OPTIONS'] = '-Xms64m -Xmx256m -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1'
         if name != 'tenant-service':
             return
         self.token = self.material / 'owned-token'
