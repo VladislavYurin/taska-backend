@@ -28,14 +28,16 @@ python3 -B scripts/operations/release_gate.py --environment isolated --receipts 
 | auth.json | forgedPath, forgedHeader, forgedService, staleGrant, revokedGrant, readAdminMutation, grantWithoutMfa |
 | files.json | revokedDownload, revokedExport |
 | jobs.json | workerScope, replay, outbox |
-| TAS-378.json | grpc-common-lib.verify, billing-service.verify, notification-service.verify |
+| TAS-378.json | grpc-common-lib.verify, billing-service.verify, notification-service.verify, cleanStart, restore, latePaymentAfterRestore |
 | provider.json | tampering, duplicates, reordered, unknown, timeout, refund, dispute |
 | ui.json | TAS-287, TAS-292 |
 | cutover.json | dryRun, resume |
 | restore.json | restoreAlongsideOtherTenant, lateEvents |
 | policy.json | documents, commercial, retention, liveReadiness |
 
-Для TAS-378 используйте JSON приёмки платежей на том же SHA. Для остальных групп
+Для TAS-378 используйте JSON полной приёмки платежей на том же SHA. Статус LOCAL_PASS
+и прежний отчёт без трёх проверок восстановления не позволяют продолжить выпуск.
+Для остальных групп
 поставщик приводит фактические результаты к этой схеме. Файл с фиктивным успехом
 не является результатом теста. Незавершённые проверки оставьте отсутствующими.
 Если экспорт в данной версии не реализован, подтвердите блокировку соответствующего

@@ -164,7 +164,7 @@
     {
       "number": 405,
       "task": "TAS-379",
-      "commit": "a20e42b6caa7ebaecf95a1475d0f9e655302de8e"
+      "commit": "6ab11f9919bbde9b38b7c048ddee50903f6b51d0"
     },
     {
       "number": 406,
@@ -199,7 +199,7 @@
     {
       "number": 412,
       "task": "TAS-373",
-      "commit": "9fbd21c6d5686a44225a6e819895cc7cb2a7cbc7"
+      "commit": "fb0ac65d4443bce70d5ce14de2d28eb3037fd62d"
     },
     {
       "number": 413,
@@ -224,7 +224,7 @@
     {
       "number": 419,
       "task": "TAS-474",
-      "commit": "0d1c9d3b89bbce49d8312becb8ec264aca19ee7c"
+      "commit": "6037ce96bc8b25f05b9c4974ccdad7954c1e2a4c"
     },
     {
       "number": 420,

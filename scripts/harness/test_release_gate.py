@@ -60,6 +60,17 @@ class ReleaseGateTest(unittest.TestCase):
         self.write('auth', findings=['LOW'])
         self.assertEqual(self.result()['goNoGo'], 'GO')
 
+    def test_local_billing_results_do_not_replace_recovery_evidence(self):
+        required = gate.REQUIRED['TAS-378']
+        for field in ('cleanStart', 'restore', 'latePaymentAfterRestore'):
+            self.assertIn(field, required)
+            self.write('TAS-378', checks={key: 'PASS' for key in required if key != field})
+            self.assertEqual('INCOMPLETE', self.result()['checks']['TAS-378'])
+        self.write('TAS-378', status='LOCAL_PASS')
+        self.assertEqual('NO_GO', self.result()['goNoGo'])
+        self.write('TAS-378')
+        self.assertEqual('GO', self.result()['goNoGo'])
+
     def test_invalid_input_is_never_reflected(self):
         item = self.directory / 'auth.json'
         for data in (b'{', b'{"a":1,"a":2}', b'X' * (gate.LIMIT + 1), b'\xff'):
