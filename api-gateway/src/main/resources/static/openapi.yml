@@ -6749,9 +6749,6 @@ paths:
       x-tas-536-ready-contract: >-
         Tenant provisioning читает исходный actor с WEB_GLOBAL/WEB_TENANT. PROJECT_DELETE сохраняет project ACL, tenant PAT/OAuth и отдельную current admin/MFA проверку для WEB_GLOBAL; global роль сама по себе не даёт tenant authority.
       summary: Получить состояние операции компании или удаления проекта
-      description: >-
-        Для PROJECT_DELETE доступны RUNNING, MANUAL_REVIEW и SUCCEEDED. Незнакомый или чужой идентификатор
-        операции удаления возвращает 404 RESOURCE_NOT_FOUND. В RUNNING код failureCode указывает причину повтора.
       tags:
       - Tenant Management
       x-policy: OPERATION_ACTOR_OR_ADMIN
@@ -6792,9 +6789,11 @@ paths:
           type: string
           format: uuid
       x-pat-scope: read
-      description: Операции компании и PROJECT_DELETE. WEB_GLOBAL читает собственную
-        операцию создания; чтение удаления проекта сохраняет actor/admin authority.
-        Ошибка зависимости не маскируется поиском у другого владельца.
+      description: >-
+        Для PROJECT_DELETE доступны RUNNING, MANUAL_REVIEW и SUCCEEDED. Незнакомый или чужой идентификатор
+        операции удаления возвращает 404 RESOURCE_NOT_FOUND. В RUNNING код failureCode указывает причину повтора.
+        WEB_GLOBAL читает собственную операцию создания. Чтение удаления проекта сохраняет права
+        инициатора или администратора. Ошибка зависимости не маскируется поиском у другого владельца.
 
   "/api/v1/auth/web-sessions":
     post:
