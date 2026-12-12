@@ -575,6 +575,10 @@
           "NativeDeliveryIntegrationTest": [
             "concurrentTenantClaimsAndStaleEpochCannotComplete",
             "contactChangeAndFormerOwnerNeverReceiveOldQueuedData"
+          ],
+          "NativeNotificationEventsTest": [
+            "currentOwnerReceiptSurvivesLostResponseAndOwnerTransferWithoutAnotherLookup",
+            "currentOwnerMustStillPassAuthoritativeOwnerFenceBeforeContactOrInbox"
           ]
         }
       },
@@ -1331,14 +1335,67 @@
           "PlanTermsCalendarTest",
           "PlanTermsSubscriptionReadAuthorityTest",
           "PlanTermsAuthorityTest",
-          "PlanTermsRpcBoundaryTest"
+          "PlanTermsRpcBoundaryTest",
+          "SubscriptionRefundsIntegrationTest"
         ],
         "noTestsReason": null,
         "requiredCases": {
           "EntitlementIntegrationTest": [
             "runtimeRlsCompositeFkAndAppendOnlyHistoryRejectForeignOrMutableSnapshots",
             "internalServicePurposeIssuerAndReadScopeAreMandatoryBeforeAnySnapshotWrite",
-            "freeAndPendingHaveExplicitDifferentRightsWithoutFinancialData"
+            "freeAndPendingHaveExplicitDifferentRightsWithoutFinancialData",
+            "cancellationExpiryAndRecoveryAreIsolatedForOneMemberOfTwoCompanies",
+            "exactExpiryCreatesOneNewVersionAcrossConcurrentReads"
+          ],
+          "SubscriptionIntegrationTest": [
+            "immediateFreeSealsEveryOldPeriodAndOldCoverageReceiptsCannotRevivePaid",
+            "cheaperPlanWaitsForFullFactThenStartsNewMonthWithoutOldRemainder",
+            "cancellationAndResumeNeverChangeCoverageOrRestoreAutopayConsent"
+          ],
+          "PaymentAttemptIntegrationTest": [
+            "compactFirstCreateAndEquivalentJsonReplayHaveOneOperationAndObject",
+            "differentKeysCannotStartTwoActiveChargesForOneInvoice",
+            "transportTimeoutBecomesUnknownWithoutMappingOrResubmission"
+          ],
+          "PaymentReconciliationIntegrationTest": [
+            "lostWebhookAndLateCallbacksShareOneLedgerCoverageAndProof",
+            "closedCompanyKeepsMoneyButDoesNotRestoreCompany",
+            "outageHasBoundedBackoffThenManualAndNoPaidRights"
+          ],
+          "ProviderInboxIntegrationTest": [
+            "newMonthAfterVerifiedPartialLossStartsAtTheNewPayment",
+            "priorPeriodLossLeavesAnIndependentPaymentCurrent",
+            "aWinCannotRestoreAnOutstandingDebit",
+            "disputeRequiresVerifiedProofAndCannotExtendOrReopenThePaidPeriod",
+            "partialLossUsesOnlyAnExistingConfirmedDebit"
+          ],
+          "SettlementCasesIntegrationTest": [
+            "partialChargebackRequiresFinalEvidenceAndRevokesOnlyOnce",
+            "afterPartialDeadlineFreezeSlaAndKeepBreachesVisibleAfterLateSubmission",
+            "assignmentChecksAdminTenantIdempotencyAndVersionUnderContention"
+          ],
+          "PaymentSettlementIntegrationTest": [
+            "timelyWireReceiptConfirmedAfterInvoiceDeadlineStartsItsMonthAtConfirmation",
+            "successfulRootDeliveryIsRememberedAfterRevocationAndDeliveryOutage"
+          ],
+          "WireReceiptIntegrationTest": [
+            "tenPlusTenProducesOnePaymentDecisionWithTwoSources",
+            "excessIsOneReturnOfExactlyFiveAndPreservesPaidCoverage",
+            "lateFirstReceiptIsMoneyWithoutCoverage",
+            "actuallyLatePartialReturnsWithoutExtendingOrReplacingTheInvoice",
+            "actualLateRenewalNeedsCurrentPlatformFactsAndKeepsOwnerPause",
+            "closedCreationOnlyReturnsWhereasTimelyAutoClosedCanActivate",
+            "concurrentWireRenewalWorkersUseOneInvoiceAndStableNotificationIdentity"
+          ],
+          "InvoiceIntegrationTest": [
+            "archivedInvoicesAreImmutableScopedAndRetryableAfterRendererFailure",
+            "issuedSnapshotsSurviveCatalogBuyerAndCommercialChangesAndExpiry"
+          ],
+          "SubscriptionRefundsIntegrationTest": [
+            "wireCalendarFrozenAndOnlyConfirmationRevokesPaidPeriod",
+            "madridClockResolvesSkippedAndAmbiguousTimes",
+            "businessDeadlinesCrossBothClockChangesAndExcludeEvidenceDate",
+            "rejectedProviderDispatchNeverRevokesCoverageAndRemainsObservable"
           ]
         }
       },

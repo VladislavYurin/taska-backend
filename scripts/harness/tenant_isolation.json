@@ -465,7 +465,17 @@
   "billing": {
     "suites": [
       "EntitlementIntegrationTest",
-      "CapabilityEvaluatorTest"
+      "CapabilityEvaluatorTest",
+      "SubscriptionIntegrationTest",
+      "PaymentAttemptIntegrationTest",
+      "PaymentReconciliationIntegrationTest",
+      "ProviderInboxIntegrationTest",
+      "SettlementCasesIntegrationTest",
+      "PaymentSettlementIntegrationTest",
+      "WireReceiptIntegrationTest",
+      "InvoiceIntegrationTest",
+      "SubscriptionRefundsIntegrationTest",
+      "NativeNotificationEventsTest"
     ],
     "operations": [],
     "actions": [

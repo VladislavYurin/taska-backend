@@ -494,17 +494,25 @@ class ProviderInboxIntegrationTest {
     assertEquals(0, count("invoice_refund_requests"));
   }
 
-  @Test
-  void priorPeriodLossLeavesAnIndependentPaymentCurrent() {
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(longs = {400, 2000})
+  void priorPeriodLossLeavesAnIndependentPaymentCurrent(long amount) {
     settled();
     observe("open", "OPEN");
-    var fact = chargeback(dispute(), 2000);
+    var fact = chargeback(dispute(), amount);
     var f = base.f.f;
     f.time.set(NOW.plusSeconds(3600));
     var other = f.proof(A, f.time.get(), java.time.Instant.parse("2026-02-28T13:34:56Z"));
     var current = f.grant(A, other, "second-payment").block(WAIT);
-    observe("full", "LOST_FULL_REFUND");
-    var lost = record(decision(dispute(), "LOST_FULL_REFUND", "full", fact));
+    String outcome = amount == 2000 ? "LOST_FULL_REFUND" : "LOST_PARTIAL_COVERAGE_REVOKED";
+    observe("final-loss", outcome);
+    var cmd = decision(dispute(), outcome, "final-loss", fact);
+    long before = count("payment_facts");
+    var lost = record(cmd);
+    assertEquals(lost,record(cmd));
+    assertEquals(before,count("payment_facts"));
+    assertEquals(0,count("invoice_refund_requests"));
+    assertEquals(0,count("refunds"));
     assertEquals(Dispute.StateValue.STATE_LOST, lost.getState());
     assertEquals(current.getCurrentPeriodId(), f.get(OWNER_A, A).getCurrentPeriodId());
     assertEquals("PAID", coverage());

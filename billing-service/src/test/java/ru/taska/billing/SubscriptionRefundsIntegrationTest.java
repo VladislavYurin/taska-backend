@@ -522,6 +522,21 @@ class SubscriptionRefundsIntegrationTest {
   }
 
   @Test
+  void businessDeadlinesCrossBothClockChangesAndExcludeEvidenceDate() {
+    var from = LocalDate.parse("2026-01-01");
+    var until = LocalDate.parse("2026-12-31");
+    // Friday 11:15 Madrid. Skip that day, the weekend and the following Monday.
+    var spring = Instant.parse("2026-03-27T10:15:00Z");
+    var due = WireRefundCalendar.deadline(spring, from, until, Set.of(LocalDate.parse("2026-03-30")));
+    assertEquals(Instant.parse("2026-04-06T09:15:00Z"), due);
+    var autumn = Instant.parse("2026-10-23T09:15:00Z");
+    assertEquals(Instant.parse("2026-10-30T10:15:00Z"),
+        WireRefundCalendar.deadline(autumn, from, until, Set.of()));
+    assertThrows(DomainException.class,
+        () -> WireRefundCalendar.deadline(autumn, from, LocalDate.parse("2026-10-29"), Set.of()));
+  }
+
+  @Test
   void madridClockResolvesSkippedAndAmbiguousTimes() {
     assertEquals(
         Instant.parse("2026-03-29T01:00:00Z"),
