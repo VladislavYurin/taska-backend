@@ -150,6 +150,69 @@ class RetentionControlIT {
   }
 
   @Test
+  void externalOwnersReceiveOnlyTheirCurrentGenerationAndBackupHoldsAreRejected() {
+    assertThrows(
+        Exception.class,
+        () ->
+            sql(
+                register()
+                    .replace("auth-service", "platform-operations")
+                    .replace("deleted_account_profile", "database_backups")));
+    for (var item :
+        Map.of(
+                "platform-operations",
+                "backup_copies",
+                "observability",
+                "general_technical_logs",
+                "security-operations",
+                "operational_security_logs")
+            .entrySet()) {
+      String owner = item.getKey();
+      int days = owner.equals("platform-operations") ? 35 : owner.equals("observability") ? 30 : 90;
+      var anchor = Instant.parse("2024-02-29T04:05:06Z");
+      var record = UUID.randomUUID().toString();
+      var request =
+          source.toBuilder()
+              .setCaseId(record)
+              .setRecordId(record)
+              .setDataset(item.getValue())
+              .setSourceVersion(2)
+              .setAnchor(days == 35 ? "ORIGINAL_CAPTURED_AT" : "EVENT_AT")
+              .setStartEventAt(anchor.toString())
+              .build();
+      assertEquals("HELD", control.process("admin-service", request).block(WAIT).getState());
+      var snapshot = control.process(owner, request).block(WAIT);
+      assertEquals("DUE", snapshot.getState());
+      assertEquals("DUE", snapshot.getReason());
+      assertEquals(anchor.plus(Duration.ofDays(days)).toString(), snapshot.getDeadline());
+      assertEquals(days == 90 ? "RESTRICT" : "ERASE", snapshot.getDisposition());
+      var exact =
+          request.toBuilder()
+              .setPhase(RetentionStep.Phase.ADMIT)
+              .setPolicyVersion(snapshot.getPolicyVersion())
+              .setHoldVersion(snapshot.getHoldVersion())
+              .build();
+      var admission = control.process(owner, exact).block(WAIT);
+      assertEquals("ADMITTED", admission.getState());
+      assertEquals("DUE", admission.getReason());
+      var confirm =
+          exact.toBuilder()
+              .setPhase(RetentionStep.Phase.CONFIRM)
+              .setDecisionId(admission.getDecisionId())
+              .build();
+      assertEquals(
+          "HELD",
+          control
+              .process(owner, confirm.toBuilder().setSourceVersion(3).build())
+              .block(WAIT)
+              .getState());
+      assertEquals("APPLIED", control.process(owner, confirm).block(WAIT).getState());
+      assertEquals(
+          admission.getDecisionId(), control.process(owner, confirm).block(WAIT).getDecisionId());
+    }
+  }
+
+  @Test
   void scopedHoldAndReleaseKeepAnchorAndRequireNewSnapshot() {
     var first = run(source);
     assertEquals("DUE", first.getState());
