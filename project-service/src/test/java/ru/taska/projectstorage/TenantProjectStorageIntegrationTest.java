@@ -18,6 +18,7 @@ import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
 import io.r2dbc.spi.R2dbcException;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,7 +39,12 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Signal;
 import ru.taska.ProjectServiceApplication;
+import ru.taska.api.b2b.v1.Membership;
+import ru.taska.api.b2b.v1.MembershipSnapshot;
+import ru.taska.api.b2b.v1.MembershipValidation;
+import ru.taska.api.b2b.v1.MembershipValidationBatch;
 import ru.taska.api.b2b.v1.TenantCleanupProof;
+import ru.taska.capability.ManagedDomainReads;
 import ru.taska.domain.ActionMetadata;
 import ru.taska.domain.IssueTypeCreation;
 import ru.taska.domain.IssueTypeDeletion;
@@ -498,6 +504,10 @@ class TenantProjectStorageIntegrationTest {
   // SQL/transaction regression: primary authority is controlled here; real authority is covered by
   // mTLS E2E.
   TenantProjectApi lifecycleApi(boolean implicit, boolean audited) {
+    return lifecycleApi(implicit, audited, org.mockito.Mockito.mock(ManagedDomainReads.class));
+  }
+
+  TenantProjectApi lifecycleApi(boolean implicit, boolean audited, ManagedDomainReads reads) {
     var facts=org.mockito.Mockito.mock(ru.taska.capability.TenantDecisionFacts.class);
     org.mockito.Mockito.when(facts.current(org.mockito.ArgumentMatchers.anyString())).thenAnswer(invocation -> Mono.deferContextual(c -> {
       var f=org.mockito.Mockito.mock(ru.taska.capability.TenantDecisionFacts.Frame.class);
@@ -521,8 +531,112 @@ class TenantProjectStorageIntegrationTest {
     });
     var mapper=new ru.taska.mapper.ProjectMapperImpl();
     org.springframework.test.util.ReflectionTestUtils.setField(mapper,"projectMemberMapper",new ru.taska.mapper.ProjectMemberMapperImpl());
-    return new TenantProjectApi(store,facts,org.mockito.Mockito.mock(ru.taska.capability.ManagedDomainReads.class),
+    return new TenantProjectApi(store,facts,reads,
         mapper,null,new ObjectMapper());
+  }
+
+  private TenantProjectApi membershipApi() {
+    var reads = org.mockito.Mockito.mock(ManagedDomainReads.class);
+    org.mockito.Mockito.when(reads.memberships(
+        org.mockito.ArgumentMatchers.eq(A), org.mockito.ArgumentMatchers.anyCollection()))
+        .thenAnswer(call -> {
+          Collection<UUID> users = call.getArgument(1);
+          var batch = MembershipValidationBatch.newBuilder().setTenantId(A.toString());
+          for (UUID user : users) {
+            batch.addItems(MembershipValidation.newBuilder().setUserId(user.toString()).setFound(true)
+                .setMembership(MembershipSnapshot.newBuilder()
+                    .setState(Membership.StateValue.STATE_ACTIVE).setVersion("1")));
+          }
+          return Mono.just(batch.build());
+        });
+    return lifecycleApi(false, false, reads);
+  }
+
+  private Mono<Void> revokeAdmin(TenantProjectApi api, UUID project, UUID actor, UUID target, boolean remove) {
+    return as(A, actor, api.change(project.toString(), actor.toString(), target.toString(),
+        remove ? ru.taska.api.project.v1.ProjectRole.PROJECT_ROLE_UNSPECIFIED
+               : ru.taska.api.project.v1.ProjectRole.PROJECT_ROLE_MEMBER,
+        remove ? "REMOVE" : "CHANGE"));
+  }
+
+  private Map<UUID, ProjectRole> projectRoles(UUID id) {
+    return as(A, ACTOR, store.execute(s -> s.members(id)
+        .collectMap(m -> m.getUserId(), m -> m.getRole()))).block(WAIT);
+  }
+
+  @Test
+  void lastActiveAdminCannotBeRemovedOrDemotedEvenWithAnObsoleteGrant() {
+    var id = create(A, "LAST").getId();
+    UUID stale = UUID.randomUUID(), viewer = UUID.randomUUID();
+    as(A, ACTOR, store.execute(s -> s.addMember(id, stale, ProjectRole.ADMIN, ACTOR)
+        .then(s.addMember(id, viewer, ProjectRole.VIEWER, ACTOR)))).block(WAIT);
+    sql("UPDATE taska.project_members SET root_membership_version=1");
+    sql("UPDATE taska.project_members SET root_membership_version=2 WHERE user_id='" + stale + "'");
+    var api = membershipApi();
+    var before = projectRoles(id);
+    for (boolean remove : List.of(false, true)) {
+      var denied = assertThrows(DomainException.class,
+          () -> revokeAdmin(api, id, viewer, ACTOR, remove).block(WAIT));
+      assertEquals(DomainStatus.PERMISSION_DENIED, denied.getStatus());
+      var last = assertThrows(DomainException.class,
+          () -> revokeAdmin(api, id, ACTOR, ACTOR, remove).block(WAIT));
+      assertEquals(DomainStatus.FAILED_PRECONDITION, last.getStatus());
+      assertEquals("Last project ADMIN required", last.getMessage());
+      assertEquals(before, projectRoles(id));
+      assertEquals(0L, operator.sql("SELECT count(*) n FROM taska.outbox_events")
+          .map((r, m) -> r.get("n", Long.class)).one().block(WAIT));
+    }
+  }
+
+  @Test
+  void concurrentDemotionAndRemovalPreserveOneAdminAndPublishOnlyTheWinningChange() throws Exception {
+    var id = create(A, "RACE").getId();
+    UUID other = UUID.randomUUID();
+    as(A, ACTOR, store.execute(s -> s.addMember(id, other, ProjectRole.ADMIN, ACTOR))).block(WAIT);
+    sql("UPDATE taska.project_members SET root_membership_version=1");
+    var api = membershipApi();
+
+    // Both commands must pass their first ACL check before either can change the project.
+    try (var lock = java.sql.DriverManager.getConnection(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+         var query = lock.prepareStatement("SELECT id FROM taska.projects WHERE id=? FOR UPDATE")) {
+      lock.setAutoCommit(false);
+      query.setObject(1, id);
+      try (var row = query.executeQuery()) {
+        assertTrue(row.next());
+      }
+      var attempts = Mono.zip(
+          revokeAdmin(api, id, ACTOR, ACTOR, false).materialize(),
+          revokeAdmin(api, id, other, other, true).materialize()).toFuture();
+      try {
+        Mono.defer(() -> operator.sql("""
+            SELECT count(*) n FROM pg_stat_activity
+            WHERE datname=current_database() AND usename='taska_project_app'
+              AND wait_event_type='Lock' AND query LIKE '%taska.projects%FOR UPDATE%'
+            """).map((r, m) -> r.get("n", Long.class)).one())
+            .repeatWhen(done -> done.delayElements(Duration.ofMillis(25)))
+            .filter(n -> n == 2).next().block(WAIT);
+      } finally {
+        lock.rollback();
+      }
+      var results = attempts.get(WAIT.toSeconds(), java.util.concurrent.TimeUnit.SECONDS);
+      boolean demoted = results.getT1().isOnComplete();
+      assertNotEquals(demoted, results.getT2().isOnComplete());
+      var refusal = (demoted ? results.getT2() : results.getT1()).getThrowable();
+      var error = org.junit.jupiter.api.Assertions.assertInstanceOf(DomainException.class, refusal);
+      assertEquals(DomainStatus.FAILED_PRECONDITION, error.getStatus());
+      assertEquals("Last project ADMIN required", refusal.getMessage());
+      assertEquals(demoted ? Map.of(ACTOR, ProjectRole.MEMBER, other, ProjectRole.ADMIN)
+                           : Map.of(ACTOR, ProjectRole.ADMIN), projectRoles(id));
+      var event = operator.sql("""
+          SELECT tenant_id,aggregate_id,event_type,payload->>'userId' AS target,payload->>'role' AS role
+          FROM taska.outbox_events
+          """).fetch().all().single().block(WAIT);
+      assertEquals(A, event.get("tenant_id"));
+      assertEquals(id, event.get("aggregate_id"));
+      assertEquals(demoted ? "MemberUpdated" : "MemberRemoved", event.get("event_type"));
+      assertEquals((demoted ? ACTOR : other).toString(), event.get("target"));
+      assertEquals(demoted ? "MEMBER" : null, event.get("role"));
+    }
   }
 
   ru.taska.api.project.v1.ProjectResponse transition(TenantProjectApi api,UUID tenant,UUID actor,UUID id,

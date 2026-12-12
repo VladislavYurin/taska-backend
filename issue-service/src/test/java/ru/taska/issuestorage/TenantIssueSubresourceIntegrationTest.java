@@ -28,7 +28,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import reactor.core.publisher.Mono;
 import ru.taska.api.issue.v1.AddIssueCommentRequestBody;
 import ru.taska.api.issue.v1.ListIssueCommentsRequestBody;
+import ru.taska.api.issue.v1.AddIssueWorklogBody;
+import ru.taska.api.issue.v1.DeleteIssueWorklogBody;
 import ru.taska.api.issue.v1.ListIssueWorklogsBody;
+import ru.taska.api.issue.v1.UpdateIssueWorklogBody;
 import ru.taska.domain.WorklogDatePolicy;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
@@ -133,6 +136,138 @@ class TenantIssueSubresourceIntegrationTest {
         .map((r, m) -> r.get("s", String.class))
         .one()
         .block(WAIT);
+  }
+
+  private <L, R> reactor.util.function.Tuple2<L, R> concurrentWorklogs(Mono<L> left, Mono<R> right)
+      throws Exception {
+    // Hold the real issue row until both app connections are waiting to modify it.
+    try (var lock = java.sql.DriverManager.getConnection(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+         var query = lock.prepareStatement("SELECT id FROM taska.issues WHERE id=? FOR UPDATE")) {
+      lock.setAutoCommit(false);
+      query.setObject(1, issue);
+      try (var row = query.executeQuery()) {
+        assertTrue(row.next());
+      }
+      var attempts = Mono.zip(left, right).toFuture();
+      try {
+        Mono.defer(() -> TenantIssueStorageIntegrationTest.operator.sql("""
+            SELECT count(*) n FROM pg_stat_activity
+            WHERE datname=current_database() AND usename='taska_issue_app'
+              AND wait_event_type='Lock' AND query LIKE '%taska.issues%FOR UPDATE%'
+            """).map((r, m) -> r.get("n", Long.class)).one())
+            .repeatWhen(done -> done.delayElements(Duration.ofMillis(25)))
+            .filter(n -> n == 2).next().block(WAIT);
+      } finally {
+        lock.rollback();
+      }
+      return attempts.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+    }
+  }
+
+  private void assertWorklogEffects(int minutes, int active, Set<String> expected) {
+    var db = TenantIssueStorageIntegrationTest.operator;
+    int count = expected.size();
+    var totals = db.sql("""
+        SELECT i.time_spent_minutes, i.remaining_estimate_minutes, i.version,
+               sum(w.spent_minutes) FILTER (WHERE w.deleted_at IS NULL) AS minutes,
+               count(*) FILTER (WHERE w.deleted_at IS NULL) AS active, count(*) AS entries
+        FROM taska.issues i JOIN taska.issue_worklogs w ON i.id=w.issue_id AND i.tenant_id=w.tenant_id
+        WHERE i.id=:issue AND i.tenant_id=:tenant AND w.author_user_id=:actor
+        GROUP BY i.id,i.time_spent_minutes,i.remaining_estimate_minutes,i.version
+        """).bind("issue", issue).bind("tenant", A).bind("actor", ACTOR)
+        .fetch().one().block(WAIT);
+    assertEquals(minutes, totals.get("time_spent_minutes"));
+    assertEquals(120 - minutes, totals.get("remaining_estimate_minutes"));
+    assertEquals(1 + count, totals.get("version"));
+    assertEquals((long) minutes, totals.get("minutes"));
+    assertEquals((long) active, totals.get("active"));
+    assertEquals(2L, totals.get("entries"));
+    assertEquals(count, fixtures.count("issue_subresource_receipts"));
+    assertEquals(1 + count, fixtures.count("outbox_events"));
+    assertEquals(1 + count, fixtures.count("issue_history"));
+    var events = db.sql("""
+        SELECT e.aggregate_version, e.event_type || ':' || (e.payload->>'resourceId')
+                 || ':' || (e.payload->>'version') AS effect
+        FROM taska.outbox_events e JOIN taska.issue_history h
+          ON h.tenant_id=e.tenant_id AND h.issue_id=e.aggregate_id
+          AND h.event_type=e.event_type AND h.payload=e.payload
+        WHERE e.tenant_id=:tenant AND h.issue_id=:issue AND h.actor_user_id=:actor
+          AND h.event_type LIKE 'WORKLOG_%'
+        ORDER BY e.aggregate_version
+        """).bind("tenant", A).bind("issue", issue).bind("actor", ACTOR)
+        .fetch().all().collectList().block(WAIT);
+    assertEquals(count, events.size());
+    assertEquals(expected, events.stream().map(row -> row.get("effect"))
+        .collect(java.util.stream.Collectors.toSet()));
+    for (int n = 0; n < count; n++) {
+      assertEquals(2L + n, events.get(n).get("aggregate_version"));
+    }
+  }
+
+  @Test
+  void concurrentAddsThenUpdateAndDeleteOfDifferentWorklogsKeepExactTotalsAndEvents()
+      throws Exception {
+    var clock = Clock.fixed(Instant.parse("2026-01-02T00:00:00Z"), java.time.ZoneOffset.UTC);
+    var api = api(1, clock);
+    var add = AddIssueWorklogBody.newBuilder()
+        .setIssueId(issue.toString()).setProjectId(PROJECT.toString())
+        .setActorUserId(ACTOR.toString()).setWorkDate("2026-01-01");
+    var left = add.setSpentMinutes(20).setIdempotencyKey("add-left").build();
+    var right = add.setSpentMinutes(35).setIdempotencyKey("add-right").build();
+    var created = concurrentWorklogs(
+        as(A, ACTOR, "subresource", api.addIssueWorklog(left)),
+        as(A, ACTOR, "subresource", api.addIssueWorklog(right)));
+    var first = created.getT1().getWorklog();
+    var second = created.getT2().getWorklog();
+    assertFalse(first.getId().equals(second.getId()));
+    assertEquals(20, first.getSpentMinutes());
+    assertEquals(35, second.getSpentMinutes());
+    assertEquals(1, first.getVersion());
+    assertEquals(1, second.getVersion());
+    var one = "WORKLOG_ADDED:" + first.getId() + ":1";
+    var two = "WORKLOG_ADDED:" + second.getId() + ":1";
+    assertWorklogEffects(55, 2, Set.of(one, two));
+    assertEquals(created.getT1(), as(A, ACTOR, "subresource", api.addIssueWorklog(left)).block(WAIT));
+    assertEquals(created.getT2(), as(A, ACTOR, "subresource", api.addIssueWorklog(right)).block(WAIT));
+    var update = UpdateIssueWorklogBody.newBuilder()
+        .setProjectId(PROJECT.toString()).setIssueId(issue.toString())
+        .setActorUserId(ACTOR.toString()).setWorklogId(first.getId())
+        .setSpentMinutes(50).setExpectedVersion(1).setIdempotencyKey("update-left").build();
+    var other = UUID.randomUUID();
+    var otherApi = api(1, clock, other);
+    var otherUpdate = update.toBuilder().setActorUserId(other.toString())
+        .setSpentMinutes(90).setIdempotencyKey("other").build();
+    var rejected = assertThrows(DomainException.class,
+        () -> as(A, other, "subresource", otherApi.updateIssueWorklog(otherUpdate)).block(WAIT));
+    assertEquals(DomainStatus.PERMISSION_DENIED, rejected.getStatus());
+    assertEquals("RESOURCE_AUTHOR_REQUIRED", rejected.getDetails().get("code"));
+    assertWorklogEffects(55, 2, Set.of(one, two));
+
+    var delete = DeleteIssueWorklogBody.newBuilder()
+        .setProjectId(PROJECT.toString()).setIssueId(issue.toString())
+        .setActorUserId(ACTOR.toString()).setWorklogId(second.getId())
+        .setExpectedVersion(1).setIdempotencyKey("delete-right").build();
+    var changed = concurrentWorklogs(
+        as(A, ACTOR, "subresource", api.updateIssueWorklog(update)),
+        as(A, ACTOR, "subresource", api.deleteIssueWorklog(delete)));
+    var updated = changed.getT1().getWorklog();
+    var deleted = changed.getT2().getWorklog();
+    assertEquals(first.getId(), updated.getId());
+    assertEquals(50, updated.getSpentMinutes());
+    assertEquals(second.getId(), deleted.getId());
+    assertEquals(2, updated.getVersion());
+    assertEquals(2, deleted.getVersion());
+    var effects = Set.of(one, two, "WORKLOG_UPDATED:" + first.getId() + ":2",
+        "WORKLOG_DELETED:" + second.getId() + ":2");
+    assertWorklogEffects(50, 1, effects);
+    assertEquals(changed.getT1(), as(A, ACTOR, "subresource", api.updateIssueWorklog(update)).block(WAIT));
+    assertEquals(changed.getT2(), as(A, ACTOR, "subresource", api.deleteIssueWorklog(delete)).block(WAIT));
+    var list = ListIssueWorklogsBody.newBuilder().setIssueId(issue.toString())
+        .setProjectId(PROJECT.toString()).setActorUserId(ACTOR.toString()).build();
+    var page = as(A, ACTOR, "subresource", api.listIssueWorklogs(list)).block(WAIT);
+    assertEquals(1, page.getTotalCount());
+    assertEquals(List.of(updated), page.getWorklogsList());
+    assertWorklogEffects(50, 1, effects);
   }
 
   @Test
@@ -425,6 +560,10 @@ class TenantIssueSubresourceIntegrationTest {
   }
 
   private TenantIssueSubresourceApi api(int maxFutureDays, Clock clock) {
+    return api(maxFutureDays, clock, ACTOR);
+  }
+
+  private TenantIssueSubresourceApi api(int maxFutureDays, Clock clock, UUID actor) {
     var metadata =
         new TenantIssueMetadataStore(
             TenantIssueStorageIntegrationTest.tx,
@@ -436,7 +575,7 @@ class TenantIssueSubresourceIntegrationTest {
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any()))
-        .thenReturn(Mono.just(permit(A, ACTOR, PROJECT, false, false)));
+        .thenReturn(Mono.just(permit(A, actor, PROJECT, false, false)));
     return new TenantIssueSubresourceApi(
         store, metadata, access, ids -> Mono.just(Map.of()), 20, 100, new WorklogDatePolicy(maxFutureDays, clock));
   }
