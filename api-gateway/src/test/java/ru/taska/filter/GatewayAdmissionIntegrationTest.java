@@ -114,12 +114,17 @@ class GatewayAdmissionIntegrationTest {
           CREATE TRIGGER block_release BEFORE UPDATE ON gateway_admission.attempt
           FOR EACH ROW EXECUTE FUNCTION gateway_admission.block_release();
           """);
-      var failure = new IllegalStateException("fixture work failure");
-      assertThatThrownBy(() -> left.execute(b, Mono.error(failure)).block()).isSameAs(failure);
-      assertThat(meters.get("taska.gateway.admission").tag("outcome", "release_error").counter().count())
-          .isEqualTo(1);
-      assertThat(meters.find("taska.gateway.admission").tag("outcome", "reserve_error").counter())
-          .isNull();
+      try {
+        var failure = new IllegalStateException("fixture work failure");
+        assertThatThrownBy(() -> left.execute(b, Mono.error(failure)).block()).isSameAs(failure);
+        assertThat(meters.get("taska.gateway.admission").tag("outcome", "release_error").counter().count())
+            .isEqualTo(1);
+        assertThat(meters.find("taska.gateway.admission").tag("outcome", "reserve_error").counter())
+            .isNull();
+      } finally {
+        statement.execute("DROP TRIGGER block_release ON gateway_admission.attempt");
+        statement.execute("DROP FUNCTION gateway_admission.block_release()");
+      }
     } finally {
       meters.close();
       left.close();
