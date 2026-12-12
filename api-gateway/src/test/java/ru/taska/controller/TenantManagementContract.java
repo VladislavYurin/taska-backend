@@ -83,6 +83,9 @@ final class TenantManagementContract {
       assertThat(op.path("security").path(0).has("bearerAuth")).isTrue();
       // Absent routes previously defaulted to session-only for PAT/delegation.
       assertThat(op.path("x-pat-scope").asString()).isEqualTo("session");
+      if (e.operation().equals("getTenantQuotas"))
+        assertThat(op.path("x-admin-grant-scope").asString()).isEqualTo("read");
+      else assertThat(op.has("x-admin-grant-scope")).isFalse();
       var params = new HashSet<String>();
       for (var param : op.path("parameters")) {
         var resolved = contract.at(param.path("$ref").asString().substring(1));

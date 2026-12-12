@@ -1024,7 +1024,10 @@ paths:
     get:
       operationId: getTenantQuotas
       x-tas-536-ready-contract: >-
-        Текущее tenant membership и read. Только SEAT, PROJECT, STORAGE_BYTES; projectId и lifetime project quotas в агрегат не публикуются.
+        Сессия участника с read или проверенный административный доступ к выбранной компании.
+        Административный PAT или OAuth требует актуального GLOBAL_ADMIN и права чтения этой компании.
+        Обычные PAT и OAuth не допускаются. Только SEAT, PROJECT, STORAGE_BYTES без projectId и TASK_LIFETIME.
+      x-admin-grant-scope: read
       summary: getTenantQuotas
       tags:
       - Tenant

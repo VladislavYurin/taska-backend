@@ -72,6 +72,28 @@ class AdminGrantActionTest {
   }
 
   @Test
+  void tenantQuotasRequireAnExactReadFromTheGateway() {
+    String rpc = "TenantService/GetTenantQuotas";
+    for (var kind : java.util.List.of(
+        CredentialKind.CREDENTIAL_KIND_ADMIN_PAT, CredentialKind.CREDENTIAL_KIND_ADMIN_OAUTH)) {
+      var read = admin().setCredentialKind(kind).setTenantId(id)
+          .setAudienceService("tenant-service").setAction("getTenantQuotas")
+          .clearScopes().addScopes("read").setManageGlobalAccounts(false)
+          .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_READ)
+          .setAdministrativeScope(AdminScope.newBuilder()
+              .setKind(AdminScope.KindValue.KIND_TENANT_SET).addTenantIds(id));
+      assertTrue(allow(read, rpc, false));
+      assertFalse(allow(read, rpc, true));
+      assertFalse(allow(read.clone().setIssuerService("issue-service"), rpc, false));
+      assertFalse(allow(read.clone().setAudienceService("auth-service"), rpc, false));
+      assertFalse(allow(read.clone().setTenantId(UUID.randomUUID().toString()), rpc, false));
+      assertFalse(allow(read.clone().setAction("getTenant"), rpc, false));
+      assertFalse(allow(read.clone().clearScopes().addScopes("write"), rpc, false));
+      assertFalse(allow(read.clone().clearGrantGeneration(), rpc, false));
+    }
+  }
+
+  @Test
   void readShapedMutationNeedsWriteAndModify() {
     var read =
         admin()

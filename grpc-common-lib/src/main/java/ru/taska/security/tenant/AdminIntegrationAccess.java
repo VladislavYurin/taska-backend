@@ -40,6 +40,16 @@ public final class AdminIntegrationAccess {
                 && c.getScopesList().equals(List.of("read")));
   }
 
+  /** The gateway narrows even a MODIFY grant to this single read on the selected tenant. */
+  public static boolean quotaRead(TrustedTenantContext c) {
+    return tenant(c)
+        && c.hasActorUserId()
+        && "api-gateway".equals(c.getIssuerService())
+        && "tenant-service".equals(c.getAudienceService())
+        && "getTenantQuotas".equals(c.getAction())
+        && c.getScopesList().equals(List.of("read"));
+  }
+
   public static TrustedTenantContext select(TrustedTenantContext c, String target) {
     if (!integration(c) || c.hasTenantId() || !UUID.fromString(target).toString().equals(target))
       throw new IllegalArgumentException();

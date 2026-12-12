@@ -21,11 +21,17 @@ import ru.taska.api.b2b.v1.GetTenantQuotasRpcRequest;
 import ru.taska.api.b2b.v1.QuotaLimit;
 import ru.taska.api.b2b.v1.QuotaSnapshot;
 import ru.taska.api.b2b.v1.QuotaUsage;
+import ru.taska.api.b2b.v1.TenantServiceGrpc;
 import ru.taska.api.b2b.v1.TenantTaskQuotaSummary;
 import ru.taska.entitlement.EntitlementProjection;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.r2dbc.TenantTransactionExecutor;
+import ru.taska.security.tenant.AdminIntegrationAccess;
+import ru.taska.security.tenant.AdministrativeAccess;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.RpcContextSecurity;
+import ru.taska.security.tenant.RpcTrustBackend;
 import ru.taska.security.tenant.VerifiedTenantContext;
 
 /** SEAT reservations and membership writes share the tenant database and company lock. */
@@ -68,6 +74,7 @@ public final class SeatQuotaStore {
   private final ru.taska.entitlement.TenantTaskQuotaSource tasks;
   private final ru.taska.quota.ProjectQuotaProtocol.UsageSource projects;
   private final ru.taska.quota.StorageQuotaProtocol.UsageSource storage;
+  private final RpcTrustBackend primary;
 
   public SeatQuotaStore(
       TenantTransactionExecutor transactions,
@@ -122,6 +129,19 @@ public final class SeatQuotaStore {
       ru.taska.entitlement.TenantTaskQuotaSource tasks,
       ru.taska.quota.ProjectQuotaProtocol.UsageSource projects,
       ru.taska.quota.StorageQuotaProtocol.UsageSource storage) {
+    this(transactions, authority, billing, clock, tasks, projects, storage, null);
+  }
+
+  SeatQuotaStore(
+      TenantTransactionExecutor transactions,
+      Authority authority,
+      EntitlementProjection.Source billing,
+      Clock clock,
+      ru.taska.entitlement.TenantTaskQuotaSource tasks,
+      ru.taska.quota.ProjectQuotaProtocol.UsageSource projects,
+      ru.taska.quota.StorageQuotaProtocol.UsageSource storage,
+      RpcTrustBackend primary) {
+    this.primary = primary;
     this.storage = Objects.requireNonNull(storage);
     this.projects = Objects.requireNonNull(projects);
     this.tasks = Objects.requireNonNull(tasks);
@@ -394,8 +414,8 @@ public final class SeatQuotaStore {
                   || !"getTenantQuotas".equals(context.action())
                   || !context.scopes().contains("read"))
                 return Mono.error(fail(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED"));
-              return transactions
-                  .execute(db -> reader(db, tenant, context.actorId()).thenReturn(true))
+              return currentGrant(context)
+                  .then(transactions.execute(db -> reader(db, tenant, context.actorId()).thenReturn(true)))
                   .then(
                       Mono.zip(
                           terms(tenant),
@@ -410,7 +430,7 @@ public final class SeatQuotaStore {
                         var storageBytes = pair.getT4();
                         if (terms.version() < Long.parseLong(task.getEntitlementVersion()))
                           return Mono.error(fail(DomainStatus.UNAVAILABLE, "ENTITLEMENT_STALE"));
-                        return transactions.execute(
+                        return currentGrant(context).then(transactions.execute(
                             db ->
                                 lock(db, tenant)
                                     .then(reader(db, tenant, context.actorId()))
@@ -462,7 +482,7 @@ public final class SeatQuotaStore {
                                                       storageBytes, terms.snapshot()))
                                               .setAsOf(clock.instant().toString())
                                               .build();
-                                        }));
+                                        })));
                       });
             });
   }
@@ -678,16 +698,35 @@ public final class SeatQuotaStore {
                         .one()));
   }
 
+  /** Recheck after remote usage reads, before touching counters. No RPC inside a SQL transaction. */
+  private Mono<Void> currentGrant(VerifiedTenantContext context) {
+    var request = RpcContextBridge.details(context);
+    var claims = request.getContext();
+    if (!AdminIntegrationAccess.integration(claims)) return Mono.empty();
+    if (!AdminIntegrationAccess.quotaRead(claims))
+      return Mono.error(fail(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED"));
+    if (primary == null)
+      return Mono.error(fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
+    return Mono.defer(
+            () -> primary.allowed(
+                request,
+                TenantServiceGrpc.getGetTenantQuotasMethod().getFullMethodName(),
+                new RpcContextSecurity.Policy(true, false)))
+        .filter(Boolean.TRUE::equals)
+        .switchIfEmpty(Mono.error(fail(DomainStatus.PERMISSION_DENIED, "ADMIN_GRANT_REQUIRED")))
+        .then();
+  }
+
   private Mono<Void> reader(DatabaseClient db, UUID tenant, String actor) {
     return VerifiedTenantContext.current()
         .flatMap(
             c -> {
-              var claims = ru.taska.security.tenant.RpcContextBridge.details(c).getContext();
+              var claims = RpcContextBridge.details(c).getContext();
               if (tenant.toString().equals(c.tenantId())
                   && actor.equals(c.actorId())
-                  && ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims)
+                  && AdministrativeAccess.selectedTarget(claims)
                   && c.scopes().contains("read")) return Mono.empty();
-              if (!claims.hasMembershipGeneration())
+              if (claims.hasAdministrativeScope() || !claims.hasMembershipGeneration())
                 return Mono.error(fail(DomainStatus.PERMISSION_DENIED, "MEMBERSHIP_REQUIRED"));
               return memberReader(db, tenant, actor, claims.getMembershipGeneration());
             });

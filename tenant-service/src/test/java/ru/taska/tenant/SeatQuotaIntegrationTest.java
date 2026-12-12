@@ -18,6 +18,8 @@ import ru.taska.api.b2b.v1.*;
 import ru.taska.exception.*;
 import ru.taska.r2dbc.TenantTransactionExecutor;
 import ru.taska.security.tenant.RegistryTestContext;
+import ru.taska.security.tenant.RpcContextSecurity;
+import ru.taska.security.tenant.RpcTrustBackend;
 
 @Testcontainers
 @Timeout(90)
@@ -286,6 +288,11 @@ class SeatQuotaIntegrationTest {
   }
 
   SeatQuotaStore withStorage(ru.taska.quota.StorageQuotaProtocol.UsageSource source) {
+    return withStorage(source, null);
+  }
+
+  SeatQuotaStore withStorage(
+      ru.taska.quota.StorageQuotaProtocol.UsageSource source, RpcTrustBackend primary) {
     return new SeatQuotaStore(
         tx,
         (c, command) -> Mono.just(new SeatQuotaStore.Grant(false)),
@@ -293,7 +300,7 @@ class SeatQuotaIntegrationTest {
         clock,
         t -> Mono.just(taskSummary(t, 0, 1)),
         t -> Mono.just(projectUsage()),
-        source);
+        source, primary);
   }
 
   @Test
@@ -648,6 +655,75 @@ class SeatQuotaIntegrationTest {
         .setActorUserId(OWNER.toString()).setMembershipGeneration("2").build();
     assertEquals("1", RegistryTestContext.withClaims(ordinary, store.get(request))
         .block(WAIT).getQuotas(0).getUsed());
+  }
+
+  @Test
+  void scopedQuotaReadRequiresLiveGrantBeforeAndAfterReadingSources() {
+    var claims = TrustedTenantContext.newBuilder()
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_ADMIN_PAT)
+        .setActorUserId(MEMBER.toString()).setActorGeneration("2")
+        .setIssuerService("api-gateway").setAudienceService("tenant-service")
+        .setCredentialId(UUID.randomUUID().toString()).setGrantId(UUID.randomUUID().toString())
+        .setGrantGeneration("3")
+        .setTenantId(A.toString()).setAction("getTenantQuotas").addScopes("read")
+        .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_READ)
+        .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_TENANT_SET)
+            .addTenantIds(A.toString())).build();
+    var request = GetTenantQuotasRpcRequest.newBuilder().setTenantId(A.toString()).build();
+    var missing = assertThrows(DomainException.class,
+        () -> RegistryTestContext.withClaims(claims, store.get(request)).block(WAIT));
+    assertEquals(DomainStatus.UNAVAILABLE, missing.getStatus());
+    var primary = org.mockito.Mockito.mock(RpcTrustBackend.class);
+    var allowed = new AtomicBoolean(true);
+    var revokeWhileReading = new AtomicBoolean(true);
+    var checks = new AtomicInteger();
+    org.mockito.Mockito.when(primary.allowed(
+        org.mockito.ArgumentMatchers.any(RequestContext.class),
+        org.mockito.ArgumentMatchers.eq(TenantServiceGrpc.getGetTenantQuotasMethod().getFullMethodName()),
+        org.mockito.ArgumentMatchers.eq(new RpcContextSecurity.Policy(true, false))))
+        .thenAnswer(call -> {
+          var check = call.getArgument(0, RequestContext.class).getContext();
+          assertEquals(A.toString(), check.getTenantId());
+          assertEquals(claims.getGrantId(), check.getGrantId());
+          assertEquals(MEMBER.toString(), check.getActorUserId());
+          assertEquals("3", check.getGrantGeneration());
+          checks.incrementAndGet();
+          return Mono.just(allowed.get());
+        });
+    store = withStorage(t -> Mono.fromSupplier(() -> {
+      if (revokeWhileReading.get()) allowed.set(false);
+      return projectUsage().toBuilder().setKind(QuotaUsage.KindValue.KIND_STORAGE_BYTES).build();
+    }), primary);
+    for (var invalid : List.of(
+        claims.toBuilder().clearScopes().addScopes("write").build(),
+        claims.toBuilder().setIssuerService("billing-service").build(),
+        claims.toBuilder().setAudienceService("project-service").build(),
+        claims.toBuilder().setMembershipGeneration("1").setActorUserId(OWNER.toString()).build(),
+        claims.toBuilder().setAdministrativeScope(
+            claims.getAdministrativeScope().toBuilder().setTenantIds(0, B.toString())).build()))
+      assertThrows(DomainException.class,
+          () -> RegistryTestContext.withClaims(invalid, store.get(request)).block(WAIT));
+    assertThrows(DomainException.class, () -> RegistryTestContext.withClaims(claims,
+        store.get(request.toBuilder().setTenantId(B.toString()).build())).block(WAIT));
+    assertEquals(0, checks.get());
+    assertThrows(DomainException.class,
+        () -> RegistryTestContext.withClaims(claims, store.get(request)).block(WAIT));
+    assertEquals(2, checks.get());
+    assertFalse(allowed.get());
+    assertThrows(DomainException.class,
+        () -> RegistryTestContext.withClaims(claims, store.get(request)).block(WAIT));
+    assertEquals(3, checks.get());
+    assertEquals(0, count("quota_counters"));
+    revokeWhileReading.set(false);
+    allowed.set(true);
+    for (var kind : List.of(CredentialKind.CREDENTIAL_KIND_ADMIN_PAT, CredentialKind.CREDENTIAL_KIND_ADMIN_OAUTH)) {
+      var selected = claims.toBuilder().setCredentialKind(kind).build();
+      var snapshot = RegistryTestContext.withClaims(selected, store.get(request)).block(WAIT);
+      assertEquals(A.toString(), snapshot.getTenantId());
+      assertEquals("1", snapshot.getQuotas(0).getUsed());
+    }
+    assertEquals(7, checks.get());
+    assertEquals(2, count("tenant_memberships"));
   }
 
   @Test

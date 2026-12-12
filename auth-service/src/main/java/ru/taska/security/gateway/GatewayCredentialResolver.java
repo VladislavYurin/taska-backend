@@ -48,6 +48,7 @@ public final class GatewayCredentialResolver {
   private static final Set<String> TENANT_TARGET_ACTIONS =
       Set.of(
           "getTenant",
+          "getTenantQuotas",
           "downloadInvoiceDocument",
           "getBillingProfile",
           "putBillingProfile",

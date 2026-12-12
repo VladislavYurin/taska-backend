@@ -19,7 +19,7 @@ public final class AdministrativeAccess {
           "TENANT");
 
   public static boolean readOnlyTarget(String action) {
-    return Set.of("getTenant", "getProjectDeletion", "getBillingProfile", "getRefund", "listRefunds", "listDisputes", "downloadInvoiceDocument", "getTenantExport", "downloadTenantExport")
+    return Set.of("getTenant", "getTenantQuotas", "getProjectDeletion", "getBillingProfile", "getRefund", "listRefunds", "listDisputes", "downloadInvoiceDocument", "getTenantExport", "downloadTenantExport")
         .contains(action);
   }
 

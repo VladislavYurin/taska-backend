@@ -128,6 +128,9 @@ public class GatewayContextFactory {
 
   private record TenantTarget(String id, String action) {}
 
+  private static final java.util.regex.Pattern QUOTAS =
+      java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/quotas$");
+
   private static boolean isAdminRead(String path, String method) {
     return ("GET".equals(method) || "HEAD".equals(method))
         && (path.equals("/api/v1/readonly/catalog")
@@ -139,6 +142,9 @@ public class GatewayContextFactory {
   }
 
   private static TenantTarget tenantTarget(String path, String method) {
+    var quotas = QUOTAS.matcher(path);
+    if (("GET".equals(method) || "HEAD".equals(method)) && quotas.matches())
+      return new TenantTarget(canonicalTenantId(quotas.group(1)), "getTenantQuotas");
     if (path.contains("/disputes")) {
       var read = java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/billing/disputes$").matcher(path);
       if (read.matches() && ("GET".equals(method) || "HEAD".equals(method)))
@@ -479,6 +485,11 @@ public class GatewayContextFactory {
 
   static boolean integrationEndpoint(TrustedTenantContext c,String path,String method) {
     if (!AdminIntegrationAccess.integration(c)) return false;
+    var quotas = QUOTAS.matcher(path);
+    if (("GET".equals(method) || "HEAD".equals(method)) && quotas.matches())
+      return AdminIntegrationAccess.tenant(c)
+          && c.getScopesList().contains("read")
+          && sameTenant(c.getTenantId(), quotas.group(1));
     if (isAdminRead(path,method)) return AdminQueryAccess.permits(c);
     if (("GET".equals(method)||"HEAD".equals(method)) && "/api/v1/readonly/audit-entries".equals(path))
       return AdminAuditAccess.platformRead(c);
