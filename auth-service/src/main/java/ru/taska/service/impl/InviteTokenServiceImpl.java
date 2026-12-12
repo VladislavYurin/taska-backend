@@ -12,6 +12,7 @@ import ru.taska.service.InviteTokenService;
 
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.UUID;
 
@@ -34,7 +35,8 @@ public class InviteTokenServiceImpl implements InviteTokenService {
         InviteToken tokenEntity = InviteToken.builder()
                 .userId(userId)
                 .tokenHash(hashToken(rawToken))
-                .expiresAt(Instant.now().plus(jwtProperties.getInviteTokenTtl()))
+                // Match PostgreSQL timestamptz precision in the initial response, event and retries.
+                .expiresAt(Instant.now().plus(jwtProperties.getInviteTokenTtl()).truncatedTo(ChronoUnit.MICROS))
                 .build();
         return inviteTokenRepository.save(tokenEntity)
                 .map(savedToken -> InviteTokenResponse.builder()
