@@ -59,7 +59,7 @@ public class InvitationPrivateDeliveryRpc
               .setDeliveryId(q.getDeliveryId()).setIdentityId(q.getIdentityId()).setEventId(q.getEventId())
               .setSecretRef(q.getSecretRef()).setPurpose(q.getPurpose());
           return transactions.execute(db -> db.sql("""
-                  SELECT i.email_canonical,i.token_hash,i.expires_at FROM taska.tenant_invitations i
+                  SELECT i.email_canonical,i.token_hash,i.expires_at,t.name FROM taska.tenant_invitations i
                   JOIN taska.invitation_private_dispatch d ON d.invitation_id=i.id AND d.tenant_id=i.tenant_id
                   JOIN taska.tenant_memberships m ON m.tenant_id=i.tenant_id AND m.user_id=i.inviter_id
                   JOIN taska.quota_reservations s ON s.id=i.reservation_id AND s.tenant_id=i.tenant_id
@@ -85,6 +85,7 @@ public class InvitationPrivateDeliveryRpc
                 Instant expires = row.get("expires_at", OffsetDateTime.class).toInstant();
                 Instant lease = Instant.now().plusSeconds(4);
                 return receipt.setActive(true).setEmail(row.get("email_canonical", String.class))
+                    .setTenantName(row.get("name", String.class))
                     .setSecret(token).setValidUntil((lease.isBefore(expires) ? lease : expires).toString())
                     .setExpiresAt(expires.toString()).build();
               }).one().defaultIfEmpty(receipt.build()));

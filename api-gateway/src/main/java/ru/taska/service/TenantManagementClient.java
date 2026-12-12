@@ -393,14 +393,19 @@ public class TenantManagementClient implements AutoCloseable {
         });
   }
 
-  public Mono<InvitationPage> invitations(UUID id, PageRequest page, GatewayContext c) {
+  public Mono<InvitationPage> invitations(
+      UUID id, PageRequest page, Invitation.StateValue state, GatewayContext c) {
     return Mono.defer(() -> {
       tenant(c, id, false);
       return call(c, "tenant-service", "listTenantInvitations",
           TenantServiceGrpc.getListTenantInvitationsMethod().getFullMethodName(),
           Set.of("read"), true, false,
-          ctx -> ListTenantInvitationsRpcRequest.newBuilder().setContext(ctx)
-              .setTenantId(id.toString()).setPage(page).build(),
+          ctx -> {
+            var request = ListTenantInvitationsRpcRequest.newBuilder().setContext(ctx)
+                .setTenantId(id.toString()).setPage(page);
+            if (state != null) request.setState(state);
+            return request.build();
+          },
           (q, auth) -> tenants(auth).listTenantInvitations(q));
     });
   }

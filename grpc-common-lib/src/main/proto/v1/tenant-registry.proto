@@ -188,6 +188,7 @@ message Invitation {
   string version = 9;
   string issued_at = 10;
   optional string last_sent_at = 11;
+  optional string resend_available_at = 12;
 }
 
 message InvitationPage {
@@ -199,6 +200,7 @@ message ListTenantInvitationsRpcRequest {
   RequestContext context = 1;
   string tenant_id = 2;
   PageRequest page = 3;
+  optional Invitation.StateValue state = 4;
 }
 
 message CreateTenantInvitationRpcRequest {
@@ -253,6 +255,7 @@ message TenantInvitationPreview {
   string expires_at = 3;
   bool requires_account = 4;
   bool acceptance_open = 5;
+  repeated string acceptance_blocked_reasons = 6;
 }
 message InvitationRegistrationGrant { string grant_id = 1; }
 message ExistingInvitationSession {

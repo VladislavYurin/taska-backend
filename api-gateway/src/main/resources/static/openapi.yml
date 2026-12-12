@@ -6407,7 +6407,10 @@ paths:
         Требуется глобальная или tenant web-сессия с тем же email либо регистрация по ссылке.
         Если аккаунт получателя уже активен к моменту регистрации, ответ 401 AUTHENTICATION_REQUIRED
         означает, что нужно войти в этот аккаунт и повторить приём приглашения.
-        Принятие возвращает существующее членство, если оно уже есть, и освобождает лишний резерв.
+        При активном членстве возвращается оно и освобождается лишний резерв.
+        При SUSPENDED сервер отвечает 409 INVALID_STATE с причиной MEMBERSHIP_SUSPENDED, сохраняя приглашение и резерв.
+        При OWNER_PAUSE, PLATFORM_BLOCK или TENANT_INACTIVE ответ 403 READ_ONLY перечисляет препятствия в reasons.
+        Финансовые ограничения сами по себе не мешают принять уже выпущенное приглашение.
         Повтор тем же получателем допустим с новым ключом. После 503 повторите исходный запрос.
       x-implementation-tas:
       - TAS-336
@@ -6452,7 +6455,9 @@ paths:
     get:
       operationId: listTenantInvitations
       summary: Список приглашений компании
-      description: Все состояния в порядке убывания issuedAt. Страница привязана к компании и действующему администратору.
+      description: >-
+        По умолчанию все состояния в порядке убывания issuedAt. Фильтр применяется до пагинации
+        с учётом срока и действующих прав отправителя. Курсор привязан к компании, администратору и фильтру.
       x-pat-scope: read
       tags:
       - tenant-invitations
@@ -6487,6 +6492,13 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: state
+        in: query
+        required: false
+        description: Эффективное состояние на момент чтения.
+        schema:
+          type: string
+          enum: [PENDING, EXPIRED]
       - name: cursor
         in: query
         required: false
@@ -6505,7 +6517,22 @@ paths:
     post:
       operationId: createTenantInvitation
       summary: Пригласить участника компании
-      description: Выпуск и резерв одного места выполняются атомарно. Повтор с тем же ключом и полями возвращает то же приглашение. Токен доставляется только почтой.
+      description: >-
+        Выпуск и резерв одного места выполняются атомарно. Повтор с тем же ключом и полями возвращает
+        текущее состояние того же приглашения без новой доставки. Письмо на английском содержит название
+        компании на момент подготовки письма и приватную ссылку.
+        Любое активное ограничение компании запрещает новый выпуск обычному администратору.
+        При неверном адресе violations содержит email с кодом FORMAT. При отказе проекта
+        details.projectIds перечисляет через запятую только недоступные UUID из запроса.
+        Возможные причины отказов приведены в x-error-reasons. Для общих ошибок reasons может быть пустым.
+      x-error-reasons:
+        '400': [INVITATION_INPUT, INVITATION_PROJECT_UNAVAILABLE, INVITATION_PROJECT_DUPLICATE]
+        '401': []
+        '403': [INVITATION_ADMIN_REQUIRED, INVITATIONS, OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_EXPIRED, OVER_QUOTA, PAYMENT_DISPUTE]
+        '404': [TENANT_NOT_FOUND]
+        '409': [MEMBER_ALREADY_EXISTS, INVITATION_ALREADY_PENDING, TENANT_INACTIVE, IDEMPOTENCY_CONFLICT]
+        '422': [QUOTA_EXCEEDED]
+        '429': []
       x-pat-scope: write
       tags:
       - tenant-invitations
@@ -6561,7 +6588,18 @@ paths:
     post:
       operationId: resendTenantInvitation
       summary: Повторно отправить приглашение в компанию
-      description: Новый токен заменяет прежний и не меняет срок действия или резерв. При 429 повторите запрос после Retry-After.
+      description: >-
+        Новый токен заменяет прежний и не меняет срок действия или резерв. При 429 повторите запрос после Retry-After.
+        Любое активное ограничение запрещает повторную отправку обычному администратору.
+        Возможные причины перечислены в x-error-reasons. Для общих ошибок reasons может быть пустым.
+      x-error-reasons:
+        '400': [INVITATION_INPUT]
+        '401': []
+        '403': [INVITATION_ADMIN_REQUIRED, INVITATIONS, OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_EXPIRED, OVER_QUOTA, PAYMENT_DISPUTE]
+        '404': [INVITATION_NOT_FOUND, INVITATION_REVOKED, TENANT_NOT_FOUND]
+        '409': [INVITATION_ACCEPTED, TENANT_INACTIVE, IDEMPOTENCY_CONFLICT]
+        '422': [INVITATION_EXPIRED]
+        '429': []
       tags:
       - tenant-invitations
       x-pat-scope: write
@@ -6621,7 +6659,21 @@ paths:
     delete:
       operationId: revokeTenantInvitation
       summary: Отозвать приглашение в компанию
-      description: Для ожидающего приглашения освобождается резерв. Нужна актуальная версия в If-Match.
+      description: >-
+        Для ожидающего приглашения освобождается резерв. Нужна актуальная версия в If-Match.
+        Активные ограничения и флаг INVITATIONS не мешают отзыву. Для действующего TENANT_ADMIN
+        нет дополнительного условия ACTIVE на компанию. Административная сессия требует активной компании.
+        Возможные причины перечислены в x-error-reasons. Для общих ошибок reasons может быть пустым.
+      x-error-reasons:
+        '400': [INVITATION_INPUT]
+        '401': []
+        '403': [INVITATION_ADMIN_REQUIRED]
+        '404': [INVITATION_NOT_FOUND, TENANT_NOT_FOUND]
+        '409': [INVITATION_ACCEPTED, IDEMPOTENCY_CONFLICT, TENANT_INACTIVE]
+        '412': [VERSION_CONFLICT]
+        '422': []
+        '428': [VERSION_REQUIRED]
+        '429': []
       tags:
       - tenant-invitations
       x-pat-scope: write
@@ -8098,7 +8150,15 @@ components:
         acceptanceOpen:
           type: boolean
           description: Приглашение можно принять при текущих ограничениях компании.
+        acceptanceBlockedReasons:
+          type: array
+          uniqueItems: true
+          description: Только причины, препятствующие приёму. Пустой список при acceptanceOpen=true.
+          items:
+            type: string
+            enum: [OWNER_PAUSE, PLATFORM_BLOCK, TENANT_INACTIVE]
       required:
+      - acceptanceBlockedReasons
       - acceptanceOpen
       - tenantName
       - invitedEmailMasked
@@ -8118,6 +8178,11 @@ components:
           maxLength: 128
         password:
           type: string
+          description: >-
+            Не более 72 байт UTF-8. По умолчанию обязательны заглавная буква, цифра и специальный символ
+            (не буква, не цифра, не пробел). Auth применяет текущую политику. При отказе поле password
+            отмечено в violations, details.reason может содержать PASSWORD_LENGTH, PASSWORD_UTF8_LIMIT,
+            PASSWORD_UPPER_REQUIRED, PASSWORD_DIGIT_REQUIRED или PASSWORD_SPECIAL_REQUIRED.
           minLength: 12
           maxLength: 128
         termsAccepted:
@@ -8218,6 +8283,10 @@ components:
           type: string
           format: date-time
           description: Время подтверждённой отправки, если оно доступно.
+        resendAvailableAt:
+          type: string
+          format: date-time
+          description: Для PENDING через 60 секунд после выпуска или последней команды повторной отправки. Не гарантирует право отправки.
         expiresAt:
           type: string
           format: date-time
@@ -8696,6 +8765,9 @@ components:
         - admin.account_profile_update
 
     CapabilityDenialCode:
+      description: >-
+        Общий словарь ErrorCodeDto. Коды MFA_DESTINATION_UNVERIFIED, INVALID_MFA_CHALLENGE,
+        INVALID_MFA_CODE и MFA_RETRY_LATER относятся к входу с MFA.
       type: string
       enum:
         - AUTHENTICATION_REQUIRED
@@ -11128,6 +11200,7 @@ components:
 
     CommentResponseDto:
       type: object
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
       properties:
         channel:
           type: string
@@ -11149,7 +11222,7 @@ components:
         authorUserId:
           type: string
           format: uuid
-          description: Идентификатор автора комментария
+          description: Идентификатор автора комментария. При недоступном профиле author не заполнен, статус аккаунта неизвестен.
         author:
           $ref: '#/components/schemas/UserSummaryDto'
         body:
@@ -11590,7 +11663,7 @@ components:
           type: string
           format: uuid
         author:
-          description: Текущий профиль автора. В tenant-storage отсутствующий или недоступный профиль отображается как «Удалённый пользователь» без старых персональных данных; authorUserId сохраняется. Legacy-ответы могут не содержать поле.
+          description: Текущий профиль автора, если доступен. Отсутствие профиля не подтверждает удаление аккаунта. Идентификатор authorUserId сохраняется.
           $ref: '#/components/schemas/NullableUserSummaryDto'
         spentMinutes:
           type: integer

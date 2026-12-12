@@ -18,6 +18,7 @@ import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.ChangeMemberRoleRequest;
 import ru.taska.api.b2b.v1.ChangeMemberStateRequest;
 import ru.taska.api.b2b.v1.CreateInvitationRequest;
+import ru.taska.api.b2b.v1.Invitation;
 import ru.taska.api.b2b.v1.ProjectGrant;
 import ru.taska.domain.EndpointSecurity;
 import ru.taska.domain.GatewayContext;
@@ -156,7 +157,19 @@ public class TenantManagementController {
       @RequestParam(required = false, defaultValue = "50") int limit,
       ServerWebExchange e) {
     return response(e, 200, EndpointSecurity.PROTECTED,
-        c -> client.invitations(tenantId, TenantRestInput.page(cursor, limit), c));
+        c -> {
+          var states = e.getRequest().getQueryParams().get("state");
+          Invitation.StateValue state = null;
+          if (states != null) {
+            if (states.size() != 1 || states.getFirst() == null) throw TenantRestInput.invalid("state");
+            state = switch (states.getFirst()) {
+              case "PENDING" -> Invitation.StateValue.STATE_PENDING;
+              case "EXPIRED" -> Invitation.StateValue.STATE_EXPIRED;
+              default -> throw TenantRestInput.invalid("state");
+            };
+          }
+          return client.invitations(tenantId, TenantRestInput.page(cursor, limit), state, c);
+        });
   }
 
   @PostMapping("/api/v1/tenants/{tenantId}/invitations")

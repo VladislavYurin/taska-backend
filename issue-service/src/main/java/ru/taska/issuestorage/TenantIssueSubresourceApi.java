@@ -150,17 +150,8 @@ public final class TenantIssueSubresourceApi {
         .map(Map::copyOf);
   }
 
-  private static UserSummaryResponse author(Entry e, Map<UUID, UserSummaryResponse> profiles) {
-    return profiles.getOrDefault(
-        e.author(),
-        UserSummaryResponse.newBuilder()
-            .setId(e.author().toString())
-            .setDisplayName("Удалённый пользователь")
-            .build());
-  }
-
   private static IssueCommentResponse comment(Entry e, Map<UUID, UserSummaryResponse> profiles) {
-    return IssueCommentResponse.newBuilder()
+    var b = IssueCommentResponse.newBuilder()
         .setId(e.id().toString())
         .setIssueId(e.issue().toString())
         .setProjectId(e.project().toString())
@@ -168,9 +159,9 @@ public final class TenantIssueSubresourceApi {
         .setBody(e.text())
         .setCreatedAt(TenantIssueApi.timestamp(e.created()))
         .setUpdatedAt(TenantIssueApi.timestamp(e.updated()))
-        .setVersion(e.version())
-        .setAuthor(author(e, profiles))
-        .build();
+        .setVersion(e.version());
+    if (profiles.containsKey(e.author())) b.setAuthor(profiles.get(e.author()));
+    return b.build();
   }
 
   private static WorklogResponse worklog(Entry e, Map<UUID, UserSummaryResponse> profiles) {
@@ -184,8 +175,8 @@ public final class TenantIssueSubresourceApi {
             .setWorkDate(e.date().toString())
             .setCreatedAt(TenantIssueApi.timestamp(e.created()))
             .setUpdatedAt(TenantIssueApi.timestamp(e.updated()))
-            .setVersion(e.version())
-            .setAuthor(author(e, profiles));
+            .setVersion(e.version());
+    if (profiles.containsKey(e.author())) b.setAuthor(profiles.get(e.author()));
     if (e.text() != null) b.setComment(e.text());
     return b.build();
   }

@@ -166,7 +166,7 @@ class IssueSubresourcesLocal(IssueAclLocal):
         e.require(self.subresource_state(tenant, issue) == before_deletion, 'Account deletion removed issue history/content')
         listed = owner.expect('GET', path + '/comments', 200).json()
         hidden = next(row for row in listed['items'] if row['id'] == authored['id'])
-        e.require(hidden['author']['displayName'] == 'Удалённый пользователь' and hidden['body'] == comment_body['body'], 'Deleted author privacy/body contract broken')
+        e.require(hidden.get('author') is None and hidden['authorUserId'] == member and hidden['body'] == comment_body['body'], 'Deleted author privacy/body contract broken')
         e.require('Старое приватное имя' not in str(listed) and 'subresources-member@harness.invalid' not in str(listed), 'Deleted author profile leaked')
         # Архив, soft-delete задачи и отзыв членства запрещают записи без побочных эффектов.
         delete_comment = {'If-Match': '2', 'Idempotency-Key': str(uuid.uuid4())}

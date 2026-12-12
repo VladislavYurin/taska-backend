@@ -132,6 +132,7 @@ message PreparedPrivateDelivery {
   string channel = 13; // empty is EMAIL for existing producers
   string user_id = 14; // global binding owner for TELEGRAM only
   string binding_version = 15;
+  optional string tenant_name = 16; // current name for private tenant invitation only
   string secret = 11; // raw token/code only on this private channel, held in memory
 }
 service PrivateDeliverySourceService {

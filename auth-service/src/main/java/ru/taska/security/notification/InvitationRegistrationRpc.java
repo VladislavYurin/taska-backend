@@ -81,7 +81,7 @@ public class InvitationRegistrationRpc
     return inbound(request.flatMap(q -> authority("api-gateway", "registerInvitationAccount")
         .flatMap(tenant -> {
           if (!q.getTermsAccepted() || q.getDisplayName().isBlank()) return Mono.error(invalid());
-          validator.validate(q.getPassword());
+          validator.validateForInvitation(q.getPassword());
           UUID id = uuid(q.getGrantId());
           return Mono.fromCallable(() -> passwords.encode(q.getPassword(), HashingAlgorithm.ARGON2))
               .subscribeOn(Schedulers.boundedElastic())
