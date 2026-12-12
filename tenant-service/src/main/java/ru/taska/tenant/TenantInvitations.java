@@ -260,7 +260,8 @@ final class TenantInvitations {
         case STATE_EXPIRED -> "EXPIRED";
         default -> throw invalid();
       };
-      String binding = "invitations/v1:" + actor.tenant() + ":" + actor.user() + ":" + actor.version()
+      String namespace = actor.administrative() ? "invitations/admin/v1:" : "invitations/v1:";
+      String binding = namespace + actor.tenant() + ":" + actor.user() + ":" + actor.version()
           + (state.isEmpty() ? "" : ":" + state);
       var after = request.getPage().hasCursor() ? cursors.decode(request.getPage().getCursor(), binding) : null;
       var issued = after == null ? Instant.EPOCH : after.joinedAt();
@@ -277,7 +278,7 @@ final class TenantInvitations {
         var page = InvitationPage.newBuilder().addAllItems(items.subList(0, Math.min(limit, items.size())));
         if (items.size() > limit) {
           var last = items.get(limit - 1);
-          page.setNextCursor(cursors.encode(binding, actor.administrative() ? 1 : actor.version(), Instant.parse(last.getIssuedAt()),
+          page.setNextCursor(cursors.encode(binding, Math.max(1L, actor.version()), Instant.parse(last.getIssuedAt()),
               UUID.fromString(last.getId())));
         }
         return page.build();
