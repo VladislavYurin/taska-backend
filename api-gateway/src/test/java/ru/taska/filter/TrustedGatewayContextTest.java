@@ -330,6 +330,8 @@ class TrustedGatewayContextTest {
               .getKey()
               .toString()
               .replace("{tenantId}", tenant)
+              .replace("{service}", "auth")
+              .replace("{table}", "users")
               .replaceAll("\\{[^}]+}", UUID.randomUUID().toString());
       for (var verb : ((Map<?, ?>) entry.getValue()).entrySet()) {
         if (!(verb.getValue() instanceof Map<?, ?> spec)
@@ -342,14 +344,20 @@ class TrustedGatewayContextTest {
             org.springframework.http.HttpMethod.valueOf(
                 verb.getKey().toString().toUpperCase(Locale.ROOT));
         boolean list = method.name().equals("GET") && path.equals("/api/v1/tenants");
+        boolean platform =
+            path.startsWith("/api/v1/readonly/") || path.startsWith("/api/v1/admin/outbox/");
+        boolean global = list || platform;
+        fixture.role = platform ? GlobalRole.GLOBAL_ADMIN : GlobalRole.USER;
         fixture.reply =
-            list
+            global
                 ? original.toBuilder()
                     .setBinding(
                         original.getBinding().toBuilder()
                             .clearTenantId()
                             .clearMembershipGeneration()
-                            .addScopes("tenants:select")
+                            .clearScopes()
+                            .addScopes(list ? "tenants:select" : "account:read")
+                            .setCredentialId(original.getBinding().getSessionId())
                             .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL))
                     .build()
                 : original;
@@ -359,26 +367,32 @@ class TrustedGatewayContextTest {
               var builder =
                   MockServerHttpRequest.method(method, path)
                       .header("Authorization", "Bearer credential-fixture");
+              if (platform) builder.header("X-Admin-Scope", "PLATFORM");
               if (header != null) builder.header("X-Tenant-Id", header);
               var exchange = MockServerWebExchange.from(builder);
               assertEquals(spec.get("x-pat-scope"), routes.scope(exchange.getRequest()), id);
               return executor.execute(
                   exchange,
-                  EndpointSecurity.PROTECTED,
+                  platform ? EndpointSecurity.GLOBAL_ADMIN_REQUIRED : EndpointSecurity.PROTECTED,
                   c ->
                       VerifiedTenantContext.current()
                           .map(
                               bound -> {
                                 assertEquals(actor, bound.actorId(), id);
-                                assertEquals(list ? null : tenant, bound.tenantId(), id);
+                                assertEquals(global ? null : tenant, bound.tenantId(), id);
                                 writes.add(id);
                                 return id;
                               }));
             };
         fixture.allowed = true;
-        String valid = list ? null : tenant;
+        String valid = global ? null : tenant;
         assertEquals(id, dispatch.apply(valid).block(), id);
         assertRejectedBeforeDispatch(dispatch.apply(UUID.randomUUID().toString()), id);
+        if (platform) {
+          fixture.role = GlobalRole.USER;
+          assertRejectedBeforeDispatch(dispatch.apply(valid), id);
+          fixture.role = GlobalRole.GLOBAL_ADMIN;
+        }
         fixture.allowed = false;
         assertRejectedBeforeDispatch(dispatch.apply(valid), id);
         assertEquals(List.of(id), writes, id);
