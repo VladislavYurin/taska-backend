@@ -111,13 +111,13 @@ public class NativeDeliveryRpc
                               PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT,
                               PrivateDeliveryPurpose.CHANGE_EMAIL,
                               PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY,
-                              PrivateDeliveryPurpose.DELETE_ACCOUNT)
+                              PrivateDeliveryPurpose.DELETE_ACCOUNT, PrivateDeliveryPurpose.DELETE_TENANT)
                           .contains(r.getPurpose());
               String channel = r.getChannel().isEmpty() ? "EMAIL" : r.getChannel();
               if (!valid
                   || !Set.of("EMAIL", "TELEGRAM").contains(channel)
                   || channel.equals("TELEGRAM")
-                      && r.getPurpose() != PrivateDeliveryPurpose.DELETE_ACCOUNT) throw invalid();
+                      && r.getPurpose() != PrivateDeliveryPurpose.DELETE_ACCOUNT && r.getPurpose()!=PrivateDeliveryPurpose.DELETE_TENANT) throw invalid();
               String producer = tenant ? "tenant-service" : "auth-service";
               return NativeDeliveryWorker.authority(
                       tenant,
@@ -141,7 +141,7 @@ public class NativeDeliveryRpc
                                       r.getSecretRef(),
                                       r.getPurpose().name(),
                                       r.getExpiresAt()
-                                          + (r.getPurpose() == PrivateDeliveryPurpose.DELETE_ACCOUNT
+                                          + (r.getPurpose() == PrivateDeliveryPurpose.DELETE_ACCOUNT || r.getPurpose()==PrivateDeliveryPurpose.DELETE_TENANT
                                               ? "\n" + channel
                                               : "")))));
             })

@@ -594,6 +594,7 @@ public class BillingConfiguration {
       return new TenantServerInterceptor(
           security,
           Map.ofEntries(
+              Map.entry(ru.taska.api.b2b.v1.TenantBillingClosureServiceGrpc.getStopRenewalMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true)),
               Map.entry(
                   ru.taska.api.b2b.v1.PlanTermsServiceGrpc.getRunMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(false, true)),

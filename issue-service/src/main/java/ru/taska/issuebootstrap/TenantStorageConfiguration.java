@@ -299,6 +299,10 @@ SELECT current_user='taska_issue_app' AND NOT
     var trust = security.getIfAvailable();
     var policies =
         new java.util.HashMap<String, ru.taska.security.tenant.RpcContextSecurity.Policy>();
+    policies.put(ru.taska.api.b2b.v1.IssueExportServiceGrpc.getPageMethod().getFullMethodName(),
+        new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
+    policies.put(ru.taska.api.b2b.v1.IssueExportServiceGrpc.getContentMethod().getFullMethodName(),
+        new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
     policies.put(ru.taska.api.registry.v1.IssueTypeIssueMigrationGrpc.getApplyMethod().getFullMethodName(),
         new ru.taska.security.tenant.RpcContextSecurity.Policy(true,true));
     policies.put(ru.taska.api.registry.v1.IssueTypeIssueMigrationGrpc.getCancelMethod().getFullMethodName(),

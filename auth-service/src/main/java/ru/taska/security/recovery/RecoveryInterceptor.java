@@ -15,25 +15,18 @@ import ru.taska.security.tenant.*;
 @ConditionalOnProperty(name = "taska.b2b.sessions.enabled", havingValue = "true")
 public class RecoveryInterceptor implements ServerInterceptor {
   private static final Map<String, RpcContextSecurity.Policy> POLICIES =
-      Map.of(
-          PasswordRecoveryServiceGrpc.getRequestPasswordRecoveryMethod().getFullMethodName(),
-              new RpcContextSecurity.Policy(false, true),
-          PasswordRecoveryServiceGrpc.getCompletePasswordRecoveryMethod().getFullMethodName(),
-              new RpcContextSecurity.Policy(false, true),
-          PasswordRecoveryServiceGrpc.getRunOutboxMethod().getFullMethodName(),
-              new RpcContextSecurity.Policy(false, false),
-          AccountEmailChangeServiceGrpc.getRunOutboxMethod().getFullMethodName(),
-              new RpcContextSecurity.Policy(false, false),
-          AccountDeletionServiceGrpc.getPrerequisitesMethod().getFullMethodName(),
-              new RpcContextSecurity.Policy(false, false),
-          AccountDeletionServiceGrpc.getStartMethod().getFullMethodName(),
-              new RpcContextSecurity.Policy(false, false),
-          AccountDeletionServiceGrpc.getConfirmMethod().getFullMethodName(),
-              new RpcContextSecurity.Policy(false, false),
-          AccountDeletionServiceGrpc.getRunOutboxMethod().getFullMethodName(),
-              new RpcContextSecurity.Policy(false, false),
-          PrivateDeliverySourceServiceGrpc.getPrepareMethod().getFullMethodName(),
-              new RpcContextSecurity.Policy(false, false));
+      Map.ofEntries(
+          Map.entry(PasswordRecoveryServiceGrpc.getRequestPasswordRecoveryMethod().getFullMethodName(), new RpcContextSecurity.Policy(false, true)),
+          Map.entry(PasswordRecoveryServiceGrpc.getCompletePasswordRecoveryMethod().getFullMethodName(), new RpcContextSecurity.Policy(false, true)),
+          Map.entry(PasswordRecoveryServiceGrpc.getRunOutboxMethod().getFullMethodName(), new RpcContextSecurity.Policy(false, false)),
+          Map.entry(AccountEmailChangeServiceGrpc.getRunOutboxMethod().getFullMethodName(), new RpcContextSecurity.Policy(false, false)),
+          Map.entry(AccountDeletionServiceGrpc.getPrerequisitesMethod().getFullMethodName(), new RpcContextSecurity.Policy(false, false)),
+          Map.entry(AccountDeletionServiceGrpc.getStartMethod().getFullMethodName(), new RpcContextSecurity.Policy(false, false)),
+          Map.entry(AccountDeletionServiceGrpc.getConfirmMethod().getFullMethodName(), new RpcContextSecurity.Policy(false, false)),
+          Map.entry(AccountDeletionServiceGrpc.getRunOutboxMethod().getFullMethodName(), new RpcContextSecurity.Policy(false, false)),
+          Map.entry(PrivateDeliverySourceServiceGrpc.getPrepareMethod().getFullMethodName(), new RpcContextSecurity.Policy(false, false)),
+          Map.entry(TenantConfirmationServiceGrpc.getStartMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true)),
+          Map.entry(TenantConfirmationServiceGrpc.getConsumeMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true)));
   private final ServerInterceptor guarded;
 
   public RecoveryInterceptor(

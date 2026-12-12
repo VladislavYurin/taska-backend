@@ -169,6 +169,8 @@ public class TenantStorageConfiguration {
     var security = provider.getIfAvailable();
     var policies =
         new java.util.HashMap<String, ru.taska.security.tenant.RpcContextSecurity.Policy>();
+    policies.put(ru.taska.api.b2b.v1.ProjectExportServiceGrpc.getScopeMethod().getFullMethodName(),
+        new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
     policies.put(
         ru.taska.api.b2b.v1.ProjectQuotaOwnerServiceGrpc.getInspectMethod().getFullMethodName(),
         new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));

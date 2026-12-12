@@ -1,8 +1,16 @@
 package ru.taska.tenant;
 
+import ru.taska.api.b2b.v1.Export;
+import ru.taska.api.b2b.v1.CreateTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.GetTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.DownloadTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.ExportDownloadChunk;
 import mapper.GrpcExceptionMapper;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.CreateTenantDeletionChallengeRpcRequest;
+import ru.taska.api.b2b.v1.DeleteTenantRpcRequest;
+import ru.taska.api.b2b.v1.ConfirmationChallenge;
 import ru.taska.api.b2b.v1.CreateTenantInvitationRpcRequest;
 import ru.taska.api.b2b.v1.CreateTenantResponse;
 import ru.taska.api.b2b.v1.CreateTenantRpcRequest;
@@ -235,5 +243,62 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
         .onErrorMap(
             ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.beans.factory.ObjectProvider<TenantDeletions> deletions;
+
+  private <R> Mono<R> deletion(java.util.function.Function<TenantDeletions,Mono<R>> work){
+    return RpcContextBridge.inbound(Mono.defer(() -> {
+      var service=deletions.getIfAvailable();
+      if(service==null)return Mono.error(TenantRegistryService.fail(ru.taska.exception.DomainStatus.UNAVAILABLE,"DEPENDENCY_UNAVAILABLE"));
+      return work.apply(service);
+    })).onErrorMap(ru.taska.exception.DomainException.class,GrpcExceptionMapper::toStatusRuntimeException)
+      .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.beans.factory.ObjectProvider<TenantExports> exports;
+
+  private <R> Mono<R> export(java.util.function.Function<TenantExports, Mono<R>> work) {
+    return RpcContextBridge.inbound(audited(Mono.defer(() -> {
+      var service = exports.getIfAvailable();
+      if(service==null) return Mono.error(TenantRegistryService.fail(ru.taska.exception.DomainStatus.UNAVAILABLE,"DEPENDENCY_UNAVAILABLE"));
+      return work.apply(service);
+    }))).onErrorMap(ru.taska.exception.DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
+      .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
+  }
+
+  @Override
+  public Mono<ConfirmationChallenge> createTenantDeletionChallenge(Mono<CreateTenantDeletionChallengeRpcRequest> request){
+    return deletion(service -> request.flatMap(service::start));
+  }
+
+  @Override
+  public Mono<Operation> deleteTenant(Mono<DeleteTenantRpcRequest> request){
+    return deletion(service -> request.flatMap(service::delete));
+  }
+
+  @Override
+  public Mono<Export> createTenantExport(Mono<CreateTenantExportRpcRequest> q) {
+    return export(service -> q.flatMap(service::create));
+  }
+
+  @Override
+  public Mono<Export> getTenantExport(Mono<GetTenantExportRpcRequest> q) {
+    return export(service -> q.flatMap(service::get));
+  }
+
+  @Override
+  public reactor.core.publisher.Flux<ExportDownloadChunk> downloadTenantExport(Mono<DownloadTenantExportRpcRequest> q) {
+    return export(service -> q.flatMap(service::download)).flatMapMany(bytes -> {
+      int chunk=262144;
+      return reactor.core.publisher.Flux.range(0,(bytes.length+chunk-1)/chunk).map(i -> {
+        var result=ExportDownloadChunk.newBuilder().setContentType("application/zip")
+            .setData(com.google.protobuf.ByteString.copyFrom(bytes,i*chunk,Math.min(chunk,bytes.length-i*chunk)));
+        if(i==0)result.setTotalBytes(bytes.length);
+        return result.build();
+      });
+    });
   }
 }

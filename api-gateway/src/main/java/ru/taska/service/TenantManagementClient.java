@@ -1,5 +1,11 @@
 package ru.taska.service;
 
+import ru.taska.api.b2b.v1.Export;
+import ru.taska.api.b2b.v1.ExportRequest;
+import ru.taska.api.b2b.v1.CreateTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.GetTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.DownloadTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.ExportDownloadChunk;
 import com.google.protobuf.Message;
 import io.grpc.Channel;
 import io.grpc.ClientInterceptor;
@@ -20,8 +26,15 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.AppendWireEvidenceRefinementRpcRequest;
+import ru.taska.api.b2b.v1.AssignUnmatchedWireReceiptRequest;
+import ru.taska.api.b2b.v1.AssignUnmatchedWireReceiptRpcRequest;
 import ru.taska.api.b2b.v1.ConfirmWireReceiptRequest;
 import ru.taska.api.b2b.v1.ConfirmWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.ConfirmationChallenge;
+import ru.taska.api.b2b.v1.CreateTenantDeletionChallengeRpcRequest;
+import ru.taska.api.b2b.v1.DeleteTenantRequest;
+import ru.taska.api.b2b.v1.DeleteTenantRpcRequest;
+import ru.taska.api.b2b.v1.DeletionChallengeRequest;
 import ru.taska.api.b2b.v1.FinancialEvidenceRefinement;
 import ru.taska.api.b2b.v1.FinancialEvidenceRefinementRequest;
 import ru.taska.api.b2b.v1.ListUnmatchedWireReceiptsRpcRequest;
@@ -31,11 +44,9 @@ import ru.taska.api.b2b.v1.PaymentFactPage;
 import ru.taska.api.b2b.v1.ReactorWireReceiptServiceGrpc;
 import ru.taska.api.b2b.v1.RecordUnmatchedWireReceiptRequest;
 import ru.taska.api.b2b.v1.RecordUnmatchedWireReceiptRpcRequest;
-import ru.taska.api.b2b.v1.AssignUnmatchedWireReceiptRequest;
-import ru.taska.api.b2b.v1.AssignUnmatchedWireReceiptRpcRequest;
-import ru.taska.api.b2b.v1.UnmatchedWireReceipt;
 import ru.taska.api.b2b.v1.RecordWireReceiptRequest;
 import ru.taska.api.b2b.v1.RecordWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.UnmatchedWireReceipt;
 import ru.taska.api.b2b.v1.UnmatchedWireReceiptPage;
 import ru.taska.api.b2b.v1.WireReceiptServiceGrpc;
 import ru.taska.api.b2b.v1.WireReconciliationResult;
@@ -478,14 +489,19 @@ public class TenantManagementClient implements AutoCloseable {
     });
   }
 
-  public Mono<InvitationPage> invitations(UUID id, PageRequest page, GatewayContext c) {
+  public Mono<InvitationPage> invitations(
+      UUID id, PageRequest page, Invitation.StateValue state, GatewayContext c) {
     return Mono.defer(() -> {
       tenant(c, id, false);
       return call(c, "tenant-service", "listTenantInvitations",
           TenantServiceGrpc.getListTenantInvitationsMethod().getFullMethodName(),
           Set.of("read"), true, false,
-          ctx -> ListTenantInvitationsRpcRequest.newBuilder().setContext(ctx)
-              .setTenantId(id.toString()).setPage(page).build(),
+          ctx -> {
+            var request = ListTenantInvitationsRpcRequest.newBuilder().setContext(ctx)
+                .setTenantId(id.toString()).setPage(page);
+            if (state != null) request.setState(state);
+            return request.build();
+          },
           (q, auth) -> tenants(auth).listTenantInvitations(q));
     });
   }
@@ -1211,5 +1227,58 @@ public class TenantManagementClient implements AutoCloseable {
                       .withInterceptors(auth)
                       .resend(q));
         });
+  }
+
+  public Mono<ConfirmationChallenge> createTenantDeletionChallenge(UUID id,DeletionChallengeRequest body,MutationOptions mutation,GatewayContext c){
+    tenant(c,id,false);
+    return call(c,"tenant-service","createTenantDeletionChallenge",
+        TenantServiceGrpc.getCreateTenantDeletionChallengeMethod().getFullMethodName(),
+        scopes(c,true,""),true,true,ctx -> CreateTenantDeletionChallengeRpcRequest.newBuilder().setContext(ctx)
+           .setTenantId(id.toString()).setPayload(body).setMutation(mutation).build(),
+        (q,auth) -> tenants(auth).createTenantDeletionChallenge(q));
+  }
+
+  public Mono<Operation> deleteTenant(UUID id,DeleteTenantRequest body,MutationOptions mutation,GatewayContext c){
+    tenant(c,id,false);
+    return call(c,"tenant-service","deleteTenant",
+        TenantServiceGrpc.getDeleteTenantMethod().getFullMethodName(),
+        scopes(c,true,""),true,true,ctx -> DeleteTenantRpcRequest.newBuilder().setContext(ctx)
+           .setTenantId(id.toString()).setPayload(body).setMutation(mutation).build(),
+        (q,auth) -> tenants(auth).deleteTenant(q));
+  }
+
+  public Mono<Export> createExport(UUID tenantId, ExportRequest payload, MutationOptions mutation, GatewayContext c) {
+    tenant(c,tenantId,false);
+    return call(c,"tenant-service","createTenantExport",
+        TenantServiceGrpc.getCreateTenantExportMethod().getFullMethodName(),scopes(c,true,""),true,true,
+        ctx -> CreateTenantExportRpcRequest.newBuilder().setContext(ctx).setTenantId(tenantId.toString())
+           .setPayload(payload).setMutation(mutation).build(), (q,auth) -> tenants(auth).createTenantExport(q));
+  }
+
+  public Mono<Export> getExport(UUID tenantId, UUID id, GatewayContext c) {
+    tenant(c,tenantId,false);
+    return call(c,"tenant-service","getTenantExport",
+        TenantServiceGrpc.getGetTenantExportMethod().getFullMethodName(),scopes(c,false,""),true,false,
+        ctx -> GetTenantExportRpcRequest.newBuilder().setContext(ctx).setTenantId(tenantId.toString())
+           .setExportId(id.toString()).build(), (q,auth) -> tenants(auth).getTenantExport(q));
+  }
+
+  public reactor.core.publisher.Flux<ExportDownloadChunk> downloadExport(UUID tenantId, UUID id, GatewayContext c) {
+    return reactor.core.publisher.Flux.defer(() -> {
+      tenant(c,tenantId,false);
+      var g=guard();
+      var p=parent(c);
+      if(!p.scopes().contains("read")) throw denied("SCOPE_DENIED");
+      var q=DownloadTenantExportRpcRequest.newBuilder()
+          .setContext(g.delegate(p,"tenant-service","downloadTenantExport",Set.of("read")))
+          .setTenantId(tenantId.toString()).setExportId(id.toString()).build();
+      return g.sign(p,q,TenantServiceGrpc.getDownloadTenantExportMethod().getFullMethodName(),
+          new RpcContextSecurity.Policy(true,false)).flatMapMany(assertion -> {
+            var headers=new Metadata();
+            headers.put(Metadata.Key.of("x-taska-context",Metadata.ASCII_STRING_MARSHALLER),assertion);
+            return tenants(MetadataUtils.newAttachHeadersInterceptor(headers))
+                .withDeadlineAfter(90,TimeUnit.SECONDS).downloadTenantExport(q);
+          });
+    }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
   }
 }

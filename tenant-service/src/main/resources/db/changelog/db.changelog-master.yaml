@@ -813,6 +813,38 @@
     },
     {
       "changeSet": {
+        "id": "tenant-deletion-0034",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0034-tenant-deletion.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "tenant-exports-0033",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0033-tenant-exports.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
         "id": "tenant-tenant-work-0090",
         "author": "taska",
         "changes": [

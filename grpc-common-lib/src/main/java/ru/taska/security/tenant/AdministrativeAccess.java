@@ -19,7 +19,7 @@ public final class AdministrativeAccess {
           "TENANT");
 
   public static boolean readOnlyTarget(String action) {
-    return Set.of("getTenant", "getProjectDeletion", "getBillingProfile", "getRefund", "listRefunds", "listDisputes", "downloadInvoiceDocument")
+    return Set.of("getTenant", "getProjectDeletion", "getBillingProfile", "getRefund", "listRefunds", "listDisputes", "downloadInvoiceDocument", "getTenantExport", "downloadTenantExport")
         .contains(action);
   }
 
@@ -94,6 +94,9 @@ public final class AdministrativeAccess {
                 "ProjectQuotaReadService/GetProjectTaskQuota", "getProjectTaskQuota"),
             java.util.Map.entry("TenantService/ListTenantActivity", "listTenantActivity"),
             java.util.Map.entry("TenantService/ListTenantMembers", "listTenantMembers"),
+            java.util.Map.entry("TenantService/CreateTenantExport", "createTenantExport"),
+            java.util.Map.entry("TenantService/GetTenantExport", "getTenantExport"),
+            java.util.Map.entry("TenantService/DownloadTenantExport", "downloadTenantExport"),
             java.util.Map.entry("TenantService/CreateTenantInvitation", "createTenantInvitation"),
             java.util.Map.entry("TenantService/ListTenantInvitations", "listTenantInvitations"),
             java.util.Map.entry("TenantService/SetTenantMemberRole", "setTenantMemberRole"),
@@ -136,6 +139,7 @@ public final class AdministrativeAccess {
             "ReleaseQuota",
             "ReleaseStorageUsage",
             "CancelTenantCreation",
+            "CreateTenantExport",
             "CreateTenantInvitation",
             "SetTenantMemberRole",
             "SetTenantMemberState",

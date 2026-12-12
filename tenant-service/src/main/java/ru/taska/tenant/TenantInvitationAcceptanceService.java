@@ -3,6 +3,7 @@ package ru.taska.tenant;
 import io.grpc.StatusRuntimeException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -37,7 +38,7 @@ class TenantInvitationAcceptanceService {
   private record Target(UUID tenant, UUID invitation, byte[] hash) {}
   private record Admission(UUID tenant, UUID id, UUID ref, UUID inviter, UUID seat, long fence,
       String email, String tenantName, String role, Instant expires, String state,
-      boolean inviterActive, boolean acceptanceOpen, UUID acceptedBy, UUID registration,
+      boolean inviterActive, List<String> blockedReasons, UUID acceptedBy, UUID registration,
       long acceptedVersion) {}
   private record GrantState(ProjectGrant grant, String outcome, String reason, String name) {}
   private record Accepted(Admission admission, Membership membership) {}
@@ -65,7 +66,8 @@ class TenantInvitationAcceptanceService {
               .map(account -> TenantInvitationPreview.newBuilder()
                   .setTenantName(invitation.tenantName()).setInvitedEmailMasked(mask(invitation.email()))
                   .setExpiresAt(invitation.expires().toString()).setRequiresAccount(account.isPresent())
-                  .setAcceptanceOpen(invitation.acceptanceOpen()).build());
+                  .setAcceptanceOpen(invitation.blockedReasons().isEmpty())
+                  .addAllAcceptanceBlockedReasons(invitation.blockedReasons()).build());
         });
   }
 
@@ -146,9 +148,14 @@ class TenantInvitationAcceptanceService {
         .flatMap(row -> Mono.<Accepted>error(fail(DomainStatus.ABORTED, "IDEMPOTENCY_CONFLICT")))
         .switchIfEmpty(Mono.defer(() -> membership(db, invitation.tenant(), recipient)
             .filter(member -> member.getState() != Membership.StateValue.STATE_REMOVED)
-            .flatMap(member -> seats.releaseInvitationLocked(db, invitation.tenant(), invitation.id(),
-                    invitation.seat(), invitation.fence())
-                .thenReturn(member))
+            .flatMap(member -> {
+              if (member.getState() == Membership.StateValue.STATE_SUSPENDED) {
+                return Mono.error(TenantInvitations.failure(
+                    DomainStatus.ABORTED, "INVALID_STATE", "MEMBERSHIP_SUSPENDED"));
+              }
+              return seats.releaseInvitationLocked(db, invitation.tenant(), invitation.id(),
+                  invitation.seat(), invitation.fence()).thenReturn(member);
+            })
             .switchIfEmpty(Mono.defer(() -> seats.commitInvitationLocked(db, invitation.tenant(),
                     invitation.id(), invitation.seat(), invitation.fence(), user,
                     connection -> insertMembership(connection, invitation, user, operation))
@@ -160,7 +167,7 @@ class TenantInvitationAcceptanceService {
                 .thenReturn(new Accepted(new Admission(invitation.tenant(), invitation.id(),
                     invitation.ref(), invitation.inviter(), invitation.seat(), invitation.fence(),
                     invitation.email(), invitation.tenantName(), invitation.role(), invitation.expires(),
-                    "ACCEPTED", invitation.inviterActive(), invitation.acceptanceOpen(), user,
+                    "ACCEPTED", invitation.inviterActive(), invitation.blockedReasons(), user,
                     registration, Long.parseLong(member.getVersion())), member)))));
   }
 
@@ -306,9 +313,8 @@ class TenantInvitationAcceptanceService {
                     AND m.user_id=i.inviter_id AND m.status='ACTIVE' AND m.role='TENANT_ADMIN'
                     AND m.version=i.inviter_version))
                     AND NOT taska.account_admission_closed(i.inviter_id) AS inviter_active,
-                t.lifecycle='ACTIVE' AND NOT EXISTS (SELECT 1 FROM taska.tenant_restrictions q
-                    WHERE q.tenant_id=t.id AND q.active AND q.kind IN ('OWNER_PAUSE','PLATFORM_BLOCK'))
-                    AS acceptance_open
+                t.lifecycle, ARRAY(SELECT q.kind FROM taska.tenant_restrictions q
+                    WHERE q.tenant_id=t.id AND q.active) AS independent_restrictions
             FROM taska.tenant_invitations i JOIN taska.tenants t ON t.id=i.tenant_id
             JOIN taska.quota_reservations r ON r.tenant_id=i.tenant_id AND r.id=i.reservation_id
             WHERE i.tenant_id=:tenant AND i.id=:invite AND i.token_hash=:hash AND t.lifecycle<>'DELETED'
@@ -320,9 +326,17 @@ class TenantInvitationAcceptanceService {
             r.get("fence", Long.class), r.get("email_canonical", String.class), r.get("name", String.class),
             r.get("member_role", String.class), r.get("expires_at", OffsetDateTime.class).toInstant(),
             r.get("state", String.class), Boolean.TRUE.equals(r.get("inviter_active", Boolean.class)),
-            Boolean.TRUE.equals(r.get("acceptance_open", Boolean.class)), r.get("accepted_by", UUID.class),
+            blockedReasons(r.get("lifecycle", String.class), r.get("independent_restrictions", String[].class)),
+            r.get("accepted_by", UUID.class),
             r.get("acceptance_registration_id", UUID.class), r.get("accepted_membership_version", Long.class)))
         .one().switchIfEmpty(Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));
+  }
+
+  private static List<String> blockedReasons(String lifecycle, String[] raw) {
+    if (!"ACTIVE".equals(lifecycle)) return List.of("TENANT_INACTIVE");
+    return ru.taska.capability.CapabilityEvaluator.tenantCommandRestrictions(
+            ru.taska.capability.Action.INVITATION_ACCEPT, TenantRestrictions.codes(raw))
+        .stream().map(code -> code.name().substring("RESTRICTION_CODE_".length())).sorted().toList();
   }
 
   private static void requirePending(Admission invite) {
@@ -335,7 +349,7 @@ class TenantInvitationAcceptanceService {
 
   private static void requireAcceptable(Admission invite) {
     requirePending(invite);
-    if (!invite.acceptanceOpen()) throw fail(DomainStatus.PERMISSION_DENIED, "READ_ONLY");
+    if (!invite.blockedReasons().isEmpty()) throw TenantInvitations.restricted(invite.blockedReasons());
   }
 
   private static Mono<Target> target(String token, String action) {

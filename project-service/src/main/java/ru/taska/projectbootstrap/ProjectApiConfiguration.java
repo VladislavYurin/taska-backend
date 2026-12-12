@@ -36,6 +36,7 @@ import tools.jackson.databind.ObjectMapper;
 @ConditionalOnExpression(
     "${taska.rpc.context.enabled:false} && '${taska.rpc.trust.snapshot:}' != ''")
 @Import({
+  ru.taska.projectstorage.ProjectExportGrpc.class,
   TenantProjectGrpc.class,
   ru.taska.projectstorage.ProjectDeletionGrpc.class,
   ProjectInitializationGrpc.class,

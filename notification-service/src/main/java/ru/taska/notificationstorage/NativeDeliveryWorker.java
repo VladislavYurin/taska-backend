@@ -311,7 +311,7 @@ public class NativeDeliveryWorker {
               String channel = p.getChannel().isEmpty() ? "EMAIL" : p.getChannel();
               boolean telegramPrivate = channel.equals("TELEGRAM");
               if (!channel.equals(j.channel())
-                  || telegramPrivate && p.getPurpose() != PrivateDeliveryPurpose.DELETE_ACCOUNT
+                  || telegramPrivate && p.getPurpose() != PrivateDeliveryPurpose.DELETE_ACCOUNT && p.getPurpose()!=PrivateDeliveryPurpose.DELETE_TENANT
                   || !Instant.now().isBefore(deadline)
                   || lease.isAfter(Instant.now().plusSeconds(5))
                   || !telegramPrivate && p.getEmail().isBlank()
@@ -326,7 +326,7 @@ public class NativeDeliveryWorker {
                 return Mono.error(NativeNotificationPolicy.unavailable());
               String title =
                   switch (p.getPurpose()) {
-                    case TENANT_INVITATION -> "Приглашение в компанию Taska";
+                    case TENANT_INVITATION -> "Your invitation to Taska";
                     case OWNER_CONFIRMATION -> "Подтверждение действия владельца Taska";
                     case ACCOUNT_RECOVERY -> "Восстановление аккаунта Taska";
                     case ACCOUNT_CONFIRMATION -> "Подтверждение аккаунта Taska";
@@ -334,6 +334,7 @@ public class NativeDeliveryWorker {
                     case EMAIL_CHANGE_SECURITY -> "Email аккаунта Taska изменён";
                     case ADMIN_EMAIL_ENROLLMENT -> "Подтверждение почты администратора Taska";
                     case ADMIN_LOGIN -> "Подтверждение входа Taska";
+                    case DELETE_TENANT -> "Подтверждение удаления компании Taska";
                     case DELETE_ACCOUNT -> "Подтверждение удаления аккаунта Taska";
                     default -> throw NativeNotificationPolicy.unavailable();
                   };
@@ -366,7 +367,7 @@ public class NativeDeliveryWorker {
                                   null,
                                   d.chat(),
                                   title,
-                                  "Код подтверждения удаления аккаунта: "
+                                  (p.getPurpose()==PrivateDeliveryPurpose.DELETE_TENANT ? "Код подтверждения удаления компании — " : "Код подтверждения удаления аккаунта: ")
                                       + p.getSecret()
                                       + "\nСрок действия: "
                                       + expiry,
@@ -381,10 +382,9 @@ public class NativeDeliveryWorker {
                       p.getEmail(),
                       null,
                       title,
-                      privateBody(p)
-                          + "\nСрок действия: "
-                          + expiry
-                          + (j.tenant() == null ? "" : "\nКомпания: " + j.tenant()),
+                      privateBody(p) + (p.getPurpose() == PrivateDeliveryPurpose.TENANT_INVITATION
+                          ? "\nExpires at: " + expiry
+                          : "\nСрок действия: " + expiry + (j.tenant() == null ? "" : "\nКомпания: " + j.tenant())),
                       deadline));
             });
   }
@@ -399,7 +399,10 @@ public class NativeDeliveryWorker {
       } catch (IllegalArgumentException error) {
         throw NativeNotificationPolicy.unavailable();
       }
-      return "Чтобы вступить в компанию в Taska, откройте ссылку: "
+      String company = delivery.getTenantName().replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " ").strip();
+      String introduction = company.isEmpty() ? "You have been invited to join a company on Taska."
+          : "You have been invited to join “" + company + "” on Taska.";
+      return introduction + "\nOpen this link to accept your invitation:\n"
           + invitationJoinUrl + "?token=" + delivery.getSecret();
     }
     if (!delivery.getActionUrl().isBlank()) {

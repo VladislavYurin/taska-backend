@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 
 import e2e as e
 import trusted_rpc_e2e as t
+from capabilities_e2e import CapabilitiesLocal
 
 
 class TenantRenameLocal(t.TrustedLocal):
@@ -179,6 +180,30 @@ class TenantRenameLocal(t.TrustedLocal):
                 'concurrencyAndStatePreservation': 'PASS'}
 
 
+class CommercialRenameLocal(TenantRenameLocal, CapabilitiesLocal):
+    """Ordinary rename reads current terms from the billing primary."""
+    modules = TenantRenameLocal.modules + ('billing-service',)
+    identities = CapabilitiesLocal.identities
+
+    def prepare_extra_databases(self):
+        CapabilitiesLocal.prepare_extra_databases(self)
+        TenantRenameLocal.prepare_extra_databases(self)
+
+    def configure_service(self, name, env, props):
+        CapabilitiesLocal.configure_service(self, name, env, props)
+        if name == 'tenant-service':
+            props['taska.domain.billing-service.port'] = '9090'
+
+    def seed(self):
+        owner, clients = super().seed()
+        for company, _ in clients:
+            self.sql('billing_db', """
+                INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode)
+                SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p
+                WHERE id='00000000-0000-8000-8000-000000000001';""" % company)
+        return owner, clients
+
+
 if __name__ == '__main__':
-    t.TrustedLocal = TenantRenameLocal
+    t.TrustedLocal = CommercialRenameLocal
     t.main()

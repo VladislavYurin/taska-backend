@@ -6723,6 +6723,115 @@ paths:
         '429': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
         default: {$ref: '#/components/responses/ErrorResponse'}
+  /api/v1/tenants/{tenantId}/deletion-challenges:
+    post:
+      operationId: createTenantDeletionChallenge
+      summary: Запросить одноразовый код удаления компании
+      tags:
+      - tenant-deletion
+      x-pat-scope: session
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmationChallenge'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeletionChallengeRequest'
+  /api/v1/tenants/{tenantId}/deletion:
+    post:
+      operationId: deleteTenant
+      summary: Подтвердить необратимое удаление компании
+      tags:
+      - tenant-deletion
+      x-pat-scope: session
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      description: Logical offboarding/tombstone proceeds after authorisation; physical purge requires ES_V1;
+        missing/corrupt policy holds purge only, never restores access. Confirmed name + explicit confirmation + purpose-bound code. Platform
+        block/dispute deny ordinary owner; owner pause allowed.
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      - name: If-Match
+        in: header
+        required: true
+        schema: {type: string, pattern: '^"[1-9][0-9]{0,18}"$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteTenantRequest'
   /api/v1/tenants/{tenantId}/ownership-transfer:
     post:
       operationId: transferTenantOwnership
@@ -6771,6 +6880,139 @@ paths:
         '412': {$ref: '#/components/responses/ErrorResponse'}
         '428': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/v1/tenants/{tenantId}/exports:
+    post:
+      operationId: createTenantExport
+      summary: Запросить ZIP рабочих данных доступных проектов
+      x-pat-scope: write
+      tags:
+      - tenant-exports
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Export'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExportRequest'
+  /api/v1/tenants/{tenantId}/exports/{exportId}:
+    get:
+      operationId: getTenantExport
+      summary: Проверить состояние экспорта и срок выдачи
+      x-pat-scope: read
+      tags:
+      - tenant-exports
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Export'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: exportId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+  /api/v1/tenants/{tenantId}/exports/{exportId}/content:
+    get:
+      operationId: downloadTenantExport
+      summary: Скачать архив после проверки актуальных прав
+      x-pat-scope: read
+      tags:
+      - tenant-exports
+      responses:
+        '200':
+          description: Success
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      description: Скачивание доступно только создателю с действующим доступом ко всем проектам архива. Повтор не меняет срок действия.
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: exportId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
   /api/v1/tenants/{tenantId}/capabilities:
     get:
       operationId: getTenantCapabilities
@@ -6896,7 +7138,10 @@ paths:
         Требуется глобальная или tenant web-сессия с тем же email либо регистрация по ссылке.
         Если аккаунт получателя уже активен к моменту регистрации, ответ 401 AUTHENTICATION_REQUIRED
         означает, что нужно войти в этот аккаунт и повторить приём приглашения.
-        Принятие возвращает существующее членство, если оно уже есть, и освобождает лишний резерв.
+        При активном членстве возвращается оно и освобождается лишний резерв.
+        При SUSPENDED сервер отвечает 409 INVALID_STATE с причиной MEMBERSHIP_SUSPENDED, сохраняя приглашение и резерв.
+        При OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE или TENANT_INACTIVE ответ 403 READ_ONLY перечисляет препятствия в reasons.
+        Истечение оплаты и превышение квоты не мешают принять уже выпущенное приглашение.
         Повтор тем же получателем допустим с новым ключом. После 503 повторите исходный запрос.
       x-implementation-tas:
       - TAS-336
@@ -7000,7 +7245,9 @@ paths:
     get:
       operationId: listTenantInvitations
       summary: Список приглашений компании
-      description: Все состояния в порядке убывания issuedAt. Страница привязана к компании и действующему администратору.
+      description: >-
+        По умолчанию все состояния в порядке убывания issuedAt. Фильтр применяется до пагинации
+        с учётом срока и действующих прав отправителя. Курсор привязан к компании, администратору и фильтру.
       x-pat-scope: read
       tags:
       - tenant-invitations
@@ -7035,6 +7282,13 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: state
+        in: query
+        required: false
+        description: Эффективное состояние на момент чтения.
+        schema:
+          type: string
+          enum: [PENDING, EXPIRED]
       - name: cursor
         in: query
         required: false
@@ -7053,7 +7307,22 @@ paths:
     post:
       operationId: createTenantInvitation
       summary: Пригласить участника компании
-      description: Выпуск и резерв одного места выполняются атомарно. Повтор с тем же ключом и полями возвращает то же приглашение. Токен доставляется только почтой.
+      description: >-
+        Выпуск и резерв одного места выполняются атомарно. Повтор с тем же ключом и полями возвращает
+        текущее состояние того же приглашения без новой доставки. Письмо на английском содержит название
+        компании на момент подготовки письма и приватную ссылку.
+        Любое активное ограничение компании запрещает новый выпуск обычному администратору.
+        При неверном адресе violations содержит email с кодом FORMAT. При отказе проекта
+        details.projectIds перечисляет через запятую только недоступные UUID из запроса.
+        Возможные причины отказов приведены в x-error-reasons. Для общих ошибок reasons может быть пустым.
+      x-error-reasons:
+        '400': [INVITATION_INPUT, INVITATION_PROJECT_UNAVAILABLE, INVITATION_PROJECT_DUPLICATE]
+        '401': []
+        '403': [INVITATION_ADMIN_REQUIRED, INVITATIONS, OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_EXPIRED, OVER_QUOTA, PAYMENT_DISPUTE]
+        '404': [TENANT_NOT_FOUND]
+        '409': [MEMBER_ALREADY_EXISTS, INVITATION_ALREADY_PENDING, TENANT_INACTIVE, IDEMPOTENCY_CONFLICT]
+        '422': [QUOTA_EXCEEDED]
+        '429': []
       x-pat-scope: write
       tags:
       - tenant-invitations
@@ -7109,7 +7378,18 @@ paths:
     post:
       operationId: resendTenantInvitation
       summary: Повторно отправить приглашение в компанию
-      description: Новый токен заменяет прежний и не меняет срок действия или резерв. При 429 повторите запрос после Retry-After.
+      description: >-
+        Новый токен заменяет прежний и не меняет срок действия или резерв. При 429 повторите запрос после Retry-After.
+        Любое активное ограничение запрещает повторную отправку обычному администратору.
+        Возможные причины перечислены в x-error-reasons. Для общих ошибок reasons может быть пустым.
+      x-error-reasons:
+        '400': [INVITATION_INPUT]
+        '401': []
+        '403': [INVITATION_ADMIN_REQUIRED, INVITATIONS, OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_EXPIRED, OVER_QUOTA, PAYMENT_DISPUTE]
+        '404': [INVITATION_NOT_FOUND, INVITATION_REVOKED, TENANT_NOT_FOUND]
+        '409': [INVITATION_ACCEPTED, TENANT_INACTIVE, IDEMPOTENCY_CONFLICT]
+        '422': [INVITATION_EXPIRED]
+        '429': []
       tags:
       - tenant-invitations
       x-pat-scope: write
@@ -7169,7 +7449,22 @@ paths:
     delete:
       operationId: revokeTenantInvitation
       summary: Отозвать приглашение в компанию
-      description: Для ожидающего приглашения освобождается резерв. Нужна актуальная версия в If-Match.
+      description: >-
+        Для ожидающего приглашения освобождается резерв. Нужна актуальная версия в If-Match.
+        Пауза владельца, блокировка платформой и платёжный спор запрещают отзыв обычному администратору.
+        Истечение оплаты, превышение квоты и выключение INVITATIONS не мешают отзыву.
+        Проверенная административная сессия требует активной компании.
+        Возможные причины перечислены в x-error-reasons. Для общих ошибок reasons может быть пустым.
+      x-error-reasons:
+        '400': [INVITATION_INPUT]
+        '401': []
+        '403': [INVITATION_ADMIN_REQUIRED, OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE]
+        '404': [INVITATION_NOT_FOUND, TENANT_NOT_FOUND]
+        '409': [INVITATION_ACCEPTED, IDEMPOTENCY_CONFLICT, TENANT_INACTIVE]
+        '412': [VERSION_CONFLICT]
+        '422': []
+        '428': [VERSION_REQUIRED]
+        '429': []
       tags:
       - tenant-invitations
       x-pat-scope: write
@@ -9006,6 +9301,124 @@ components:
             $ref: '#/components/schemas/RestErrorResponse'
 
   schemas:
+    ConfirmationChallenge:
+      type: object
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        purpose:
+          type: string
+          enum:
+          - DELETE_TENANT
+          - DELETE_ACCOUNT
+          - CHANGE_EMAIL
+        expiresAt:
+          type: string
+          format: date-time
+        delivery:
+          type: string
+          enum:
+          - EMAIL
+          - TELEGRAM
+        maskedDestination:
+          type: string
+          minLength: 1
+          maxLength: 254
+      required:
+      - challengeId
+      - purpose
+      - expiresAt
+      - delivery
+      - maskedDestination
+    DeletionChallengeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        channel:
+          type: string
+          enum:
+          - EMAIL
+          - TELEGRAM
+      required:
+      - channel
+    DeleteTenantRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 8
+          maxLength: 8
+          pattern: ^[0-9]{8}$
+        confirmed:
+          type: boolean
+          enum:
+          - true
+        confirmedName:
+          type: string
+          minLength: 1
+          maxLength: 120
+      required:
+      - challengeId
+      - code
+      - confirmed
+      - confirmedName
+    ExportRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        includeAttachments:
+          type: boolean
+        format:
+          type: string
+          enum:
+          - JSON_ZIP
+      required:
+      - includeAttachments
+      - format
+    Export:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum:
+          - QUEUED
+          - RUNNING
+          - READY
+          - FAILED
+          - EXPIRED
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        sizeBytes:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: ^(0|[1-9][0-9]{0,18})$
+        downloadPath:
+          type: string
+          minLength: 1
+          maxLength: 500
+      required:
+      - id
+      - tenantId
+      - state
+      - createdAt
     EmailChangeStartRequest:
       type: object
       additionalProperties: false
@@ -9760,7 +10173,15 @@ components:
         acceptanceOpen:
           type: boolean
           description: Приглашение можно принять при текущих ограничениях компании.
+        acceptanceBlockedReasons:
+          type: array
+          uniqueItems: true
+          description: Только причины, препятствующие приёму. Пустой список при acceptanceOpen=true.
+          items:
+            type: string
+            enum: [OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE, TENANT_INACTIVE]
       required:
+      - acceptanceBlockedReasons
       - acceptanceOpen
       - tenantName
       - invitedEmailMasked
@@ -9780,6 +10201,11 @@ components:
           maxLength: 128
         password:
           type: string
+          description: >-
+            Не более 72 байт UTF-8. По умолчанию обязательны заглавная буква, цифра и специальный символ
+            (не буква, не цифра, не пробел). Auth применяет текущую политику. При отказе поле password
+            отмечено в violations, details.reason может содержать PASSWORD_LENGTH, PASSWORD_UTF8_LIMIT,
+            PASSWORD_UPPER_REQUIRED, PASSWORD_DIGIT_REQUIRED или PASSWORD_SPECIAL_REQUIRED.
           minLength: 12
           maxLength: 128
         termsAccepted:
@@ -9880,6 +10306,10 @@ components:
           type: string
           format: date-time
           description: Время подтверждённой отправки, если оно доступно.
+        resendAvailableAt:
+          type: string
+          format: date-time
+          description: Для PENDING через 60 секунд после выпуска или последней команды повторной отправки. Не гарантирует право отправки.
         expiresAt:
           type: string
           format: date-time
@@ -11128,6 +11558,9 @@ components:
         - admin.account_profile_update
 
     CapabilityDenialCode:
+      description: >-
+        Общий словарь ErrorCodeDto. Коды MFA_DESTINATION_UNVERIFIED, INVALID_MFA_CHALLENGE,
+        INVALID_MFA_CODE и MFA_RETRY_LATER относятся к входу с MFA.
       type: string
       enum:
         - AUTHENTICATION_REQUIRED
@@ -13791,6 +14224,7 @@ components:
 
     CommentResponseDto:
       type: object
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
       properties:
         channel:
           type: string
@@ -13812,7 +14246,7 @@ components:
         authorUserId:
           type: string
           format: uuid
-          description: Идентификатор автора комментария
+          description: Идентификатор автора комментария. При подтверждённом удалении author содержит прежний ID и имя «Удалённый пользователь». Если профиль просто недоступен, author не заполнен.
         author:
           $ref: '#/components/schemas/UserSummaryDto'
         body:
@@ -14253,7 +14687,7 @@ components:
           type: string
           format: uuid
         author:
-          description: Текущий профиль автора. В tenant-storage отсутствующий или недоступный профиль отображается как «Удалённый пользователь» без старых персональных данных; authorUserId сохраняется. Legacy-ответы могут не содержать поле.
+          description: Текущий профиль автора, если доступен. При подтверждённом удалении отображается «Удалённый пользователь». Отсутствие профиля не подтверждает удаление аккаунта. Идентификатор authorUserId сохраняется.
           $ref: '#/components/schemas/NullableUserSummaryDto'
         spentMinutes:
           type: integer

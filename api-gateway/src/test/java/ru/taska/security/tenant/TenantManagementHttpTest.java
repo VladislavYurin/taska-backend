@@ -227,6 +227,35 @@ class TenantManagementHttpTest {
   }
 
   @Test
+  void invitationFilterIsExplicitAndRejectsUnsupportedOrAmbiguousStates() {
+    var path = "/api/v1/tenants/" + tenant + "/invitations";
+    for (var query : new String[] {"?state=", "?state=REVOKED", "?state=PENDING&state=EXPIRED"}) {
+      http.get().uri(path + query).exchange().expectStatus().isBadRequest()
+          .expectBody().jsonPath("$.violations[0].field").isEqualTo("state");
+    }
+    verifyNoInteractions(client);
+    var invitation = Invitation.newBuilder().setState(Invitation.StateValue.STATE_PENDING)
+        .setRole(Invitation.RoleValue.ROLE_MEMBER).setResendAvailableAt("2026-12-10T10:01:00Z");
+    when(client.invitations(eq(tenant), any(), eq(Invitation.StateValue.STATE_PENDING), eq(context)))
+        .thenReturn(Mono.just(InvitationPage.newBuilder().addItems(invitation).build()));
+    http.get().uri(path + "?state=PENDING").exchange().expectStatus().isOk()
+        .expectBody().jsonPath("$.items[0].resendAvailableAt").isEqualTo("2026-12-10T10:01:00Z");
+  }
+
+  @Test
+  void invitationRestrictionsExposeAllCurrentReasons() {
+    var problem = new ru.taska.exception.DomainException(
+        ru.taska.exception.DomainStatus.PERMISSION_DENIED, "Invitation restricted",
+        Map.of("code", "READ_ONLY", "reason", "OWNER_PAUSE", "reasons", "OWNER_PAUSE,PLATFORM_BLOCK"));
+    when(client.resendInvitation(eq(tenant), any(), any(), eq(context)))
+        .thenReturn(Mono.error(mapper.GrpcExceptionMapper.toStatusRuntimeException(problem)));
+    http.post().uri("/api/v1/tenants/" + tenant + "/invitations/" + UUID.randomUUID() + "/resend")
+        .header("Idempotency-Key", UUID.randomUUID().toString()).exchange().expectStatus().isForbidden()
+        .expectBody().jsonPath("$.reasons[0]").isEqualTo("OWNER_PAUSE")
+        .jsonPath("$.reasons[1]").isEqualTo("PLATFORM_BLOCK");
+  }
+
+  @Test
   void tenantInvitationRouteChecksBodyAndPreservesCurrentAuthorityProblem() {
     var project = UUID.randomUUID();
     var key = UUID.randomUUID().toString();

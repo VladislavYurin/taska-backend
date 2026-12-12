@@ -144,6 +144,22 @@
     },
     {
       "changeSet": {
+        "id": "tenant-delete-purpose-0008",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0008-tenant-delete-purpose.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
         "id": "notification-tenant-work-0090",
         "author": "taska",
         "changes": [

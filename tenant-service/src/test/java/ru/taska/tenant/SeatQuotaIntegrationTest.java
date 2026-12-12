@@ -557,6 +557,21 @@ class SeatQuotaIntegrationTest {
   }
 
   @Test
+  void administrativeAdmissionBypassesExpiredPaymentButLimitOnlyGrantCannot() {
+    var expired = entitlement(A).toBuilder().setPaidThrough(NOW.toString()).build();
+    var restricted = new SeatQuotaStore(tx, (c, command) -> Mono.just(new SeatQuotaStore.Grant(true)),
+        (tenant, minimum) -> Mono.just(expired), clock);
+    UUID id = UUID.randomUUID();
+    var refusal = assertThrows(DomainException.class,
+        () -> as(A, restricted.reserve(id, id, NOW.plusSeconds(60))).block(WAIT));
+    assertEquals("PAYMENT_EXPIRED", refusal.getDetails().get("reason"));
+    assertEquals(0, count("quota_reservations"));
+    as(A, restricted.admitInvitation(A, true,
+        (db, reserve) -> reserve.reserve(id, NOW.plusSeconds(60)))).block(WAIT);
+    assertEquals(1, count("quota_reservations"));
+  }
+
+  @Test
   void outageBlocksNewReservationButOldInvitationCanBeAcceptedDuringFinancialReadOnly() {
     var r = reserve(A, UUID.randomUUID());
     online.set(false);
@@ -579,6 +594,33 @@ class SeatQuotaIntegrationTest {
                         db -> Mono.empty()))
                 .block(WAIT));
     assertEquals("1", usage(A).getReserved());
+  }
+
+  @Test
+  void quotaReadRequiresCurrentGenerationOrSelectedReadAuthority() {
+    sql("UPDATE taska.tenant_memberships SET version=version+1 WHERE tenant_id='" + A + "'");
+    assertThrows(DomainException.class, () -> usage(A));
+    assertEquals(0, count("quota_counters"));
+    String sessionId = UUID.randomUUID().toString();
+    var selected = TrustedTenantContext.newBuilder()
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+        .setActorUserId(MEMBER.toString()).setActorGeneration("2")
+        .setSessionId(sessionId).setCredentialId(sessionId)
+        .setTenantId(A.toString()).setAction("getTenantQuotas").addScopes("read")
+        .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_READ)
+        .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_TENANT_SET)
+            .addTenantIds(A.toString())).build();
+    var request = GetTenantQuotasRpcRequest.newBuilder().setTenantId(A.toString()).build();
+    var snapshot = RegistryTestContext.withClaims(selected, store.get(request)).block(WAIT);
+    assertEquals("1", snapshot.getQuotas(0).getUsed());
+    var foreign = selected.toBuilder().setAdministrativeScope(
+        selected.getAdministrativeScope().toBuilder().setTenantIds(0, B.toString())).build();
+    assertThrows(DomainException.class,
+        () -> RegistryTestContext.withClaims(foreign, store.get(request)).block(WAIT));
+    var ordinary = selected.toBuilder().clearAdministrativeLevel().clearAdministrativeScope()
+        .setActorUserId(OWNER.toString()).setMembershipGeneration("2").build();
+    assertEquals("1", RegistryTestContext.withClaims(ordinary, store.get(request))
+        .block(WAIT).getQuotas(0).getUsed());
   }
 
   @Test

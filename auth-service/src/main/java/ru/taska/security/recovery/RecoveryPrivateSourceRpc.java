@@ -41,7 +41,12 @@ public class RecoveryPrivateSourceRpc
     this(store, email, null, null);
   }
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private ru.taska.security.account.TenantConfirmationRpc tenantDeletion;
+
   private Mono<PreparedPrivateDelivery> prepareSource(PreparePrivateDeliveryRequest q) {
+    if(tenantDeletion!=null && q.getPurpose()==PrivateDeliveryPurpose.DELETE_TENANT)
+      return tenantDeletion.prepare(q);
     if (adminMfa != null && q.getPurpose() == PrivateDeliveryPurpose.ADMIN_LOGIN)
       return adminMfa.prepare(q);
     if (deletion != null && q.getPurpose() == PrivateDeliveryPurpose.DELETE_ACCOUNT)
