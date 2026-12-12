@@ -14,7 +14,7 @@ import ru.taska.exception.DomainStatus;
 import ru.taska.repository.UserRepository;
 import ru.taska.security.tenant.VerifiedTenantContext;
 import ru.taska.security.trust.GrpcTenantServiceClient;
-import ru.taska.storage.client.StorageClient;
+import ru.taska.avatar.AvatarObjects;
 
 import java.util.List;
 import java.util.Locale;
@@ -28,7 +28,7 @@ public class UserDirectoryService {
     private final UserRepository users;
     private final ObjectProvider<GrpcTenantServiceClient> grpcTenantServiceClientObjectProvider;
     private final DirectoryAccess access;
-    private final StorageClient storage;
+    private final AvatarObjects storage;
     private final DirectoryMembershipAccess membership;
     @org.springframework.beans.factory.annotation.Value("${directory.avatar-timeout:250ms}")
     private java.time.Duration avatarTimeout = java.time.Duration.ofMillis(250);
@@ -107,6 +107,7 @@ public class UserDirectoryService {
                                                                             .map(UserDetailsDto::userId)
                                                                             .toList();
                                                                     return grpcTenantServiceClient.batchValidateMemberships(tenantId, uuids)
+                                                                            .map(batch -> DirectoryMembershipAccess.checkedBatch(tenantId, uuids, batch))
                                                                             .switchIfEmpty(Mono.error(new DomainException(
                                                                                     DomainStatus.UNAVAILABLE,
                                                                                     "Tenant service returned no membership batch"
@@ -151,7 +152,7 @@ public class UserDirectoryService {
         if (row.avatar() == null) {
             return Mono.just(builder.build());
         }
-        return storage.createPresignedDownloadUrl(row.avatar().getObjectKey())
+        return storage.readLink(row.avatar().getObjectKey(), row.avatar().getObjectVersion())
                 .timeout(avatarTimeout)
                 .map(url -> builder.setAvatarUrl(url).build())
                 .defaultIfEmpty(builder.build())

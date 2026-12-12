@@ -33,6 +33,7 @@ public interface UserRepository extends ReactiveCrudRepository<User, UUID> {
     @Query("""
         SELECT u.id AS user_id, u.display_name, u.email,
                a.id AS avatar_id, a.user_id AS avatar_user_id, a.object_key AS avatar_object_key,
+               a.object_version AS avatar_object_version,
                a.file_name AS avatar_file_name, a.content_type AS avatar_content_type,
                a.size_bytes AS avatar_size_bytes, a.created_at AS avatar_created_at
           FROM taska.users u LEFT JOIN taska.user_avatars a ON a.user_id = u.id
@@ -65,6 +66,7 @@ public interface UserRepository extends ReactiveCrudRepository<User, UUID> {
             a.id AS avatar_id,
             a.user_id AS avatar_user_id,
             a.object_key AS avatar_object_key,
+               a.object_version AS avatar_object_version,
             a.file_name AS avatar_file_name,
             a.content_type AS avatar_content_type,
             a.size_bytes AS avatar_size_bytes,

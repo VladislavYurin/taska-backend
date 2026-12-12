@@ -1,6 +1,10 @@
 package ru.taska.service;
 
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
+import ru.taska.api.b2b.v1.MembershipSnapshot;
+import ru.taska.api.b2b.v1.MembershipValidation;
+import ru.taska.api.b2b.v1.MembershipValidationBatch;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -14,6 +18,7 @@ import ru.taska.security.trust.GrpcMembershipAuthority;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -38,6 +43,33 @@ class DirectoryMembershipAccessTest {
     private GrpcMembershipAuthority authority;
     private DirectoryMembershipAccess service;
     private User actor;
+
+    @Test
+    void membershipPresenceMustExactlyMatchFoundEvenForExplicitEmptyMessages() {
+        var tenant = TENANT_A.toString();
+        var expected = List.of(ACTOR);
+        var absent = MembershipValidation.newBuilder().setUserId(ACTOR.toString()).setFound(false).build();
+        var snapshot = MembershipSnapshot.newBuilder().setTenantId(tenant)
+                .setUserId(ACTOR.toString()).setTenantMembershipVersion("1").build();
+        var present = absent.toBuilder().setFound(true).setMembership(snapshot).build();
+        var batch = MembershipValidationBatch.newBuilder().setTenantId(tenant)
+                .setTenantMembershipVersion("1").addItems(absent);
+        for (var item : List.of(absent, present)) {
+            var valid = batch.setItems(0, item).build();
+            assertSame(valid, DirectoryMembershipAccess.checkedBatch(tenant, expected, valid));
+        }
+        for (var item : List.of(absent.toBuilder().setMembership(snapshot).build(),
+                absent.toBuilder().setMembership(MembershipSnapshot.getDefaultInstance()).build(),
+                present.toBuilder().clearMembership().build(),
+                present.toBuilder().setMembership(snapshot.toBuilder().clearTenantMembershipVersion()).build(),
+                present.toBuilder().setMembership(snapshot.toBuilder().setTenantMembershipVersion("2")).build(),
+                present.toBuilder().setMembership(MembershipSnapshot.getDefaultInstance()).build())) {
+            var invalid = batch.setItems(0, item).build();
+            var error = assertThrows(DomainException.class,
+                    () -> DirectoryMembershipAccess.checkedBatch(tenant, expected, invalid));
+            assertEquals(DomainStatus.UNAVAILABLE, error.getStatus());
+        }
+    }
 
     @BeforeEach
     void setUp() {

@@ -227,6 +227,15 @@ Unicode и PAT-отказ в стандартном профиле. `python3 scr
 [Scope и границы](../../auth-service/GLOBAL-PROFILE.md). Оба RUN имеют собственные Compose
 и cleanup, выполняются последовательно с Maven checks; shared stage не используется.
 
+## Общий аватар аккаунта — TAS-366
+
+`python3 scripts/harness/account_avatar_e2e.py` поднимает classic и native auth/gateway,
+общий Root, billing и versioned S3. Проверяет загрузку и чтение в classic, отключение
+источника флага и восстановление действующего intent, три шага браузерной загрузки, видимость A/B/global,
+AVATAR_UPLOAD на confirm и его повторе, исходный срок intent, откат при отказе БД после copy,
+PAT-отказ, удаление и tenant quota. `--cleanup` использует подписанное состояние этого RUN.
+[Контракт и условия включения](../../auth-service/GLOBAL-AVATAR.md).
+
 ## Native notification inbox (TAS-325)
 
 ```sh

@@ -28,7 +28,7 @@ import ru.taska.exception.DomainStatus;
 import ru.taska.repository.UserRepository;
 import ru.taska.security.tenant.VerifiedTenantContext;
 import ru.taska.security.trust.GrpcTenantServiceClient;
-import ru.taska.storage.client.StorageClient;
+import ru.taska.avatar.AvatarObjects;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -113,7 +113,7 @@ class UserDirectoryServiceTest {
     private GrpcTenantServiceClient tenantClient;
     private DirectoryAccess access;
     private DirectoryMembershipAccess membershipAccess;
-    private StorageClient storage;
+    private AvatarObjects storage;
     private UserDirectoryService service;
 
     /**
@@ -136,7 +136,7 @@ class UserDirectoryServiceTest {
         tenantClient = mock(GrpcTenantServiceClient.class);
         access = mock(DirectoryAccess.class);
         membershipAccess = mock(DirectoryMembershipAccess.class);
-        storage = mock(StorageClient.class);
+        storage = mock(AvatarObjects.class);
 
         var beans = new StaticListableBeanFactory();
         beans.addBean("grpcTenantServiceClient", tenantClient);
@@ -236,7 +236,7 @@ class UserDirectoryServiceTest {
         configureGlobalSearch();
         configureMembershipBatch();
 
-        when(storage.createPresignedDownloadUrl(SHARED_AVATAR_KEY))
+        when(storage.readLink(SHARED_AVATAR_KEY, null))
                 .thenReturn(Mono.just(SHARED_AVATAR_URL));
     }
 
@@ -463,6 +463,21 @@ class UserDirectoryServiceTest {
                 .map(DirectoryUser::getId)
                 .map(UUID::fromString)
                 .toList();
+    }
+
+    @Test
+    @DisplayName("При нарушении порядка членств каталог не подписывает аватары")
+    void reorderedMembershipsCannotAuthorizeDirectoryRows() {
+        when(tenantClient.batchValidateMemberships(eq(TENANT_A.toString()), anyList()))
+                .thenAnswer(call -> {
+                    List<UUID> ids = call.getArgument(1);
+                    return Mono.just(membershipBatch(TENANT_A, ids.reversed()));
+                });
+        StepVerifier.create(searchA("Иван", 0, 50))
+                .expectErrorSatisfies(error -> assertEquals(DomainStatus.UNAVAILABLE,
+                        assertInstanceOf(DomainException.class, error).getStatus()))
+                .verify();
+        verifyNoInteractions(storage);
     }
 
     private void assertDenied(Throwable error) {
@@ -763,7 +778,7 @@ class UserDirectoryServiceTest {
                 .verifyComplete();
 
         verify(storage, times(2))
-                .createPresignedDownloadUrl(SHARED_AVATAR_KEY);
+                .readLink(SHARED_AVATAR_KEY, null);
 
         verify(tenantClient).batchValidateMemberships(
                 TENANT_A.toString(),

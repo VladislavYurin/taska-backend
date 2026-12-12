@@ -602,7 +602,8 @@ class InvitationDirectoryIntegrationTest extends AbstractIT {
                     List<UUID> ids = invocation.getArgument(1);
 
                     var batch = MembershipValidationBatch.newBuilder()
-                            .setTenantId(tenant);
+                            .setTenantId(tenant)
+                            .setTenantMembershipVersion("1");
 
                     for (UUID id : ids) {
                         boolean found = memberIds.contains(id);
@@ -615,6 +616,7 @@ class InvitationDirectoryIntegrationTest extends AbstractIT {
                             item.setMembership(
                                     MembershipSnapshot.newBuilder()
                                             .setTenantId(tenant)
+                                            .setTenantMembershipVersion("1")
                                             .setUserId(id.toString())
                                             .setState(Membership.StateValue.STATE_ACTIVE)
                             );

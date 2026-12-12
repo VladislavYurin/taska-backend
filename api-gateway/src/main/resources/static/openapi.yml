@@ -5348,8 +5348,9 @@ paths:
 
   /api/v1/users/me/avatar/upload-url:
     post:
-      x-pat-scope: write
+      x-pat-scope: session
       summary: Запрос presigned URL для загрузки аватара текущего пользователя
+      description: Выдаёт временный ключ с PUT-ссылкой на срок до 5 минут.
       operationId: createAvatarUploadUrl
       tags:
         - user-profile
@@ -5372,19 +5373,38 @@ paths:
               schema:
                 $ref: '#/components/schemas/CreateAvatarUploadUrlResponseDto'
         '400':
-          $ref: '#/components/responses/ErrorResponse'
+          description: >-
+            Недопустимый размер или тип файла. При отсутствии sizeBytes или выходе числа за допустимые границы
+            возвращаются details.reason AVATAR_SIZE_INVALID и details.maxSizeBytes. Если JSON не удалось прочитать
+            в ожидаемый тип, возвращается общая ошибка INVALID_ARGUMENT.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          description: >-
+            PAT/OAuth получают details.reason SESSION_REQUIRED. При выключенной загрузке
+            details.code CAPABILITY_DISABLED и details.disabledFlags AVATAR_UPLOAD.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
+        '503':
           $ref: '#/components/responses/ErrorResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
 
   /api/v1/users/me/avatar/confirm:
     post:
-      x-pat-scope: write
+      x-pat-scope: session
       summary: Подтверждение загрузки аватара текущего пользователя
       description: |
         Вызывается после успешной загрузки файла в хранилище по presigned URL.
-        Валидирует загруженный файл и сохраняет метаданные в БД.
+        Проверяет текущий AVATAR_UPLOAD, владельца и фактический файл.
+        Повтор подтверждения текущего аватара не создаёт новый объект.
+        При выключенном флаге отклоняется и ранее выданный ключ.
       operationId: confirmAvatarUpload
       tags:
         - user-profile
@@ -5407,21 +5427,35 @@ paths:
               schema:
                 $ref: '#/components/schemas/AvatarResponseDto'
         '400':
-          $ref: '#/components/responses/ErrorResponse'
+          description: Недопустимый размер или тип файла. Для превышения лимита details.reason AVATAR_SIZE_INVALID и details.maxSizeBytes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
         '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          description: >-
+            PAT/OAuth получают details.reason SESSION_REQUIRED. При выключенной загрузке
+            details.code CAPABILITY_DISABLED и details.disabledFlags AVATAR_UPLOAD.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
+        '503':
           $ref: '#/components/responses/ErrorResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
 
   /api/v1/users/me/avatar:
     delete:
-      x-pat-scope: write
+      x-pat-scope: session
       summary: Удаление аватара текущего пользователя
       description: |
         Идемпотентная операция. Если аватар отсутствует, завершается успешно.
-        Удаляет запись из БД и файл из хранилища.
+        Убирает текущую запись аватара. Файл очищается фоновой задачей.
       operationId: deleteMyAvatar
       tags:
         - user-profile
@@ -5435,6 +5469,12 @@ paths:
               $ref: '#/components/headers/X-RequestId-Header'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          description: Только web-сессия; PAT/OAuth получают PERMISSION_DENIED с details.reason SESSION_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
         default:
           $ref: '#/components/responses/ErrorResponse'
 
@@ -11503,6 +11543,30 @@ components:
           description: >-
             true, если профиль с аватаром не удалось прочитать и avatar=null означает ошибку,
             а не отсутствие фото. false, если аватар прочитан или у пользователя его нет.
+        avatarUpload:
+          $ref: '#/components/schemas/AvatarUploadAvailabilityDto'
+
+    AvatarUploadAvailabilityDto:
+      type: object
+      required: [allowed, disabledFlags, maxSizeBytes, contentTypes, unavailable]
+      properties:
+        allowed:
+          type: boolean
+          description: Текущая сессия может начать загрузку аватара.
+        disabledFlags:
+          type: array
+          items:
+            type: string
+        maxSizeBytes:
+          type: integer
+          format: int64
+        contentTypes:
+          type: array
+          items:
+            type: string
+        unavailable:
+          type: boolean
+          description: Источник текущей конфигурации временно недоступен.
 
     CreateIssueRequestDto:
       type: object
@@ -13860,7 +13924,7 @@ components:
           format: int64
           description: Размер файла в байтах (макс. 2 MB)
           minimum: 1
-          maximum: 2097152
+          maximum: 2000000
           example: 120000
 
     CreateAvatarUploadUrlResponseDto:
