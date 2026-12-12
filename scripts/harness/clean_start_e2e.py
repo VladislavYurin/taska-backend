@@ -115,11 +115,12 @@ class Lab:
 
 
 def main():
+    sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=data.ROOT, text=True).strip()
     manifest = data.schema_manifest()
     with Lab() as lab:
         lab.migrate(manifest)
         lab.verify(str(uuid.uuid4()))
-    print(json.dumps({'status': 'PASS', 'cleanup': 'PASS', 'fixturesApplied': 2,
+    print(json.dumps({'status': 'PASS', 'cleanup': 'PASS', 'sha': sha, 'fixturesApplied': 2,
                       'tenantTables': {k: len(v['tables']) for k, v in manifest.items()},
                       'pendingTargetTables': {k: v['pending'] for k, v in manifest.items() if v['pending']}}))
 
