@@ -159,6 +159,25 @@ class CapabilityEvaluatorTest {
   }
 
   @Test
+  void everyTenantContentActionRejectsForeignAndStaleContextWithoutChangingTheOwnerView() {
+    var original = target;
+    var foreign = new Target(UUID.randomUUID(), PROJECT, RESOURCE, null);
+    var actions = java.util.EnumSet.range(Action.PROJECT_READ, Action.ATTACHMENT_DELETE);
+    actions.addAll(java.util.EnumSet.range(Action.NOTIFICATION_READ, Action.NOTIFICATION_PREFERENCES));
+    for (var action : actions) {
+      var accepted = decide(action).capability();
+      assertTrue(accepted.getAllowed(), action + " " + accepted);
+      target = foreign;
+      denied(action, ERROR_CODE_TENANT_MISMATCH);
+      target = original;
+      facts.membershipGeneration = "3";
+      denied(action, ERROR_CODE_MEMBERSHIP_INACTIVE);
+      facts.membershipGeneration = "2";
+      assertEquals(accepted, decide(action).capability(), action.toString());
+    }
+  }
+
+  @Test
   void issueCollectionsUseTheirProjectWhileInstanceReadsStillRequireAnIssue() {
     target = new Target(TENANT, PROJECT, null, null);
     allowed(ISSUE_CREATE);

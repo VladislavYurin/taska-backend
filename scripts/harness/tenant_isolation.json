@@ -1,0 +1,513 @@
+{
+  "project": {
+    "suites": [
+      "TenantProjectStorageIntegrationTest",
+      "ProjectMemberStatsIntegrationTest"
+    ],
+    "operations": [
+      "REST_OPENAPI createProject",
+      "REST_OPENAPI listMyProjects",
+      "REST_OPENAPI getProjectStats",
+      "REST_OPENAPI archiveProject",
+      "REST_OPENAPI getProject",
+      "REST_OPENAPI updateProject",
+      "REST_OPENAPI getProjectContext",
+      "REST_OPENAPI getProjectMembers",
+      "REST_OPENAPI addProjectMember",
+      "REST_OPENAPI changeProjectMemberRole",
+      "REST_OPENAPI removeProjectMember",
+      "GRPC ru.taska.project.v1.ProjectService/HasProjectMembershipInternal",
+      "GRPC ru.taska.project.v1.ProjectService/ArchiveProject",
+      "GRPC ru.taska.project.v1.ProjectService/GetProjectMemberStatsBatch",
+      "GRPC ru.taska.project.v1.ProjectService/CreateProject",
+      "GRPC ru.taska.project.v1.ProjectService/GetProject",
+      "GRPC ru.taska.project.v1.ProjectService/GetProjectContext",
+      "GRPC ru.taska.project.v1.ProjectService/ListMyProjects",
+      "GRPC ru.taska.project.v1.ProjectService/AddProjectMember",
+      "GRPC ru.taska.project.v1.ProjectService/RmProjectMember",
+      "GRPC ru.taska.project.v1.ProjectService/GetProjectMembers",
+      "GRPC ru.taska.project.v1.ProjectService/ChangeProjectMemberRole",
+      "GRPC ru.taska.project.v1.ProjectService/CheckProjectMemberRole",
+      "GRPC ru.taska.project.v1.ProjectService/GetProjectKeyInternal",
+      "GRPC ru.taska.project.v1.ProjectService/GetProjectInfoBatchInternal",
+      "GRPC ru.taska.project.v1.ProjectService/UpdateProject"
+    ],
+    "actions": [
+      "project.read",
+      "project.create",
+      "project.update",
+      "project.archive",
+      "project.restore",
+      "project.delete",
+      "project.membership_update"
+    ]
+  },
+  "workflow": {
+    "suites": [
+      "TenantWorkflowApiIntegrationTest",
+      "TenantWorkflowStorageIntegrationTest"
+    ],
+    "operations": [
+      "REST_OPENAPI listProjectIssueTypes",
+      "REST_OPENAPI createProjectIssueType",
+      "REST_OPENAPI reorderProjectIssueTypes",
+      "REST_OPENAPI updateProjectIssueType",
+      "REST_OPENAPI deleteProjectIssueType",
+      "REST_OPENAPI getWorkflowForProject",
+      "REST_OPENAPI listProjectWorkflows",
+      "REST_OPENAPI createProjectWorkflow",
+      "REST_OPENAPI addWorkflowStatus",
+      "REST_OPENAPI addWorkflowTransition",
+      "REST_OPENAPI updateProjectWorkflow",
+      "REST_OPENAPI deleteProjectWorkflow",
+      "REST_OPENAPI updateWorkflowStatus",
+      "REST_OPENAPI deleteWorkflowStatus",
+      "REST_OPENAPI updateWorkflowTransition",
+      "REST_OPENAPI deleteWorkflowTransition",
+      "GRPC ru.taska.issue.v1.IssueService/MigrateWorkflowIssues",
+      "GRPC ru.taska.registry.v1.IssueTypeDeletionJournal/GetIntent",
+      "GRPC ru.taska.registry.v1.IssueTypeIssueMigration/Apply",
+      "GRPC ru.taska.registry.v1.IssueTypeIssueMigration/Cancel",
+      "GRPC ru.taska.registry.v1.IssueTypeWorkflowReservation/Reserve",
+      "GRPC ru.taska.registry.v1.IssueTypeWorkflowReservation/Get",
+      "GRPC ru.taska.registry.v1.IssueTypeWorkflowReservation/Release",
+      "GRPC ru.taska.project.v1.ProjectService/ListProjectIssueTypes",
+      "GRPC ru.taska.project.v1.ProjectService/CreateProjectIssueType",
+      "GRPC ru.taska.project.v1.ProjectService/CreateProjectIssueTypeWithWorkflow",
+      "GRPC ru.taska.project.v1.ProjectService/UpdateProjectIssueType",
+      "GRPC ru.taska.project.v1.ProjectService/DeleteProjectIssueType",
+      "GRPC ru.taska.project.v1.ProjectService/DeleteProjectIssueTypeWithMigration",
+      "GRPC ru.taska.project.v1.ProjectService/ReorderProjectIssueTypes",
+      "GRPC ru.taska.registry.v1.WorkflowBindingJournal/Get",
+      "GRPC ru.taska.registry.v1.WorkflowBindingJournal/GetPending",
+      "GRPC ru.taska.registry.v1.WorkflowBindingIssueMigration/Apply",
+      "GRPC ru.taska.registry.v1.WorkflowBindingIssueMigration/Cancel",
+      "GRPC ru.taska.registry.v1.WorkflowBindingIssueMigration/Release",
+      "GRPC ru.taska.registry.v1.ProjectTypeOperations/GetGate",
+      "GRPC ru.taska.registry.v1.ProjectTypeOperations/ReserveWorkflowBindings",
+      "GRPC ru.taska.registry.v1.ProjectTypeOperations/ReleaseWorkflowBindings",
+      "GRPC ru.taska.registry.v1.ProjectIssueTypeCreationJournal/Get",
+      "GRPC ru.taska.registry.v1.WorkflowCreatedTypeBinding/Apply",
+      "GRPC ru.taska.registry.v1.WorkflowCreatedTypeBinding/Cancel",
+      "GRPC ru.taska.workflow.v1.WorkflowService/CheckProjectWorkflowScope",
+      "GRPC ru.taska.workflow.v1.WorkflowService/CreateProjectWorkflowWithBindings",
+      "GRPC ru.taska.workflow.v1.WorkflowService/UpdateProjectWorkflowWithBindings",
+      "GRPC ru.taska.workflow.v1.WorkflowService/UpdateWorkflow",
+      "GRPC ru.taska.workflow.v1.WorkflowService/UpdateWorkflowStatus",
+      "GRPC ru.taska.workflow.v1.WorkflowService/DeleteWorkflowStatus",
+      "GRPC ru.taska.workflow.v1.WorkflowService/UpdateWorkflowTransition",
+      "GRPC ru.taska.workflow.v1.WorkflowService/DeleteWorkflowTransition",
+      "GRPC ru.taska.workflow.v1.WorkflowService/DeleteProjectWorkflow",
+      "GRPC ru.taska.workflow.v1.WorkflowService/GetWorkflowForProject",
+      "GRPC ru.taska.workflow.v1.WorkflowService/ValidateTransition",
+      "GRPC ru.taska.workflow.v1.WorkflowService/CreateWorkflow",
+      "GRPC ru.taska.workflow.v1.WorkflowService/AddWorkflowStatus",
+      "GRPC ru.taska.workflow.v1.WorkflowService/AddWorkflowTransition",
+      "GRPC ru.taska.workflow.v1.WorkflowService/ListProjectWorkflows"
+    ],
+    "actions": [
+      "workflow.read",
+      "issue_type.read",
+      "workflow.configure",
+      "issue_type.configure"
+    ]
+  },
+  "issue": {
+    "suites": [
+      "TenantIssueStorageIntegrationTest",
+      "TenantIssueQueryIntegrationTest"
+    ],
+    "operations": [
+      "REST_OPENAPI createIssue",
+      "REST_OPENAPI listIssues",
+      "REST_OPENAPI getIssue",
+      "REST_OPENAPI updateIssue",
+      "REST_OPENAPI deleteIssue",
+      "REST_OPENAPI patchIssue",
+      "REST_OPENAPI getIssueByKey",
+      "REST_OPENAPI assignIssue",
+      "REST_OPENAPI transitionIssue",
+      "REST_OPENAPI searchIssues",
+      "REST_OPENAPI getBoard",
+      "REST_OPENAPI listBoardColumnIssues",
+      "GRPC ru.taska.issue.v1.IssueService/CountProjectIssuesBatchInternal",
+      "GRPC ru.taska.issue.v1.IssueService/CreateIssue",
+      "GRPC ru.taska.issue.v1.IssueService/GetIssue",
+      "GRPC ru.taska.issue.v1.IssueService/GetIssueDetails",
+      "GRPC ru.taska.issue.v1.IssueService/GetIssueByKey",
+      "GRPC ru.taska.issue.v1.IssueService/DeleteIssue",
+      "GRPC ru.taska.issue.v1.IssueService/UpdateIssue",
+      "GRPC ru.taska.issue.v1.IssueService/PatchIssue",
+      "GRPC ru.taska.issue.v1.IssueService/ListIssues",
+      "GRPC ru.taska.issue.v1.IssueService/AssignIssue",
+      "GRPC ru.taska.issue.v1.IssueService/TransitionIssue",
+      "GRPC ru.taska.issue.v1.IssueService/SearchIssues",
+      "GRPC ru.taska.issue.v1.IssueService/ListIssuesForBoard"
+    ],
+    "actions": [
+      "issue.read",
+      "issue.search",
+      "issue.board",
+      "issue.history",
+      "issue.create",
+      "issue.update",
+      "issue.delete",
+      "issue.assign",
+      "issue.transition"
+    ]
+  },
+  "link": {
+    "suites": [
+      "TenantIssueLinkIntegrationTest"
+    ],
+    "operations": [
+      "REST_OPENAPI listIssueLinks",
+      "REST_OPENAPI createIssueLink",
+      "REST_OPENAPI deleteIssueLink",
+      "GRPC ru.taska.issue.v1.IssueService/ListIssueLinks",
+      "GRPC ru.taska.issue.v1.IssueService/CreateIssueLink",
+      "GRPC ru.taska.issue.v1.IssueService/DeleteIssueLink"
+    ],
+    "actions": [
+      "link.read",
+      "link.create",
+      "link.delete"
+    ]
+  },
+  "metadata": {
+    "suites": [
+      "TenantIssueMetadataIntegrationTest"
+    ],
+    "operations": [
+      "REST_OPENAPI listProjectLabels",
+      "REST_OPENAPI createProjectLabel",
+      "REST_OPENAPI updateProjectLabel",
+      "REST_OPENAPI deleteProjectLabel",
+      "REST_OPENAPI listIssueLabels",
+      "REST_OPENAPI addIssueLabel",
+      "REST_OPENAPI removeIssueLabel",
+      "REST_OPENAPI listIssueWatchers",
+      "REST_OPENAPI addIssueWatcher",
+      "REST_OPENAPI watchIssueMe",
+      "REST_OPENAPI unwatchIssueMe",
+      "REST_OPENAPI removeIssueWatcher",
+      "GRPC ru.taska.issue.v1.IssueService/WatchIssue",
+      "GRPC ru.taska.issue.v1.IssueService/UnwatchIssue",
+      "GRPC ru.taska.issue.v1.IssueService/ListIssueWatchers",
+      "GRPC ru.taska.issue.v1.IssueService/GetIssueWatchState",
+      "GRPC ru.taska.issue.v1.IssueService/CreateProjectLabel",
+      "GRPC ru.taska.issue.v1.IssueService/UpdateProjectLabel",
+      "GRPC ru.taska.issue.v1.IssueService/DeleteProjectLabel",
+      "GRPC ru.taska.issue.v1.IssueService/ListProjectLabels",
+      "GRPC ru.taska.issue.v1.IssueService/AddIssueLabel",
+      "GRPC ru.taska.issue.v1.IssueService/RemoveIssueLabel",
+      "GRPC ru.taska.issue.v1.IssueService/ListIssueLabels"
+    ],
+    "actions": [
+      "label.read",
+      "watcher.read",
+      "label.configure",
+      "watcher.manage",
+      "label.attach",
+      "label.detach",
+      "watcher.self"
+    ]
+  },
+  "subresource": {
+    "suites": [
+      "TenantIssueSubresourceIntegrationTest"
+    ],
+    "operations": [
+      "REST_OPENAPI listIssueWorklogs",
+      "REST_OPENAPI addIssueWorklog",
+      "REST_OPENAPI updateIssueWorklog",
+      "REST_OPENAPI deleteIssueWorklog",
+      "REST_OPENAPI listComments",
+      "REST_OPENAPI addComment",
+      "REST_OPENAPI updateComment",
+      "REST_OPENAPI deleteComment",
+      "GRPC ru.taska.issue.v1.IssueService/AddIssueWorklog",
+      "GRPC ru.taska.issue.v1.IssueService/UpdateIssueWorklog",
+      "GRPC ru.taska.issue.v1.IssueService/DeleteIssueWorklog",
+      "GRPC ru.taska.issue.v1.IssueService/ListIssueWorklogs",
+      "GRPC ru.taska.issue.v1.IssueService/AddIssueComment",
+      "GRPC ru.taska.issue.v1.IssueService/UpdateIssueComment",
+      "GRPC ru.taska.issue.v1.IssueService/DeleteIssueComment",
+      "GRPC ru.taska.issue.v1.IssueService/ListIssueComments"
+    ],
+    "actions": [
+      "comment.read",
+      "worklog.read",
+      "comment.create",
+      "comment.update",
+      "comment.delete",
+      "worklog.create",
+      "worklog.update",
+      "worklog.delete"
+    ]
+  },
+  "attachment": {
+    "suites": [
+      "AttachmentLifecycleIntegrationTest",
+      "AttachmentUploadIntegrationTest"
+    ],
+    "operations": [
+      "REST_OPENAPI listAttachments",
+      "REST_OPENAPI createAttachmentUploadUrl",
+      "REST_OPENAPI confirmAttachmentUpload",
+      "REST_OPENAPI getAttachmentDownloadUrl",
+      "REST_OPENAPI deleteAttachment",
+      "GRPC ru.taska.issue.attachment.v1.IssueAttachmentService/CreateAttachmentUploadUrl",
+      "GRPC ru.taska.issue.attachment.v1.IssueAttachmentService/ConfirmAttachmentUpload",
+      "GRPC ru.taska.issue.attachment.v1.IssueAttachmentService/ListAttachments",
+      "GRPC ru.taska.issue.attachment.v1.IssueAttachmentService/GetAttachmentDownloadUrl",
+      "GRPC ru.taska.issue.attachment.v1.IssueAttachmentService/DeleteAttachment"
+    ],
+    "actions": [
+      "attachment.read",
+      "attachment.upload",
+      "attachment.confirm",
+      "attachment.delete"
+    ]
+  },
+  "directory": {
+    "suites": [
+      "UserDirectoryServiceTest",
+      "GatewayCredentialResolverIntegrationTest"
+    ],
+    "operations": [
+      "REST_OPENAPI searchUsers",
+      "GRPC ru.taska.directory.v1.UserDirectoryService/SearchUsers"
+    ],
+    "actions": [
+      "account.self_read",
+      "account.profile_update",
+      "account.avatar_write",
+      "account.password_change",
+      "account.email_change",
+      "account.delete"
+    ]
+  },
+  "admin": {
+    "suites": [
+      "AdministrativeAccessTest",
+      "GatewayCredentialResolverIntegrationTest",
+      "OutboxRetryServiceIT"
+    ],
+    "operations": [
+      "REST_OPENAPI updateUserDisplayName",
+      "REST_OPENAPI blockUser",
+      "REST_OPENAPI unblockUser",
+      "REST_OPENAPI listTableRows",
+      "REST_OPENAPI listAuditEntries",
+      "REST_OPENAPI getTableRowById",
+      "REST_OPENAPI getProblematicOutboxEventsSummary",
+      "REST_OPENAPI getCatalog",
+      "REST_OPENAPI retryOutboxEvent",
+      "REST_OPENAPI resetCredentialLockout",
+      "GRPC ru.taska.admin.v1.AdminService/UpdateUserDisplayName",
+      "GRPC ru.taska.admin.v1.AdminService/GetCatalog",
+      "GRPC ru.taska.admin.v1.AdminService/ListTableRows",
+      "GRPC ru.taska.admin.v1.AdminService/GetTableRowById",
+      "GRPC ru.taska.admin.v1.AdminService/ListAuditEntries",
+      "GRPC ru.taska.admin.v1.AdminService/GetProblematicOutboxEventsSummary",
+      "GRPC ru.taska.admin.v1.AdminService/BlockUser",
+      "GRPC ru.taska.admin.v1.AdminService/UnblockUser",
+      "GRPC ru.taska.admin.v1.AdminService/ResetCredentialLockout",
+      "GRPC ru.taska.admin.v1.AdminService/RetryOutboxEvent",
+      "GRPC ru.taska.admin_invite_user.v1.AdminInviteUserService/InviteUser",
+      "GRPC ru.taska.admin_user_management.v1.AdminUserManagementService/UpdateUserDisplayName",
+      "GRPC ru.taska.admin_user_management.v1.AdminUserManagementService/BlockUser",
+      "GRPC ru.taska.admin_user_management.v1.AdminUserManagementService/UnblockUser",
+      "GRPC ru.taska.admin_user_management.v1.AdminUserManagementService/ResetCredentialLockout"
+    ],
+    "actions": [
+      "admin.grant_issue_expand",
+      "admin.account_block",
+      "admin.account_role_update",
+      "admin.account_delete",
+      "admin.query",
+      "admin.audit_read",
+      "admin.outbox_retry",
+      "admin.tenant_block",
+      "admin.configuration_write",
+      "admin.account_profile_update"
+    ]
+  },
+  "integration": {
+    "suites": [
+      "McpAuthenticationFilterTest",
+      "McpServerIntegrationTest",
+      "TenantPersonalTokenStoreIntegrationTest"
+    ],
+    "operations": [
+      "HTTP_PROTOCOL POST /mcp",
+      "MCP_TOOL whoami",
+      "MCP_TOOL list_projects",
+      "MCP_TOOL get_project",
+      "MCP_TOOL search_issues",
+      "MCP_TOOL get_issue",
+      "MCP_TOOL list_comments",
+      "MCP_TOOL list_worklogs",
+      "MCP_TOOL get_board",
+      "MCP_TOOL search_users",
+      "MCP_TOOL list_notifications",
+      "MCP_TOOL create_issue",
+      "MCP_TOOL update_issue",
+      "MCP_TOOL transition_issue",
+      "MCP_TOOL assign_issue",
+      "MCP_TOOL add_comment",
+      "MCP_TOOL log_work",
+      "MCP_TOOL add_label",
+      "MCP_TOOL remove_label",
+      "MCP_TOOL link_issues",
+      "MCP_TOOL watch_issue",
+      "MCP_TOOL unwatch_issue",
+      "MCP_TOOL mark_notifications_read"
+    ],
+    "actions": []
+  },
+  "grant": {
+    "suites": [
+      "TenantOAuthGrantProtocolIntegrationTest",
+      "TenantPersonalTokenStoreIntegrationTest"
+    ],
+    "operations": [
+      "HTTP_CONTROLLER POST /internal/grants/validate",
+      "HTTP_CONTROLLER GET /internal/users/{userId}/apps",
+      "HTTP_CONTROLLER DELETE /internal/users/{userId}/apps/{appId}"
+    ],
+    "actions": [
+      "pat.create",
+      "pat.metadata_revoke",
+      "oauth.refresh_revoke"
+    ]
+  },
+  "notification": {
+    "suites": [
+      "TrustedNotificationScopeIntegrationTest",
+      "NativeDeliveryIntegrationTest"
+    ],
+    "operations": [
+      "REST_OPENAPI getNotificationPreferences",
+      "REST_OPENAPI updateNotificationPreferences",
+      "REST_OPENAPI listNotifications",
+      "REST_OPENAPI markNotificationAsRead",
+      "REST_OPENAPI markAllNotificationsAsRead",
+      "GRPC ru.taska.notification.v1.NotificationService/ListNotifications",
+      "GRPC ru.taska.notification.v1.NotificationService/MarkAsRead",
+      "GRPC ru.taska.notification.v1.NotificationService/MarkAllAsRead",
+      "GRPC ru.taska.notification.v1.NotificationSettingsService/GetPreferences",
+      "GRPC ru.taska.notification.v1.NotificationSettingsService/UpdatePreferences"
+    ],
+    "actions": [
+      "notification.read",
+      "notification.mark_read",
+      "notification.preferences"
+    ],
+    "events": [
+      "ISSUE_CREATED",
+      "ISSUE_ASSIGNED",
+      "ISSUE_TRANSITIONED",
+      "ISSUE_UPDATED",
+      "ISSUE_DELETED",
+      "ISSUE_LINK_CREATED",
+      "ISSUE_LINK_DELETED",
+      "ISSUE_ATTACHMENT_ADDED",
+      "ISSUE_ATTACHMENT_DELETED",
+      "PROJECT_CREATED",
+      "PROJECT_ARCHIVED",
+      "MEMBER_ADDED",
+      "MEMBER_REMOVED",
+      "MEMBER_UPDATED",
+      "ISSUE_COMMENT_CREATED",
+      "ISSUE_COMMENT_UPDATED",
+      "ISSUE_COMMENT_DELETED",
+      "ISSUE_WATCHED",
+      "ISSUE_UNWATCHED",
+      "ISSUE_LABEL_ADDED",
+      "ISSUE_LABEL_REMOVED",
+      "WORKLOG_ADDED",
+      "WORKLOG_UPDATED",
+      "WORKLOG_DELETED",
+      "PROJECT_UPDATED"
+    ]
+  },
+  "tenant": {
+    "suites": [
+      "TenantMembershipIntegrationTest",
+      "TenantCapabilitiesIntegrationTest",
+      "GatewayCredentialResolverIntegrationTest"
+    ],
+    "operations": [],
+    "actions": [
+      "tenant.create",
+      "tenant.list",
+      "tenant.read",
+      "tenant.update",
+      "tenant.pause",
+      "tenant.resume",
+      "tenant.cancel_creation",
+      "tenant.transfer_ownership",
+      "tenant.delete",
+      "membership.read",
+      "membership.role_update",
+      "membership.suspend",
+      "membership.reactivate",
+      "membership.remove",
+      "membership.leave",
+      "invitation.create",
+      "invitation.accept",
+      "invitation.resend",
+      "invitation.revoke"
+    ]
+  },
+  "billing": {
+    "suites": [
+      "EntitlementIntegrationTest",
+      "CapabilityEvaluatorTest"
+    ],
+    "operations": [],
+    "actions": [
+      "billing.read",
+      "billing.pay",
+      "billing.subscription_change",
+      "billing.autopay_consent",
+      "billing.refund_request",
+      "billing.bank_confirm",
+      "billing.refund_confirm",
+      "billing.dispute_decide"
+    ]
+  },
+  "authorization": {
+    "suites": [
+      "CapabilityEvaluatorTest",
+      "VersionedCapabilitySourceIntegrationTest",
+      "AdministrativeAccessTest",
+      "TrustedGatewayContextTest"
+    ],
+    "operations": [],
+    "actions": [
+      "export.create",
+      "export.download"
+    ],
+    "workers": [
+      "OUTBOX_PUBLISH",
+      "NOTIFICATION_DELIVER",
+      "OPERATION_RECOVER",
+      "MEMBERSHIP_CLEANUP",
+      "STORAGE_CLEANUP",
+      "EXPORT_BUILD",
+      "BILLING_RECONCILE",
+      "ACCOUNT_DELETE"
+    ]
+  },
+  "database": {
+    "suites": [
+      "TenantRpcTransactionManagerIntegrationTest",
+      "TenantIsolationContractIntegrationTest"
+    ],
+    "operations": [],
+    "actions": []
+  }
+}
