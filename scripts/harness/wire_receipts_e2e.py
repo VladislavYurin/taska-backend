@@ -15,6 +15,8 @@ class WireLocal(BillingProfileLocal):
 
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
+        self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest',
+                  ['WEB_GLOBAL'], ['tenants:select', 'tenants:create', 'account:read', 'account:write'], mode='NONE')
         service = 'ru.taska.b2b.v1.WireReceiptService/'
         for rpc in ('ListWireReceipts', 'RecordWireReceipt', 'ListUnmatchedWireReceipts',
                     'AppendWireEvidenceRefinement', 'ConfirmWireReceipt'):
