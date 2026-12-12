@@ -29,6 +29,7 @@ message MfaChallenge {
   DeliveryValue delivery = 4;
   string masked_destination = 5;
   int64 retry_after_seconds = 6;
+  int32 resends_remaining = 7;
 }
 message LoginResult {
   oneof result {

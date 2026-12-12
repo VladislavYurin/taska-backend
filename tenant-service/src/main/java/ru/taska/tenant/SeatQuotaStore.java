@@ -36,7 +36,11 @@ public final class SeatQuotaStore {
     RELEASE
   }
 
-  public record Grant(boolean bypassLimit) {}
+  public record Grant(boolean bypassLimit, boolean administrativeInvitation) {
+    public Grant(boolean bypassLimit) {
+      this(bypassLimit, false);
+    }
+  }
 
   public interface Authority {
     /** Current command-specific identity, tenant/lifecycle and invitation/admin purpose checks. */
@@ -158,12 +162,9 @@ public final class SeatQuotaStore {
     return terms(tenant).flatMap(
         terms -> transactions.execute(
             db -> lock(db, tenant).then(Mono.defer(() -> {
-              // Резерв привязан к UUID приглашения. Ключ запроса хранится с
-                                      // актором
-                                      // в той же транзакции, чтобы одинаковые ключи разных
-                                      // администраторов были независимы.
-                                      InvitationReservation reserve =
-                  (invitation, expiry) -> reserveLocked(db, tenant, new Grant(administrative), terms,
+              // Резерв привязан к приглашению. Ключ запроса сохраняется отдельно для каждого актора.
+              InvitationReservation reserve =
+                  (invitation, expiry) -> reserveLocked(db, tenant, new Grant(administrative, administrative), terms,
                       invitation, invitation, expiry.truncatedTo(ChronoUnit.MICROS));
               return work.apply(db, reserve);
             }))));
@@ -197,7 +198,7 @@ public final class SeatQuotaStore {
       UUID invitation,
       Instant expiry) {
     if (!expiry.isAfter(clock.instant())) return Mono.error(invalid());
-    requireFresh(terms.snapshot());
+    if (!grant.administrativeInvitation()) requireFresh(terms.snapshot());
     long total = add(counter.used(), counter.reserved());
     if (!grant.bypassLimit()
         && !terms.limit().getUnlimited()
@@ -630,6 +631,11 @@ public final class SeatQuotaStore {
     return lock(db, tenant).then(refresh(db, tenant)).then();
   }
 
+  // The account worker already owns the company lock, including terminal companies.
+  Mono<Void> refreshAfterOffboarding(DatabaseClient db, UUID tenant) {
+    return refresh(db,tenant).then();
+  }
+
   private Mono<Counter> refresh(DatabaseClient db, UUID tenant) {
     return Mono.defer(
         () ->
@@ -681,15 +687,18 @@ public final class SeatQuotaStore {
                   && actor.equals(c.actorId())
                   && ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims)
                   && c.scopes().contains("read")) return Mono.empty();
-              return memberReader(db, tenant, actor);
+              if (!claims.hasMembershipGeneration())
+                return Mono.error(fail(DomainStatus.PERMISSION_DENIED, "MEMBERSHIP_REQUIRED"));
+              return memberReader(db, tenant, actor, claims.getMembershipGeneration());
             });
   }
 
-  private Mono<Void> memberReader(DatabaseClient db, UUID tenant, String actor) {
+  private Mono<Void> memberReader(DatabaseClient db, UUID tenant, String actor, String generation) {
     return db.sql(
             "SELECT user_id FROM taska.tenant_memberships WHERE tenant_id=:t AND user_id=:actor AND"
-                + " status='ACTIVE'")
+                + " status='ACTIVE' AND version::text=:generation")
         .bind("t", tenant)
+        .bind("generation", generation)
         .bind("actor", UUID.fromString(actor))
         .fetch()
         .one()
@@ -778,6 +787,10 @@ public final class SeatQuotaStore {
             });
   }
 
+  TenantCommandGuard commandGuard() {
+    return new TenantCommandGuard(billing, clock);
+  }
+
   private Mono<Terms> terms(UUID tenant) {
     // Zero requests the primary current snapshot; the locked local entitlement_version fence
     // in reserve/get rejects older replies, including those racing another observed version.
@@ -801,12 +814,9 @@ public final class SeatQuotaStore {
   }
 
   private void requireFresh(Entitlement e) {
-    Instant now = clock.instant();
-    if (!e.getRestrictionsList().isEmpty()
-        || now.isBefore(Instant.parse(e.getValidFrom()))
-        || (e.hasValidUntil() && !now.isBefore(Instant.parse(e.getValidUntil())))
-        || (e.hasPaidThrough() && !now.isBefore(Instant.parse(e.getPaidThrough()))))
-      throw fail(DomainStatus.FAILED_PRECONDITION, "ENTITLEMENT_RESTRICTED");
+    var active = java.util.EnumSet.noneOf(ru.taska.api.b2b.v1.RestrictionCode.class);
+    TenantCommandGuard.addFinancialRestrictions(active, e, clock.instant());
+    TenantCommandGuard.require(ru.taska.capability.Action.INVITATION_CREATE, active);
   }
 
   private static String hash(UUID tenant, UUID operation, UUID invitation, Instant expires) {

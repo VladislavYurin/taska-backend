@@ -1,5 +1,8 @@
 {
   "schemaVersion": 1,
+  "ciMavenBootstrap": {
+    "retryDelaysSeconds": [5, 15]
+  },
   "modules": [
     "common-lib",
     "grpc-common-lib",
@@ -146,7 +149,8 @@
           "TenantRpcTransactionManagerIntegrationTest",
           "RpcMessageClaimsTest",
           "ManagedRpcTrustTest",
-          "AdministrativeAccessTest"
+          "AdministrativeAccessTest",
+          "RpcContextSecurityTest"
         ],
         "noTestsReason": null,
         "requiredCases": {
@@ -168,6 +172,9 @@
             "forgedOrRevokedGlobalRoleAndUserPatNeverAcquireAdminBypass",
             "financialReadOnlyUsesExplicitRecoveryAllowlistNotUsageReduction",
             "independentReasonsAccumulateAndNewPaymentCannotClearPauseBlockOrOtherDispute"
+          ],
+          "RpcContextSecurityTest": [
+            "everyRegisteredTenantRouteRequiresCurrentAuthorityAndCompanyBeforeDispatch"
           ]
         }
       },
@@ -289,7 +296,8 @@
             "authenticatedBindingEntersReactiveRequestAndDoesNotLeak",
             "headerCannotSelectDifferentTenant",
             "urlCannotOverrideBinding",
-            "unavailableOrDeniedAuthorityDoesNotInstallAnyContext"
+            "unavailableOrDeniedAuthorityDoesNotInstallAnyContext",
+            "everyProtectedRouteChecksItsBindingAndRevocationBeforeDispatch"
           ]
         }
       },
@@ -685,7 +693,8 @@
         "selectors": [
           "*",
           "McpServerIntegrationTest",
-          "McpAuthenticationFilterTest"
+          "McpAuthenticationFilterTest",
+          "McpToolPolicyTest"
         ],
         "noTestsReason": null,
         "requiredCases": {
@@ -695,6 +704,9 @@
           "McpAuthenticationFilterTest": [
             "validatesEveryRequestAndRejectsRevocationWithoutPositiveCache",
             "scopeFailureIs403AndAuthOutageIs503"
+          ],
+          "McpToolPolicyTest": [
+            "everyCatalogToolChecksCurrentScopeBeforeDispatch"
           ]
         }
       },

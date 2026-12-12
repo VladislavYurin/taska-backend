@@ -28,6 +28,7 @@ class AdminQueryScopeIntegrationTest extends AbstractIT {
     static final UUID A = UUID.randomUUID(), B = UUID.randomUUID();
     static final UUID OTHER_ID = UUID.randomUUID();
     @Autowired AdminReadonlyService read;
+    @Autowired ru.taska.repository.ReadOnlyRepository repository;
     @Autowired MetadataService metadata;
     @Autowired ProblematicOutboxEventService outbox;
 
@@ -68,6 +69,29 @@ class AdminQueryScopeIntegrationTest extends AbstractIT {
     private Map<String, Object> project(UUID target, UUID id) {
         var request = new GetTableRowByIdRequestDto("project", "projects", id.toString());
         return query(target, "getTableRowById", read.getTableRowById(request, "req", "node")).block().row();
+    }
+
+    @Test
+    void eachPooledQuerySeesItsOwnTransactionLocalCompanyAndActor() {
+        var requests = reactor.core.publisher.Flux.range(0, 24).flatMap(index -> {
+            UUID tenant = index % 2 == 0 ? A : B;
+            UUID actor = UUID.randomUUID();
+            var row = repository.executeQuery("project", """
+                    SELECT current_setting('app.tenant_id', true) AS company,
+                           current_setting('app.actor_id', true) AS actor
+                    """, java.util.List.of()).single();
+            return ru.taska.security.tenant.AdminReadFixture.call(
+                    tenant, "listTableRows", false, actor, UUID.randomUUID().toString(), row)
+                    .doOnNext(result -> assertThat(result)
+                            .containsEntry("company", tenant.toString())
+                            .containsEntry("actor", actor.toString()));
+        }, 4);
+        assertThat(requests.count().block(java.time.Duration.ofSeconds(30))).isEqualTo(24L);
+        var leaked = repository.executeQuery("project", """
+                SELECT COALESCE(current_setting('app.tenant_id', true), '') AS company,
+                       COALESCE(current_setting('app.actor_id', true), '') AS actor
+                """, java.util.List.of()).single().block(java.time.Duration.ofSeconds(10));
+        assertThat(leaked).containsEntry("company", "").containsEntry("actor", "");
     }
 
     @Test

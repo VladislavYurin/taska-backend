@@ -110,6 +110,16 @@ final class WriteGatewayFixture implements AutoCloseable {
             version,
             key,
             body));
+    if (method.equals("GET") && path.equals("/api/v1/admin/accounts/" + TARGET))
+      return json(
+          response,
+          200,
+          Map.of("userId", TARGET, "role", "USER", "state", "ACTIVE", "version", "4000000000"));
+    if (method.equals("POST") && path.equals("/api/v1/admin/accounts/" + TARGET + "/actions"))
+      return json(
+          response,
+          200,
+          Map.of("userId", TARGET, "role", "USER", "state", "BLOCKED", "version", "4000000001"));
     if (method.equals("GET")) {
       if (path.equals("/api/v1/projects"))
         return json(response, 200, Map.of("items", List.of(project)));
@@ -203,7 +213,8 @@ final class WriteGatewayFixture implements AutoCloseable {
     if (method.equals("POST") && path.equals(IP + "/worklogs")) {
       worklogs.incrementAndGet();
       var worklog =
-          mapper.createObjectNode()
+          mapper
+              .createObjectNode()
               .put("id", LABEL)
               .put("issueId", ISSUE)
               .put("projectId", PROJECT)

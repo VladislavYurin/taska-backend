@@ -846,6 +846,44 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "issue-tenant-work-0090",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_issue_migrator; SELECT set_config('taska.work_service','issue',true),set_config('taska.work_native','true',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/0090-tenant-work.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "issue-work-monitoring-0091",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_issue_migrator; SELECT set_config('taska.work_service','issue',true),set_config('taska.work_native','true',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/0091-work-monitoring.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

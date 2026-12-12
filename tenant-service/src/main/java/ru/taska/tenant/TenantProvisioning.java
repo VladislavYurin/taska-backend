@@ -92,7 +92,7 @@ public final class TenantProvisioning {
         .map(TenantProvisioning::view);
   }
 
-  private static Operation view(Map<String, Object> row) {
+  static Operation view(Map<String, Object> row) {
     String state = row.get("state").toString();
     var result =
         Operation.newBuilder()
@@ -151,11 +151,13 @@ public final class TenantProvisioning {
                                         ru.taska.security.tenant.AdministrativeAccess.selectedWeb(
                                             c))
                                     .fetch()
-                                    .one()
+                                    .one().map(TenantProvisioning::view)
+                                    .switchIfEmpty(db.sql("SELECT * FROM taska.tenant_deletions WHERE tenant_id=:tenant AND id=:id AND actor_id=:actor")
+                                      .bind("tenant",tenant).bind("id",id).bind("actor",uuid(v.actorId()))
+                                      .fetch().one().map(TenantDeletions::view))
                                     .switchIfEmpty(
                                         Mono.error(
-                                            fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")))
-                                    .map(TenantProvisioning::view));
+                                            fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND"))));
                     return global
                         ? new ru.taska.security.tenant.ProvisioningReadTransaction()
                             .execute(tenant, read)

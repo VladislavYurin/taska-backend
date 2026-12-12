@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 
 import e2e as e
 import trusted_rpc_e2e as t
+from capabilities_e2e import CapabilitiesLocal
 
 
 class TenantRenameLocal(t.TrustedLocal):
@@ -24,13 +25,13 @@ class TenantRenameLocal(t.TrustedLocal):
                       action, ['WEB_TENANT', 'USER_PAT', 'WEB_GLOBAL'], ['read', 'write'])
         self.refresh()
 
-    def web_client(self, actor, tenant=None, membership=1, assurance='PASSWORD'):
+    def web_client(self, actor, tenant=None, membership=1, assurance='PASSWORD', global_scopes=None):
         web, session = str(uuid.uuid4()), str(uuid.uuid4())
         self.sql('auth_db', "INSERT INTO taska.web_sessions(id,user_id,state,assurance,auth_version,created_at,expires_at)"
                  " VALUES('%s','%s','ACTIVE','%s',1,now(),now()+interval '1 hour');" % (web, actor, assurance))
         claims = {'sub': actor, 'iss': 'taska-auth', 'aud': ['taska-api'], 'iat': int(time.time()),
                   'exp': int(time.time()) + 600, 'sid': web, 'kind': 'WEB_GLOBAL',
-                  'account_generation': '1', 'scopes': ['tenants:select']}
+                  'account_generation': '1', 'scopes': global_scopes or ['tenants:select']}
         if tenant is not None:
             self.sql('auth_db', "INSERT INTO taska.tenant_sessions(id,web_session_id,user_id,tenant_id,membership_version,created_at,expires_at)"
                      " VALUES('%s','%s','%s','%s',%d,now(),now()+interval '1 hour');"
@@ -179,6 +180,30 @@ class TenantRenameLocal(t.TrustedLocal):
                 'concurrencyAndStatePreservation': 'PASS'}
 
 
+class CommercialRenameLocal(TenantRenameLocal, CapabilitiesLocal):
+    """Ordinary rename reads current terms from the billing primary."""
+    modules = TenantRenameLocal.modules + ('billing-service',)
+    identities = CapabilitiesLocal.identities
+
+    def prepare_extra_databases(self):
+        CapabilitiesLocal.prepare_extra_databases(self)
+        TenantRenameLocal.prepare_extra_databases(self)
+
+    def configure_service(self, name, env, props):
+        CapabilitiesLocal.configure_service(self, name, env, props)
+        if name == 'tenant-service':
+            props['taska.domain.billing-service.port'] = '9090'
+
+    def seed(self):
+        owner, clients = super().seed()
+        for company, _ in clients:
+            self.sql('billing_db', """
+                INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode)
+                SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p
+                WHERE id='00000000-0000-8000-8000-000000000001';""" % company)
+        return owner, clients
+
+
 if __name__ == '__main__':
-    t.TrustedLocal = TenantRenameLocal
+    t.TrustedLocal = CommercialRenameLocal
     t.main()

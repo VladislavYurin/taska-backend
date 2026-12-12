@@ -52,6 +52,10 @@ class CutoverDataTest(unittest.TestCase):
         self.assertNotEqual(a['plan'], b['plan'])
         self.assertNotEqual(a['templateCopy'], b['templateCopy'])
         self.assertEqual(data.seed_statements(ns), data.seed_statements(ns))
+        sql = data.seed_statements(ns)['billing']
+        for item in (a, b):
+            self.assertLess(sql.index('Missing catalog plan for owned fixture ' + item['mode']),
+                            sql.index("SELECT '" + item['id'] + "',id,to_jsonb(p)"))
         with self.assertRaises(data.Unsafe):
             data.seed_statements("';not-a-uuid")
 
@@ -61,4 +65,9 @@ class CutoverDataTest(unittest.TestCase):
         for service, metadata in schemas.items():
             self.assertTrue(metadata['tables'])
             self.assertIn('BEGIN READ ONLY', data.schema_probe(service, metadata['tables']))
+        self.assertTrue({'tenant_deletions', 'tenant_exports', 'tenant_deletion_steps'} <= set(schemas['tenant']['tables']))
+        self.assertTrue({'refunds', 'disputes', 'settlement_cases'} <= set(schemas['billing']['tables']))
+        for service in ('workflow', 'notification'):
+            self.assertIn('tenant_cleanup_receipts', schemas[service]['tables'])
+        self.assertTrue(all(not metadata['pending'] for metadata in schemas.values()))
         self.assertIn('workflow_authorization_audit', schemas['workflow']['tables'])

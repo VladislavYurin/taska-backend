@@ -63,4 +63,5 @@ message TenantOAuthGrantBinding {
   string tenant_id = 2;
   repeated string scopes = 3;
   string grant_generation = 4;
+  bool administrative = 5;
 }

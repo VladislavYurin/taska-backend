@@ -12,8 +12,12 @@ DOMAINS = ('tenant', 'billing', 'project', 'workflow', 'issue', 'notification')
 ALIASES = {'notification': {'notification_deliveries': 'notification_delivery_requests'},
            'issue': {'issue_type_move_receipts': 'type_migration_receipts',
                      'workflow_binding_receipts': 'type_migration_receipts'}}
-PENDING = {'tenant': {'tenant_deletion_steps', 'tenant_exports'},
-           'billing': {'refunds', 'disputes', 'settlement_cases'}}
+# These migrations declare an inline policy instead of invoking protect-table.sql.
+INLINE_TENANT_GUARDS = {
+    'tenant': {'tenant_deletions', 'tenant_exports', 'tenant_deletion_steps'},
+    'workflow': {'tenant_cleanup_receipts'},
+    'notification': {'tenant_cleanup_receipts'},
+}
 USER_ROWS = {'credentials', 'refresh_tokens', 'invite_tokens', 'web_sessions', 'tenant_sessions',
              'personal_access_tokens', 'oauth_grants', 'oauth_tokens', 'signup_challenges'}
 TENANT_ROWS = {'tenant_memberships', 'projects', 'project_members', 'project_settings', 'project_issue_types',
@@ -73,11 +77,16 @@ def schema_manifest():
         entries = list(changes(service))
         sql = '\n'.join(text for _, text in entries)
         protected = sorted(set(re.findall(r"guard_table'\s*,\s*'([a-z0-9_]+)'", sql)))
+        if service in INLINE_TENANT_GUARDS:
+            direct = set(re.findall(r'CREATE\s+POLICY\s+tenant_guard\s+ON\s+taska\.(\w+)', sql, re.I))
+            protected = sorted(set(protected) | (direct & INLINE_TENANT_GUARDS[service]))
+            require(not (INLINE_TENANT_GUARDS[service] - set(protected)),
+                    'Missing inline tenant policy')
         expected = {ALIASES.get(service, {}).get(t['name'], t['name'])
                     for t in model['existing_tables'] + model['new_tables']
                     if t['owner'] == service + '-service' and t['scope'] == 'TENANT'}
         absent = expected - set(protected)
-        require(not (absent - PENDING.get(service, set())), 'Unmapped tenant relation in ' + service)
+        require(not absent, 'Unmapped tenant relation in ' + service)
         require(len(entries) == len(set(k for k, _ in entries)), 'Duplicate change ID')
         out[service] = {'schemaVersion': entries[-1][0], 'schemaHash': digest(entries),
                         'tables': protected, 'pending': sorted(absent)}
@@ -88,6 +97,7 @@ def schema_probe(service, tables):
     require(service in DOMAINS and tables and all(re.fullmatch('[a-z][a-z0-9_]+', t) for t in tables),
             'Invalid schema inventory')
     names = ','.join("'" + t + "'" for t in tables)
+    direct = ','.join("'" + t + "'" for t in sorted(INLINE_TENANT_GUARDS.get(service, set()))) or "''"
     return f"""
     BEGIN READ ONLY;
     SET LOCAL ROLE taska_{service}_app;
@@ -108,7 +118,10 @@ def schema_probe(service, tables):
         IF scope IS NULL OR NOT EXISTS(SELECT 1 FROM pg_class WHERE oid=rel AND relrowsecurity
            AND relforcerowsecurity AND relowner='taska_{service}_migrator'::regrole)
           OR NOT EXISTS(SELECT 1 FROM pg_policy WHERE polrelid=rel AND polname='tenant_guard'
-              AND current_user::regrole=ANY(polroles) AND polcmd='*'
+              AND (current_user::regrole=ANY(polroles)
+                   OR (name IN ({direct}) AND 0=ANY(polroles)
+                       AND has_table_privilege(rel,'SELECT')))
+              AND polcmd='*'
               AND pg_get_expr(polqual,polrelid) LIKE '%app.tenant_id%'
               AND pg_get_expr(polwithcheck,polrelid) LIKE '%app.tenant_id%')
           OR EXISTS(SELECT 1 FROM pg_policy WHERE polrelid=rel AND polname<>'tenant_guard'
@@ -182,6 +195,9 @@ def seed_statements(namespace):
                              VALUES('{tenant}','{tenant}','{resource}',{used})""",
                 f"""EXISTS(SELECT FROM taska.quota_counters WHERE tenant_id='{tenant}' AND resource='{resource}'
                              AND scope_id='{tenant}' AND used={used} AND reserved=0)""")
+        result['billing'].append(f"""DO $plan$ BEGIN IF NOT EXISTS
+               (SELECT FROM taska.catalog_plan_versions WHERE id='{plan}')
+               THEN RAISE EXCEPTION 'Missing catalog plan for owned fixture {mode}'; END IF; END $plan$;""")
         add('billing', f"""INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode)
                SELECT '{tenant}',id,to_jsonb(p),'{mode}' FROM taska.catalog_plan_versions p WHERE id='{plan}'""",
             f"""EXISTS(SELECT FROM taska.subscriptions WHERE tenant_id='{tenant}' AND mode='{mode}'

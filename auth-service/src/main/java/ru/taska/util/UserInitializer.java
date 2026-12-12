@@ -19,6 +19,8 @@ import ru.taska.security.PasswordHashService;
 @Component
 @Profile("!test")
 public class UserInitializer implements ApplicationRunner {
+  private static final org.slf4j.Logger LOG =
+      org.slf4j.LoggerFactory.getLogger(UserInitializer.class);
   static final String ADMIN_EMAIL = "admin@adminov.ru";
   static final String DEMO_EMAIL = "defaultuser@mail.ru";
   private final UserRepository users;
@@ -50,6 +52,8 @@ public class UserInitializer implements ApplicationRunner {
   public void run(ApplicationArguments args) {
     if (demo && (demoPassword.isBlank() || demoPassword.equals(adminPassword)))
       throw new IllegalStateException("A separate demo credential is required");
+    // Every instance acquires the same transaction lock before checking the role.
+    // The address of an existing administrator does not affect the lock key.
     var bootstrap =
         users
             .lockBootstrapEmail(ADMIN_EMAIL)
@@ -76,12 +80,15 @@ public class UserInitializer implements ApplicationRunner {
         .hasElement()
         .flatMap(
             occupied -> {
-              if (occupied)
-                return role == GlobalRole.GLOBAL_ADMIN
-                    ? Mono.error(new IllegalStateException("Bootstrap address already allocated"))
-                    : Mono.empty();
+              if (occupied) {
+                if (role == GlobalRole.GLOBAL_ADMIN)
+                  return Mono.error(new IllegalStateException("Bootstrap address already allocated"));
+                LOG.info("Skipping demo initialization because an account already exists");
+                return Mono.empty();
+              }
               if (password.isBlank())
-                return Mono.error(new IllegalStateException("Bootstrap credential is required"));
+                return Mono.error(
+                    new IllegalStateException("admin.password is required to create the first administrator"));
               return Mono.fromCallable(() -> passwords.encode(password, HashingAlgorithm.BCRYPT))
                   .subscribeOn(Schedulers.boundedElastic())
                   .flatMap(

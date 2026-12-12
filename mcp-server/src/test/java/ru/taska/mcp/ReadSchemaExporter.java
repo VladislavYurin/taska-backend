@@ -203,6 +203,13 @@ public final class ReadSchemaExporter {
         merge(paging, props("unread_only", Map.of("type", "boolean", "default", false))),
         List.of(),
         ref("NotificationListResponseDto"));
+    add(
+        definitions,
+        sourceSchemas,
+        "get_global_account",
+        props("user_id", Map.of("type", "string", "format", "uuid")),
+        List.of("user_id"),
+        ref("AdminAccountDto"));
     return JsonMapper.builder()
             .build()
             .writerWithDefaultPrettyPrinter()
@@ -235,7 +242,14 @@ public final class ReadSchemaExporter {
                         "reason",
                         string(1, 64),
                         "required_scope",
-                        Map.of("type", "string", "enum", List.of("read", "write")),
+                        Map.of(
+                            "type",
+                            "string",
+                            "enum",
+                            name.equals("get_global_account")
+                                    || name.equals("change_global_account")
+                                ? List.of(GlobalAccountTools.SCOPE)
+                                : List.of("read", "write")),
                         "retry_after_seconds",
                         Map.of("type", "integer", "minimum", 0),
                         "current_version",

@@ -217,7 +217,7 @@ class FreeEligibilityIntegrationTest {
   void reset() {
     sql(
         "TRUNCATE"
-            + " taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
+            + " taska.account_offboarding,taska.membership_audit,taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
             + " taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.free_eligibility_ledger,taska.free_eligibility_dispositions,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.idempotency_records,taska.outbox_events,taska.global_outbox_events");
     emails = new ConcurrentHashMap<>();
     cases = new ConcurrentHashMap<>();
@@ -1508,5 +1508,113 @@ class FreeEligibilityIntegrationTest {
                 ledger.admit(admission(tenant, operation)))
             .block(WAIT)
             .getReceipt());
+  }
+
+  @Test
+  void accountCleanupReleasesPendingInvitationWithoutSenderMembershipExactlyOnce() {
+    var tenant = free(A);
+    active(tenant);
+    var invitation = UUID.randomUUID();
+    var op = UUID.randomUUID();
+    assertEquals(0, count("tenant_memberships WHERE user_id='" + B + "'"));
+    sql("""
+        INSERT INTO taska.quota_counters(tenant_id,resource,scope_id,used,reserved)
+        VALUES('%1$s','SEAT','%1$s',1,1)
+        ON CONFLICT(tenant_id,resource,scope_id) DO UPDATE SET reserved=1
+        """.formatted(tenant));
+    sql("""
+        WITH seat AS (
+          INSERT INTO taska.quota_reservations
+            (id,tenant_id,resource,scope_id,operation_id,resource_id,resource_owner,request_hash,
+             amount,state,entitlement_version,created_at,expires_at)
+          VALUES(gen_random_uuid(),'%1$s','SEAT','%1$s','%2$s','%2$s','INVITATION',repeat('0',64),
+            1,'ACTIVE',1,now(),now()+interval '1 day') RETURNING id
+        )
+        INSERT INTO taska.tenant_invitations
+          (id,tenant_id,email_canonical,inviter_id,inviter_version,member_role,token_hash,secret_ref,
+           operation_id,request_hash,reservation_id,state,issued_at,expires_at)
+        SELECT '%2$s','%1$s','invitee@example.invalid','%3$s',1,'MEMBER',decode(repeat('00',32),'hex'),
+          gen_random_uuid(),'%2$s',decode(repeat('00',32),'hex'),id,'PENDING',now(),now()+interval '1 day'
+        FROM seat
+        """.formatted(tenant, invitation, B));
+    sql("INSERT INTO taska.account_offboarding(user_id,operation_id,state) VALUES('"
+        + B + "','" + op + "','ADMISSION_CLOSED')");
+    var seats = new SeatQuotaStore(transactions,
+        (ctx, cmd) -> Mono.error(new AssertionError()), (t, m) -> Mono.error(new AssertionError()),
+        Clock.systemUTC());
+    var worker = new AccountOffboardingRpc(pool, seats, ledger);
+    var pending = worker.advance(B, op, null).block(WAIT);
+    assertEquals(tenant.toString(), pending.getPendingTenantId());
+    assertEquals(pending, worker.advance(B, op, null).block(WAIT));
+    assertEquals(1, count("tenant_invitations WHERE state='REVOKED' AND version=2"));
+    assertEquals(1, count("quota_reservations WHERE state='RELEASED' AND fence=2"));
+    assertEquals(1, count("quota_counters WHERE resource='SEAT' AND reserved=0 AND used=1"));
+    assertTrue(worker.advance(B, op, tenant).block(WAIT).getCompleted());
+    assertTrue(worker.advance(B, op, null).block(WAIT).getCompleted());
+    assertEquals(1, count("account_offboarding WHERE processed_tenants=1 AND state='COMPLETED'"));
+  }
+
+  @Test
+  void accountCleanupRequiresTheMatchingFenceAndWaitsForEachAssignmentReceipt() {
+    var first = free(A);
+    active(first);
+    transfer(first, B);
+    var second = free(C);
+    active(second);
+    sql(
+        "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status,suspended_at) VALUES('"
+            + second
+            + "','"
+            + A
+            + "','MEMBER','SUSPENDED',now())");
+    var op = UUID.randomUUID();
+    sql(
+        "INSERT INTO taska.account_offboarding(user_id,operation_id,state) VALUES('"
+            + A
+            + "','"
+            + op
+            + "','ADMISSION_CLOSED')");
+    var seats =
+        new SeatQuotaStore(
+            transactions,
+            (ctx, cmd) -> Mono.error(new AssertionError()),
+            (t, m) -> Mono.error(new AssertionError()),
+            Clock.systemUTC());
+    var worker = new AccountOffboardingRpc(pool, seats, ledger);
+    assertThrows(
+        RuntimeException.class, () -> worker.advance(A, UUID.randomUUID(), null).block(WAIT));
+    var pending = worker.advance(A, op, null).block(WAIT);
+    assertFalse(pending.getCompleted());
+    UUID tenant = UUID.fromString(pending.getPendingTenantId());
+    assertEquals(pending, worker.advance(A, op, null).block(WAIT));
+    assertEquals(pending, worker.advance(A, op, UUID.randomUUID()).block(WAIT));
+    var last = worker.advance(A, op, tenant).block(WAIT);
+    UUID remaining = UUID.fromString(last.getPendingTenantId());
+    assertEquals(Set.of(first, second), Set.of(tenant, remaining));
+    assertEquals(last, worker.advance(A, op, tenant).block(WAIT));
+    assertEquals(
+        2,
+        count("tenant_memberships WHERE user_id='" + A + "' AND status='REMOVED' AND version=2"));
+    assertEquals(2, count("quota_counters WHERE resource='SEAT' AND used=1 AND reserved=0"));
+    assertEquals(
+        2,
+        count(
+            "outbox_events WHERE operation_id='"
+                + op
+                + "' AND event_type='TenantMembershipChanged'"));
+    var email = emails.remove(A);
+    assertThrows(RuntimeException.class, () -> worker.advance(A, op, remaining).block(WAIT));
+    assertEquals(1, count("account_offboarding WHERE state='REMOVING_MEMBERSHIPS' "
+        + "AND processed_tenants=2 AND pending_tenant_id IS NULL"));
+    assertEquals(0, count("account_offboarding WHERE state='COMPLETED'"));
+    emails.put(A, email);
+    assertTrue(worker.advance(A, op, null).block(WAIT).getCompleted());
+    assertTrue(worker.advance(A, op, remaining).block(WAIT).getCompleted());
+    assertEquals(1, count("account_offboarding WHERE state='COMPLETED' AND processed_tenants=2"));
+    assertEquals(0, count("free_eligibility_ledger WHERE first_user_id='" + A + "'"));
+    assertEquals(1, count("free_eligibility_dispositions WHERE action='MINIMIZE_ACCOUNT'"));
+    UUID fresh = UUID.randomUUID();
+    emails.put(fresh, new ConfirmedEmail(fresh, email.canonicalEmail(), "AUTH_EMAIL_V1"));
+    reason("FREE_ELIGIBILITY_USED", create(fresh, FREE, UUID.randomUUID().toString()));
   }
 }

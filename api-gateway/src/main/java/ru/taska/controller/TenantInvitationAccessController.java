@@ -52,7 +52,11 @@ public class TenantInvitationAccessController {
                 }
                 String name = TenantRestInput.text(body, "displayName", 256);
                 String password = TenantRestInput.text(body, "password", 128);
-                if (password.length() < 12) return Mono.error(TenantRestInput.invalid("password"));
+                if (password.codePointCount(0, password.length()) < 12)
+                  return Mono.error(new ru.taska.exception.DomainException(
+                      ru.taska.exception.DomainStatus.INVALID_ARGUMENT, "Invalid password length",
+                      java.util.Map.of("code", "VALIDATION_FAILED", "field", "password",
+                          "reason", "PASSWORD_LENGTH", "violation", "FORMAT")));
                 return client.register(token, operation, name, password);
               });
         }).map(TenantRestViews::rest);

@@ -5,7 +5,6 @@ import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import ru.taska.api.common.v1.UserSummaryResponse;
 import ru.taska.api.issue.v1.AddIssueCommentRequestBody;
@@ -86,7 +85,8 @@ public final class TenantIssueSubresourceApi {
                               ? access.authorize(action, p, i)
                               : Mono.error(
                                   new DomainException(
-                                      DomainStatus.NOT_FOUND, "Resource not found",
+                                      DomainStatus.NOT_FOUND,
+                                      "Resource not found",
                                       Map.of("code", "RESOURCE_NOT_FOUND"))));
             });
   }
@@ -104,8 +104,7 @@ public final class TenantIssueSubresourceApi {
                   || change.text().isBlank()
                   || change.text().length() > 10000)) throw invalid("INVALID_COMMENT");
           if (change.kind() == Kind.WORKLOG) {
-            if (change.date() != null
-                && change.date().isAfter(datePolicy.latestWorkDate()))
+            if (change.date() != null && change.date().isAfter(datePolicy.latestWorkDate()))
               throw invalid("INVALID_WORK_DATE");
             if (change.operation() == Operation.UPDATE
                 && change.minutes() == null
@@ -123,8 +122,11 @@ public final class TenantIssueSubresourceApi {
               .flatMap(p -> store.mutate(p, change))
               .onErrorMap(
                   org.springframework.dao.DuplicateKeyException.class,
-                  e -> new DomainException(DomainStatus.ALREADY_EXISTS, "IDEMPOTENCY_KEY_REUSED",
-                      Map.of("code", "IDEMPOTENCY_KEY_REUSED")));
+                  e ->
+                      new DomainException(
+                          DomainStatus.ALREADY_EXISTS,
+                          "IDEMPOTENCY_KEY_REUSED",
+                          Map.of("code", "IDEMPOTENCY_KEY_REUSED")));
         });
   }
 
@@ -138,39 +140,22 @@ public final class TenantIssueSubresourceApi {
   }
 
   private Mono<Map<UUID, UserSummaryResponse>> profiles(List<Entry> rows) {
-    return Flux.fromIterable(rows.stream().map(Entry::author).distinct().toList())
-        .buffer(100)
-        .concatMap(authors::profiles)
-        .reduce(
-            new java.util.HashMap<UUID, UserSummaryResponse>(),
-            (all, part) -> {
-              all.putAll(part);
-              return all;
-            })
-        .map(Map::copyOf);
-  }
-
-  private static UserSummaryResponse author(Entry e, Map<UUID, UserSummaryResponse> profiles) {
-    return profiles.getOrDefault(
-        e.author(),
-        UserSummaryResponse.newBuilder()
-            .setId(e.author().toString())
-            .setDisplayName("Удалённый пользователь")
-            .build());
+    return new PublicIssueAuthors(authors).profiles(rows.stream().map(Entry::author).toList());
   }
 
   private static IssueCommentResponse comment(Entry e, Map<UUID, UserSummaryResponse> profiles) {
-    return IssueCommentResponse.newBuilder()
-        .setId(e.id().toString())
-        .setIssueId(e.issue().toString())
-        .setProjectId(e.project().toString())
-        .setAuthorUserId(e.author().toString())
-        .setBody(e.text())
-        .setCreatedAt(TenantIssueApi.timestamp(e.created()))
-        .setUpdatedAt(TenantIssueApi.timestamp(e.updated()))
-        .setVersion(e.version())
-        .setAuthor(author(e, profiles))
-        .build();
+    var b =
+        IssueCommentResponse.newBuilder()
+            .setId(e.id().toString())
+            .setIssueId(e.issue().toString())
+            .setProjectId(e.project().toString())
+            .setAuthorUserId(e.author().toString())
+            .setBody(e.text())
+            .setCreatedAt(TenantIssueApi.timestamp(e.created()))
+            .setUpdatedAt(TenantIssueApi.timestamp(e.updated()))
+            .setVersion(e.version());
+    if (profiles.containsKey(e.author())) b.setAuthor(profiles.get(e.author()));
+    return b.build();
   }
 
   private static WorklogResponse worklog(Entry e, Map<UUID, UserSummaryResponse> profiles) {
@@ -184,8 +169,8 @@ public final class TenantIssueSubresourceApi {
             .setWorkDate(e.date().toString())
             .setCreatedAt(TenantIssueApi.timestamp(e.created()))
             .setUpdatedAt(TenantIssueApi.timestamp(e.updated()))
-            .setVersion(e.version())
-            .setAuthor(author(e, profiles));
+            .setVersion(e.version());
+    if (profiles.containsKey(e.author())) b.setAuthor(profiles.get(e.author()));
     if (e.text() != null) b.setComment(e.text());
     return b.build();
   }

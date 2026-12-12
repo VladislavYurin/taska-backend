@@ -13,7 +13,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -35,13 +34,13 @@ class GatewayRequestExecutorTest {
     @Mock
     private GatewayContextFactory contextFactory;
 
-    @InjectMocks
     private GatewayRequestExecutor executor;
 
     private MockServerWebExchange exchange;
 
     @BeforeEach
     void setUp() {
+        executor = new GatewayRequestExecutor(requestIdProvider, contextFactory);
         exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/test").build());
         when(requestIdProvider.resolve(any())).thenReturn(REQUEST_ID);
     }

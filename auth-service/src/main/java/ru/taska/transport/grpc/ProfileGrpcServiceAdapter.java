@@ -1,14 +1,16 @@
 package ru.taska.transport.grpc;
 
+import com.google.protobuf.Empty;
 import exception.GrpcExceptionHandler;
 import lombok.RequiredArgsConstructor;
 import org.springframework.grpc.server.service.GrpcService;
 import reactor.core.publisher.Mono;
+import ru.taska.api.auth.profile.v1.ConfirmAdminAvatarUploadRequest;
 import ru.taska.api.auth.profile.v1.ConfirmAvatarUploadRequest;
 import ru.taska.api.auth.profile.v1.ConfirmAvatarUploadResponse;
+import ru.taska.api.auth.profile.v1.CreateAdminAvatarUploadUrlRequest;
 import ru.taska.api.auth.profile.v1.CreateAvatarUploadUrlRequest;
 import ru.taska.api.auth.profile.v1.CreateAvatarUploadUrlResponse;
-import com.google.protobuf.Empty;
 import ru.taska.api.auth.profile.v1.DeleteMyAvatarRequest;
 import ru.taska.api.auth.profile.v1.GetAvatarDownloadUrlRequest;
 import ru.taska.api.auth.profile.v1.GetAvatarDownloadUrlResponse;
@@ -17,6 +19,9 @@ import ru.taska.api.auth.profile.v1.GetUserDetailsByIdsResponse;
 import ru.taska.api.auth.profile.v1.GetUserProfileRequest;
 import ru.taska.api.auth.profile.v1.GetUserProfileResponse;
 import ru.taska.api.auth.profile.v1.ReactorProfileServiceGrpc;
+import ru.taska.avatar.AvatarLifecycle;
+import ru.taska.mapper.ProfileMapper;
+import validator.GrpcRequestValidators;
 
 /**
  * Адаптер для проксирования ProfileGrpcService (для работы @TrackMetrics).
@@ -26,6 +31,25 @@ import ru.taska.api.auth.profile.v1.ReactorProfileServiceGrpc;
 public class ProfileGrpcServiceAdapter extends ReactorProfileServiceGrpc.ProfileServiceImplBase {
 
     private final ProfileGrpcService profileGrpcService;
+    private final AvatarLifecycle avatarLifecycle;
+    private final ProfileMapper profileMapper;
+
+    @Override
+    public Mono<CreateAvatarUploadUrlResponse> createAdminAvatarUploadUrl(Mono<CreateAdminAvatarUploadUrlRequest> request) {
+        return request.flatMap(req -> GrpcRequestValidators.parseUuidOrInvalidArgument(req.getTargetAccountId(), "targetAccountId")
+                        .flatMap(target -> avatarLifecycle.initiateAsAdmin(target, req.getContentType(), req.getSizeBytes())))
+                .map(profileMapper::toCreateAvatarUploadUrlResponse)
+                .transform(GrpcExceptionHandler.withErrorHandling("createAdminAvatarUploadUrl"));
+    }
+
+    @Override
+    public Mono<Empty> confirmAdminAvatarUpload(Mono<ConfirmAdminAvatarUploadRequest> request) {
+        return request.flatMap(req -> GrpcRequestValidators.parseUuidOrInvalidArgument(req.getTargetAccountId(), "targetAccountId")
+                        .flatMap(target -> avatarLifecycle.confirmAsAdmin(target, req.getObjectKey(),
+                                req.getFileName(), req.getContentType())))
+                .thenReturn(Empty.getDefaultInstance())
+                .transform(GrpcExceptionHandler.withErrorHandling("confirmAdminAvatarUpload"));
+    }
 
     @Override
     public Mono<ru.taska.api.auth.profile.v1.UpdateMyProfileResponse> updateMyProfile(

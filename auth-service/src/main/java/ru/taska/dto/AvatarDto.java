@@ -14,6 +14,7 @@ public class AvatarDto {
     UUID id;
     UUID userId;
     String objectKey;
+    String objectVersion;
     String fileName;
     String contentType;
     Long sizeBytes;

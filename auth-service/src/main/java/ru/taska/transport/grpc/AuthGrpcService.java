@@ -23,6 +23,8 @@ import validator.GrpcRequestValidators;
 public class AuthGrpcService {
 
     private final AuthService authService;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ru.taska.security.oauth.AdminGrantAuthority adminGrants;
     private final ru.taska.security.oauth.OAuthTokenService oauthTokens;
 
     public Mono<ru.taska.api.auth.v1.PreviewInvitationResponse> previewInvitation(
@@ -136,6 +138,11 @@ public class AuthGrpcService {
                         if (token.startsWith("tsk_") && !body.getAllowPersonalToken())
                             return Mono.error(new ru.taska.exception.DomainException(ru.taska.exception.DomainStatus.UNAUTHENTICATED,
                                     "This client does not support personal access tokens"));
+                        if (body.getMcpAdminPat() && body.getAllowPersonalToken() &&
+                                token.startsWith("tsk_pat_") && adminGrants != null) {
+                            return adminGrants.mcpPat(token)
+                                    .switchIfEmpty(Mono.defer(() -> authService.validateAccessToken(token)));
+                        }
                         return authService.validateAccessToken(token);
                     });
         }).map(user -> ValidateAccessTokenResponse.newBuilder().setUserContext(user).build());

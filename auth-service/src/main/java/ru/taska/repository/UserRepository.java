@@ -20,6 +20,17 @@ public interface UserRepository extends ReactiveCrudRepository<User, UUID> {
     @Query("SELECT * FROM taska.users WHERE lower(btrim(email)) = lower(btrim(:email))")
     Mono<User> findByEmail(String email);
 
+    @Modifying
+    @Query("""
+            UPDATE taska.users u SET free_verified_contact_version=u.contact_version
+              FROM taska.invite_tokens t
+             WHERE u.id=:userId AND t.user_id=u.id AND t.token_hash=:tokenHash AND t.used_at IS NOT NULL
+               AND t.free_issued_contact_version=u.contact_version AND u.global_role='USER'
+               AND u.created_via='SIGNUP' AND u.status='ACTIVE' AND u.account_deleted_at IS NULL
+            """)
+    Mono<Integer> confirmFreeSignup(UUID userId, String tokenHash);
+
+
     @Query("SELECT * FROM taska.users WHERE lower(btrim(email)) = :email FOR UPDATE")
     Mono<User> findByCanonicalEmailForUpdate(String email);
 
@@ -33,6 +44,7 @@ public interface UserRepository extends ReactiveCrudRepository<User, UUID> {
     @Query("""
         SELECT u.id AS user_id, u.display_name, u.email,
                a.id AS avatar_id, a.user_id AS avatar_user_id, a.object_key AS avatar_object_key,
+               a.object_version AS avatar_object_version,
                a.file_name AS avatar_file_name, a.content_type AS avatar_content_type,
                a.size_bytes AS avatar_size_bytes, a.created_at AS avatar_created_at
           FROM taska.users u LEFT JOIN taska.user_avatars a ON a.user_id = u.id
@@ -72,6 +84,7 @@ public interface UserRepository extends ReactiveCrudRepository<User, UUID> {
             a.id AS avatar_id,
             a.user_id AS avatar_user_id,
             a.object_key AS avatar_object_key,
+               a.object_version AS avatar_object_version,
             a.file_name AS avatar_file_name,
             a.content_type AS avatar_content_type,
             a.size_bytes AS avatar_size_bytes,

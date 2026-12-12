@@ -7,6 +7,7 @@ import java.util.UUID;
 /**
  * Introspected authorization. The integration grant, its tenant, generation and client are all
  * present for a TAS-498 tenant-bound grant and all absent for a legacy unbound one.
+ * An explicitly administrative binding has a grant, generation and client, without a tenant.
  */
 record OAuthGrantIdentity(
     UUID subject,

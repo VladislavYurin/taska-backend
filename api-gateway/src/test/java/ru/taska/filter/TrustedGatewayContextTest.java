@@ -309,4 +309,104 @@ class TrustedGatewayContextTest {
         .block();
     verify(stub, never()).resolveGatewayCredential(any(ResolveGatewayCredentialRequest.class));
   }
+
+  @Test
+  void everyProtectedRouteChecksItsBindingAndRevocationBeforeDispatch() throws Exception {
+    Map<String, Object> contract;
+    try (var source = getClass().getResourceAsStream("/static/openapi.yml")) {
+      assertNotNull(source, "Protected route inventory requires /static/openapi.yml");
+      contract =
+          new org.yaml.snakeyaml.Yaml(
+                  new org.yaml.snakeyaml.constructor.SafeConstructor(
+                      new org.yaml.snakeyaml.LoaderOptions()))
+              .load(source);
+    }
+    var operations = new HashSet<String>();
+    var original = fixture.reply;
+    var executor = new GatewayRequestExecutor(new RequestIdProvider(), factory);
+    var routes = new EndpointAccessPolicy(contract);
+    for (var entry : ((Map<?, ?>) contract.get("paths")).entrySet()) {
+      String path =
+          entry
+              .getKey()
+              .toString()
+              .replace("{tenantId}", tenant)
+              .replace("{service}", "auth")
+              .replace("{table}", "users")
+              .replaceAll("\\{[^}]+}", UUID.randomUUID().toString());
+      for (var verb : ((Map<?, ?>) entry.getValue()).entrySet()) {
+        if (!(verb.getValue() instanceof Map<?, ?> spec)
+            || !(spec.get("security") instanceof List<?> required)
+            || required.isEmpty()) continue;
+        var id = (String) spec.get("operationId");
+        assertNotNull(id, path);
+        assertTrue(operations.add(id), id);
+        var method =
+            org.springframework.http.HttpMethod.valueOf(
+                verb.getKey().toString().toUpperCase(Locale.ROOT));
+        boolean list = method.name().equals("GET") && path.equals("/api/v1/tenants");
+        boolean platform =
+            path.startsWith("/api/v1/readonly/") || path.startsWith("/api/v1/admin/outbox/");
+        boolean global = list || platform;
+        fixture.role = platform ? GlobalRole.GLOBAL_ADMIN : GlobalRole.USER;
+        fixture.reply =
+            global
+                ? original.toBuilder()
+                    .setBinding(
+                        original.getBinding().toBuilder()
+                            .clearTenantId()
+                            .clearMembershipGeneration()
+                            .clearScopes()
+                            .addScopes(list ? "tenants:select" : "account:read")
+                            .setCredentialId(original.getBinding().getSessionId())
+                            .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL))
+                    .build()
+                : original;
+        var writes = new ArrayList<String>();
+        java.util.function.Function<String, Mono<String>> dispatch =
+            header -> {
+              var builder =
+                  MockServerHttpRequest.method(method, path)
+                      .header("Authorization", "Bearer credential-fixture");
+              if (platform) builder.header("X-Admin-Scope", "PLATFORM");
+              if (header != null) builder.header("X-Tenant-Id", header);
+              var exchange = MockServerWebExchange.from(builder);
+              assertEquals(spec.get("x-pat-scope"), routes.scope(exchange.getRequest()), id);
+              return executor.execute(
+                  exchange,
+                  platform ? EndpointSecurity.GLOBAL_ADMIN_REQUIRED : EndpointSecurity.PROTECTED,
+                  c ->
+                      VerifiedTenantContext.current()
+                          .map(
+                              bound -> {
+                                assertEquals(actor, bound.actorId(), id);
+                                assertEquals(global ? null : tenant, bound.tenantId(), id);
+                                writes.add(id);
+                                return id;
+                              }));
+            };
+        fixture.allowed = true;
+        String valid = global ? null : tenant;
+        assertEquals(id, dispatch.apply(valid).block(), id);
+        assertRejectedBeforeDispatch(dispatch.apply(UUID.randomUUID().toString()), id);
+        if (platform) {
+          fixture.role = GlobalRole.USER;
+          assertRejectedBeforeDispatch(dispatch.apply(valid), id);
+          fixture.role = GlobalRole.GLOBAL_ADMIN;
+        }
+        fixture.allowed = false;
+        assertRejectedBeforeDispatch(dispatch.apply(valid), id);
+        assertEquals(List.of(id), writes, id);
+        assertThrows(
+            IllegalStateException.class, () -> VerifiedTenantContext.current().block(), id);
+      }
+    }
+    assertTrue(
+        operations.containsAll(Set.of("getTenant", "getSubscription", "getProject", "getIssue")));
+  }
+
+  private static void assertRejectedBeforeDispatch(Mono<String> request, String id) {
+    var failure = assertThrows(io.grpc.StatusRuntimeException.class, request::block, id);
+    assertEquals(io.grpc.Status.Code.PERMISSION_DENIED, failure.getStatus().getCode(), id);
+  }
 }

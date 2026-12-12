@@ -17,13 +17,15 @@ final class InvitationExpiryWorker {
   private static final String RPC = "ru.taska.b2b.v1.TenantInvitationLifecycle/Expire";
   private record Candidate(UUID tenant, UUID invitation) {}
 
+  private final AdministrativeInviters inviters;
   private final DatabaseClient routing;
   private final TenantTransactionExecutor transactions;
   private final SeatQuotaStore seats;
   private final ObjectProvider<ManagedServiceContexts> contexts;
 
   InvitationExpiryWorker(DatabaseClient routing, TenantTransactionExecutor transactions,
-      SeatQuotaStore seats, ObjectProvider<ManagedServiceContexts> contexts) {
+      SeatQuotaStore seats, ObjectProvider<ManagedServiceContexts> contexts, AdministrativeInviters inviters) {
+    this.inviters = inviters;
     this.routing = routing;
     this.transactions = transactions;
     this.seats = seats;
@@ -51,17 +53,20 @@ final class InvitationExpiryWorker {
                   "expireTenantInvitation", candidate.tenant(), Set.of("invitation:expire"),
                   new RpcContextSecurity.Policy(true, true))
               .flatMap(verified -> RpcContextBridge.install(
-                  transactions.execute(db -> reconcile(db, candidate)), verified))
+                  inviters.current(candidate.tenant(), candidate.invitation())
+                      .flatMap(active -> transactions.execute(db -> reconcile(db, candidate, active))), verified))
               .onErrorComplete())
           .then();
     });
   }
 
-  private Mono<Void> reconcile(DatabaseClient db, Candidate candidate) {
+  private Mono<Void> reconcile(DatabaseClient db, Candidate candidate, boolean active) {
     return db.sql("SELECT lifecycle FROM taska.tenants WHERE id=:tenant FOR UPDATE")
         .bind("tenant", candidate.tenant()).map((row, metadata) -> row.get("lifecycle", String.class))
         .one()
-        .flatMap(lifecycle -> PendingInvitations.reconcile(db, candidate.tenant(), candidate.invitation())
+        .flatMap(lifecycle -> (active
+                ? PendingInvitations.reconcile(db, candidate.tenant(), candidate.invitation())
+                : PendingInvitations.revoke(db, candidate.tenant(), candidate.invitation()))
             .flatMap(closed -> closed == 0 || "DELETED".equals(lifecycle) ? Mono.empty()
                 : seats.reconcileMemberships(db, candidate.tenant())))
         .then(db.sql("""

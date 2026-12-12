@@ -19,6 +19,8 @@ public final class RegistryTestContext {
             .setAction(action)
             .setCredentialKind(kind);
     if (tenant != null) c.setTenantId(tenant.toString());
+    if ("getTenantQuotas".equals(action) && kind == CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+      c.setMembershipGeneration("1");
     if (session) c.setSessionId(UUID.randomUUID().toString());
     var wire = RequestContext.newBuilder().setContext(c).build();
     var verified =

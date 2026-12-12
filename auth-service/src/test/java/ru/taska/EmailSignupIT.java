@@ -18,12 +18,20 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import reactor.core.publisher.Mono;
+import ru.taska.util.DirectoryFixturesTest;
+import ru.taska.security.trust.GrpcTenantServiceClient;
+import ru.taska.security.tenant.VerifiedTenantContext;
+import static org.mockito.Mockito.*;
+
 import static org.assertj.core.api.Assertions.*;
 
 @TestPropertySource(properties={"taska.signup.enabled=true", "taska.signup.ip-attempts-per-hour=10", "taska.signup.cleanup-interval=1d"})
 class EmailSignupIT extends AbstractIT {
     private static final Duration WAIT=Duration.ofSeconds(20);
     @MockitoBean OutboxEventScheduler outboxScheduler;
+    @MockitoBean DirectoryMembershipAccess membership;
+    @MockitoBean GrpcTenantServiceClient tenantClient;
     @Autowired EmailSignupService signup;
     @Autowired UserRepository users;
     @Autowired InviteTokenRepository tokens;
@@ -43,17 +51,39 @@ class EmailSignupIT extends AbstractIT {
         assertThat(user.getCreatedVia()).isEqualTo(UserCreatedVia.SIGNUP);
         assertThat(user.getStatus()).isEqualTo(UserStatus.INVITED);
         assertThat(user.getGlobalRole()).isEqualTo(GlobalRole.USER);
-        assertThat(profiles.getUserDetailsByIds(List.of(user.getId())).collectList().block(WAIT)).isEmpty();
         User admin=account(UserStatus.ACTIVE, GlobalRole.GLOBAL_ADMIN);
-        assertThat(directory.search(admin.getId(), email, 0, 20).block(WAIT).getItemsList()).isEmpty();
+        // Keep the membership check positive for this actor and target. The invitation state
+        // alone must still hide the account from both projections before token consumption.
+        var tenant = UUID.randomUUID().toString();
+        var context = mock(VerifiedTenantContext.class);
+        when(context.tenantId()).thenReturn(tenant);
+        when(context.actorId()).thenReturn(admin.getId().toString());
+        when(context.scopes()).thenReturn(java.util.Set.of("read"));
+        when(membership.check(argThat(u -> u != null && admin.getId().equals(u.getId())), eq(tenant)))
+                .thenReturn(Mono.empty());
+        var ids = List.of(user.getId());
+        when(tenantClient.batchValidateMemberships(tenant, ids))
+                .thenReturn(Mono.just(DirectoryFixturesTest.allowed(UUID.fromString(tenant), ids)));
+        var verified = reactor.util.context.Context.of(VerifiedTenantContext.class, context);
+        var details = profiles.getUserDetailsByIds(List.of(user.getId())).contextWrite(verified);
+        assertThat(details.collectList().block(WAIT)).isEmpty();
+        assertThat(directory.search(admin.getId(), email, 0, 20).contextWrite(verified).block(WAIT)
+                .getItemsList()).isEmpty();
         String token=raw(user);
         assertThat(auth.previewInvitation(token).block(WAIT).kind()).isEqualTo("SIGNUP");
+        assertThat(freeProof(user)).isFalse();
         auth.setPasswordByToken("accept", token, "StrongPassword204!").block(WAIT);
         assertThat(users.findById(user.getId()).block(WAIT).getStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(freeProof(user)).isTrue();
         assertThat(auth.login(email, "StrongPassword204!").block(WAIT).getAccessToken()).isNotBlank();
-        assertThat(profiles.getUserDetailsByIds(List.of(user.getId())).collectList().block(WAIT)).hasSize(1);
+        assertThat(details.collectList().block(WAIT)).hasSize(1);
         rejected(() -> auth.previewInvitation(token).block(WAIT), DomainStatus.UNAUTHENTICATED);
     }
+    private boolean freeProof(User user) {
+        return database.sql("SELECT coalesce(contact_version=free_verified_contact_version,false) FROM taska.users WHERE id=:u")
+                .bind("u",user.getId()).map((r,m)->r.get(0,Boolean.class)).one().block(WAIT);
+    }
+
     @Test void resendHonorsCooldownRevokesOldLinkAndPreservesName() {
         String email=email();
         signup.signup(email, "First Name", ip(), "first").block(WAIT);

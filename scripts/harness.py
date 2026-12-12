@@ -237,6 +237,8 @@ def test_reports(root, reports, before):
     selectors = reports['selectors']
     found = {s: [] for s in selectors}
     required = reports.get('requiredCases', {})
+    if not set(required).issubset(selectors):
+        return {'status': 'FAIL', 'reason': 'Required case suite is missing from selectors'}
     pending = {(suite, case) for suite, cases in required.items() for case in cases}
     try:
         for p in directory.glob('TEST-*.xml'):
@@ -311,7 +313,8 @@ def docs_errors(root, m):
             if wanted not in c['argv']:
                 errors.append('IT argv/report selectors differ: ' + c['id'])
     ci = (root / '.github/workflows/pr-check.yml').read_text()
-    for binding in ('python3 scripts/harness.py check --module ${{ matrix.mod.module }}',
+    for binding in ('python3 -B scripts/harness/prepare_maven.py',
+                    'python3 scripts/harness.py check --module ${{ matrix.mod.module }}',
                     'python3 scripts/harness.py check --group config',
                     'python3 scripts/harness.py check --group harness',
                     "['modules']"):

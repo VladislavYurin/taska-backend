@@ -27,7 +27,7 @@ class ReadSchemaExportTest {
     assertThat(actual)
         .as("OpenAPI changed: explicitly review and re-export MCP read schemas")
         .isEqualTo(saved);
-    assertThat(actual).hasSize(10);
+    assertThat(actual).hasSize(11);
     actual
         .properties()
         .forEach(

@@ -90,6 +90,65 @@ public class ManagedAccountDeletionDependencies implements AccountDeletionDepend
         });
   }
 
+  @Override
+  public Mono<AccountCleanupResult> advance(UUID user, UUID operation, UUID acknowledged) {
+    return Mono.defer(
+        () -> {
+          var r = reads();
+          return r.service(
+              "ACCOUNT_SECURITY",
+              "tenant-service",
+              AccountOffboardingServiceGrpc.getAdvanceCleanupMethod().getFullMethodName(),
+              "advanceAccountCleanup",
+              null,
+              Set.of("account-security:offboard"),
+              true,
+              c -> {
+                var q =
+                    AccountCleanupRequest.newBuilder()
+                        .setContext(c)
+                        .setUserId(user.toString())
+                        .setOperationId(operation.toString());
+                if (acknowledged != null) q.setAcknowledgedTenantId(acknowledged.toString());
+                return q.build();
+              },
+              (q, a) ->
+                  ReactorAccountOffboardingServiceGrpc.newReactorStub(r.channel("tenant-service"))
+                      .withDeadlineAfter(4, TimeUnit.SECONDS)
+                      .withInterceptors(a)
+                      .advanceCleanup(q));
+        });
+  }
+
+  @Override
+  public Mono<Void> clearAssignments(UUID user, UUID operation, UUID tenant) {
+    return Mono.defer(
+        () -> {
+          var r = reads();
+          return r.service(
+                  "ACCOUNT_SECURITY",
+                  "issue-service",
+                  AssignmentCleanupServiceGrpc.getClearAssignmentsMethod().getFullMethodName(),
+                  "clearAccountAssignments",
+                  tenant,
+                  Set.of("account-security:offboard"),
+                  true,
+                  c ->
+                      AccountCleanupRequest.newBuilder()
+                          .setContext(c)
+                          .setUserId(user.toString())
+                          .setOperationId(operation.toString())
+                          .build(),
+                  (q, a) ->
+                      ReactorAssignmentCleanupServiceGrpc.newReactorStub(r.channel("issue-service"))
+                          .withDeadlineAfter(4, TimeUnit.SECONDS)
+                          .withInterceptors(a)
+                          .clearAssignments(q))
+              .switchIfEmpty(Mono.error(EmailChangeStore.error("DEPENDENCY_UNAVAILABLE")))
+              .then();
+        });
+  }
+
   public Mono<AccountDeletionChannels> channels(UUID user) {
     return Mono.defer(
         () -> {

@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.UUID;
 import mapper.GrpcErrorDetails;
 import org.junit.jupiter.api.Test;
+import ru.taska.api.auth.profile.v1.ConfirmAdminAvatarUploadRequest;
+import ru.taska.api.auth.profile.v1.CreateAdminAvatarUploadUrlRequest;
 import ru.taska.api.auth.profile.v1.GetUserProfileRequest;
 import ru.taska.api.auth.profile.v1.GetUserProfileRequestBody;
 import ru.taska.api.auth.profile.v1.ProfileServiceGrpc;
@@ -59,5 +61,49 @@ class ProfileMessageClaimsTest {
     assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(
         write.toBuilder().setActorUserId(UUID.randomUUID().toString()).build(),rpc,
         context(CredentialKind.CREDENTIAL_KIND_WEB_TENANT,"updateMyProfile","write")));
+  }
+
+  @Test
+  void adminAvatarRequiresGlobalWebCredentialAndBindsTheActorSeparatelyFromTheTarget() {
+    String target = UUID.randomUUID().toString();
+    String session = UUID.randomUUID().toString();
+    var create = CreateAdminAvatarUploadUrlRequest.newBuilder()
+        .setHeader(header).setActorUserId(actor).setTargetAccountId(target).build();
+    var confirm = ConfirmAdminAvatarUploadRequest.newBuilder()
+        .setHeader(header).setActorUserId(actor).setTargetAccountId(target).build();
+    String createRpc = ProfileServiceGrpc.getCreateAdminAvatarUploadUrlMethod().getFullMethodName();
+    String confirmRpc = ProfileServiceGrpc.getConfirmAdminAvatarUploadMethod().getFullMethodName();
+    var createContext = context(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL, "createAdminAvatarUploadUrl", "account:write")
+        .toBuilder();
+    createContext.getContextBuilder().setSessionId(session).setCredentialId(session);
+    var confirmContext = createContext.clone();
+    confirmContext.getContextBuilder().setAction("confirmAdminAvatarUpload");
+    assertDoesNotThrow(() -> RpcMessageClaims.validate(create, createRpc, createContext.build()));
+    assertDoesNotThrow(() -> RpcMessageClaims.validate(confirm, confirmRpc, confirmContext.build()));
+    assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(
+        confirm.toBuilder().setActorUserId(target).build(), confirmRpc, confirmContext.build()));
+    for (String extra : List.of("tenants:select", "account:read", "account:write")) {
+      var wide = createContext.clone();
+      wide.getContextBuilder().addScopes(extra);
+      assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(create, createRpc, wide.build()));
+      wide.getContextBuilder().setAction("confirmAdminAvatarUpload");
+      assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(confirm, confirmRpc, wide.build()));
+    }
+    var integrationClaims = confirmContext.clone();
+    integrationClaims.getContextBuilder().setManageGlobalAccounts(true);
+    assertThrows(StatusRuntimeException.class,
+        () -> RpcMessageClaims.validate(confirm, confirmRpc, integrationClaims.build()));
+
+    for (var kind : List.of(CredentialKind.CREDENTIAL_KIND_WEB_TENANT, CredentialKind.CREDENTIAL_KIND_USER_PAT,
+        CredentialKind.CREDENTIAL_KIND_USER_OAUTH, CredentialKind.CREDENTIAL_KIND_ADMIN_PAT,
+        CredentialKind.CREDENTIAL_KIND_ADMIN_OAUTH)) {
+      var wrongCredential = createContext.clone();
+      wrongCredential.getContextBuilder().setCredentialKind(kind);
+      assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(create, createRpc, wrongCredential.build()));
+      wrongCredential.getContextBuilder().setAction("confirmAdminAvatarUpload");
+      assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(confirm, confirmRpc, wrongCredential.build()));
+    }
+    confirmContext.getContextBuilder().setScopes(0, "account:read");
+    assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(confirm, confirmRpc, confirmContext.build()));
   }
 }

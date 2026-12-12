@@ -39,7 +39,14 @@ final class PendingInvitations {
   }
 
   static Mono<Long> revokeForInviter(DatabaseClient db, UUID tenant, UUID inviter) {
-    return count(db.sql(CLOSE.formatted("i.inviter_id=:target"))
+    return count(db.sql(CLOSE.formatted("i.inviter_id=:target AND NOT i.administrative_inviter"))
+        .bind("tenant", tenant).bind("target", inviter));
+  }
+
+  // Closing an account invalidates every invitation, including those issued without membership.
+  static Mono<Long> revokeForClosedAccount(DatabaseClient db, UUID tenant, UUID inviter) {
+    return count(db.sql(CLOSE.formatted(
+            "i.inviter_id=:target AND taska.account_admission_closed(i.inviter_id)"))
         .bind("tenant", tenant).bind("target", inviter));
   }
 
@@ -56,10 +63,10 @@ final class PendingInvitations {
   private static String unavailable() {
     return """
         (i.expires_at<=clock_timestamp()
-            OR taska.account_admission_closed(i.inviter_id) OR NOT EXISTS (
+            OR taska.account_admission_closed(i.inviter_id) OR (NOT i.administrative_inviter AND NOT EXISTS (
               SELECT 1 FROM taska.tenant_memberships m WHERE m.tenant_id=i.tenant_id
                 AND m.user_id=i.inviter_id AND m.status='ACTIVE' AND m.role='TENANT_ADMIN'
-                AND m.version=i.inviter_version))
+                AND m.version=i.inviter_version)))
         """;
   }
 

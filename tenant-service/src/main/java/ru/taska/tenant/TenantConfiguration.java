@@ -80,21 +80,32 @@ public class TenantConfiguration {
 
   @Bean
   @ConditionalOnMissingBean
-  FreeEligibilityDependencies.IdentityAuthority freeIdentityAuthority() {
+  FreeEligibilityDependencies.IdentityAuthority freeIdentityAuthority(
+       org.springframework.r2dbc.core.DatabaseClient db, ObjectProvider<ru.taska.capability.ManagedDomainReads> sources,
+       @org.springframework.beans.factory.annotation.Value("${taska.free.enabled:false}") boolean enabled) {
+    if(enabled) return actor -> NativeFreeProviders.confirmed(db, sources.getIfAvailable(), actor);
     return actor ->
         Mono.error(TenantRegistryService.fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
   }
 
   @Bean
   @ConditionalOnMissingBean
-  FreeEligibilityDependencies.PurposeAuthority freePurposeAuthority() {
+  FreeEligibilityDependencies.PurposeAuthority freePurposeAuthority(
+       @org.springframework.beans.factory.annotation.Value("${taska.free.enabled:false}") boolean enabled,
+       @org.springframework.beans.factory.annotation.Value("${taska.free.assessment-file:}") String file) {
+    if(enabled) return () -> NativeFreeProviders.assessment(file,Clock.systemUTC());
     return () ->
         Mono.error(TenantRegistryService.fail(DomainStatus.UNAVAILABLE, "POLICY_NOT_CONFIGURED"));
   }
 
   @Bean
   @ConditionalOnMissingBean
-  FreeEligibilityDependencies.HmacAuthority freeHmacAuthority() {
+  FreeEligibilityDependencies.HmacAuthority freeHmacAuthority(
+       @org.springframework.beans.factory.annotation.Value("${taska.free.enabled:false}") boolean enabled,
+       @org.springframework.beans.factory.annotation.Value("${taska.free.active-version:0}") int active,
+       @org.springframework.beans.factory.annotation.Value("${taska.free.matching-versions:}") String matching,
+       @org.springframework.beans.factory.annotation.Value("${taska.free.pin-file:}") String pin) {
+    if(enabled) return new FreeHsm(active, matching, pin);
     return new FreeEligibilityDependencies.HmacAuthority() {
       public Mono<FreeEligibilityDependencies.KeySet> keys() {
         return Mono.error(
@@ -117,7 +128,10 @@ public class TenantConfiguration {
 
   @Bean
   @ConditionalOnMissingBean
-  FreeEligibilityDependencies.CreationPlans freeCreationPlans() {
+  FreeEligibilityDependencies.CreationPlans freeCreationPlans(
+       ObjectProvider<ru.taska.capability.ManagedDomainReads> sources,
+       @org.springframework.beans.factory.annotation.Value("${taska.free.enabled:false}") boolean enabled) {
+    if(enabled) return () -> NativeFreeProviders.published(sources.getIfAvailable());
     return () ->
         Mono.error(TenantRegistryService.fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
   }
@@ -160,14 +174,15 @@ public class TenantConfiguration {
       TenantTransactionExecutor transactions,
       PublishedPlans plans,
       FreeAdmission admission,
-      TenantListService tenantLists) {
+      TenantListService tenantLists,
+      ru.taska.entitlement.EntitlementProjection.Source billing) {
     return new TenantRegistryService(
         transactions,
         plans,
         admission,
         Clock.systemUTC(),
         db -> PlatformFlags.duration(db, "UNPAID_CREATION_WINDOW_SECONDS"),
-        tenantLists);
+        tenantLists, billing);
   }
 
   @Bean
@@ -550,9 +565,10 @@ public class TenantConfiguration {
       ObjectProvider<ru.taska.capability.ManagedDomainReads> reads,
       MembershipCursor cursor,
       InvitationTokens tokens,
+      AdministrativeInviters inviters,
       jakarta.validation.Validator validator) {
     return new TenantInvitations(transactions, seats, new GrpcInvitationSources(reads),
-        cursor, tokens, validator, Clock.systemUTC());
+        cursor, tokens, validator, Clock.systemUTC(), inviters);
   }
 
   @Bean
@@ -590,6 +606,10 @@ public class TenantConfiguration {
       return new TenantServerInterceptor(
           security,
           Map.ofEntries(
+              Map.entry(ru.taska.api.b2b.v1.TenantCleanupAuthorityGrpc.getInspectMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,false)),
+              Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getGetTenantExportMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,false)),
+              Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getCreateTenantExportMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true)),
+              Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getDownloadTenantExportMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,false)),
               Map.entry(
                   ru.taska.api.b2b.v1.PlanTermsOwnerServiceGrpc.getGetOwnerMethod()
                       .getFullMethodName(),
@@ -598,6 +618,8 @@ public class TenantConfiguration {
                   ru.taska.api.b2b.v1.ContentQuotaServiceGrpc.getGetContentStorageQuotaMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),
+              java.util.Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getCreateTenantDeletionChallengeMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true)),
+              java.util.Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getDeleteTenantMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true)),
               java.util.Map.entry(
                   ru.taska.api.b2b.v1.TenantServiceGrpc.getTransferTenantOwnershipMethod()
                       .getFullMethodName(),
@@ -722,6 +744,12 @@ public class TenantConfiguration {
                   TenantServiceGrpc.getRenameTenantMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
               java.util.Map.entry(
+                  ru.taska.api.b2b.v1.AccountOffboardingServiceGrpc.getAdvanceCleanupMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              java.util.Map.entry(
+                  ru.taska.api.b2b.v1.RetentionControlServiceGrpc.getProcessMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              java.util.Map.entry(
                   ru.taska.api.b2b.v1.AccountOffboardingServiceGrpc.getPrerequisitesMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(false, false)),
@@ -745,6 +773,9 @@ public class TenantConfiguration {
               java.util.Map.entry(
                   ru.taska.api.b2b.v1.TenantInvitationAccessServiceGrpc.getAcceptMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
+              java.util.Map.entry(
+                  TenantServiceGrpc.getListTenantActivityMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
               java.util.Map.entry(
                   TenantServiceGrpc.getListTenantInvitationsMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),

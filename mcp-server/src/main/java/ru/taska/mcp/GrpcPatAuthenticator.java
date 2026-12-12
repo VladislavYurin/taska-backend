@@ -14,7 +14,15 @@ import ru.taska.api.common.v1.Header;
 @Configuration
 public class GrpcPatAuthenticator {
   @Bean(destroyMethod = "shutdownNow")
-  ManagedChannel authChannel(McpProperties properties) {
+  ManagedChannel authChannel(McpProperties properties, org.springframework.core.env.Environment env) {
+    if (env.getProperty("taska.rpc.context.enabled", Boolean.class, false)) {
+      return new ru.taska.security.tenant.FileMtlsRpcChannels(
+              java.nio.file.Path.of(env.getRequiredProperty("taska.rpc.tls.ca-certificate")),
+              java.nio.file.Path.of(env.getRequiredProperty("taska.rpc.tls.certificate")),
+              java.nio.file.Path.of(env.getRequiredProperty("taska.rpc.tls.private-key")),
+              env.getProperty("DEPLOY_ENVIRONMENT", "local"))
+          .create(properties.auth().host(), properties.auth().port(), "auth-service");
+    }
     return ManagedChannelBuilder.forAddress(properties.auth().host(), properties.auth().port())
         .usePlaintext()
         .build();
@@ -32,7 +40,8 @@ public class GrpcPatAuthenticator {
                     .setBody(
                         ValidateAccessTokenRequestBody.newBuilder()
                             .setAccessToken(token)
-                            .setAllowPersonalToken(true))
+                            .setAllowPersonalToken(true)
+                            .setMcpAdminPat(true))
                     .build())
             .map(ValidateAccessTokenResponse::getUserContext);
   }

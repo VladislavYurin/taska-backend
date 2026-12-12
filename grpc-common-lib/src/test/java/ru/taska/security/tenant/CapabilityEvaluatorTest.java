@@ -355,6 +355,28 @@ class CapabilityEvaluatorTest {
   }
 
   @Test
+  void releaseGateRevocationDeniesExistingDownloadsAndCannotExpandAdminRead() {
+    allowed(Action.ATTACHMENT_READ);
+    facts.credentialActive = false;
+    denied(Action.ATTACHMENT_READ, ERROR_CODE_TOKEN_REVOKED);
+    denied(Action.EXPORT_DOWNLOAD, ERROR_CODE_TOKEN_REVOKED);
+    facts.credentialActive = true;
+    facts.globalAdmin = true;
+    facts.webMfa = false;
+    denied(ADMIN_GRANT_ISSUE_EXPAND, ERROR_CODE_MFA_REQUIRED);
+    assertTrue(facts.grant == null);
+    facts.webMfa = true;
+    admin(AdminGrant.LevelValue.LEVEL_READ, false, false);
+    var original = facts.grant;
+    allowed(ISSUE_READ);
+    denied(ISSUE_UPDATE, ERROR_CODE_ADMIN_SCOPE_DENIED);
+    denied(Action.ATTACHMENT_DELETE, ERROR_CODE_ADMIN_SCOPE_DENIED);
+    denied(EXPORT_CREATE, ERROR_CODE_ADMIN_SCOPE_DENIED);
+    assertEquals(original, facts.grant);
+    allowed(ISSUE_READ);
+  }
+
+  @Test
   void forgedOrRevokedGlobalRoleAndUserPatNeverAcquireAdminBypass() {
     admin(AdminGrant.LevelValue.LEVEL_MODIFY, false, false);
     facts.globalAdmin = false;
@@ -442,6 +464,32 @@ class CapabilityEvaluatorTest {
     allowed(ISSUE_READ);
     target = new Target(UUID.randomUUID(), PROJECT, RESOURCE, null);
     denied(ISSUE_READ, ERROR_CODE_TENANT_MISMATCH);
+  }
+
+  @Test
+  void directorySurvivesClosedContentButNotPendingPaymentOrForeignTenant() {
+    for (boolean read : List.of(false, true)) {
+      facts.flags.put(Flag.READ_WHILE_RESTRICTED, read);
+      facts.restrictions = Set.of(RESTRICTION_CODE_OWNER_PAUSE);
+      allowed(Action.TENANT_RESUME);
+      allowed(Action.MEMBERSHIP_READ);
+      for (var reason : List.of(RESTRICTION_CODE_PLATFORM_BLOCK, RESTRICTION_CODE_PAYMENT_DISPUTE)) {
+        facts.restrictions = Set.of(RESTRICTION_CODE_OWNER_PAUSE, reason);
+        allowed(Action.MEMBERSHIP_READ);
+        denied(Action.TENANT_RESUME, ERROR_CODE_READ_ONLY);
+        denied(Action.TENANT_PAUSE, ERROR_CODE_READ_ONLY);
+        if (read) allowed(NOTIFICATION_READ);
+        else denied(NOTIFICATION_READ, ERROR_CODE_READ_ONLY);
+      }
+    }
+    facts.restrictions = Set.of(RestrictionCode.RESTRICTION_CODE_PENDING_FIRST_PAYMENT);
+    denied(Action.MEMBERSHIP_READ, ERROR_CODE_READ_ONLY);
+    facts.restrictions = Set.of(RESTRICTION_CODE_OWNER_PAUSE);
+    facts.owner = false;
+    facts.tenantAdmin = false;
+    allowed(Action.MEMBERSHIP_READ);
+    target = new Target(UUID.randomUUID(), null, null, null);
+    denied(Action.MEMBERSHIP_READ, ERROR_CODE_TENANT_MISMATCH);
   }
 
   @Test

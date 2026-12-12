@@ -60,7 +60,7 @@ class UserProfileControllerTest {
     private static final String FILE_NAME = "avatar.png";
     private static final String CONTENT_TYPE = "image/png";
     private static final long SIZE_BYTES = 120000;
-    private static final long MAX_SIZE_BYTES = 2097152; // storage.max-file-size-bytes в auth-service
+    private static final long MAX_SIZE_BYTES = 2_000_000;
     private static final long EXPIRES_IN = 300;
     private static final String UPLOAD_URL = "https://s3.example.com/upload?X-Amz-Algorithm=...";
     private static final String DOWNLOAD_URL = "https://s3.example.com/download?X-Amz-Algorithm=...";
@@ -87,6 +87,28 @@ class UserProfileControllerTest {
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(contextFactory, "nodeId", "gateway-test-node");
+    }
+
+    @Test
+    void avatarMutationsRejectPatAndDelegatedOauthBeforeCallingProfileService() {
+        for (var kind : java.util.List.of(ru.taska.domain.GatewayTokenKind.PAT,
+                ru.taska.domain.GatewayTokenKind.DELEGATION)) {
+            mockAuthenticatedUser();
+            Mockito.when(contextMapper.mapToGatewayUserContext(Mockito.any(UserContext.class)))
+                    .thenReturn(GatewayUserContext.builder().userId(USER_ID).email("test@example.com")
+                            .displayName("Name").status(GatewayUserStatus.ACTIVE).globalRole(GlobalRole.USER)
+                            .tokenKind(kind).scopes(java.util.List.of("read", "write")).build());
+            for (String operation : java.util.List.of("upload-url", "confirm")) {
+                webTestClient.post().uri("/api/v1/users/me/avatar/" + operation)
+                        .header(HttpHeaders.AUTHORIZATION, TOKEN).contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue("{}").exchange().expectStatus().isForbidden().expectBody()
+                        .jsonPath("$.details.reason").isEqualTo("SESSION_REQUIRED");
+            }
+            webTestClient.delete().uri("/api/v1/users/me/avatar").header(HttpHeaders.AUTHORIZATION, TOKEN)
+                    .exchange().expectStatus().isForbidden().expectBody()
+                    .jsonPath("$.details.reason").isEqualTo("SESSION_REQUIRED");
+            Mockito.verifyNoInteractions(grpcClient, userService);
+        }
     }
 
     @Test
@@ -280,7 +302,37 @@ class UserProfileControllerTest {
                 .expectStatus().isBadRequest()
                 .expectHeader().exists("X-Request-Id")
                 .expectBody()
-                .jsonPath("$.code").isEqualTo("INVALID_ARGUMENT");
+                .jsonPath("$.code").isEqualTo("INVALID_ARGUMENT")
+                .jsonPath("$.details.reason").isEqualTo("AVATAR_SIZE_INVALID")
+                .jsonPath("$.details.maxSizeBytes").isEqualTo("2000000");
+    }
+
+    @Test
+    @DisplayName("createAvatarUploadUrl: отсутствующий размер и ошибка чтения JSON различаются")
+    void createAvatarUploadUrlDistinguishesMissingSizeAndUnreadableValue() {
+        mockAuthenticatedUser();
+        Mockito.when(grpcClient.createAvatarUploadUrl(Mockito.any(), Mockito.any(GatewayContext.class)))
+                .thenAnswer(invocation -> {
+                    Mono<CreateAvatarUploadUrlRequestDto> body = invocation.getArgument(0);
+                    return body.map(dto -> new CreateAvatarUploadUrlResponseDto());
+                });
+
+        webTestClient.post().uri("/api/v1/users/me/avatar/upload-url")
+                .header(HttpHeaders.AUTHORIZATION, TOKEN).contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {"fileName":"avatar.png","contentType":"image/png"}
+                        """)
+                .exchange().expectStatus().isBadRequest().expectBody()
+                .jsonPath("$.details.reason").isEqualTo("AVATAR_SIZE_INVALID");
+
+        webTestClient.post().uri("/api/v1/users/me/avatar/upload-url")
+                .header(HttpHeaders.AUTHORIZATION, TOKEN).contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {"fileName":"avatar.png","contentType":"image/png","sizeBytes":"unknown"}
+                        """)
+                .exchange().expectStatus().isBadRequest().expectBody()
+                .jsonPath("$.code").isEqualTo("INVALID_ARGUMENT")
+                .jsonPath("$.details.reason").doesNotExist();
     }
 
     @Test

@@ -100,7 +100,7 @@ final class OAuthProtocolGuard extends OncePerRequestFilter {
         }
         String[] scopes = request.getParameterValues("scope");
         if (scopes != null && scopes.length > 0 && (!java.util.Arrays.asList(scopes).contains("read")
-            || java.util.Arrays.stream(scopes).anyMatch(scope -> !java.util.Set.of("read", "write", "offline_access").contains(scope)))) {
+            || java.util.Arrays.stream(scopes).anyMatch(scope -> !java.util.Set.of("read", "write", "accounts:manage", "offline_access").contains(scope)))) {
           browserError(request, response, 400, "invalid_scope");
           return;
         }

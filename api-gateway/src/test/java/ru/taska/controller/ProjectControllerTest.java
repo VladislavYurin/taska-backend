@@ -517,6 +517,16 @@ public class ProjectControllerTest {
     // ========== LIST PROJECTS ==========
 
     @Test
+    void includeArchivedReachesTheProjectClient() {
+        mockAuthenticatedUser();
+        Mockito.when(projectClient.listMyProjects(Mockito.any(), Mockito.eq(true)))
+                .thenReturn(Mono.just(new ListMyProjectResponseDto()));
+        webTestClient.get().uri("/api/v1/projects?includeArchived=true")
+                .header(HttpHeaders.AUTHORIZATION, TOKEN).exchange().expectStatus().isOk();
+        Mockito.verify(projectClient).listMyProjects(Mockito.any(), Mockito.eq(true));
+    }
+
+    @Test
     @DisplayName("Должен вернуть список проектов с кодом 200 OK")
     void listMyProjects_shouldReturn200OK() {
         // given

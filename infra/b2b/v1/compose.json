@@ -1,0 +1,73 @@
+{
+  "name": "taska-b2b",
+  "services": {
+    "tenant-service": {
+      "image": "${TENANT_IMAGE:?required}",
+      "read_only": true,
+      "tmpfs": [
+        "/tmp"
+      ],
+      "networks": [
+        "private"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "volumes": [
+        "${TENANT_IDENTITY_DIR:?required}:/run/identity:ro",
+        "${TENANT_SECRET_DIR:?required}:/run/secrets:ro",
+        "${RPC_TRUST_DIR:?required}:/run/trust:ro"
+      ],
+      "environment": {
+        "TENANT_SERVER_PORT": "8080",
+        "TENANT_GRPC_SERVER_PORT": "9090",
+        "TENANT_SPRING_LIQUIBASE_URL": "jdbc:postgresql://tenant-db:5432/tenant_db?sslmode=verify-full",
+        "TENANT_SPRING_LIQUIBASE_USERNAME": "taska_tenant_deployer",
+        "TENANT_SPRING_R2DBC_URL": "r2dbc:postgresql://tenant-db:5432/tenant_db?sslMode=VERIFY_FULL",
+        "TENANT_SPRING_R2DBC_USERNAME": "taska_tenant_app",
+        "SPRING_CONFIG_IMPORT": "configtree:/run/secrets/",
+        "SPRING_APPLICATION_JSON": "{\"logging.level.root\":\"INFO\",\"spring.codec.log-request-details\":\"false\",\"spring.grpc.server.ssl.bundle\":\"rpc\",\"spring.grpc.server.ssl.client-auth\":\"REQUIRE\",\"spring.grpc.server.ssl.enabled\":\"true\",\"spring.grpc.server.ssl.secure\":\"true\",\"spring.ssl.bundle.pem.rpc.keystore.certificate\":\"file:/run/identity/tls.crt\",\"spring.ssl.bundle.pem.rpc.keystore.private-key\":\"file:/run/identity/tls.key\",\"spring.ssl.bundle.pem.rpc.truststore.certificate\":\"file:/run/identity/ca.crt\",\"taska.rpc.context.enabled\":\"true\",\"taska.rpc.tls.ca-certificate\":\"/run/identity/ca.crt\",\"taska.rpc.tls.certificate\":\"/run/identity/tls.crt\",\"taska.rpc.tls.private-key\":\"/run/identity/tls.key\",\"taska.rpc.trust.auth-host\":\"auth-service\",\"taska.rpc.trust.auth-port\":\"9090\",\"taska.rpc.trust.signing-key\":\"/run/identity/active.signing.json\",\"taska.rpc.trust.snapshot\":\"/run/trust/trust.json\",\"taska.rpc.trust.tenant-host\":\"tenant-service\",\"taska.rpc.trust.tenant-port\":\"9090\"}"
+      }
+    },
+    "billing-service": {
+      "image": "${BILLING_IMAGE:?required}",
+      "read_only": true,
+      "tmpfs": [
+        "/tmp"
+      ],
+      "networks": [
+        "private"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "volumes": [
+        "${BILLING_IDENTITY_DIR:?required}:/run/identity:ro",
+        "${BILLING_SECRET_DIR:?required}:/run/secrets:ro",
+        "${RPC_TRUST_DIR:?required}:/run/trust:ro"
+      ],
+      "environment": {
+        "BILLING_SERVER_PORT": "8080",
+        "BILLING_GRPC_SERVER_PORT": "9090",
+        "BILLING_SPRING_LIQUIBASE_URL": "jdbc:postgresql://billing-db:5432/billing_db?sslmode=verify-full",
+        "BILLING_SPRING_LIQUIBASE_USERNAME": "taska_billing_deployer",
+        "BILLING_SPRING_R2DBC_URL": "r2dbc:postgresql://billing-db:5432/billing_db?sslMode=VERIFY_FULL",
+        "BILLING_SPRING_R2DBC_USERNAME": "taska_billing_app",
+        "SPRING_CONFIG_IMPORT": "configtree:/run/secrets/",
+        "SPRING_APPLICATION_JSON": "{\"logging.level.root\":\"INFO\",\"spring.codec.log-request-details\":\"false\",\"spring.grpc.server.ssl.bundle\":\"rpc\",\"spring.grpc.server.ssl.client-auth\":\"REQUIRE\",\"spring.grpc.server.ssl.enabled\":\"true\",\"spring.grpc.server.ssl.secure\":\"true\",\"spring.ssl.bundle.pem.rpc.keystore.certificate\":\"file:/run/identity/tls.crt\",\"spring.ssl.bundle.pem.rpc.keystore.private-key\":\"file:/run/identity/tls.key\",\"spring.ssl.bundle.pem.rpc.truststore.certificate\":\"file:/run/identity/ca.crt\",\"taska.rpc.context.enabled\":\"true\",\"taska.rpc.tls.ca-certificate\":\"/run/identity/ca.crt\",\"taska.rpc.tls.certificate\":\"/run/identity/tls.crt\",\"taska.rpc.tls.private-key\":\"/run/identity/tls.key\",\"taska.rpc.trust.auth-host\":\"auth-service\",\"taska.rpc.trust.auth-port\":\"9090\",\"taska.rpc.trust.signing-key\":\"/run/identity/active.signing.json\",\"taska.rpc.trust.snapshot\":\"/run/trust/trust.json\",\"taska.rpc.trust.tenant-host\":\"tenant-service\",\"taska.rpc.trust.tenant-port\":\"9090\"}"
+      }
+    }
+  },
+  "networks": {
+    "private": {
+      "external": true,
+      "name": "${TASKA_PRIVATE_NETWORK:?required}"
+    }
+  }
+}

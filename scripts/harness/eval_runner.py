@@ -180,6 +180,7 @@ class Evaluator:
             ci = (self.root / '.github/workflows/pr-check.yml').read_text()
             commands = ci_run_commands(ci)
             required_routes = {'python3 scripts/harness.py docs-check',
+                'python3 -B scripts/harness/prepare_maven.py',
                 'python3 scripts/harness.py check --group harness',
                 'python3 scripts/harness.py check --group config',
                 'python3 scripts/harness.py check --module ${{ matrix.mod.module }}'}

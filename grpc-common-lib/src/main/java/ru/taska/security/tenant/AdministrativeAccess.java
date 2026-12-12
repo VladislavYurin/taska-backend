@@ -19,8 +19,15 @@ public final class AdministrativeAccess {
           "TENANT");
 
   public static boolean readOnlyTarget(String action) {
-    return Set.of("getTenant", "getProjectDeletion", "listSubscriptionPeriods", "listInvoices", "getInvoice", "getBillingProfile", "getRefund", "listRefunds", "listDisputes", "downloadInvoiceDocument")
+    return Set.of("getTenant", "getProjectDeletion", "listSubscriptionPeriods", "listInvoices",
+            "getInvoice", "getBillingProfile", "getRefund", "listRefunds", "listDisputes",
+            "downloadInvoiceDocument", "getTenantExport", "downloadTenantExport")
         .contains(action);
+  }
+
+  /** For verified tenant operations only. Never substitutes for an MFA-required web session. */
+  public static boolean selectedTarget(TrustedTenantContext c) {
+    return selectedWeb(c) || AdminIntegrationAccess.tenant(c);
   }
 
   public static boolean selectedWeb(TrustedTenantContext c) {
@@ -92,7 +99,11 @@ public final class AdministrativeAccess {
             java.util.Map.entry("BillingService/GetEntitlement", "getEntitlement"),
             java.util.Map.entry(
                 "ProjectQuotaReadService/GetProjectTaskQuota", "getProjectTaskQuota"),
+            java.util.Map.entry("TenantService/ListTenantActivity", "listTenantActivity"),
             java.util.Map.entry("TenantService/ListTenantMembers", "listTenantMembers"),
+            java.util.Map.entry("TenantService/CreateTenantExport", "createTenantExport"),
+            java.util.Map.entry("TenantService/GetTenantExport", "getTenantExport"),
+            java.util.Map.entry("TenantService/DownloadTenantExport", "downloadTenantExport"),
             java.util.Map.entry("TenantService/CreateTenantInvitation", "createTenantInvitation"),
             java.util.Map.entry("TenantService/ListTenantInvitations", "listTenantInvitations"),
             java.util.Map.entry("TenantService/SetTenantMemberRole", "setTenantMemberRole"),
@@ -136,6 +147,7 @@ public final class AdministrativeAccess {
             "ReleaseQuota",
             "ReleaseStorageUsage",
             "CancelTenantCreation",
+            "CreateTenantExport",
             "CreateTenantInvitation",
             "SetTenantMemberRole",
             "SetTenantMemberState",
