@@ -134,6 +134,24 @@ public final class GatewayCredentialResolver {
     return resolve(secret, null, null);
   }
 
+  /** MCP admission facts only. The gateway reauthenticates the original PAT on every tool call. */
+  public Mono<UserContext> mcpTenantPat(String secret) {
+    if (tokens == null) return Mono.error(rejected());
+    return tokens.authenticate(secret)
+        .filter(b -> b.scopes().equals(List.of("read")) || b.scopes().equals(List.of("read", "write")))
+        .flatMap(b -> membership(b.tenantId(), b.userId(), null)
+            .map(generation -> UserContext.newBuilder()
+                .setUserId(b.userId().toString())
+                .setStatus(UserStatus.USER_STATUS_ACTIVE)
+                .setTokenKind(AccessTokenKind.ACCESS_TOKEN_KIND_PAT)
+                .setTokenId(b.tokenId().toString())
+                .setTokenExpiresAt(com.google.protobuf.Timestamp.newBuilder()
+                    .setSeconds(b.expiresAt().getEpochSecond()).setNanos(b.expiresAt().getNano()))
+                .addAllScopes(b.scopes())
+                .build()))
+        .switchIfEmpty(Mono.error(rejected()));
+  }
+
   /**
    * Resolve a credential for one route target. Only tenant detail actions may request this binding.
    * A global web session receives an admin target scope only after auth primary verifies its
