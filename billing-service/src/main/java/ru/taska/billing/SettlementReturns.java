@@ -140,7 +140,10 @@ final class SettlementReturns {
                   AND f.fact_kind='CHARGEBACK' AND f.allocation_id IS NULL AND f.verified_at<=:now
                   AND f.currency=r.currency AND f.observed_at<=:now AND coalesce(f.occurred_at,f.occurred_not_before)<=:now
                   AND f.refund_offset_before=r.offset_minor
-                  AND f.amount_minor<=r.principal_minor-r.offset_minor-b.unallocated_remaining
+                  -- guard_refund checks this balance against the new offset. Subtract first so
+                  -- even a rejected candidate never has to add two unchecked bigint values.
+                  AND f.amount_minor<=r.principal_minor-r.offset_minor
+                  AND b.unallocated_remaining<=r.principal_minor-r.offset_minor-f.amount_minor
                   AND NOT EXISTS(SELECT 1 FROM taska.payment_facts x WHERE x.tenant_id=f.tenant_id
                                  AND x.parent_fact_id=f.id AND x.fact_kind='CHARGEBACK_REVERSAL')
                  RETURNING CASE WHEN r.state='REJECTED' THEN 'EXTERNAL_DEBIT' ELSE 'ADJUSTED' END AS outcome

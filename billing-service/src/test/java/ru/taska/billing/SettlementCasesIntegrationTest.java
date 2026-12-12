@@ -583,6 +583,38 @@ class SettlementCasesIntegrationTest {
   }
 
   @Test
+  void debitSmallerThanFreeBalanceOnlyOffsetsItsOwnAmount() {
+    var payment = movement(p.movement(1200, "unmatched", Method.WIRE, NOW, NOW));
+    var reserved = run(reserve(claim()));
+    var debit = outgoing(payment.id(), null, Kind.CHARGEBACK, 300, "partial", Method.WIRE);
+    var next = outgoing(payment.id(), null, Kind.CHARGEBACK, 150, "next", Method.WIRE);
+    var after = run(cmd(reserved, RECONCILE).setOutgoingFactId(debit.id().toString()));
+    assertEquals(750, after.getUnallocatedMinor());
+    assertEquals(900, after.getRefund().getPrincipalMinor());
+    assertEquals("300", p.column("refunds", "offset_minor"));
+    var complete = run(cmd(after, RECONCILE).setOutgoingFactId(next.id().toString()));
+    assertEquals(750, complete.getRefund().getPrincipalMinor());
+    assertEquals("450", p.column("refunds", "offset_minor"));
+  }
+
+  @Test
+  void maximumPrincipalAndStaleDebitDoNotOverflowBalanceCheck() {
+    var payment = movement(p.movement(Long.MAX_VALUE, "largest", Method.WIRE, NOW, NOW));
+    var reserved = run(reserve(claim()));
+    var debit = outgoing(payment.id(), null, Kind.CHARGEBACK, Long.MAX_VALUE - 1, "almost", Method.WIRE);
+    var next = run(cmd(reserved, RECONCILE).setOutgoingFactId(debit.id().toString()));
+    assertEquals(1, next.getRefund().getPrincipalMinor());
+    var error = assertThrows(DomainException.class,
+        () -> run(cmd(next, RECONCILE).setOutgoingFactId(debit.id().toString())));
+    assertEquals("SETTLEMENT_CASE_CONFLICT", error.getMessage());
+    assertEquals(next.getVersion(), first().getVersion());
+    var last = outgoing(payment.id(), null, Kind.CHARGEBACK, 1, "final", Method.WIRE);
+    var closed = run(cmd(next, RECONCILE).setOutgoingFactId(last.id().toString()));
+    assertEquals("EXTERNAL_DEBIT", closed.getOutcome());
+    assertEquals(Long.toString(Long.MAX_VALUE), p.column("refunds", "offset_minor"));
+  }
+
+  @Test
   void reversedDebitCannotStandInForNewDebitAtSamePosition() {
     var payment = movement(p.movement(1200, "unmatched", Method.WIRE, NOW, NOW));
     var reserved = run(reserve(claim()));
