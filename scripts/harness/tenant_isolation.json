@@ -387,6 +387,7 @@
   "notification": {
     "suites": [
       "TrustedNotificationScopeIntegrationTest",
+      "NotificationHandlerIT",
       "NativeDeliveryIntegrationTest"
     ],
     "operations": [

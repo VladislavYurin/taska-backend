@@ -249,8 +249,9 @@ def test_reports(root, reports, before):
             name = suite.attrib.get('name', p.stem[5:]).split('.')[-1]
             # Match Surefire method names, including parameterized signatures.
             # Counts alone stay green if an isolation case is silently removed.
+            cases = suite.findall('testcase')
             if name in required:
-                for case in suite.findall('testcase'):
+                for case in cases:
                     method = re.split(r'[\[(]', case.get('name', ''), maxsplit=1)[0]
                     # Surefire can use @DisplayName instead of the Java classname on a testcase.
                     if not any(case.find(tag) is not None for tag in ('failure', 'error', 'skipped')):
@@ -261,6 +262,14 @@ def test_reports(root, reports, before):
                     if (any(n < 0 for n in values.values()) or
                             values['skipped'] + values['failures'] + values['errors'] > values['tests']):
                         raise ValueError('Negative test count')
+                    # Surefire may report only the outer class in the attributes
+                    # while writing every @Nested case in the very same XML file.
+                    # Never double-count a case or discard a declared failure.
+                    if cases:
+                        values['tests'] = max(values['tests'], len(cases))
+                        for key, tag in (('failures', 'failure'), ('errors', 'error'), ('skipped', 'skipped')):
+                            observed = sum(case.find(tag) is not None for case in cases)
+                            values[key] = max(values[key], observed)
                     found[selector].append(values)
     except (ET.ParseError, ValueError, OSError):
         return {'status': 'FAIL', 'reason': 'Invalid test report'}
@@ -270,11 +279,11 @@ def test_reports(root, reports, before):
         return {'status': 'FAIL', 'reason': 'Required selector has no fresh tests', 'testCounts': counts}
     if any(v['failures'] or v['errors'] for v in counts.values()):
         return {'status': 'FAIL', 'reason': 'Test report contains failures', 'testCounts': counts}
-    if any(v['skipped'] for v in counts.values()):
-        return {'status': 'PARTIAL', 'reason': 'Selected tests include skipped cases', 'testCounts': counts}
     if pending:
         return {'status': 'FAIL', 'reason': 'Missing successful isolation cases',
                 'missingCases': sorted(f'{s}#{c}' for s, c in pending), 'testCounts': counts}
+    if any(v['skipped'] for v in counts.values()):
+        return {'status': 'PARTIAL', 'reason': 'Selected tests include skipped cases', 'testCounts': counts}
     result = {'status': 'PASS', 'reason': '', 'testCounts': counts}
     if not selectors:
         result['testScope'] = reports['noTestsReason']
@@ -322,7 +331,7 @@ def docs_errors(root, m):
             errors.append('CI does not consume manifest: ' + binding)
     # The human-readable IT table remains checked against the executable manifest.
     text = (root / 'docs/agents/verification.md').read_text()
-    documented = set(re.findall(r'\b[A-Z][A-Za-z]+IT\b', text))
+    documented = set(re.findall(r'\b[A-Z][A-Za-z0-9]+IT\b', text))
     actual = {s for c in m['checks'] if c['id'].endswith('.it') for s in c['reports']['selectors']}
     if actual != documented:
         errors.append('Documented IT selectors differ from manifest')

@@ -829,6 +829,126 @@
       ]
     },
     {
+      "id": "storage-lib.it",
+      "module": "storage-lib",
+      "group": "java",
+      "tier": "integration",
+      "argv": [
+        "./mvnw",
+        "-B",
+        "-ntp",
+        "-pl",
+        "storage-lib",
+        "-am",
+        "test",
+        "-Dtest=S3StorageClientIT",
+        "-Dsurefire.failIfNoSpecifiedTests=false"
+      ],
+      "workdir": ".",
+      "prerequisites": [
+        "git",
+        "java",
+        "docker"
+      ],
+      "timeout": 1800,
+      "reports": {
+        "directory": "storage-lib/target/surefire-reports",
+        "selectors": [
+          "S3StorageClientIT"
+        ]
+      },
+      "requires": [
+        "storage-lib.verify"
+      ],
+      "writeScope": [
+        "*/target/",
+        "local Maven cache"
+      ]
+    },
+    {
+      "id": "notification-service.it",
+      "module": "notification-service",
+      "group": "java",
+      "tier": "integration",
+      "argv": [
+        "./mvnw",
+        "-B",
+        "-ntp",
+        "-pl",
+        "notification-service",
+        "-am",
+        "test",
+        "-Dtest=NotificationHandlerIT",
+        "-Dsurefire.failIfNoSpecifiedTests=false"
+      ],
+      "workdir": ".",
+      "prerequisites": [
+        "git",
+        "java",
+        "docker"
+      ],
+      "timeout": 1800,
+      "reports": {
+        "directory": "notification-service/target/surefire-reports",
+        "selectors": [
+          "NotificationHandlerIT"
+        ],
+        "requiredCases": {
+          "NotificationHandlerIT": [
+            "shouldNotifyWatchersExceptAuthorOnCommentCreated",
+            "shouldNotCreateDuplicatesOnDuplicateEvent",
+            "shouldNotFailOnEmptyWatchers",
+            "shouldFindBySourceEventId",
+            "shouldNotifyWatchersExceptDeleterOnAttachmentDeleted"
+          ]
+        }
+      },
+      "requires": [
+        "notification-service.verify"
+      ],
+      "writeScope": [
+        "*/target/",
+        "local Maven cache"
+      ]
+    },
+    {
+      "id": "tenant-service.it",
+      "module": "tenant-service",
+      "group": "java",
+      "tier": "integration",
+      "argv": [
+        "./mvnw",
+        "-B",
+        "-ntp",
+        "-pl",
+        "tenant-service",
+        "-am",
+        "test",
+        "-Dtest=RetentionControlIT",
+        "-Dsurefire.failIfNoSpecifiedTests=false"
+      ],
+      "workdir": ".",
+      "prerequisites": [
+        "git",
+        "java",
+        "docker"
+      ],
+      "timeout": 1800,
+      "reports": {
+        "directory": "tenant-service/target/surefire-reports",
+        "selectors": [
+          "RetentionControlIT"
+        ]
+      },
+      "requires": [
+        "tenant-service.verify"
+      ],
+      "writeScope": [
+        "*/target/",
+        "local Maven cache"
+      ]
+    },
+    {
       "id": "mcp-server.it",
       "module": "mcp-server",
       "group": "java",
@@ -878,7 +998,7 @@
         "admin-service",
         "-am",
         "test",
-        "-Dtest=OutboxRetryServiceIT,OutboxRetryRepositoryIT",
+        "-Dtest=OutboxRetryServiceIT,OutboxRetryRepositoryIT,AdminReadOnlyServiceIT,AuditLogRepositoryIT,MetadataSchemaRepositoryIT,ProblematicOutboxEventIT,ReadonlyDatasourceHealthIT,RetentionAuditIT,UuidFilterIT",
         "-Dsurefire.failIfNoSpecifiedTests=false"
       ],
       "workdir": ".",
@@ -892,7 +1012,14 @@
         "directory": "admin-service/target/surefire-reports",
         "selectors": [
           "OutboxRetryServiceIT",
-          "OutboxRetryRepositoryIT"
+          "OutboxRetryRepositoryIT",
+          "AdminReadOnlyServiceIT",
+          "AuditLogRepositoryIT",
+          "MetadataSchemaRepositoryIT",
+          "ProblematicOutboxEventIT",
+          "ReadonlyDatasourceHealthIT",
+          "RetentionAuditIT",
+          "UuidFilterIT"
         ],
         "requiredCases": {
           "OutboxRetryServiceIT": [
