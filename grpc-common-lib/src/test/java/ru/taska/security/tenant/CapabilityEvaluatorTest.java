@@ -336,6 +336,28 @@ class CapabilityEvaluatorTest {
   }
 
   @Test
+  void releaseGateRevocationDeniesExistingDownloadsAndCannotExpandAdminRead() {
+    allowed(Action.ATTACHMENT_READ);
+    facts.credentialActive = false;
+    denied(Action.ATTACHMENT_READ, ERROR_CODE_TOKEN_REVOKED);
+    denied(Action.EXPORT_DOWNLOAD, ERROR_CODE_TOKEN_REVOKED);
+    facts.credentialActive = true;
+    facts.globalAdmin = true;
+    facts.webMfa = false;
+    denied(ADMIN_GRANT_ISSUE_EXPAND, ERROR_CODE_MFA_REQUIRED);
+    assertTrue(facts.grant == null);
+    facts.webMfa = true;
+    admin(AdminGrant.LevelValue.LEVEL_READ, false, false);
+    var original = facts.grant;
+    allowed(ISSUE_READ);
+    denied(ISSUE_UPDATE, ERROR_CODE_ADMIN_SCOPE_DENIED);
+    denied(Action.ATTACHMENT_DELETE, ERROR_CODE_ADMIN_SCOPE_DENIED);
+    denied(EXPORT_CREATE, ERROR_CODE_ADMIN_SCOPE_DENIED);
+    assertEquals(original, facts.grant);
+    allowed(ISSUE_READ);
+  }
+
+  @Test
   void forgedOrRevokedGlobalRoleAndUserPatNeverAcquireAdminBypass() {
     admin(AdminGrant.LevelValue.LEVEL_MODIFY, false, false);
     facts.globalAdmin = false;
