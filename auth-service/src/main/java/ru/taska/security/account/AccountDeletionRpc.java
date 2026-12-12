@@ -104,7 +104,8 @@ public class AccountDeletionRpc
                             "auth-service", "runAccountDeletionOutbox", "account-security:dispatch")
                         .then(store.recoverPending())
                         .then(store.cleanup())
-                        .then(outbox.run()))
+                        .then(outbox.run())
+                        .then(store.cleanupAccounts()))
             .thenReturn(com.google.protobuf.Empty.getDefaultInstance()));
   }
 }

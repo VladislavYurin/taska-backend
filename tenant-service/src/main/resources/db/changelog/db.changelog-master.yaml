@@ -736,6 +736,22 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "account-cleanup-0028",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0028-account-cleanup.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

@@ -630,6 +630,11 @@ public final class SeatQuotaStore {
     return lock(db, tenant).then(refresh(db, tenant)).then();
   }
 
+  // The account worker already owns the company lock, including terminal companies.
+  Mono<Void> refreshAfterOffboarding(DatabaseClient db, UUID tenant) {
+    return refresh(db,tenant).then();
+  }
+
   private Mono<Counter> refresh(DatabaseClient db, UUID tenant) {
     return Mono.defer(
         () ->

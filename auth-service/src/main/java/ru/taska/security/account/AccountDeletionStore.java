@@ -252,7 +252,10 @@ public final class AccountDeletionStore {
                                                   var availableChannels =
                                                       configured()
                                                           ? cs.values().stream()
-                                                              .filter(c -> cs.ready().contains(c.getChannel()))
+                                                              .filter(
+                                                                  c ->
+                                                                      cs.ready()
+                                                                          .contains(c.getChannel()))
                                                               .toList()
                                                           : List.<AccountDeletionChannel>of();
                                                   boolean ready = !availableChannels.isEmpty();
@@ -1006,10 +1009,11 @@ public final class AccountDeletionStore {
                                                         + " revoked_at=:now WHERE user_id=:u AND"
                                                         + " revoked_at IS NULL",
                                                     Map.of("u", user, "now", at(time))))
+                                            .then(revokeCredentials(user))
                                             .then(
                                                 exec(
                                                     "UPDATE taska.account_deletion_operations SET"
-                                                        + " state='REMOVING_MEMBERSHIPS',access_closed_at=:now,updated_at=:now,steps=steps||jsonb_build_object('admission','CLOSED','access','CLOSED','cleanup','PENDING')"
+                                                        + " state='REMOVING_MEMBERSHIPS',access_closed_at=:now,updated_at=:now,steps=steps||jsonb_build_object('admission','CLOSED','access','CLOSED','credentials','REVOKED','cleanup','PENDING')"
                                                         + " WHERE id=:id",
                                                     Map.of("id", id, "now", at(time))))
                                             .then(operation(id));
@@ -1088,6 +1092,97 @@ public final class AccountDeletionStore {
                   })
               .defaultIfEmpty(base.build());
         });
+  }
+
+  private Mono<Void> revokeCredentials(UUID user) {
+    return reactor.core.publisher.Flux.fromIterable(
+            List.of(
+                "UPDATE taska.integration_grants SET revoked_at=now(),version=version+1 WHERE"
+                    + " user_id=:u AND revoked_at IS NULL",
+                "UPDATE taska.personal_access_tokens SET"
+                    + " revoked_at=now(),revoked_reason='ACCOUNT_DELETED' WHERE user_id=:u AND"
+                    + " revoked_at IS NULL",
+                "UPDATE taska.password_recovery_tokens SET revoked_at=now() WHERE user_id=:u AND"
+                    + " revoked_at IS NULL AND used_at IS NULL",
+                "UPDATE taska.email_change_challenges SET revoked_at=now() WHERE user_id=:u AND"
+                    + " revoked_at IS NULL AND used_at IS NULL",
+                "UPDATE taska.confirmation_challenges SET consumed_at=now(),enqueue_after=NULL"
+                    + " WHERE user_id=:u AND consumed_at IS NULL"))
+        .concatMap(sql -> db.sql(sql).bind("u", user).then())
+        .then();
+  }
+
+  // Pending work survives process loss. Lease expiry can repeat any primary call:
+  // every effect is conditional and the tenant owns the durable acknowledgement.
+  public Mono<Integer> cleanupAccounts() {
+    return db.sql(
+            """
+            WITH candidates AS (
+              SELECT o.id FROM taska.account_deletion_operations o JOIN taska.users u ON u.id=o.user_id
+              WHERE o.state='REMOVING_MEMBERSHIPS' AND o.access_closed_at=u.account_deleted_at
+                AND u.status='BLOCKED' AND o.steps->>'access'='CLOSED'
+                AND (o.steps->>'retryAfter' IS NULL OR (o.steps->>'retryAfter')::timestamptz<=clock_timestamp())
+              ORDER BY o.updated_at,o.id LIMIT 8 FOR UPDATE OF o SKIP LOCKED
+            ) UPDATE taska.account_deletion_operations o SET updated_at=clock_timestamp(),
+              steps=o.steps||jsonb_build_object('retryAfter',clock_timestamp()+interval '60 seconds')
+              FROM candidates c WHERE o.id=c.id RETURNING o.id,o.user_id
+            """)
+        .fetch()
+        .all()
+        .collectList()
+        .flatMapMany(reactor.core.publisher.Flux::fromIterable)
+        .flatMap(
+            row -> {
+              UUID id = (UUID) row.get("id"), user = (UUID) row.get("user_id");
+              return tx.transactional(revokeCredentials(user))
+                  .then(Mono.defer(() -> advanceCleanup(user, id, null, 8)))
+                  .timeout(Duration.ofSeconds(30))
+                  .onErrorResume(
+                      error -> {
+                        org.slf4j.LoggerFactory.getLogger(AccountDeletionStore.class)
+                            .warn("Account cleanup remains pending");
+                        return Mono.empty();
+                      });
+            },
+            2)
+        .reduce(0, Integer::sum);
+  }
+
+  private Mono<Integer> advanceCleanup(UUID user, UUID operation, UUID ack, int budget) {
+    return remote
+        .advance(user, operation, ack)
+        .switchIfEmpty(Mono.error(error("DEPENDENCY_UNAVAILABLE")))
+        .flatMap(
+            step -> {
+              if (step.getCompleted() == step.hasPendingTenantId())
+                return Mono.error(error("DEPENDENCY_UNAVAILABLE"));
+              if (step.getCompleted()) {
+                return db.sql(
+                        """
+                        UPDATE taska.account_deletion_operations SET state='ANONYMIZING', updated_at=clock_timestamp(),
+                            steps=(steps-'retryAfter')||jsonb_build_object('credentials','REVOKED','memberships','REMOVED',
+                                'invitations','REVOKED','assignments','CLEARED','free','MINIMIZED','cleanup','RETENTION_PENDING')
+                        WHERE id=:o AND user_id=:u AND state='REMOVING_MEMBERSHIPS'
+                        """)
+                    .bind("u", user)
+                    .bind("o", operation)
+                    .fetch()
+                    .rowsUpdated()
+                    .map(Long::intValue);
+              }
+              if (budget == 0)
+                return db.sql(
+                        "UPDATE taska.account_deletion_operations SET"
+                            + " steps=steps-'retryAfter',updated_at=clock_timestamp() WHERE id=:id"
+                            + " AND state='REMOVING_MEMBERSHIPS'")
+                    .bind("id", operation)
+                    .then()
+                    .thenReturn(0);
+              UUID tenant = UUID.fromString(step.getPendingTenantId());
+              return remote
+                  .clearAssignments(user, operation, tenant)
+                  .then(Mono.defer(() -> advanceCleanup(user, operation, tenant, budget - 1)));
+            });
   }
 
   public Mono<Void> cleanup() {
