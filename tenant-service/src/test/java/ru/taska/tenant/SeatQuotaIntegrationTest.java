@@ -2,6 +2,10 @@ package ru.taska.tenant;
 
 import static io.r2dbc.spi.ConnectionFactoryOptions.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 
 import io.r2dbc.pool.*;
 import io.r2dbc.spi.*;
@@ -825,14 +829,60 @@ class SeatQuotaIntegrationTest {
         """.formatted(invitation, A, OWNER, seat.id()));
     assertTrue(as(A, inviters.current(A, invitation)).block(WAIT));
     assertFalse(as(B, inviters.current(B, invitation)).block(WAIT));
+    sql("UPDATE taska.tenant_memberships SET version=version+1 WHERE tenant_id='" + A + "'");
+    assertFalse(as(A, inviters.current(A, invitation)).block(WAIT));
     sql("UPDATE taska.tenant_invitations SET administrative_inviter=true WHERE id='" + invitation + "'");
     assertEquals(DomainStatus.UNAVAILABLE, assertThrows(DomainException.class,
         () -> as(A, inviters.current(A, invitation)).block(WAIT)).getStatus());
+    var active = new AtomicBoolean(true);
+    var live = authority(active);
+    assertTrue(as(A, live.current(A, invitation)).block(WAIT));
+    active.set(false);
+    assertFalse(as(A, live.current(A, invitation)).block(WAIT));
     assertEquals("1", usage(A).getReserved());
     assertEquals(1L, as(A, tx.execute(db -> PendingInvitations.revoke(db, A, invitation))).block(WAIT));
     assertEquals(0L, as(A, tx.execute(db -> PendingInvitations.revoke(db, A, invitation))).block(WAIT));
     assertFalse(as(A, inviters.current(A, invitation)).block(WAIT));
     assertEquals("0", usage(A).getReserved());
+  }
+
+  private AdministrativeInviters authority(AtomicBoolean active) {
+    var reads = mock(ru.taska.capability.ManagedDomainReads.class);
+    doAnswer(call -> Mono.just(AdministrativeInviterState.newBuilder().setActive(active.get()).build()))
+        .when(reads).service(eq("membership"), eq("auth-service"),
+            eq(InvitationAccountServiceGrpc.getCheckAdministrativeInviterMethod().getFullMethodName()),
+            eq("checkAdministrativeInviter"), eq(A), eq(Set.of("invitation:issuer")), any(), any());
+    var providers = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+    providers.registerSingleton("reads", reads);
+    return new AdministrativeInviters(tx, providers.getBeanProvider(ru.taska.capability.ManagedDomainReads.class));
+  }
+
+  @Test
+  void contendedAdmissionRequiresANewAuthDecisionAndStaleWritesRollBack() {
+    var active = new AtomicBoolean(true);
+    var live = authority(active);
+    var sender = new AdministrativeInviters.Sender(OWNER, 1, true);
+    var attempt = as(A, live.admit(A, sender, db -> store.lock(db, A).thenReturn(true)));
+    var other = Mono.from(operatorFactory.create()).block(WAIT);
+    try {
+      Mono.from(other.beginTransaction()).block(WAIT);
+      Flux.from(other.createStatement("SELECT id FROM taska.tenants WHERE id='" + A + "' FOR UPDATE")
+          .execute()).concatMap(Result::getRowsUpdated).then().block(WAIT);
+      assertEquals(DomainStatus.UNAVAILABLE,
+          assertThrows(DomainException.class, () -> attempt.block(WAIT)).getStatus());
+    } finally {
+      Mono.from(other.rollbackTransaction()).then(Mono.from(other.close())).block(WAIT);
+    }
+    active.set(false);
+    assertEquals(DomainStatus.NOT_FOUND,
+        assertThrows(DomainException.class, () -> attempt.block(WAIT)).getStatus());
+    active.set(true);
+    assertTrue(attempt.block(WAIT));
+    var expired = as(A, live.admit(A, sender, db -> mutation(A, MEMBER).apply(db)
+        .then(Mono.delay(Duration.ofMillis(1100)))));
+    assertEquals(DomainStatus.UNAVAILABLE,
+        assertThrows(DomainException.class, () -> expired.block(WAIT)).getStatus());
+    assertEquals(2, count("tenant_memberships"));
   }
 
   @Test
