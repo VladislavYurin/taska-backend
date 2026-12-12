@@ -333,6 +333,7 @@
           "TenantOAuthGrantStoreIntegrationTest",
           "TenantOAuthGrantBoundaryTest",
           "GatewayCredentialResolverIntegrationTest",
+          "UserInitializerTest",
           "AuthRpcTrustIntegrationTest",
           "RpcTrustControlBoundaryTest",
           "PasswordRecoveryStoreIntegrationTest",
@@ -1375,6 +1376,7 @@
             "assignmentChecksAdminTenantIdempotencyAndVersionUnderContention"
           ],
           "PaymentSettlementIntegrationTest": [
+            "latePaymentAfterDeletionNeverReopensCoverageOrChangesTheNeighbor",
             "timelyWireReceiptConfirmedAfterInvoiceDeadlineStartsItsMonthAtConfirmation",
             "successfulRootDeliveryIsRememberedAfterRevocationAndDeliveryOutage"
           ],
