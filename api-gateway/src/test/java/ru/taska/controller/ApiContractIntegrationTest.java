@@ -48,6 +48,19 @@ class ApiContractIntegrationTest {
                 .contains("PERSONAL_ACCESS_TOKEN_CREATED", "PERSONAL_ACCESS_TOKEN_REVOKED", "UNKNOWN");
         assertThat(schemas.get("CommentResponseDto").get("properties").get("updatedAt").get("nullable").asBoolean())
                 .isFalse();
+        assertThat(schemas.get("ErrorCodeDto").get("enum").toString())
+                .contains("PROJECT_DELETING", "ISSUE_TYPE_OPERATION_PENDING");
+        var deletion = contract.get("paths").get("/api/v1/tenants/{tenantId}/projects/{projectId}/deletion").get("post");
+        assertThat(deletion.get("x-policy").asString()).isEqualTo("project.delete");
+        var match = deletion.get("parameters").values().stream()
+                .filter(p -> p.get("name").asString().equals("If-Match")).findFirst().orElseThrow();
+        assertThat(match.get("required").asBoolean()).isTrue();
+        assertThat(deletion.get("responses").get("202").get("content").get("application/json")
+                .get("schema").get("$ref").asString()).isEqualTo("#/components/schemas/OperationDto");
+        for (var code : java.util.List.of("400", "401", "403", "404", "409", "412", "422", "428", "429", "503")) {
+            assertThat(deletion.get("responses").get(code).get("$ref").asString())
+                    .isEqualTo("#/components/responses/ErrorResponse");
+        }
         // TAS-432: every registry entry has a shape; its icon is optional and explicit null clears it on PATCH.
         var issueType = schemas.get("ProjectIssueTypeDto");
         assertThat(issueType.get("required").toString()).contains("\"shape\"", "\"icon\"");

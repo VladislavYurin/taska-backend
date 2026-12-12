@@ -21,7 +21,6 @@ class ProjectDeletionLocal(AttachmentLifecycleLocal):
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
         if name == 'project-service':
-            props['taska.projects.deletion-tenants'] = ','.join(self.cleanup_tenants)
             props['taska.projects.recovery-tenants'] = ''
             props['taska.projects.deletion-interval'] = '2s'
 
@@ -73,8 +72,8 @@ class ProjectDeletionLocal(AttachmentLifecycleLocal):
                 'priority': 'MEDIUM', 'description': 'Owned fixture'}
         for _ in range(49):
             self.positive(client, 'POST', url, 201, body, {'Idempotency-Key': str(uuid.uuid4())})
-        refused = client.expect('POST', url, 400, body, {'Idempotency-Key': str(uuid.uuid4())}).json()
-        e.require(refused.get('details', {}).get('code') == 'QUOTA_EXCEEDED', 'FREE project accepted more than 50 lifetime tasks')
+        refused = client.expect('POST', url, 422, body, {'Idempotency-Key': str(uuid.uuid4())}).json()
+        e.require(refused.get('code') == 'QUOTA_EXCEEDED', 'FREE project accepted more than 50 lifetime tasks')
 
     def scenarios(self):
         initial = e.ASSERTIONS
@@ -106,6 +105,12 @@ class ProjectDeletionLocal(AttachmentLifecycleLocal):
             e.require(response.status // 100 == 2, 'Owned unconfirmed PUT failed')
         abandoned_id = self.sql('issue_db', "SELECT id FROM taska.attachment_uploads WHERE tenant_id='%s' AND request_key='%s';" % (tenant, abandoned_key)).strip()
         self.exhaust_free_tasks(owner, project_id)
+        project = owner.expect('DELETE', '/api/v1/projects/' + project_id, 200,
+                               headers={'Idempotency-Key': str(uuid.uuid4()), 'If-Match': '"%s"' % project['version']}).json()
+        e.require(not owner.expect('GET', '/api/v1/projects', 200).json()['items'], 'Archive leaked into default list')
+        archived = owner.expect('GET', '/api/v1/projects?includeArchived=true', 200).json()['items']
+        e.require(len(archived) == 1 and archived[0]['id'] == project_id and archived[0]['archivedAt']
+                  and archived[0]['version'] == project['version'], 'Archived project cannot be located for deletion')
         url = '/api/v1/tenants/' + tenant + '/projects/' + project_id + '/deletion'
         payload = {'confirmed': True, 'confirmedProjectKey': 'DEL'}
         key = str(uuid.uuid4())
@@ -124,7 +129,15 @@ class ProjectDeletionLocal(AttachmentLifecycleLocal):
         e.require(operation['type'] == 'PROJECT_DELETE' and operation['resourceId'] == project_id, 'Deletion operation scope differs')
         self.operation(owner, tenant, op)
         owner.expect('POST', url, 202, payload, headers)
-        owner.expect('POST', url, 409, payload, dict(headers, **{'Idempotency-Key': str(uuid.uuid4())}))
+        conflict = owner.expect('POST', url, 409, payload, dict(headers, **{'Idempotency-Key': str(uuid.uuid4())})).json()
+        e.require(conflict['code'] == 'PROJECT_DELETING', 'Deletion conflict code changed')
+        progress = owner.expect('GET', '/api/v1/projects?includeArchived=true', 200).json()
+        e.require(not progress['items'] and len(progress['deletions']) == 1
+                  and progress['deletions'][0]['operationId'] == op
+                  and progress['deletions'][0]['projectKey'] == 'DEL'
+                  and progress['deletions'][0]['state'] == 'RUNNING', 'Accepted deletion disappeared from list')
+        e.require(not other.expect('GET', '/api/v1/projects', 200).json()['deletions'], 'Deletion escaped company scope')
+        owner.expect('GET', '/api/v1/projects/' + project_id, 404)
         owner.expect('POST', '/api/v1/projects/' + project_id + '/issues', 404,
                      {'issueType': 'TASK', 'summary': 'Late creation', 'priority': 'MEDIUM', 'description': 'Owned fixture'}, {'Idempotency-Key': str(uuid.uuid4())})
         e.require(self.sql('tenant_db', "SELECT used FROM taska.quota_counters WHERE tenant_id='%s' AND resource='PROJECT';" % tenant).strip() == '1', 'Unknown cleanup released project usage')
@@ -157,6 +170,9 @@ class ProjectDeletionLocal(AttachmentLifecycleLocal):
         e.require(self.sql('workflow_db', "SELECT count(*) FROM taska.workflows WHERE tenant_id='%s' AND owner_project_id='%s';" % (tenant, project_id)).strip() == '0', 'Project workflow rows retained')
         e.require(self.sql('workflow_db', "SELECT count(*) FROM taska.tenant_workflow_templates WHERE tenant_id='%s';" % tenant).strip() == '1', 'Shared company template was removed')
         self.object_probe('verify', keys)
+        remaining = owner.expect('GET', '/api/v1/projects', 200).json()['deletions']
+        e.require(len(remaining) == 1 and remaining[0]['operationId'] == op and not remaining[0].get('name'),
+                  'Operation lost after physical delete or retained its name')
         self.sql('project_db', 'ALTER TABLE taska.project_deletion_operations DROP CONSTRAINT owned_lost_ack;')
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
@@ -166,6 +182,7 @@ class ProjectDeletionLocal(AttachmentLifecycleLocal):
         else:
             raise e.Failure('Lost final ACK did not recover')
         owner.expect('POST', url, 202, payload, headers)
+        e.require(not owner.expect('GET', '/api/v1/projects', 200).json()['deletions'], 'Completed operation remained visible')
         self.positive(other, 'GET', foreign_path + foreign_attachment['id'] + '/download-url', 200)
         other.expect('GET', '/api/v1/issues/' + foreign_issue, 200)
         e.require(self.sql('tenant_db', "SELECT used FROM taska.quota_counters WHERE tenant_id='%s' AND resource='PROJECT';" % tenant).strip() == '0', 'Replay changed released usage')

@@ -690,6 +690,40 @@ class TenantProjectStorageIntegrationTest {
   }
 
   @Test
+  void archivedProjectsAndDeletionSummariesRespectCurrentPrincipalAndTenant() {
+    var p = create(A, "HIDE");
+    var admin = lifecycleApi(true, false);
+    var member = lifecycleApi(false, false);
+    var owner = new ProjectDeletions(store, admin, org.mockito.Mockito.mock(ProjectDeletions.Owners.class));
+    var archived = transition(admin, A, ACTOR, p.getId(), true, p.getVersion(), UUID.randomUUID().toString());
+    assertEquals(0, as(A, ACTOR, admin.list(ACTOR.toString())).block(WAIT).getProjectResponseCount());
+    var list = as(A, ACTOR, admin.list(ACTOR.toString(), true)).block(WAIT);
+    assertEquals(archived.getVersion(), list.getProjectResponse(0).getVersion());
+    assertTrue(list.getProjectResponse(0).hasArchivedAt());
+    var op = as(A, ACTOR, owner.start(deleteRequest(p, UUID.randomUUID(), archived.getVersion(), "HIDE"))).block(WAIT);
+    var summary = as(A, ACTOR, member.list(ACTOR.toString())).block(WAIT).getDeletions(0);
+    assertEquals(op.getId(), summary.getOperationId());
+    assertEquals("HIDE", summary.getProjectKey());
+    assertEquals("Test", summary.getName());
+    assertEquals("STATE_RUNNING", summary.getState().name());
+    assertFalse(summary.hasFailureCode());
+    var other = UUID.randomUUID();
+    var forAdmin = as(A, other, admin.list(other.toString(), true)).block(WAIT);
+    assertEquals(List.of(summary), forAdmin.getDeletionsList());
+    assertEquals(0, forAdmin.getProjectResponseCount());
+    assertEquals(0, as(A, other, member.list(other.toString())).block(WAIT).getDeletionsCount());
+    assertEquals(0, as(B, ACTOR, admin.list(ACTOR.toString())).block(WAIT).getDeletionsCount());
+    assertEquals(0, as(A, ACTOR, admin.list(ACTOR.toString(), true, false)).block(WAIT).getDeletionsCount());
+    var client = new ProjectDeletions(store, member, org.mockito.Mockito.mock(ProjectDeletions.Owners.class));
+    for (UUID id : List.of(UUID.fromString(op.getId()), UUID.randomUUID())) {
+      var missing = assertThrows(DomainException.class, () -> as(A, other, client.get(id)).block(WAIT));
+      assertEquals(DomainStatus.NOT_FOUND, missing.getStatus());
+      assertEquals("RESOURCE_NOT_FOUND", missing.getDetails().get("code"));
+    }
+    assertEquals(op, as(A, ACTOR, owner.get(UUID.fromString(op.getId()))).block(WAIT));
+  }
+
+  @Test
   void deletionFailureProjectionDistinguishesIntegrityMissingAndTransientFailures() {
     var p = create(A, "ERRORS");
     var deletion =
@@ -724,7 +758,34 @@ class TenantProjectStorageIntegrationTest {
       var projected = as(A, ACTOR, deletion.get(UUID.fromString(op.getId()))).block(WAIT);
       assertEquals("ERROR_CODE_" + code.getValue(), projected.getFailureCode().name());
       assertEquals(manual ? "STATE_MANUAL_REVIEW" : "STATE_RUNNING", projected.getState().name());
+      var entry = as(A, ACTOR, lifecycleApi(true, false).list(ACTOR.toString())).block(WAIT).getDeletions(0);
+      assertEquals(projected.getState(), entry.getState());
+      assertEquals(projected.getFailureCode(), entry.getFailureCode());
     }
+  }
+
+  @Test
+  void onlyCommittedUnfinishedDeletionsAreDiscoverableWithoutTenantAuthority() {
+    var directory = new ru.taska.projectbootstrap.ProjectDeletionDirectory(pool);
+    var p = create(A, "FIRST");
+    var q = create(A, "SECOND");
+    var deletion = new ProjectDeletions(store, lifecycleApi(true, false),
+        org.mockito.Mockito.mock(ProjectDeletions.Owners.class));
+    var rejected = deleteRequest(p, UUID.randomUUID(), p.getVersion(), "WRONG");
+    assertThrows(DomainException.class, () -> as(A, ACTOR, deletion.start(rejected)).block(WAIT));
+    assertEquals(List.of(), directory.page(null).block(WAIT));
+    var first = as(A, ACTOR, deletion.start(deleteRequest(p, UUID.randomUUID(), p.getVersion(), "FIRST"))).block(WAIT);
+    as(A, ACTOR, deletion.start(deleteRequest(q, UUID.randomUUID(), q.getVersion(), "SECOND"))).block(WAIT);
+    assertEquals(List.of(A), directory.page(null).block(WAIT));
+    assertEquals(List.of(), directory.page(A).block(WAIT));
+    assertThrows(org.springframework.dao.DataAccessException.class,
+        () -> raw.sql("SELECT * FROM taska.project_deletion_work").fetch().all().collectList().block(WAIT));
+    assertEquals(0L, raw.sql("SELECT count(*) n FROM taska.project_deletion_operations")
+        .map((r,m) -> r.get("n", Long.class)).one().block(WAIT));
+    sql("UPDATE taska.project_deletion_operations SET state='SUCCEEDED' WHERE id='" + first.getId() + "'");
+    assertEquals(List.of(A), directory.page(null).block(WAIT));
+    sql("UPDATE taska.project_deletion_operations SET state='SUCCEEDED' WHERE tenant_id='" + A + "'");
+    assertEquals(List.of(), directory.page(null).block(WAIT));
   }
 
   @Test

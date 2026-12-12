@@ -964,7 +964,7 @@ state и не затрагивает общий стенд. Invoice/coverage/man
 | --- | --- | --- | --- |
 | `POST /api/v1/tenants/{tenantId}/ownership-transfer` | `transferTenantOwnership` | E2E-48 | 200 |
 
-## E2E-49. Безвозвратное удаление проекта (TAS-459)
+## E2E-49. Безвозвратное удаление проекта (TAS-459, TAS-565)
 
 **Уровень:** изолированный local REST/mTLS/JWS/PostgreSQL/S3.
 **Команда:** `python3 scripts/harness/project_deletion_e2e.py`.
@@ -976,16 +976,20 @@ state и не затрагивает общий стенд. Invoice/coverage/man
 
 1. Missing/stale If-Match, неверный project key, чужой tenant/project не создают
    operation, не меняют содержимое и usage.
-2. Успех возвращает 202 PROJECT_DELETE с правильными resourceId/tenantId;
-   исходный key повторяется, другой key конфликтует. Новые content mutations закрыты.
-3. Недоступность S3 и restart owner не освобождают PROJECT usage по timeout.
+2. Архив виден при includeArchived=true с archivedAt и version. Успех возвращает
+   202 PROJECT_DELETE с правильными resourceId/tenantId. Исходный ключ повторяется,
+   другой ключ даёт 409 PROJECT_DELETING. Операция видна в deletions только своей
+   компании, проект скрыт в items, новые чтения и изменения проекта закрыты.
+3. Без настройки deletion-tenants обработка продолжается автоматически.
+   Недоступность S3 и restart owner не освобождают PROJECT usage по timeout.
    Фактическая очистка ждёт исходное PUT window и подтверждённые object receipts.
    EXPIRED после неуспешного purge неподтверждённого upload не является cleanup
    ACK: reservation и PROJECT usage продолжают удерживаться.
 4. После physical cleanup tasks/workflow/project content отсутствует, tenant
    templates, B и avatar sentinel сохраняются; counter A остаётся tombstone.
 5. Потеря финального локального ACK после root release и повтор не дают второго
-   RELEASE_USAGE. Operation в итоге SUCCEEDED.
+   RELEASE_USAGE. После физической очистки и до подтверждения операция видна без
+   удалённого имени. В SUCCEEDED она исчезает из deletions.
 6. Replacement project имеет новый UUID и собственный lifetime counter.
 
 **Ограничения:** общий stage и frontend не используются. Отчёт содержит точный

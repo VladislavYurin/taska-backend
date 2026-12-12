@@ -220,9 +220,11 @@ public class GrpcProjectServiceClient {
      * @return Rest DTO списка проектов
      */
 
-    public Mono<ListMyProjectResponseDto> listMyProjects(
-            GatewayContext context
-    ){
+    public Mono<ListMyProjectResponseDto> listMyProjects(GatewayContext context) {
+        return listMyProjects(context, false);
+    }
+
+    public Mono<ListMyProjectResponseDto> listMyProjects(GatewayContext context, boolean includeArchived) {
         log.info("[{}] Calling listUserProject",context.requestId());
 
         return ru.taska.security.tenant.RpcContextBridge.outbound(() -> dynamicStub().listMyProjects(
@@ -231,10 +233,17 @@ public class GrpcProjectServiceClient {
                         .setBody(
                                 ListMyProjectsRequestBody.newBuilder()
                                         .setUserId(context.userContext().userId())
+                                        .setIncludeArchived(includeArchived)
+                                        .setIncludeDeletions(true)
                                         .build()
                         )
                         .build()
-        )).map(projectMapper::toRestListMyProjectsResponse);
+        )).map(response -> {
+            if (includeArchived && !response.getIncludesArchived()) {
+                throw io.grpc.Status.UNAVAILABLE.asRuntimeException();
+            }
+            return projectMapper.toRestListMyProjectsResponse(response);
+        });
     }
 
 

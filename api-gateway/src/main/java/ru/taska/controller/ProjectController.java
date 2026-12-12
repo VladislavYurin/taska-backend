@@ -197,9 +197,14 @@ public class ProjectController implements ProjectApi {
      * Получает проекты текущего пользователя → 200 OK
      */
     @Override
-    public Mono<ResponseEntity<ListMyProjectResponseDto>> listMyProjects(ServerWebExchange exchange) {
-        return executor.execute(exchange, EndpointSecurity.PROTECTED, projectClient::listMyProjects)
-                        .map(ResponseEntity::ok);
+    public Mono<ResponseEntity<ListMyProjectResponseDto>> listMyProjects(
+            Boolean includeArchived, ServerWebExchange exchange) {
+        exchange.getResponse().getHeaders().setCacheControl("private, no-store");
+        return executor.execute(exchange, EndpointSecurity.PROTECTED,
+                        context -> Boolean.TRUE.equals(includeArchived)
+                                ? projectClient.listMyProjects(context, true)
+                                : projectClient.listMyProjects(context))
+                .map(ResponseEntity::ok);
     }
 
     /**
