@@ -61,6 +61,22 @@ class UserInitializerTest {
   }
 
   @Test
+  void missingInitialCredentialFailsOnlyWhenBootstrapIsNeeded() {
+    when(users.existsByGlobalRole(GlobalRole.GLOBAL_ADMIN)).thenReturn(Mono.just(false));
+    var failure =
+        assertThrows(
+            IllegalStateException.class,
+            () -> new UserInitializer(users, credentials, passwords, tx, "", false, "").run(null));
+    assertEquals("admin.password is required to create the first administrator", failure.getMessage());
+    var order = inOrder(users);
+    order.verify(users).lockBootstrapEmail(ADMIN_EMAIL);
+    order.verify(users).existsByGlobalRole(GlobalRole.GLOBAL_ADMIN);
+    order.verify(users).findByEmail(ADMIN_EMAIL);
+    verify(users, never()).save(any());
+    verifyNoInteractions(credentials, passwords);
+  }
+
+  @Test
   void occupiedAdminAddressNeverPromotesAnOrdinaryUser() {
     when(users.existsByGlobalRole(GlobalRole.GLOBAL_ADMIN)).thenReturn(Mono.just(false));
     when(users.findByEmail(ADMIN_EMAIL))

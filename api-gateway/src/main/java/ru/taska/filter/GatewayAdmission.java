@@ -126,6 +126,7 @@ final class GatewayAdmission {
                     : shared.withLease(
                         key,
                         Mono.defer(() -> dispatch(key, work)),
+                        () -> record(key, "reserve_error"),
                         () -> record(key, "release_error")),
             Runnable::run,
             true)

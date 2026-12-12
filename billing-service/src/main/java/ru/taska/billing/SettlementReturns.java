@@ -131,14 +131,21 @@ final class SettlementReturns {
     var external =
         db.sql(
                 """
-                UPDATE taska.refunds r SET offset_minor=r.principal_minor-b.unallocated_remaining,adjustment_fact_id=f.id,
-                  state=CASE WHEN b.unallocated_remaining=0 THEN 'REJECTED' ELSE r.state END,
-                  decision_at=CASE WHEN b.unallocated_remaining=0 THEN coalesce(r.decision_at,:now) ELSE r.decision_at END
+                UPDATE taska.refunds r SET offset_minor=r.offset_minor+f.amount_minor,adjustment_fact_id=f.id,
+                  state=CASE WHEN f.amount_minor=r.principal_minor-r.offset_minor THEN 'REJECTED' ELSE r.state END,
+                  decision_at=CASE WHEN f.amount_minor=r.principal_minor-r.offset_minor THEN coalesce(r.decision_at,:now) ELSE r.decision_at END
                  FROM taska.payment_facts f JOIN taska.financial_balances b ON b.tenant_id=f.tenant_id AND b.id=f.parent_fact_id
                  WHERE r.tenant_id=:t AND r.case_id=:case AND r.state IN ('REQUESTED','APPROVED')
                   AND f.tenant_id=r.tenant_id AND f.id=:fact AND f.parent_fact_id=r.payment_fact_id
                   AND f.fact_kind='CHARGEBACK' AND f.allocation_id IS NULL AND f.verified_at<=:now
-                  AND b.unallocated_remaining<r.principal_minor-r.offset_minor
+                  AND f.currency=r.currency AND f.observed_at<=:now AND coalesce(f.occurred_at,f.occurred_not_before)<=:now
+                  AND f.refund_offset_before=r.offset_minor
+                  -- guard_refund checks this balance against the new offset. Subtract first so
+                  -- even a rejected candidate never has to add two unchecked bigint values.
+                  AND f.amount_minor<=r.principal_minor-r.offset_minor
+                  AND b.unallocated_remaining<=r.principal_minor-r.offset_minor-f.amount_minor
+                  AND NOT EXISTS(SELECT 1 FROM taska.payment_facts x WHERE x.tenant_id=f.tenant_id
+                                 AND x.parent_fact_id=f.id AND x.fact_kind='CHARGEBACK_REVERSAL')
                  RETURNING CASE WHEN r.state='REJECTED' THEN 'EXTERNAL_DEBIT' ELSE 'ADJUSTED' END AS outcome
                 """)
             .bind("fact", fact)

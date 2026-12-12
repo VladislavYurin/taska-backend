@@ -2231,6 +2231,26 @@ VALUES(:id,:t,:p,:i,:a,:key,:staging,:r,:op,1,'CONFIRMED',1,1,
   }
 
   @Test
+  void cleanupSharesAnOperationAcrossCompaniesWithoutSharingAssignments() {
+    var own = create(A, "former-own");
+    var other = create(B, "former-other");
+    var operation = UUID.randomUUID();
+    var cleanup = new AccountAssignmentCleanup(pool);
+    sql("UPDATE taska.issues SET assignee_id='" + assignee + "' WHERE id IN ('"
+        + own.id() + "','" + other.id() + "')");
+    long history = count("issue_history");
+    for (var tenant : java.util.List.of(A, B)) {
+      assertEquals(1L, as(tenant, ACTOR, "clearAccountAssignments",
+          cleanup.clear(tenant, assignee, operation)).block(WAIT));
+      assertEquals(0L, as(tenant, ACTOR, "clearAccountAssignments",
+          cleanup.clear(tenant, assignee, operation)).block(WAIT));
+      assertEquals(1L, count("outbox_events WHERE tenant_id='" + tenant + "' AND request_id='"
+          + operation + "' AND payload->>'action'='ACCOUNT_REMOVED'"));
+    }
+    assertEquals(history + 2, count("issue_history"));
+  }
+
+  @Test
   void accountDeletionUnassignsOnceAndCannotClearReplacementOrAnotherCompany() {
     var issue = nativeCreate("account-cleanup");
     UUID id = issue.identity().id(), op = UUID.randomUUID();

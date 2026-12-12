@@ -397,6 +397,12 @@ class RpcContextSecurityTest extends RpcContextFixture {
       assertEquals(List.of(ACTOR), accepted, rpc);
       invoked.add(rpc);
     }
-    assertTrue(invoked.size() >= 116);
+    var expected =
+        routes.entrySet().stream()
+            .filter(entry -> entry.getValue().tenantRequired())
+            .map(Map.Entry::getKey)
+            .collect(java.util.stream.Collectors.toSet());
+    assertTrue(expected.contains("ru.taska.directory.v1.UserDirectoryService/SearchUsers"));
+    assertEquals(expected, invoked, "Every tenant RPC must exercise the authority checks");
   }
 }

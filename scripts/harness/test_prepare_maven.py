@@ -2,7 +2,9 @@
 import contextlib
 import io
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import call, patch
 
@@ -29,6 +31,47 @@ class MavenPreparationTest(unittest.TestCase):
             error = tool + b': Failed to fetch https://private.example/download'
             self.assertEqual(self.invoke([error, b'']), (0, [call(5)]))
             self.assertEqual(self.invoke([error] * 3), (7, [call(5), call(15)]))
+
+    def test_pinned_wrapper_handles_downloader_errors_and_reuses_ci_cache_offline(self):
+        # Exercise the repository's actual shell wrapper. Only the download program and
+        # the small distribution are fixtures. The isolated PATH has no network tools.
+        root = Path(__file__).resolve().parents[2]
+        for tool, message in (('wget', 'wget: unable to resolve host address'),
+                              ('curl', 'curl: (28) Operation timed out')):
+            with self.subTest(tool=tool), tempfile.TemporaryDirectory() as work:
+                tmp = Path(work)
+                for command in ('uname', 'dirname', 'basename', 'tr', 'mktemp', 'mkdir', 'rm', 'unzip'):
+                    (tmp / command).symlink_to(shutil.which(command))
+                command = tmp / tool
+                command.write_text('#!/bin/sh\necho "' + message + '" >&2\nexit 7\n')
+                command.chmod(0o700)
+                env = {'PATH': work, 'HOME': work, 'MAVEN_USER_HOME': str(tmp / 'wrapper-home')}
+                def run():
+                    return subprocess.run(['./mvnw', '--version'], cwd=root, env=env,
+                                          capture_output=True, timeout=15)
+
+                failed = run()
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn(message.encode(), failed.stderr)
+                self.assertIn((tool + ': Failed to fetch ').encode(), failed.stderr)
+                self.assertEqual(self.invoke([failed.stderr, b'']), (0, [call(5)]))
+
+                # The wrapper created the version directory. Use its pinned URL hash,
+                # just as mvnw does when resolving an existing distribution.
+                url = next(line.split('=', 1)[1].strip() for line in
+                           (root / '.mvn/wrapper/maven-wrapper.properties').read_text().splitlines()
+                           if line.startswith('distributionUrl='))
+                digest = 0
+                for char in url:
+                    digest = (digest * 31 + ord(char)) % (1 << 32)
+                dists = tmp / 'wrapper-home/wrapper/dists'
+                version, = dists.iterdir()
+                mvn = version / format(digest, 'x') / 'bin/mvn'
+                mvn.parent.mkdir(parents=True)
+                mvn.write_text('#!/bin/sh\ntest "$1" = "--version"\n')
+                self.assertEqual(list(dists.glob('*/*/bin/mvn')), [mvn])
+                mvn.chmod(0o700)
+                self.assertEqual(run().returncode, 0)
 
     def test_configuration_and_checksum_errors_stop_immediately(self):
         for error in (b'invalid distributionUrl', b'checksum mismatch'):

@@ -29,6 +29,29 @@ class ReleaseGateTest(unittest.TestCase):
     def result(self):
         return gate.evaluate(self.directory, self.sha, 'isolated', True)
 
+    def test_missing_or_invalid_evidence_directory_is_not_an_empty_set(self):
+        link = self.directory / 'redirect'
+        link.symlink_to(self.directory, target_is_directory=True)
+        for path in (self.directory / 'absent', self.directory / 'auth.json', link):
+            report = gate.evaluate(path, self.sha, 'isolated', True)
+            self.assertEqual(report['goNoGo'], 'NO_GO')
+            self.assertEqual(report['checks']['receipts'], 'INVALID')
+            self.assertEqual(report['missingEvidence'], [])
+        (self.directory / 'ui.json').unlink()
+        self.assertEqual(self.result()['checks']['ui'], 'MISSING')
+
+    def test_malformed_fields_are_distinct_from_failed_checks(self):
+        for field in ('sourceSHA', 'status', 'environment', 'checks'):
+            self.write('auth', **{field: None})
+            self.assertEqual(self.result()['checks']['auth'], 'INVALID')
+        for value in (False, None, 1, [], {}):
+            checks = dict.fromkeys(gate.REQUIRED['auth'], 'PASS')
+            checks[next(iter(checks))] = value
+            self.write('auth', checks=checks)
+            self.assertEqual(self.result()['checks']['auth'], 'INVALID')
+        self.write('auth', status='FAIL')
+        self.assertEqual(self.result()['checks']['auth'], 'FAIL')
+
     def test_requires_identical_environment_commit_and_clean_checkout(self):
         self.assertEqual(self.result()['goNoGo'], 'GO')
         self.assertEqual(self.result(), self.result())

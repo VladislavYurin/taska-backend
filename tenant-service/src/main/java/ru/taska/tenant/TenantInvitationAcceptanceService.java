@@ -36,10 +36,12 @@ import ru.taska.security.tenant.VerifiedTenantContext;
 @Component
 class TenantInvitationAcceptanceService {
   private record Target(UUID tenant, UUID invitation, byte[] hash) {}
-  private record Admission(UUID tenant, UUID id, UUID ref, UUID inviter, UUID seat, long fence,
+  private record Admission(UUID tenant, UUID id, UUID ref, AdministrativeInviters.Sender sender, UUID seat, long fence,
       String email, String tenantName, String role, Instant expires, String state,
       boolean inviterActive, List<String> blockedReasons, UUID acceptedBy, UUID registration,
-      long acceptedVersion) {}
+      long acceptedVersion) {
+    UUID inviter() { return sender.user(); }
+  }
   private record GrantState(ProjectGrant grant, String outcome, String reason, String name) {}
   private record Accepted(Admission admission, Membership membership) {}
 
@@ -112,19 +114,28 @@ class TenantInvitationAcceptanceService {
   }
 
   private Mono<Void> verifySender(Admission invitation) {
-    if (!"PENDING".equals(invitation.state())) return Mono.empty();
-    return inviters.current(invitation.tenant(), invitation.id()).flatMap(active ->
+    // A replay can read the original recipient's membership, never create a new one.
+    if ("ACCEPTED".equals(invitation.state())) return Mono.empty();
+    requirePending(invitation);
+    if (!invitation.sender().administrative()) return Mono.empty();
+    return inviters.check(invitation.tenant(), invitation.sender()).flatMap(active ->
         active ? Mono.empty() : Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));
   }
 
   private Mono<Accepted> accept(Target target, Admission firstRead, InvitationInvitee recipient,
       UUID operation, UUID registration) {
     UUID user = TenantRegistryService.uuid(recipient.getUserId());
-    return verifySender(firstRead).then(transactions.execute(db -> AccountAdmission.lock(db, firstRead.inviter(), user)
+    java.util.function.Function<DatabaseClient, Mono<Accepted>> mutation =
+        db -> AccountAdmission.lock(db, firstRead.inviter(), user)
         .then(AccountAdmission.open(db, user))
         .then(seats.lock(db, target.tenant()))
+        // The remote proof is bound to the exact sender that was checked before acquiring locks.
         .then(load(db, target))
-        .flatMap(invitation -> acceptLocked(db, invitation, recipient, operation, registration))));
+        .doOnNext(locked -> firstRead.sender().requireSame(locked.sender()))
+        .flatMap(invitation -> acceptLocked(db, invitation, recipient, operation, registration));
+    if ("PENDING".equals(firstRead.state()) && firstRead.sender().administrative())
+      return inviters.admit(target.tenant(), firstRead.sender(), mutation);
+    return transactions.execute(mutation);
   }
 
   private Mono<Accepted> acceptLocked(DatabaseClient db, Admission invitation,
@@ -165,7 +176,7 @@ class TenantInvitationAcceptanceService {
                 .then(membership(db, invitation.tenant(), recipient))))
             .flatMap(member -> persistAcceptance(db, invitation, member, operation, registration)
                 .thenReturn(new Accepted(new Admission(invitation.tenant(), invitation.id(),
-                    invitation.ref(), invitation.inviter(), invitation.seat(), invitation.fence(),
+                    invitation.ref(), invitation.sender(), invitation.seat(), invitation.fence(),
                     invitation.email(), invitation.tenantName(), invitation.role(), invitation.expires(),
                     "ACCEPTED", invitation.inviterActive(), invitation.blockedReasons(), user,
                     registration, Long.parseLong(member.getVersion())), member)))));
@@ -305,7 +316,8 @@ class TenantInvitationAcceptanceService {
 
   private static Mono<Admission> load(DatabaseClient db, Target target) {
     return db.sql("""
-            SELECT i.tenant_id,i.id,i.secret_ref,i.inviter_id,i.reservation_id,i.email_canonical,
+            SELECT i.tenant_id,i.id,i.secret_ref,i.inviter_id,i.inviter_version,i.administrative_inviter,
+                i.reservation_id,i.email_canonical,
                 i.member_role,i.expires_at,i.state,i.accepted_by,i.acceptance_registration_id,
                 coalesce(i.accepted_membership_version,0) AS accepted_membership_version,
                 r.fence,t.name,
@@ -322,7 +334,7 @@ class TenantInvitationAcceptanceService {
               AND (r.resource_id=i.id OR (i.state='ACCEPTED' AND r.resource_id=i.accepted_by))
             """).bind("tenant", target.tenant()).bind("invite", target.invitation()).bind("hash", target.hash())
         .map((r, m) -> new Admission(r.get("tenant_id", UUID.class), r.get("id", UUID.class),
-            r.get("secret_ref", UUID.class), r.get("inviter_id", UUID.class), r.get("reservation_id", UUID.class),
+            r.get("secret_ref", UUID.class), AdministrativeInviters.Sender.from(r), r.get("reservation_id", UUID.class),
             r.get("fence", Long.class), r.get("email_canonical", String.class), r.get("name", String.class),
             r.get("member_role", String.class), r.get("expires_at", OffsetDateTime.class).toInstant(),
             r.get("state", String.class), Boolean.TRUE.equals(r.get("inviter_active", Boolean.class)),
