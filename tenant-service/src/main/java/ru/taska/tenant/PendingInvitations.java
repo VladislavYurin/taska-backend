@@ -43,6 +43,13 @@ final class PendingInvitations {
         .bind("tenant", tenant).bind("target", inviter));
   }
 
+  // Closing an account invalidates every invitation, including those issued without membership.
+  static Mono<Long> revokeForClosedAccount(DatabaseClient db, UUID tenant, UUID inviter) {
+    return count(db.sql(CLOSE.formatted(
+            "i.inviter_id=:target AND taska.account_admission_closed(i.inviter_id)"))
+        .bind("tenant", tenant).bind("target", inviter));
+  }
+
   static Mono<Long> closeForAddress(DatabaseClient db, UUID tenant, String email) {
     return count(db.sql(CLOSE.formatted("i.email_canonical=:email AND " + unavailable()))
         .bind("tenant", tenant).bind("email", email));

@@ -1511,6 +1511,50 @@ class FreeEligibilityIntegrationTest {
   }
 
   @Test
+  void accountCleanupReleasesPendingInvitationWithoutSenderMembershipExactlyOnce() {
+    var tenant = free(A);
+    active(tenant);
+    var invitation = UUID.randomUUID();
+    var op = UUID.randomUUID();
+    assertEquals(0, count("tenant_memberships WHERE user_id='" + B + "'"));
+    sql("""
+        INSERT INTO taska.quota_counters(tenant_id,resource,scope_id,used,reserved)
+        VALUES('%1$s','SEAT','%1$s',1,1)
+        ON CONFLICT(tenant_id,resource,scope_id) DO UPDATE SET reserved=1
+        """.formatted(tenant));
+    sql("""
+        WITH seat AS (
+          INSERT INTO taska.quota_reservations
+            (id,tenant_id,resource,scope_id,operation_id,resource_id,resource_owner,request_hash,
+             amount,state,entitlement_version,created_at,expires_at)
+          VALUES(gen_random_uuid(),'%1$s','SEAT','%1$s','%2$s','%2$s','INVITATION',repeat('0',64),
+            1,'ACTIVE',1,now(),now()+interval '1 day') RETURNING id
+        )
+        INSERT INTO taska.tenant_invitations
+          (id,tenant_id,email_canonical,inviter_id,inviter_version,member_role,token_hash,secret_ref,
+           operation_id,request_hash,reservation_id,state,issued_at,expires_at)
+        SELECT '%2$s','%1$s','invitee@example.invalid','%3$s',1,'MEMBER',decode(repeat('00',32),'hex'),
+          gen_random_uuid(),'%2$s',decode(repeat('00',32),'hex'),id,'PENDING',now(),now()+interval '1 day'
+        FROM seat
+        """.formatted(tenant, invitation, B));
+    sql("INSERT INTO taska.account_offboarding(user_id,operation_id,state) VALUES('"
+        + B + "','" + op + "','ADMISSION_CLOSED')");
+    var seats = new SeatQuotaStore(transactions,
+        (ctx, cmd) -> Mono.error(new AssertionError()), (t, m) -> Mono.error(new AssertionError()),
+        Clock.systemUTC());
+    var worker = new AccountOffboardingRpc(pool, seats, ledger);
+    var pending = worker.advance(B, op, null).block(WAIT);
+    assertEquals(tenant.toString(), pending.getPendingTenantId());
+    assertEquals(pending, worker.advance(B, op, null).block(WAIT));
+    assertEquals(1, count("tenant_invitations WHERE state='REVOKED' AND version=2"));
+    assertEquals(1, count("quota_reservations WHERE state='RELEASED' AND fence=2"));
+    assertEquals(1, count("quota_counters WHERE resource='SEAT' AND reserved=0 AND used=1"));
+    assertTrue(worker.advance(B, op, tenant).block(WAIT).getCompleted());
+    assertTrue(worker.advance(B, op, null).block(WAIT).getCompleted());
+    assertEquals(1, count("account_offboarding WHERE processed_tenants=1 AND state='COMPLETED'"));
+  }
+
+  @Test
   void accountCleanupRequiresTheMatchingFenceAndWaitsForEachAssignmentReceipt() {
     var first = free(A);
     active(first);

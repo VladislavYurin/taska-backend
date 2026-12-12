@@ -185,7 +185,7 @@ public class AccountOffboardingRpc
                 .bind("u", user)
                 .bind("o", operation)
                 .then())
-        .then(PendingInvitations.revokeForInviter(db, company, user))
+        .then(PendingInvitations.revokeForClosedAccount(db, company, user))
         .then(seats.refreshAfterOffboarding(db, company));
   }
 

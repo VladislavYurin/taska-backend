@@ -720,6 +720,27 @@ class AccountDeletionStoreIntegrationTest {
   }
 
   @Test
+  void incompleteOrContradictoryCleanupReceiptsCannotAdvanceToAnonymization() {
+    var challenge = start();
+    var id = UUID.fromString(confirm(challenge, code(challenge), UUID.randomUUID()).getId());
+    when(remote.advance(user, id, null)).thenReturn(
+        Mono.just(AccountCleanupResult.getDefaultInstance()),
+        Mono.just(AccountCleanupResult.newBuilder().setCompleted(true)
+            .setPendingTenantId(UUID.randomUUID().toString()).build()),
+        Mono.just(AccountCleanupResult.newBuilder().setCompleted(true).build()));
+    for (int attempt = 0; attempt < 2; attempt++) {
+      assertEquals(0, store.cleanupAccounts().block(WAIT));
+      assertEquals(1, count("SELECT count(*) FROM taska.account_deletion_operations"
+          + " WHERE state='REMOVING_MEMBERSHIPS' AND steps->>'retryAfter' IS NOT NULL"));
+      sql("UPDATE taska.account_deletion_operations SET steps=steps-'retryAfter'");
+    }
+    verify(remote, never()).clearAssignments(any(), any(), any());
+    assertEquals(1, store.cleanupAccounts().block(WAIT));
+    assertEquals(1, count("SELECT count(*) FROM taska.account_deletion_operations"
+        + " WHERE state='ANONYMIZING' AND steps->>'retryAfter' IS NULL"));
+  }
+
+  @Test
   void assignmentTimeoutLeavesFenceAndManifestPendingUntilDurableRetry() {
     UUID grant = UUID.randomUUID();
     sql(
