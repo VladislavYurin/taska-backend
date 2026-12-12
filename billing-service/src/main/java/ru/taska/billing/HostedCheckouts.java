@@ -111,9 +111,11 @@ final class HostedCheckouts {
                         if (!invoice.equals(a.invoice()) || !target.equals(a.target()))
                           return Mono.error(
                               fail(DomainStatus.ALREADY_EXISTS, "IDEMPOTENCY_CONFLICT"));
-                        return a.state() == PaymentAttemptStore.State.ACCEPTED
-                            ? Mono.<Checkout>empty()
-                            : view(tenant, a);
+                        if (a.state() == PaymentAttemptStore.State.ACCEPTED)
+                          return Mono.<Checkout>empty();
+                        if (coordinator == null || a.paymentId() == null) return view(tenant, a);
+                        return coordinator.restoreMapping(tenant, a.id())
+                            .then(read(tenant, actor, a.id()));
                       })
                   .switchIfEmpty(
                       Mono.defer(

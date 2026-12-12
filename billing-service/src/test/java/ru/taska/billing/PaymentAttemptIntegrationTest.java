@@ -69,6 +69,8 @@ class PaymentAttemptIntegrationTest {
     return f.as("createCheckout", work).block(WAIT);
   }
 
+  private final AtomicBoolean loseFirstRegistration = new AtomicBoolean();
+
   HostedCheckouts hosted() {
     var readiness = mock(CommercialReadiness.class);
     var env = CommercialEnvironment.COMMERCIAL_ENVIRONMENT_SANDBOX;
@@ -125,7 +127,16 @@ class PaymentAttemptIntegrationTest {
             Map.of(new PaymentProviderRegistry.Identity("stripe", merchant), reg(fake)));
     var coordinator =
         new PaymentAttemptCoordinator(
-            store, registry, operations, a -> Mono.fromRunnable(mapped::incrementAndGet));
+            store,
+            registry,
+            operations,
+            a ->
+                Mono.fromRunnable(
+                    () -> {
+                      if (loseFirstRegistration.getAndSet(false))
+                        throw new IllegalStateException("lost registration");
+                      mapped.incrementAndGet();
+                    }));
     return new HostedCheckouts(
         f.f.transactions,
         new FinancialAccess(f.f.readers),
@@ -168,6 +179,8 @@ class PaymentAttemptIntegrationTest {
         new PaymentProvider.HostedSession(
             original, "https://fake.invalid/checkout/test-only", NOW.plusSeconds(50));
     doReturn(Mono.just(session)).when(fake).hostedSession(merchant, "test-only");
+    loseFirstRegistration.set(true);
+    assertThrows(IllegalStateException.class, () -> as(api.create(command)));
     var created = as(api.create(command));
     assertEquals(Checkout.StateValue.STATE_PENDING, created.getState());
     assertEquals(session.address(), created.getRedirectUrl());
@@ -193,7 +206,7 @@ class PaymentAttemptIntegrationTest {
         () ->
             as(api.create(command.toBuilder().setInvoiceId(UUID.randomUUID().toString()).build())));
     verify(fake, times(1)).createCheckout(any(), any(), any(), any());
-    assertEquals(1, mapped.get());
+    assertEquals(2, mapped.get());
   }
 
   @Test

@@ -150,6 +150,11 @@ public final class PaymentAttemptCoordinator {
                     : Mono.error(error));
   }
 
+  /** Retry a lost inbox mapping acknowledgement without submitting or querying a payment. */
+  public Mono<PaymentAttemptStore.Attempt> restoreMapping(java.util.UUID tenant, java.util.UUID id) {
+    return attempts.find(tenant, id).flatMap(this::finish);
+  }
+
   private Mono<PaymentAttemptStore.Attempt> finish(PaymentAttemptStore.Attempt attempt) {
     Mono<Void> bound =
         attempt.providerPaymentId() == null
