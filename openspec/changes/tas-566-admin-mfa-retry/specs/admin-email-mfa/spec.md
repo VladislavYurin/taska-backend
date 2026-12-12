@@ -36,6 +36,11 @@
 - **WHEN** парольный вход отклонён из-за блокировки
 - **THEN** клиент получает 403 ACCOUNT_LOCKED с известным lockedUntil без создания MFA или сессии
 
+#### Scenario: Устаревший вход при неподтверждённой почте
+
+- **WHEN** версия аккаунта изменилась после проверки пароля и текущий адрес ещё не подтверждён
+- **THEN** начало MFA возвращает 401 AUTHENTICATION_REQUIRED без сведений об адресе, запроса и доставки. Только актуальный вход получает 403 MFA_DESTINATION_UNVERIFIED
+
 ### Requirement: Серверный выход
 
 DELETE /api/v1/auth/web-sessions/current SHALL использовать существующий RevokeWebSession только с авторизованным WEB_GLOBAL и Idempotency-Key.
