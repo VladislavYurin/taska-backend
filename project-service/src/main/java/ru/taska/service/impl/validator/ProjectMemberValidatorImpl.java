@@ -10,6 +10,7 @@ import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.repository.ProjectMemberRepository;
 import ru.taska.service.validator.ProjectMemberValidator;
+import ru.taska.service.impl.ProjectOutboxScope;
 import ru.taska.transport.grpc.client.GrpcAuthServiceClient;
 
 import java.util.List;
@@ -28,7 +29,10 @@ public class ProjectMemberValidatorImpl implements ProjectMemberValidator {
         return getProjectMembers(requestId, nodeId, actorUserId, addedMemberId, projectId)
                 .flatMap(members -> validateActorIsAdmin(requestId, nodeId, actorUserId, projectId, members))
                 .flatMap(members -> validateUserNotMember(members, addedMemberId, projectId, requestId, nodeId)) 
-                .flatMap(members -> validateUserExists( addedMemberId, requestId, nodeId ))
+                // The profile directory also requires a verified company. Keep local ACL and
+                // duplicate checks first, then refuse before calling Auth without that scope.
+                .flatMap(members -> ProjectOutboxScope.withTenant(
+                        () -> validateUserExists(addedMemberId, requestId, nodeId)))
                 .thenReturn(true);
     }
 

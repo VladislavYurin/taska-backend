@@ -115,7 +115,6 @@ class ProjectMemberServiceImplTest {
                 .thenReturn(Flux.just(mockMemberAdminDto, mockMemberViewerDto));
         Mockito.when(projectMemberRepository.getRequiredMembersInProject(Mockito.any(), Mockito.any(), Mockito.any()))
                 .thenReturn(Flux.just(mockMemberAdminDto, mockMemberViewerDto));
-        stubUserExists(projectMemberId);
 
         for (var command : java.util.List.of(
                 projectMemberService.addProjectMember(requestId, nodeId, projectMemberId, memberAdminId, ProjectRole.ADMIN, projectId),
@@ -131,7 +130,7 @@ class ProjectMemberServiceImplTest {
         Mockito.verify(projectMemberRepository, Mockito.never()).save(Mockito.any());
         Mockito.verify(projectMemberRepository, Mockito.never()).deleteByUserIdAndProjectId(Mockito.any(), Mockito.any());
         Mockito.verify(projectMemberRepository, Mockito.never()).updateRole(Mockito.any(), Mockito.any(), Mockito.any());
-        Mockito.verifyNoInteractions(outboxEventService);
+        Mockito.verifyNoInteractions(outboxEventService, grpcAuthServiceClient);
     }
 
     @Test
@@ -204,9 +203,9 @@ class ProjectMemberServiceImplTest {
         Mockito.when(grpcAuthServiceClient.getUserDetailsByIds(Mockito.any(), Mockito.any(), Mockito.any()))
                 .thenReturn(Mono.just(GetUserDetailsByIdsResponse.newBuilder().build()));
 
-        StepVerifier.create(projectMemberService
+        StepVerifier.create(withTenant(projectMemberService
                         .addProjectMember(requestId, nodeId, projectMemberId, memberAdminId, ProjectRole.ADMIN, projectId)
-                )
+                ))
                 .expectErrorSatisfies(throwable -> {
                     Assertions.assertTrue(throwable instanceof DomainException);
                     DomainException exception = (DomainException) throwable;

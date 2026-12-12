@@ -9,10 +9,10 @@ import ru.taska.exception.DomainStatus;
 import ru.taska.security.tenant.VerifiedTenantContext;
 
 /** The project outbox needs a verified company UUID before any effect is attempted. */
-final class ProjectOutboxScope {
+public final class ProjectOutboxScope {
     private ProjectOutboxScope() {}
 
-    static <T> Mono<T> withTenant(Supplier<Mono<T>> command) {
+    public static <T> Mono<T> withTenant(Supplier<Mono<T>> command) {
         return Mono.deferContextual(context -> {
             VerifiedTenantContext verified = context.getOrDefault(VerifiedTenantContext.class, null);
             if (verified == null || !companyId(verified.tenantId())) {
