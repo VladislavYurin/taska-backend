@@ -18,6 +18,7 @@ import ru.taska.security.tenant.*;
 
 final class WireReceipts {
   private final WireAccess access;
+  private final WirePolicy policy;
   private final FinancialLedger ledger;
   private final PaymentSettlement settlement;
   private final WireSettlement wires;
@@ -41,7 +42,9 @@ final class WireReceipts {
       String account,
       String environment,
       InvoiceStore invoices,
-      WireReturnCalendar calendar) {
+      WireReturnCalendar calendar,
+      WirePolicy policy) {
+    this.policy = policy;
     this.access = access;
     this.ledger = ledger;
     this.subscriptions = subscriptions;
@@ -98,43 +101,48 @@ final class WireReceipts {
   Mono<UnmatchedWireReceipt> unknown(RecordUnmatchedWireReceiptRpcRequest request) {
     return access
         .current("recordUnmatchedWireReceipt", true)
-        .flatMap(
-            actor -> {
-              var q = request.getPayload();
-              var env = configured(q.getProviderAccountId());
-              digest(q.getEvidenceDigest());
-              var source =
-                  RecordWireReceiptRequest.newBuilder()
-                      .setBankReference(q.getBankReference())
-                      .setAmount(q.getAmount())
-                      .setProviderAccountId(q.getProviderAccountId())
-                      .setEvidenceReference(q.getEvidenceReference())
-                      .setOccurredPrecision(q.getOccurredPrecision());
-              if (q.hasPayerRef()) source.setPayerRef(opaque(q.getPayerRef(), 200));
-              if (q.hasOccurredAt()) source.setOccurredAt(q.getOccurredAt());
-              if (q.hasOccurredBefore()) source.setOccurredBefore(q.getOccurredBefore());
-              if (q.hasOccurredNotBefore()) source.setOccurredNotBefore(q.getOccurredNotBefore());
-              return transactions.transactional(
-                  command(
-                      global,
-                      actor,
-                      request.getMutation(),
-                      q,
-                      UnmatchedWireReceipt.parser(),
-                      UnmatchedWireReceipt::getId,
-                      () ->
-                          WireBook.record(
-                                  global,
-                                  source.build(),
-                                  actor,
-                                  null,
-                                  env,
-                                  ledger,
-                                  now(),
-                                  q.getEvidenceDigest())
-                              .flatMap(v -> entry(global, uuid(v.getId())))
-                              .map(WireBook::unmatched)));
-            });
+        .flatMap(actor -> policy.current().flatMap(settings -> unknown(actor, settings, request)));
+  }
+
+  private Mono<UnmatchedWireReceipt> unknown(
+      WireAccess.Actor actor,
+      WirePolicy.Snapshot settings,
+      RecordUnmatchedWireReceiptRpcRequest request) {
+    var q = request.getPayload();
+    var env = configured(q.getProviderAccountId());
+    digest(q.getEvidenceDigest());
+    var source =
+        RecordWireReceiptRequest.newBuilder()
+            .setBankReference(q.getBankReference())
+            .setAmount(q.getAmount())
+            .setProviderAccountId(q.getProviderAccountId())
+            .setEvidenceReference(q.getEvidenceReference())
+            .setOccurredPrecision(q.getOccurredPrecision());
+    if (q.hasPayerRef()) source.setPayerRef(opaque(q.getPayerRef(), 200));
+    if (q.hasOccurredAt()) source.setOccurredAt(q.getOccurredAt());
+    if (q.hasOccurredBefore()) source.setOccurredBefore(q.getOccurredBefore());
+    if (q.hasOccurredNotBefore()) source.setOccurredNotBefore(q.getOccurredNotBefore());
+    return transactions.transactional(
+        command(
+            global,
+            actor,
+            request.getMutation(),
+            q,
+            UnmatchedWireReceipt.parser(),
+            UnmatchedWireReceipt::getId,
+            () ->
+                WireBook.record(
+                        global,
+                        source.build(),
+                        actor,
+                        null,
+                        env,
+                        ledger,
+                        now(),
+                        q.getEvidenceDigest(),
+                        settings.reconciliationSeconds())
+                    .flatMap(v -> entry(global, uuid(v.getId())))
+                    .map(WireBook::unmatched)));
   }
 
   Mono<PaymentFact> assign(AssignUnmatchedWireReceiptRpcRequest request) {
@@ -265,61 +273,74 @@ final class WireReceipts {
   Mono<PaymentFact> record(RecordWireReceiptRpcRequest request) {
     return access
         .current("recordWireReceipt", true)
+        .flatMap(actor -> policy.current().flatMap(settings -> record(actor, settings, request)));
+  }
+
+  private Mono<PaymentFact> record(
+      WireAccess.Actor actor, WirePolicy.Snapshot settings, RecordWireReceiptRpcRequest request) {
+    var q = request.getPayload();
+    var env = configured(q.getProviderAccountId());
+    if (!q.hasInvoiceId())
+      return transactions.transactional(
+          command(
+              global,
+              actor,
+              request.getMutation(),
+              q,
+              PaymentFact.parser(),
+              PaymentFact::getId,
+              () ->
+                  WireBook.record(
+                      global,
+                      q,
+                      actor,
+                      null,
+                      env,
+                      ledger,
+                      now(),
+                      settings.reconciliationSeconds())));
+    var invoice = uuid(q.getInvoiceId());
+    return route(invoice)
         .flatMap(
-            actor -> {
-              var q = request.getPayload();
-              var env = configured(q.getProviderAccountId());
-              if (!q.hasInvoiceId())
-                return transactions.transactional(
-                    command(
-                        global,
-                        actor,
-                        request.getMutation(),
-                        q,
-                        PaymentFact.parser(),
-                        PaymentFact::getId,
-                        () -> WireBook.record(global, q, actor, null, env, ledger, now())));
-              var invoice = uuid(q.getInvoiceId());
-              return route(invoice)
-                  .flatMap(
-                      tenant ->
-                          access
-                              .selected(actor, tenant)
-                              .flatMap(
-                                  selected ->
-                                      within(
-                                          selected,
-                                          db ->
-                                              command(
-                                                  db,
-                                                  actor,
-                                                  request.getMutation(),
-                                                  q,
-                                                  PaymentFact.parser(),
-                                                  PaymentFact::getId,
-                                                  () ->
-                                                      settlement
-                                                          .lockSubscription(db, tenant)
-                                                          .then(
-                                                              settlement.lockInvoice(
-                                                                  db, tenant, invoice))
+            tenant ->
+                access
+                    .selected(actor, tenant)
+                    .flatMap(
+                        selected ->
+                            within(
+                                selected,
+                                db ->
+                                    command(
+                                        db,
+                                        actor,
+                                        request.getMutation(),
+                                        q,
+                                        PaymentFact.parser(),
+                                        PaymentFact::getId,
+                                        () ->
+                                            settlement
+                                                .lockSubscription(db, tenant)
+                                                .then(settlement.lockInvoice(db, tenant, invoice))
+                                                .flatMap(
+                                                    i -> {
+                                                      if (!"EUR".equals(i.get("currency")))
+                                                        throw conflict();
+                                                      return WireBook.record(
+                                                              db,
+                                                              q,
+                                                              actor,
+                                                              tenant,
+                                                              env,
+                                                              ledger,
+                                                              now(),
+                                                              settings.reconciliationSeconds())
                                                           .flatMap(
-                                                              i -> {
-                                                                if (!"EUR"
-                                                                    .equals(i.get("currency")))
-                                                                  throw conflict();
-                                                                return WireBook.record(
-                                                                        db, q, actor, tenant, env,
-                                                                        ledger, now())
-                                                                    .flatMap(
-                                                                        payment ->
-                                                                            bindCase(
-                                                                                    db, payment,
-                                                                                    tenant, invoice)
-                                                                                .thenReturn(
-                                                                                    payment));
-                                                              })))));
-            });
+                                                              payment ->
+                                                                  bindCase(
+                                                                          db, payment,
+                                                                          tenant, invoice)
+                                                                      .thenReturn(payment));
+                                                    })))));
   }
 
   private Mono<Void> bindCase(DatabaseClient db, PaymentFact payment, UUID tenant, UUID invoice) {

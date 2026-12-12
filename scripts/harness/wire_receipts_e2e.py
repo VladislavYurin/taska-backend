@@ -20,6 +20,9 @@ class WireLocal(BillingProfileLocal):
         super().prepare_extra_databases()
         self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest',
                   ['WEB_GLOBAL'], ['tenants:select', 'tenants:create', 'account:read', 'account:write'], mode='NONE')
+        self.edge('billing-service', 'tenant-service',
+                  'ru.taska.b2b.v1.PlatformService/GetPlatformConfigurationSnapshot',
+                  'getPlatformConfigurationSnapshot', ['SERVICE'], ['read'], 'admin', 'NONE')
         service = 'ru.taska.b2b.v1.WireReceiptService/'
         for rpc in ('ListWireReceipts', 'RecordWireReceipt', 'ListUnmatchedWireReceipts',
                     'AppendWireEvidenceRefinement', 'ConfirmWireReceipt',
@@ -53,7 +56,7 @@ class WireLocal(BillingProfileLocal):
         admin.expect('POST', path, 400, body)
         first = self.uncached(admin.expect('POST', path, 201, body, key))
         e.require(first['state'] == 'MANUAL_REVIEW' and first['unallocated'] == body['amount']
-                  and 'occurredAt' not in first, 'Unidentified transfer became confirmed')
+                  and 'occurredAt' not in first and 'reconciliationTargetAt' not in first, 'Unidentified transfer became confirmed')
         repeated = self.uncached(admin.expect('POST', path, 201, body, key))
         e.require(repeated == first, 'A repeated receipt created extra principal')
         admin.expect('POST', path, 409, dict(body, bankReference='another-entry'), key)
@@ -64,7 +67,8 @@ class WireLocal(BillingProfileLocal):
         e.require(proof['sourceFactId'] == first['id'], 'Wrong refinement source')
         items = self.uncached(admin.expect('GET', queue, 200))['items']
         e.require(len(items) == 1 and items[0]['id'] == first['id']
-                  and items[0]['state'] == 'UNMATCHED', 'Unassigned balance missing')
+                  and items[0]['state'] == 'UNMATCHED'
+                  and items[0]['reconciliationTargetAt'] == '2025-03-11T12:15:00Z', 'Unassigned balance missing')
         e.require(self.sql('billing_db', 'SELECT count(*) FROM taska.payment_allocations;').strip() == '0',
                   'Unassigned transfer created an allocation')
         unknown = dict(body, bankReference='unknown-' + str(uuid.uuid4()), evidenceDigest='c' * 64)

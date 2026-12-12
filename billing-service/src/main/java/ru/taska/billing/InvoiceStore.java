@@ -116,7 +116,7 @@ public final class InvoiceStore {
     return Base64.getEncoder().encodeToString(value.toByteArray());
   }
 
-  private static Invoice parsed(String value) {
+  static Invoice parsed(String value) {
     try {
       return Invoice.parseFrom(Base64.getDecoder().decode(value));
     } catch (com.google.protobuf.InvalidProtocolBufferException | IllegalArgumentException e) {
@@ -316,7 +316,7 @@ public final class InvoiceStore {
 
   // Merchant RPC, credential attestation and FX happen outside the write transaction.
   // Defer configuration errors to issuance: committed responses stay replayable without a seller.
-  private Mono<CommercialPolicy> prepare(UUID tenant, CreateInvoiceRequest request) {
+  Mono<CommercialPolicy> prepare(UUID tenant, CreateInvoiceRequest request) {
     return transactions
         .execute(db -> BillingProfiles.load(db, tenant))
         .map(profile -> BillingProfiles.bind(profile, request))
@@ -460,6 +460,39 @@ public final class InvoiceStore {
             .flatMap(bound -> issue(db, tenant, bound, policy))
             .flatMap(invoice -> saveReceipt(db, command, invoice));
     return BillingProfiles.lock(db, tenant).then(replay(db, command)).switchIfEmpty(fresh);
+  }
+
+  Mono<Invoice> issueWire(
+      DatabaseClient db,
+      WireRenewals.Candidate candidate,
+      CommercialPolicy policy,
+      Instant now,
+      java.time.Duration validity) {
+    var tenant = candidate.tenant();
+    return BillingProfiles.load(db, tenant)
+        .map(profile -> BillingProfiles.bind(profile, candidate.payload()))
+        .flatMap(
+            payload -> {
+              validate(payload);
+              var assigned =
+                  new RenewalCalendar()
+                      .forPeriod(db, tenant, candidate.period(), payload, now, true);
+              CommercialPolicy issuer =
+                  (client, plan, p, time) ->
+                      policy
+                          .quote(client, plan, p, time)
+                          .map(
+                              q ->
+                                  new CommercialQuote(
+                                      q.profileVersion(),
+                                      q.seller(),
+                                      q.lines(),
+                                      q.fxQuote(),
+                                      q.wireInstructions(),
+                                      validity,
+                                      q.terms()));
+              return issue(db, tenant, payload, assigned, now, issuer);
+            });
   }
 
   /** Tenant-scoped scheduler step. It issues an invoice, never a charge or paid period. */

@@ -8796,6 +8796,10 @@ components:
       type: object
       additionalProperties: false
       properties:
+        reconciliationTargetAt:
+          type: string
+          format: date-time
+          description: Цель сверки от установленного момента поступления. Для неточной даты отсутствует. Срок возврата учитывается отдельно.
         id:
           type: string
           format: uuid
@@ -9156,6 +9160,10 @@ components:
       type: object
       additionalProperties: false
       properties:
+        reconciliationTargetAt:
+          type: string
+          format: date-time
+          description: Цель сверки от установленного момента поступления. Для неточной даты отсутствует. Срок возврата учитывается отдельно.
         bankReference:
           type: string
           minLength: 1

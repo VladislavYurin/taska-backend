@@ -331,8 +331,8 @@ public class BillingConfiguration {
   @Bean
   @ConditionalOnMissingBean
   InvoiceDependencies.CommercialPolicy merchantInvoicePolicy(
-      ru.taska.billing.commercial.CommercialReadiness commercial) {
-    return new MerchantInvoicePolicy(commercial);
+      ru.taska.billing.commercial.CommercialReadiness commercial, WirePolicy wire) {
+    return new MerchantInvoicePolicy(commercial,wire);
   }
 
 
@@ -504,7 +504,12 @@ public class BillingConfiguration {
   }
 
   @Bean
-  WireReceipts wireReceipts(
+  WirePolicy wirePolicy(ObjectProvider<ru.taska.capability.ManagedDomainReads> reads) {
+    return WirePolicy.managed(reads.getIfAvailable());
+  }
+
+  @Bean
+  WireReceipts wireReceipts(WirePolicy policy,
       SubscriptionStore subscriptions, PaymentSettlement settlement, FinancialLedger ledger,
       PaymentSettlementDependencies.TenantAuthority tenants, ConnectionFactory factory,
       ObjectProvider<ru.taska.security.tenant.RpcControlClient> authority,
@@ -519,7 +524,7 @@ public class BillingConfiguration {
         ledger,subscriptions,settlement,tenants,DatabaseClient.create(factory),
         org.springframework.transaction.reactive.TransactionalOperator.create(
             new org.springframework.r2dbc.connection.R2dbcTransactionManager(factory)),
-        Clock.systemUTC(),account,environment,invoices,new WireReturnCalendar(calendar,digest));
+        Clock.systemUTC(),account,environment,invoices,new WireReturnCalendar(calendar,digest),policy);
   }
 
   @Bean

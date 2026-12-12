@@ -32,6 +32,7 @@ class WireReceiptIntegrationTest {
   final AtomicBoolean admin = new AtomicBoolean(true);
   final AtomicBoolean mfa = new AtomicBoolean(true);
   WireReceipts wires;
+  int targetSeconds = 86400;
   FinancialLedger ledger;
   RpcTrustBackend primary;
   RpcContextSecurity guard;
@@ -116,7 +117,8 @@ class WireReceiptIntegrationTest {
             "merchant-sandbox",
             "SANDBOX",
             p.f.invoices,
-            WireReturnCalendarTest.calendar());
+            WireReturnCalendarTest.calendar(),
+            () -> Mono.just(new WirePolicy.Snapshot(false, targetSeconds, Instant.MAX)));
   }
 
   TrustedTenantContext actor(String action) {
@@ -689,6 +691,8 @@ class WireReceiptIntegrationTest {
   void receiptKeyBindsBodyAndPartialBecomesReturnableWithoutRemovingMoney() {
     var q = receipt(1200, "partial").build();
     var fact = register(q).block(WAIT);
+    assertEquals(NOW.plusSeconds(86400).toString(), fact.getReconciliationTargetAt());
+    targetSeconds = 7200;
     assertEquals(fact, register(q).block(WAIT));
     assertThrows(
         DomainException.class,
@@ -727,10 +731,135 @@ class WireReceiptIntegrationTest {
             .block(WAIT);
     assertEquals("RETURN_REQUIRED", queue.getItems(0).getState());
     assertEquals(1200, queue.getItems(0).getUnallocatedMinor());
+    assertEquals(fact.getReconciliationTargetAt(), queue.getItems(0).getReconciliationTargetAt());
+    assertFalse(queue.getItems(0).hasRefund());
     var expired = confirm(fact);
     assertTrue(expired.hasRefundId());
     assertEquals(expired, confirm(fact));
     assertEquals("1200", p.column("refunds", "principal_minor"));
     assertEquals(0, p.count("payment_allocations"));
+  }
+
+  private Mono<Integer> runRenewal(WireRenewals worker) {
+    var claims =
+        p.f.f.worker(A, "issueRenewalInvoice", "billing-service").toBuilder()
+            .setServicePurpose("BILLING_WIRE_RENEWAL")
+            .setServiceIdentity("billing-service")
+            .build();
+    return RegistryTestContext.withClaims(claims, worker.run(A));
+  }
+
+  private Instant activeBankPeriod() {
+    var source = record(2000, "paid-initial");
+    assertEquals(OUTCOME_PAID, confirm(source).getOutcome());
+    sql("UPDATE taska.subscriptions SET renewal_enabled=true WHERE tenant_id='" + A + "'");
+    p.root.set(
+        p.root.get().toBuilder()
+            .setLifecycle(Tenant.LifecycleValue.LIFECYCLE_ACTIVE)
+            .setRestrictionVersion("1")
+            .build());
+    return operator
+        .sql("SELECT ends_at FROM taska.subscription_periods WHERE tenant_id=:t")
+        .bind("t", A)
+        .map((r, m) -> r.get("ends_at", OffsetDateTime.class).toInstant())
+        .one()
+        .block(WAIT);
+  }
+
+  @Test
+  void wireLeadIsIndependentOfDueWindowAndAnAdmissionRetryNeverReissues() {
+    var end = activeBankPeriod();
+    var enabled = new AtomicBoolean(true);
+    var notices = new ConcurrentHashMap<UUID, UUID>();
+    var failResponse = new AtomicBoolean(true);
+    var worker =
+        new WireRenewals(
+            p.f.f.store,
+            p.f.invoices,
+            () -> Mono.just(new WirePolicy.Snapshot(enabled.get(), 86400, Instant.MAX)),
+            tenant -> Mono.just(p.root.get()),
+            (tenant, notice) -> {
+              assertEquals(A, tenant);
+              var inbox = notices.computeIfAbsent(notice, k -> UUID.randomUUID());
+              if (failResponse.getAndSet(false))
+                return Mono.error(new IllegalStateException("lost receipt"));
+              return Mono.just(
+                  NotificationAdmission.newBuilder()
+                      .setEventId(notice.toString())
+                      .setInboxCreated(1)
+                      .setDeliveryRequestsCreated(1)
+                      .setMandatoryInboxId(inbox.toString())
+                      .setInboxCreatedAt(p.f.f.time.get().toString())
+                      .build());
+            },
+            p.f.f.clock,
+            Duration.ofDays(7),
+            Duration.ofDays(4));
+    p.f.f.time.set(end.minus(Duration.ofDays(7)).minusSeconds(1));
+    assertEquals(0, runRenewal(worker).block(WAIT));
+    p.f.f.time.set(end.minus(Duration.ofDays(7)));
+    enabled.set(false);
+    assertEquals(0, runRenewal(worker).block(WAIT));
+    assertEquals(1, p.count("invoices"));
+    enabled.set(true);
+    assertThrows(IllegalStateException.class, () -> runRenewal(worker).block(WAIT));
+    assertEquals(2, p.count("invoices"));
+    assertEquals(1, p.count("wire_renewal_notices"));
+    assertEquals(0, p.count("wire_renewal_receipts"));
+    assertEquals(
+        p.f.f.time.get().plus(Duration.ofDays(4)),
+        operator
+            .sql(
+                "SELECT payable_until FROM taska.invoices WHERE tenant_id=:t AND purpose='RENEWAL'")
+            .bind("t", A)
+            .map((r, m) -> r.get("payable_until", OffsetDateTime.class).toInstant())
+            .one()
+            .block(WAIT));
+    enabled.set(false);
+    assertEquals(1, runRenewal(worker).block(WAIT));
+    assertEquals(0, runRenewal(worker).block(WAIT));
+    assertEquals(1, notices.size());
+    assertEquals(1, p.count("wire_renewal_receipts"));
+    assertEquals(1, p.count("subscription_periods"));
+    assertEquals(0, p.count("refunds"));
+  }
+
+  @Test
+  void concurrentWireRenewalWorkersUseOneInvoiceAndStableNotificationIdentity() {
+    var end = activeBankPeriod();
+    p.f.f.time.set(end.minus(Duration.ofDays(6)));
+    var notices = new ConcurrentHashMap<UUID, UUID>();
+    var worker =
+        new WireRenewals(
+            p.f.f.store,
+            p.f.invoices,
+            () -> Mono.just(new WirePolicy.Snapshot(true, 86400, Instant.MAX)),
+            tenant -> Mono.just(p.root.get()),
+            (tenant, notice) ->
+                Mono.just(
+                    NotificationAdmission.newBuilder()
+                        .setEventId(notice.toString())
+                        .setInboxCreated(1)
+                        .setDeliveryRequestsCreated(1)
+                        .setMandatoryInboxId(
+                            notices.computeIfAbsent(notice, k -> UUID.randomUUID()).toString())
+                        .setInboxCreatedAt(p.f.f.time.get().toString())
+                        .build()),
+            p.f.f.clock,
+            Duration.ofDays(7),
+            Duration.ofDays(7));
+    assertThrows(
+        DomainException.class,
+        () ->
+            p.f.f.asWorker(A, "issueRenewalInvoice", "billing-service", worker.run(A)).block(WAIT));
+    Flux.range(0, 5)
+        .flatMap(k -> runRenewal(worker).subscribeOn(Schedulers.parallel()))
+        .then()
+        .block(WAIT);
+    assertEquals(2, p.count("invoices"));
+    assertEquals(1, p.count("wire_renewal_notices"));
+    assertEquals(1, p.count("wire_renewal_receipts"));
+    assertEquals(1, notices.size());
+    assertEquals(1, p.count("subscription_periods"));
   }
 }

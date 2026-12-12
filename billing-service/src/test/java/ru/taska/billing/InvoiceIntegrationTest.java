@@ -33,6 +33,7 @@ class InvoiceIntegrationTest {
   AtomicReference<CommercialQuote> quote;
   AtomicBoolean missingAssignment;
 
+  private final AtomicBoolean bankOn = new AtomicBoolean(true);
   private final AtomicBoolean commercialOffline = new AtomicBoolean();
 
   InvoiceDependencies.CommercialPolicy invoiceCommercialPolicy() {
@@ -66,7 +67,10 @@ class InvoiceIntegrationTest {
             f.transactions,
             f.readers,
             (db, tenant, request, now) -> Mono.just(obligation.get()),
-            new MerchantInvoicePolicy(commercial),
+            new MerchantInvoicePolicy(
+                commercial,
+                () ->
+                    Mono.just(new WirePolicy.Snapshot(bankOn.get(), 86400, java.time.Instant.MAX))),
             catalog,
             f.clock,
             new PeriodCursor(Base64.getEncoder().encodeToString(new byte[32]), f.clock));
@@ -138,6 +142,14 @@ class InvoiceIntegrationTest {
         as(
             "createInvoice",
             invoices.create(request("psp", payload().toBuilder().clearBuyer().build()))));
+    bankOn.set(false);
+    assertEquals(old, get(old.getId()));
+    assertEquals(old, as("createInvoice", invoices.create(request("wire", wire))).block(WAIT));
+    rejects(
+        DomainStatus.FAILED_PRECONDITION,
+        "PAYMENT_METHOD_DISABLED",
+        as("createInvoice", invoices.create(request("bank-off", current))));
+    bankOn.set(true);
     commercialOffline.set(true);
     assertEquals(first, as("putBillingProfile", profiles.put(create)).block(WAIT));
     assertEquals(old, as("createInvoice", invoices.create(request("wire", wire))).block(WAIT));

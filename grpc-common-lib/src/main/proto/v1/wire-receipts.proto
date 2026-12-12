@@ -31,6 +31,7 @@ message PaymentFact {
   optional string payer_ref = 16;
   Money matched_unallocated = 17;
   string provider_account_id = 18;
+  optional string reconciliation_target_at = 19;
 }
 
 message PaymentFactPage {
@@ -117,6 +118,7 @@ message UnmatchedWireReceipt {
  OccurrencePrecision occurred_precision = 8; optional string occurred_at = 9;
  optional string occurred_not_before = 10; optional string occurred_before = 11;
  optional string payer_ref = 12; string observed_at = 13; optional string assigned_tenant_id = 14; optional string payment_fact_id = 15;
+ optional string reconciliation_target_at = 16;
 }
 message UnmatchedWireReceiptPage { repeated UnmatchedWireReceipt items = 1; optional string next_cursor = 2; }
 message ListUnmatchedWireReceiptsRpcRequest { RequestContext context = 1; PageRequest page = 2; }

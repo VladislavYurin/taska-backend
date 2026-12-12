@@ -173,14 +173,16 @@ class NativeNotificationEventsTest {
     verifyNoMoreInteractions(policy);
   }
 
-  @Test
-  void currentOwnerReceiptSurvivesLostResponseAndOwnerTransferWithoutAnotherLookup() {
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.EnumSource(value=CreateOwnerNoticeRequest.PurposeValue.class,
+      names={"PURPOSE_PLAN_TERMS","PURPOSE_BANK_RENEWAL"})
+  void currentOwnerReceiptSurvivesLostResponseAndOwnerTransferWithoutAnotherLookup(CreateOwnerNoticeRequest.PurposeValue purpose) {
     var request =
         CreateOwnerNoticeRequest.newBuilder()
             .setTenantId(tenant.toString())
             .setNoticeId(id.toString())
             .setResolveCurrentOwner(true)
-            .setPurpose(CreateOwnerNoticeRequest.PurposeValue.PURPOSE_PLAN_TERMS)
+            .setPurpose(purpose)
             .build();
     String hash =
         events.hash(
@@ -216,15 +218,17 @@ class NativeNotificationEventsTest {
     verifyNoMoreInteractions(store);
   }
 
-  @Test
-  void currentOwnerMustStillPassAuthoritativeOwnerFenceBeforeContactOrInbox() {
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.EnumSource(value=CreateOwnerNoticeRequest.PurposeValue.class,
+      names={"PURPOSE_PLAN_TERMS","PURPOSE_BANK_RENEWAL"})
+  void currentOwnerMustStillPassAuthoritativeOwnerFenceBeforeContactOrInbox(CreateOwnerNoticeRequest.PurposeValue purpose) {
     var current = UUID.randomUUID();
     var request =
         CreateOwnerNoticeRequest.newBuilder()
             .setTenantId(tenant.toString())
             .setNoticeId(id.toString())
             .setResolveCurrentOwner(true)
-            .setPurpose(CreateOwnerNoticeRequest.PurposeValue.PURPOSE_PLAN_TERMS)
+            .setPurpose(purpose)
             .build();
     when(store.receipt(eq(tenant), eq("billing-service"), eq(id), anyString()))
         .thenReturn(Mono.empty());
@@ -275,7 +279,7 @@ class NativeNotificationEventsTest {
                     "NOTIFICATION_INGEST",
                     events.owner(
                         request
-                            .setPurpose(CreateOwnerNoticeRequest.PurposeValue.PURPOSE_BANK_RENEWAL)
+                            .setPurpose(CreateOwnerNoticeRequest.PurposeValue.PURPOSE_PAYMENT_STATUS)
                             .build()))
                 .block());
     verifyNoInteractions(store, policy, factory);
