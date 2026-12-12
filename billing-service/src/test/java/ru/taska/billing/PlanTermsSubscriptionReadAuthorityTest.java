@@ -70,15 +70,26 @@ class PlanTermsSubscriptionReadAuthorityTest {
     assertTrue(allowed(claims()));
     for (String action :
         java.util.List.of(
+            "listSubscriptionPeriods",
+            "changeSubscriptionPlan",
+            "cancelSubscriptionRenewal",
+            "resumeSubscriptionRenewal",
+            "setAutopayConsent",
             "getBillingProfile",
             "putBillingProfile",
             "getInvoice",
             "listInvoices",
             "createInvoice")) {
-      assertTrue(allowed(claims().setAction(action)));
+      boolean mutation = !(action.startsWith("get") || action.startsWith("list"));
+      assertTrue(allowed(claims().addScopes("write").setAction(action)));
+      var suffix = Character.toUpperCase(action.charAt(0)) + action.substring(1);
+      verify(guard).authorize(
+          any(),
+          eq("ru.taska.b2b.v1.BillingService/" + suffix),
+          eq(new RpcContextSecurity.Policy(true, mutation)));
     }
     clearInvocations(guard, reads);
-    assertThrows(Exception.class, () -> allowed(claims().setAction("setAutopayConsent")));
+    assertThrows(Exception.class, () -> allowed(claims().setAction("reconcilePaymentAttempt")));
     verifyNoInteractions(guard, reads);
   }
 
