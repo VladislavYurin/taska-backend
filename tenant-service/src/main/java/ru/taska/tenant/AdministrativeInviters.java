@@ -3,6 +3,8 @@ package ru.taska.tenant;
 import io.grpc.Status;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -40,19 +42,22 @@ final class AdministrativeInviters {
   // Delivery and expiry require an existing, live invitation in this tenant.
   Mono<Boolean> current(UUID tenant, UUID invitation) {
     return transactions.execute(db -> db.sql("""
-        SELECT inviter_id,inviter_version,administrative_inviter FROM taska.tenant_invitations
-        WHERE tenant_id=:tenant AND id=:invite
-          AND state='PENDING' AND expires_at>clock_timestamp()
+        SELECT i.inviter_id,i.inviter_version,i.administrative_inviter FROM taska.tenant_invitations i
+        WHERE i.tenant_id=:tenant AND i.id=:invite
+          AND i.state='PENDING' AND i.expires_at>clock_timestamp()
+          AND NOT taska.account_admission_closed(i.inviter_id)
+          AND (i.administrative_inviter OR EXISTS (
+            SELECT 1 FROM taska.tenant_memberships m WHERE m.tenant_id=i.tenant_id AND m.user_id=i.inviter_id
+              AND m.status='ACTIVE' AND m.role='TENANT_ADMIN' AND m.version=i.inviter_version))
         """).bind("tenant", tenant).bind("invite", invitation)
         .map((r, m) -> Sender.from(r))
         .one())
-        .flatMap(sender -> check(tenant, sender))
+        .flatMap(sender -> sender.administrative() ? check(tenant, sender) : Mono.just(true))
         .defaultIfEmpty(false);
   }
 
   Mono<Boolean> check(UUID tenant, Sender sender) {
-    // The local transaction checks the membership and version of an ordinary inviter.
-    if (!sender.administrative()) return Mono.just(true);
+    if (!sender.administrative()) return Mono.error(new IllegalArgumentException("Expected administrative issuer"));
     return Mono.defer(() -> {
       var reads = clients.getIfAvailable();
       if (reads == null) return Mono.error(unavailable());
@@ -66,6 +71,33 @@ final class AdministrativeInviters {
           .filter(reply -> reply.hasActive()).map(reply -> reply.getActive())
           .switchIfEmpty(Mono.error(unavailable()));
     }).onErrorMap(AdministrativeInviters::failure);
+  }
+
+  // The issuer's role lives in auth. Do not retain an approval across a contended SQL lock
+  // or perform network I/O in a tenant transaction. A new attempt starts with a new auth read.
+  <T> Mono<T> admit(UUID tenant, Sender sender, Function<DatabaseClient, Mono<T>> mutation) {
+    return Mono.defer(() -> {
+      long started = System.nanoTime();
+      return check(tenant, sender).flatMap(active -> {
+        if (!active) return Mono.error(TenantRegistryService.fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND"));
+        return transactions.execute(db -> db.sql("SET LOCAL lock_timeout='1ms'").then()
+            .then(Mono.defer(() -> {
+              requireFresh(started);
+              return mutation.apply(db);
+            })).doOnSuccess(result -> requireFresh(started)))
+            .onErrorMap(AdministrativeInviters::lockUnavailable, error -> unavailable());
+      });
+    });
+  }
+
+  private static void requireFresh(long started) {
+    if (System.nanoTime() - started >= java.time.Duration.ofSeconds(1).toNanos()) throw unavailable();
+  }
+
+  private static boolean lockUnavailable(Throwable error) {
+    for (Throwable cause = error; cause != null; cause = cause.getCause())
+      if (cause instanceof io.r2dbc.spi.R2dbcException sql && "55P03".equals(sql.getSqlState())) return true;
+    return false;
   }
 
   static Throwable failure(Throwable error) {

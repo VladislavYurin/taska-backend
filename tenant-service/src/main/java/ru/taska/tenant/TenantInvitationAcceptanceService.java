@@ -114,7 +114,10 @@ class TenantInvitationAcceptanceService {
   }
 
   private Mono<Void> verifySender(Admission invitation) {
-    if (!"PENDING".equals(invitation.state()) || !Instant.now().isBefore(invitation.expires())) return Mono.empty();
+    // A replay can read the original recipient's membership, never create a new one.
+    if ("ACCEPTED".equals(invitation.state())) return Mono.empty();
+    requirePending(invitation);
+    if (!invitation.sender().administrative()) return Mono.empty();
     return inviters.check(invitation.tenant(), invitation.sender()).flatMap(active ->
         active ? Mono.empty() : Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));
   }
@@ -122,13 +125,17 @@ class TenantInvitationAcceptanceService {
   private Mono<Accepted> accept(Target target, Admission firstRead, InvitationInvitee recipient,
       UUID operation, UUID registration) {
     UUID user = TenantRegistryService.uuid(recipient.getUserId());
-    return verifySender(firstRead).then(transactions.execute(db -> AccountAdmission.lock(db, firstRead.inviter(), user)
+    java.util.function.Function<DatabaseClient, Mono<Accepted>> mutation =
+        db -> AccountAdmission.lock(db, firstRead.inviter(), user)
         .then(AccountAdmission.open(db, user))
         .then(seats.lock(db, target.tenant()))
         // The remote proof is bound to the exact sender that was checked before acquiring locks.
         .then(load(db, target))
         .doOnNext(locked -> firstRead.sender().requireSame(locked.sender()))
-        .flatMap(invitation -> acceptLocked(db, invitation, recipient, operation, registration))));
+        .flatMap(invitation -> acceptLocked(db, invitation, recipient, operation, registration));
+    if ("PENDING".equals(firstRead.state()) && firstRead.sender().administrative())
+      return inviters.admit(target.tenant(), firstRead.sender(), mutation);
+    return transactions.execute(mutation);
   }
 
   private Mono<Accepted> acceptLocked(DatabaseClient db, Admission invitation,
