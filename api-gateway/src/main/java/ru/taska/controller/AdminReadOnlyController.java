@@ -41,6 +41,7 @@ public class AdminReadOnlyController implements AdminApi {
     @Override
     public Mono<ResponseEntity<ProblematicOutboxEventsSummaryResponseDto>> getProblematicOutboxEventsSummary(
             String serviceKey,
+            String xAdminScope,
             ServerWebExchange exchange) {
         return executor.execute(exchange, EndpointSecurity.GLOBAL_ADMIN_REQUIRED, context ->
                 adminServiceClient.getProblematicOutboxEventsSummary(serviceKey, context)
@@ -53,7 +54,7 @@ public class AdminReadOnlyController implements AdminApi {
      * Возвращает каталог доступных сервисов и таблиц.
      */
     @Override
-    public Mono<ResponseEntity<MetadataResponse>> getCatalog(ServerWebExchange exchange) {
+    public Mono<ResponseEntity<MetadataResponse>> getCatalog(String xAdminScope, ServerWebExchange exchange) {
         return executor.execute(exchange, EndpointSecurity.GLOBAL_ADMIN_REQUIRED, context ->
                 adminServiceClient.getCatalog(context).map(ResponseEntity::ok)
         );
@@ -72,6 +73,7 @@ public class AdminReadOnlyController implements AdminApi {
             String sort,
             SortOrderDto order,
             Map<String, String> ignoredFilters,
+            String xAdminScope,
             ServerWebExchange exchange) {
 
         Map<String, String> filters = extractColumnFilters(exchange);
@@ -91,6 +93,7 @@ public class AdminReadOnlyController implements AdminApi {
             String service,
             String table,
             UUID id,
+            String xAdminScope,
             ServerWebExchange exchange) {
 
         return executor.execute(exchange, EndpointSecurity.GLOBAL_ADMIN_REQUIRED, context ->
@@ -129,6 +132,7 @@ public class AdminReadOnlyController implements AdminApi {
             OutboxServiceTypeDto service,
             UUID eventId,
             Mono<RetryOutboxEventRequestDto> request,
+            String xAdminScope,
             ServerWebExchange exchange
     ) {
         return executor.execute(
@@ -164,6 +168,7 @@ public class AdminReadOnlyController implements AdminApi {
             String requestId,
             LocalDate createdAtFrom,
             LocalDate createdAtTo,
+            String xAdminScope,
             ServerWebExchange exchange) {
 
         return executor.execute(exchange, EndpointSecurity.GLOBAL_ADMIN_REQUIRED, context ->

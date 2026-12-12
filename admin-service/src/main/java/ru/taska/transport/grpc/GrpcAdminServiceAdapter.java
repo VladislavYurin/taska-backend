@@ -2,7 +2,9 @@ package ru.taska.transport.grpc;
 
 import exception.GrpcExceptionHandler;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.grpc.server.service.GrpcService;
+import ru.taska.security.tenant.RpcContextBridge;
 import reactor.core.publisher.Mono;
 import ru.taska.api.admin.v1.GetCatalogRequest;
 import ru.taska.api.admin.v1.GetCatalogResponse;
@@ -30,6 +32,13 @@ import ru.taska.api.admin.v1.RetryOutboxEventResponse;
 @RequiredArgsConstructor
 public class GrpcAdminServiceAdapter extends ReactorAdminServiceGrpc.AdminServiceImplBase {
 
+    @Value("${taska.rpc.context.enabled:false}")
+    private boolean trustedEnabled;
+
+    private <T> Mono<T> scoped(Mono<T> work) {
+        return trustedEnabled ? RpcContextBridge.inbound(work) : work;
+    }
+
     private final GrpcAdminReadonlyService grpcAdminReadonlyService;
     private final GrpcAdminUserManagementService grpcAdminUserManagementService;
 
@@ -42,19 +51,19 @@ public class GrpcAdminServiceAdapter extends ReactorAdminServiceGrpc.AdminServic
 
     @Override
     public Mono<GetCatalogResponse> getCatalog(Mono<GetCatalogRequest> request) {
-        return grpcAdminReadonlyService.getCatalog(request)
+        return scoped(grpcAdminReadonlyService.getCatalog(request))
                 .transform(GrpcExceptionHandler.withErrorHandling("getCatalog"));
     }
 
     @Override
     public Mono<ListTableRowsResponse> listTableRows(Mono<ListTableRowsRequest> request) {
-        return grpcAdminReadonlyService.listTableRows(request)
+        return scoped(grpcAdminReadonlyService.listTableRows(request))
                 .transform(GrpcExceptionHandler.withErrorHandling("listTableRows"));
     }
 
     @Override
     public Mono<GetTableRowByIdResponse> getTableRowById(Mono<GetTableRowByIdRequest> request) {
-        return grpcAdminReadonlyService.getTableRowById(request)
+        return scoped(grpcAdminReadonlyService.getTableRowById(request))
                 .transform(GrpcExceptionHandler.withErrorHandling("getTableRowById"));
     }
 
@@ -66,13 +75,13 @@ public class GrpcAdminServiceAdapter extends ReactorAdminServiceGrpc.AdminServic
      */
     @Override
     public Mono<ListAuditEntriesResponse> listAuditEntries(Mono<ListAuditEntriesRequest> request) {
-        return grpcAdminReadonlyService.listAuditEntries(request)
+        return scoped(grpcAdminReadonlyService.listAuditEntries(request))
                 .transform(GrpcExceptionHandler.withErrorHandling("listAuditEntries"));
     }
 
     @Override
     public Mono<GetProblematicOutboxEventsSummaryResponse> getProblematicOutboxEventsSummary(Mono<GetProblematicOutboxEventsSummaryRequest> request) {
-        return grpcAdminReadonlyService.getProblematicOutboxEventsSummary(request)
+        return scoped(grpcAdminReadonlyService.getProblematicOutboxEventsSummary(request))
                 .transform(GrpcExceptionHandler.withErrorHandling("getProblematicOutboxEventsSummary"));
     }
 
@@ -84,7 +93,7 @@ public class GrpcAdminServiceAdapter extends ReactorAdminServiceGrpc.AdminServic
      */
     @Override
     public Mono<RetryOutboxEventResponse> retryOutboxEvent(Mono<RetryOutboxEventRequest> request) {
-        return grpcAdminReadonlyService.retryOutboxEvent(request)
+        return scoped(grpcAdminReadonlyService.retryOutboxEvent(request))
                 .transform(GrpcExceptionHandler.withErrorHandling("retryOutboxEvent"));
     }
 

@@ -27,7 +27,6 @@ public class AdminRepositoryCustomImpl implements AdminRepositoryCustom {
     @Override
     public Flux<AuditLog> findByFilter(FilterAuditDTO filterAuditDTO, int limit, long offset) {
         Query query = buildQuery(filterAuditDTO, limit, offset);
-        log.debug("Executing audit log query: {}", query);
         return r2dbcEntityTemplate.select(query, AuditLog.class);
     }
 

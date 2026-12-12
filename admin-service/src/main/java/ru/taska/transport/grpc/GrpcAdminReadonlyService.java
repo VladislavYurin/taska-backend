@@ -112,13 +112,13 @@ public class GrpcAdminReadonlyService {
                     String requestId = t.getT1();
                     String nodeId = t.getT2();
 
-                    log.info("[{}][{}] listTableRows: service={}, table={}, page={}, pageSize={}, filters={}",
+                    log.info("[{}][{}] listTableRows: service={}, table={}, page={}, pageSize={}, filterCount={}",
                             requestId, nodeId,
                             req.getBody().getServiceKey(),
                             req.getBody().getTableName(),
                             req.getBody().hasPage() ? req.getBody().getPage() : null,
                             req.getBody().hasPageSize() ? req.getBody().getPageSize() : null,
-                            req.getBody().getFiltersMap());
+                            req.getBody().getFiltersCount());
 
                     ListTableRowsRequestDto requestDto = listTableRowsMapper.toRequestDto(req);
 

@@ -736,6 +736,22 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "retention-policy-0027",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0027-retention-policy.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }
