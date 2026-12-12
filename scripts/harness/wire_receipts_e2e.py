@@ -1,4 +1,4 @@
-"""TAS-357. Административная очередь WIRE в локальном режиме SANDBOX без обращения в банк."""
+"""TAS-357, TAS-484. Административная очередь WIRE в локальном режиме SANDBOX без обращения в банк."""
 import uuid
 
 import e2e as e
@@ -19,11 +19,12 @@ class WireLocal(BillingProfileLocal):
                   ['WEB_GLOBAL'], ['tenants:select', 'tenants:create', 'account:read', 'account:write'], mode='NONE')
         service = 'ru.taska.b2b.v1.WireReceiptService/'
         for rpc in ('ListWireReceipts', 'RecordWireReceipt', 'ListUnmatchedWireReceipts',
-                    'AppendWireEvidenceRefinement', 'ConfirmWireReceipt'):
+                    'AppendWireEvidenceRefinement', 'ConfirmWireReceipt',
+                    'RecordUnmatchedWireReceipt', 'AssignUnmatchedWireReceipt'):
             action = rpc[:1].lower() + rpc[1:]
             self.edge('api-gateway', 'billing-service', service + rpc, action, ['WEB_GLOBAL'],
                       ['tenants:select'], mode='NONE')
-            if not rpc.startswith('List'):
+            if not rpc.startswith('List') and rpc != 'RecordUnmatchedWireReceipt':
                 self.edge('api-gateway', 'billing-service', service + rpc, action, ['WEB_GLOBAL'],
                           ['read', 'write'])
         self.refresh()
@@ -63,9 +64,28 @@ class WireLocal(BillingProfileLocal):
                   and items[0]['state'] == 'UNMATCHED', 'Unassigned balance missing')
         e.require(self.sql('billing_db', 'SELECT count(*) FROM taska.payment_allocations;').strip() == '0',
                   'Unassigned transfer created an allocation')
+        unknown = dict(body, bankReference='unknown-' + str(uuid.uuid4()), evidenceDigest='c' * 64)
+        del unknown['payerRef']
+        key = {'Idempotency-Key': str(uuid.uuid4())}
+        ordinary.expect('POST', queue, 403, unknown, key)
+        receipt = self.uncached(admin.expect('POST', queue, 201, unknown, key))
+        e.require('payerRef' not in receipt and receipt['state'] == 'UNMATCHED'
+                  and receipt['evidenceDigest'] == unknown['evidenceDigest'], 'Unknown payer was fabricated')
+        e.require(self.uncached(admin.expect('POST', queue, 201, unknown, key)) == receipt,
+                  'Replay changed the original document')
+        assignment = {'invoiceId': str(uuid.uuid4()), 'payerRef': 'owned-payer', 'confirmed': True,
+                      'evidenceReference': 'owned-verified-invoice', 'evidenceDigest': 'd' * 64}
+        assign = queue + '/' + receipt['id'] + '/assignment'
+        key = {'Idempotency-Key': str(uuid.uuid4())}
+        ordinary.expect('POST', assign, 403, assignment, key)
+        admin.expect('POST', assign, 400, dict(assignment, confirmed=False), key)
+        admin.expect('POST', assign, 404, assignment, key)
+        e.require(self.sql('billing_db', 'SELECT count(*) FROM taska.payment_facts;').strip() == '0',
+                  'Rejected assignment posted a tenant payment')
         self.sql('auth_db', "UPDATE taska.users SET global_role='USER' WHERE id='%s';" % admin_id)
         admin.expect('GET', queue, 403)
-        return {'wireRegisterAccess': 'PASS', 'wireUnmatchedReceipt': 'PASS', 'wireRefinement': 'PASS'}
+        return {'wireRegisterAccess': 'PASS', 'wireUnmatchedReceipt': 'PASS', 'wireRefinement': 'PASS',
+                'wireUnknownPayer': 'PASS', 'wireRefuseAssignment': 'PASS'}
 
 
 if __name__ == '__main__':

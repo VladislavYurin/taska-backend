@@ -510,13 +510,16 @@ public class BillingConfiguration {
       ObjectProvider<ru.taska.security.tenant.RpcControlClient> authority,
       ObjectProvider<RpcContextSecurity> guard,
       @Value("${BILLING_WIRE_ACCOUNT_REFERENCE:}") String account,
-      @Value("${BILLING_WIRE_ENVIRONMENT:}") String environment) {
+      @Value("${BILLING_WIRE_ENVIRONMENT:}") String environment,
+      InvoiceStore invoices,
+      @Value("${BILLING_WIRE_RETURN_CALENDAR:}") String calendar,
+      @Value("${BILLING_WIRE_RETURN_CALENDAR_SHA256:}") String digest) {
     return new WireReceipts(
         new WireAccess(authority.getIfAvailable(), guard.getIfAvailable()),
         ledger,subscriptions,settlement,tenants,DatabaseClient.create(factory),
         org.springframework.transaction.reactive.TransactionalOperator.create(
             new org.springframework.r2dbc.connection.R2dbcTransactionManager(factory)),
-        Clock.systemUTC(),account,environment);
+        Clock.systemUTC(),account,environment,invoices,new WireReturnCalendar(calendar,digest));
   }
 
   @Bean
@@ -590,6 +593,14 @@ public class BillingConfiguration {
                   new RpcContextSecurity.Policy(false, false)),
               Map.entry(
                   ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getRecordWireReceiptMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getRecordUnmatchedWireReceiptMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getAssignUnmatchedWireReceiptMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(false, true)),
               Map.entry(

@@ -19,9 +19,21 @@ final class WireSettlement {
   private final PaymentSettlement settlement;
   private final FinancialLedger ledger;
 
-  WireSettlement(PaymentSettlement settlement, FinancialLedger ledger) {
+  private final WireExceptions exceptions;
+
+  WireSettlement(
+      PaymentSettlement settlement,
+      FinancialLedger ledger,
+      InvoiceStore invoices,
+      WireReturnCalendar calendar) {
+    this.exceptions = new WireExceptions(invoices, calendar);
     this.settlement = settlement;
     this.ledger = ledger;
+  }
+
+  Mono<Optional<InvoiceStore.Replacement>> prepare(
+      UUID tenant, UUID invoice, TenantPaymentState state) {
+    return exceptions.prepare(tenant, invoice, state);
   }
 
   record Scope(
@@ -31,7 +43,8 @@ final class WireSettlement {
       VerifiedTenantContext selected,
       TenantPaymentState root,
       Instant now,
-      ConfirmWireReceiptRequest payload) {}
+      ConfirmWireReceiptRequest payload,
+      Optional<InvoiceStore.Replacement> prepared) {}
 
   private record Contribution(
       UUID payment, Instant received, long amount, long available, boolean reserved) {}
@@ -73,7 +86,11 @@ final class WireSettlement {
                                     return decision(db, scope.payment())
                                         .flatMap(previous -> result(db, scope, previous))
                                         .switchIfEmpty(
-                                            Mono.defer(() -> process(db, scope, s, i, row)));
+                                            exceptions
+                                                .previous(db, scope)
+                                                .switchIfEmpty(
+                                                    Mono.defer(
+                                                        () -> process(db, scope, s, i, row))));
                                   });
                         }));
   }
@@ -118,7 +135,16 @@ final class WireSettlement {
       Map<String, Object> s,
       Map<String, Object> i,
       Map<String, Object> r) {
-    if (r.get("confirmed_at") != null) return result(db, c, OUTCOME_PARTIAL_WAITING);
+    if (r.get("confirmed_at") != null) {
+      if (!c.now().isAfter(at(i, "payable_until"))) return result(db, c, OUTCOME_PARTIAL_WAITING);
+      return exact(db, c, r)
+          .switchIfEmpty(Mono.error(conflict()))
+          .flatMap(
+              at ->
+                  ledger
+                      .fact(db, c.tenant(), c.payment())
+                      .flatMap(fact -> exceptions.expired(db, c, fact, at)));
+    }
     // A transfer for a PSP-only invoice is a real receipt but cannot authorize a second payment.
     if (!"WIRE".equals(i.get("method"))) return review(db, c, OUTCOME_MANUAL_REVIEW, true);
     if (!Set.of("OPEN", "PARTIALLY_PAID").contains(i.get("state")))
@@ -139,26 +165,21 @@ final class WireSettlement {
                               || m.currency() != FinancialLedgerDependencies.Currency.EUR
                               || received.isAfter(c.now())
                               || !m.payerRef().equals(r.get("payer_ref"))) throw conflict();
+                          if (i.get("replaces_invoice_id") != null
+                              && received.isBefore(at(i, "issued_at")))
+                            return review(db, c, OUTCOME_MANUAL_REVIEW, true);
                           var current = reviewed(c, m, received);
-                          var denial = settlement.eligibility(c.root(), s, i, current);
+                          var denial = settlement.eligibility(c.root(), s, i, current, true);
                           if (denial != null) {
-                            var closed =
-                                Set.of("TENANT_NOT_ELIGIBLE", "INITIAL_PAYMENT_NOT_ELIGIBLE")
-                                    .contains(denial);
-                            boolean late = "PAYMENT_AFTER_DEADLINE".equals(denial);
-                            var outcome =
-                                "INITIAL".equals(i.get("purpose"))
-                                    ? closed
-                                        ? OUTCOME_CLOSED_CREATION_REFUND_REQUIRED
-                                        : late
-                                            ? OUTCOME_LATE_INITIAL_REFUND_AND_REINVOICE
-                                            : OUTCOME_MANUAL_REVIEW
-                                    : OUTCOME_MANUAL_REVIEW;
-                            return review(
-                                db,
-                                c,
-                                outcome,
-                                closed || late && "INITIAL".equals(i.get("purpose")));
+                            if ("INITIAL".equals(i.get("purpose"))
+                                && Set.of(
+                                        "PAYMENT_AFTER_DEADLINE",
+                                        "TENANT_NOT_ELIGIBLE",
+                                        "INITIAL_PAYMENT_NOT_ELIGIBLE",
+                                        "INVOICE_ALREADY_CLOSED")
+                                    .contains(denial))
+                              return exceptions.initial(db, c, s, i, fact, received);
+                            return review(db, c, OUTCOME_MANUAL_REVIEW, false);
                           }
                           return db.sql(
                                   """
@@ -204,7 +225,8 @@ final class WireSettlement {
                                     if (sum != (Long) i.get("total_minor")) throw conflict();
                                     var binding =
                                         new FinancialLedger.Fact(fact.id(), reviewed(c, m, latest));
-                                    if (settlement.eligibility(c.root(), s, i, binding.movement())
+                                    if (settlement.eligibility(
+                                            c.root(), s, i, binding.movement(), true)
                                         != null) throw conflict();
                                     var allocation =
                                         Flux.fromIterable(rows)
@@ -230,7 +252,9 @@ final class WireSettlement {
                                             s,
                                             i,
                                             binding,
-                                            "WIRE_AGGREGATE_VERIFIED",
+                                            latest.isAfter(at(i, "payable_until"))
+                                                ? "LATE_WIRE_RENEWAL"
+                                                : "WIRE_AGGREGATE_VERIFIED",
                                             allocation)
                                         .flatMap(
                                             decision ->
@@ -347,9 +371,11 @@ final class WireSettlement {
                   .setInvoiceId(c.invoice().toString())
                   .setPeriodId(d.getCoverageId())
                   .setOutcome(
-                      "0".equals(v.getUnallocated().getAmountMinor())
-                          ? OUTCOME_PAID
-                          : OUTCOME_EXCESS_REFUND_REQUIRED)
+                      "LATE_WIRE_RENEWAL".equals(d.getReasonCode())
+                          ? OUTCOME_LATE_RENEWAL_NEW_PERIOD
+                          : "0".equals(v.getUnallocated().getAmountMinor())
+                              ? OUTCOME_PAID
+                              : OUTCOME_EXCESS_REFUND_REQUIRED)
                   .build();
             });
   }

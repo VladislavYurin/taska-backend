@@ -255,7 +255,10 @@ public final class PaymentSettlement {
   Mono<Map<String, Object>> lockInvoice(DatabaseClient db, UUID tenant, UUID invoice) {
     return db.sql(
 """
-SELECT i.*,i.pricing_snapshot::text pricing_document,billed.plan_code AS invoice_plan_code,
+SELECT i.*,i.pricing_snapshot::text pricing_document,
+ coalesce(w.creation_operation_id,i.operation_id) AS root_operation_id,
+ EXISTS(SELECT 1 FROM taska.wire_replacements k WHERE k.tenant_id=i.tenant_id AND k.previous_id=i.id) superseded,
+ billed.plan_code AS invoice_plan_code,
  EXISTS(SELECT 1 FROM taska.wire_confirmations q WHERE q.invoice_id=i.id) wire_match,
  EXISTS(SELECT 1 FROM taska.change_notices n
    JOIN taska.catalog_plan_versions announced ON announced.id=n.new_plan_version_id
@@ -266,7 +269,8 @@ SELECT i.*,i.pricing_snapshot::text pricing_document,billed.plan_code AS invoice
        OR (i.purpose='RENEWAL' AND n.state IN ('NOTICE_CREATED','APPLIED')
           AND announced.id=billed.id AND billed.version>selected.version
           AND n.effective_at<=i.period_starts_at))) AS catalog_terms_compatible
-FROM taska.invoices i JOIN taska.catalog_plan_versions billed ON billed.id=i.plan_version_id
+FROM taska.invoices i LEFT JOIN taska.wire_replacements w ON w.tenant_id=i.tenant_id AND w.invoice_id=i.id
+JOIN taska.catalog_plan_versions billed ON billed.id=i.plan_version_id
 JOIN taska.subscriptions s ON s.tenant_id=i.tenant_id
 JOIN taska.catalog_plan_versions selected ON selected.id=s.selected_plan_version_id
 WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
@@ -374,11 +378,34 @@ WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
       Map<String, Object> s,
       Map<String, Object> i,
       FinancialLedgerDependencies.Movement m) {
-    if (!Set.of("OPEN", "PARTIALLY_PAID").contains(i.get("state"))) return "INVOICE_ALREADY_CLOSED";
+    return eligibility(state, s, i, m, false);
+  }
+
+  String eligibility(
+      TenantPaymentState state,
+      Map<String, Object> s,
+      Map<String, Object> i,
+      FinancialLedgerDependencies.Movement m,
+      boolean reviewedRenewal) {
+    if (Boolean.TRUE.equals(i.get("superseded"))
+        || !Set.of("OPEN", "PARTIALLY_PAID").contains(i.get("state")))
+      return "INVOICE_ALREADY_CLOSED";
     if (m.occurrence().precision() != Precision.EXACT) return "PRECISE_PAYMENT_TIME_REQUIRED";
     Instant occurred = m.occurrence().at();
     if (occurred.isAfter(m.confirmedAt())) throw invalid();
-    if (occurred.isAfter(time(i, "payable_until"))) return "PAYMENT_AFTER_DEADLINE";
+    if (occurred.isAfter(time(i, "payable_until"))) {
+      if (!reviewedRenewal
+          || !"RENEWAL".equals(i.get("purpose"))
+          || m.source().method() != FinancialLedgerDependencies.Method.WIRE)
+        return "PAYMENT_AFTER_DEADLINE";
+      if (!state.getRestrictionVersion().matches("[1-9][0-9]{0,18}")
+          || state.getIndependentRestrictionsList().stream()
+              .anyMatch(
+                  code ->
+                      code == RestrictionCode.RESTRICTION_CODE_PLATFORM_BLOCK
+                          || code == RestrictionCode.RESTRICTION_CODE_UNSPECIFIED
+                          || code == RestrictionCode.UNRECOGNIZED)) return "RENEWAL_NOT_ELIGIBLE";
+    }
     if (Set.of(
             Tenant.LifecycleValue.LIFECYCLE_OWNER_CANCELLED,
             Tenant.LifecycleValue.LIFECYCLE_DELETING,
@@ -391,7 +418,7 @@ WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
                   Tenant.LifecycleValue.LIFECYCLE_AWAITING_PAYMENT,
                   Tenant.LifecycleValue.LIFECYCLE_AUTO_CLOSED)
               .contains(state.getLifecycle())
-          || !state.getCreationOperationId().equals(i.get("operation_id").toString())
+          || !state.getCreationOperationId().equals(i.get("root_operation_id").toString())
           || !state.getPlanVersionId().equals(i.get("plan_version_id").toString())
           || !state.hasCreationDeadlineAt()
           || i.get("creation_deadline_snapshot") == null) return "INITIAL_PAYMENT_NOT_ELIGIBLE";
@@ -454,7 +481,9 @@ WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
                       source == PaymentSource.PSP ? occurred : null,
                       occurred,
                       confirmed,
-                      same,
+                      same
+                          && !(source == PaymentSource.WIRE
+                              && occurred.isAfter(time(invoice, "payable_until"))),
                       p.isEmpty() ? null : time(p, "ends_at"),
                       p.isEmpty()
                           ? null
@@ -539,7 +568,7 @@ WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
             : insert.bind("c", coverage.activationOperationId());
     insert =
         initial
-            ? insert.bind("op", invoice.get("operation_id"))
+            ? insert.bind("op", invoice.get("root_operation_id"))
             : insert.bindNull("op", UUID.class);
     String type =
         coverage == null

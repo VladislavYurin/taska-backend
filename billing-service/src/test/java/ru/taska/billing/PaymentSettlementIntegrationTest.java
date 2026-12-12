@@ -51,6 +51,10 @@ class PaymentSettlementIntegrationTest {
   }
 
   void prepare(Method method) {
+    prepare(method, false);
+  }
+
+  void prepare(Method method, boolean renewal) {
     f.resetInvoices();
     var payload = f.payload();
     if (method == Method.WIRE) {
@@ -74,6 +78,21 @@ class PaymentSettlementIntegrationTest {
               .setPaymentMethod(CreateInvoiceRequest.PaymentMethodValue.PAYMENT_METHOD_WIRE)
               .build();
     }
+    if (renewal) {
+      f.obligation.set(
+          new InvoiceDependencies.Obligation(
+              A,
+              UUID.randomUUID(),
+              PAID,
+              Invoice.PurposeValue.PURPOSE_RENEWAL,
+              "renewal",
+              NOW.plus(Duration.ofDays(7)),
+              NOW.plus(Duration.ofDays(37)),
+              null,
+              null));
+      payload =
+          payload.toBuilder().setPurpose(CreateInvoiceRequest.PurposeValue.PURPOSE_RENEWAL).build();
+    }
     invoice =
         UUID.fromString(
             f.as("createInvoice", f.invoices.create(f.request("settlement-invoice", payload)))
@@ -86,7 +105,8 @@ class PaymentSettlementIntegrationTest {
                 .setLifecycle(Tenant.LifecycleValue.LIFECYCLE_AWAITING_PAYMENT)
                 .setCreationOperationId(f.obligation.get().operationId().toString())
                 .setPlanVersionId(PAID.toString())
-                .setCreationDeadlineAt(f.obligation.get().creationDeadline().toString())
+                .setCreationDeadlineAt(
+                    renewal ? NOW.toString() : f.obligation.get().creationDeadline().toString())
                 .setVersion("1")
                 .build());
     loseDelivery = new java.util.concurrent.atomic.AtomicBoolean();

@@ -7340,6 +7340,115 @@ paths:
           maximum: 100
           default: 50
       x-pat-scope: session
+    post:
+      operationId: recordUnmatchedWireReceipt
+      summary: Зарегистрировать поступление без назначения
+      tags:
+      - Wire receipts
+      x-policy: ADMIN_PLATFORM_WRITE
+      x-implementation-tas:
+      - TAS-484
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnmatchedWireReceiptDto'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordUnmatchedWireReceiptRequestDto'
+      x-pat-scope: session
+  /api/v1/admin/billing/unmatched-wire-receipts/{receiptId}/assignment:
+    post:
+      operationId: assignUnmatchedWireReceipt
+      summary: Назначить поступление на счёт без активации
+      tags:
+      - Wire receipts
+      x-policy: ADMIN_PLATFORM_WRITE
+      x-implementation-tas:
+      - TAS-484
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentFactDto'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: receiptId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignUnmatchedWireReceiptRequestDto'
+      x-pat-scope: session
   "/api/v1/billing/plans":
     get:
       operationId: listBillingPlans
@@ -8824,6 +8933,77 @@ components:
         half-open [occurredNotBefore,occurredBefore), never fabricated exact midnight; before>notBefore is
         a domain invariant. Boundary overlap stays MANUAL_REVIEW. payerRef is verified opaque payer identity,
         never bank credentials/raw statement.
+    RecordUnmatchedWireReceiptRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        bankReference:
+          type: string
+          minLength: 1
+          maxLength: 200
+        amount:
+          $ref: '#/components/schemas/MoneyDto'
+        evidenceDigest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        evidenceReference:
+          type: string
+          minLength: 1
+          maxLength: 300
+        occurredPrecision:
+          $ref: '#/components/schemas/OccurrencePrecisionDto'
+        occurredAt:
+          type: string
+          format: date-time
+          nullable: true
+        occurredNotBefore:
+          type: string
+          format: date-time
+        occurredBefore:
+          type: string
+          format: date-time
+        payerRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+        providerAccountId:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - bankReference
+      - amount
+      - evidenceReference
+      - occurredPrecision
+      - evidenceDigest
+      - providerAccountId
+    AssignUnmatchedWireReceiptRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        invoiceId:
+          type: string
+          format: uuid
+        payerRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+        evidenceReference:
+          type: string
+          minLength: 1
+          maxLength: 200
+        evidenceDigest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        confirmed:
+          type: boolean
+      required:
+      - invoiceId
+      - payerRef
+      - evidenceReference
+      - evidenceDigest
+      - confirmed
+      description: Подтвердите первоначального отправителя и назначение. Оплата требует отдельной сверки.
     ConfirmWireReceiptRequestDto:
       type: object
       additionalProperties: false

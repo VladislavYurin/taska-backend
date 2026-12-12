@@ -28,6 +28,18 @@ public final class WireReceiptGrpc
   }
 
   @Override
+  public Mono<UnmatchedWireReceipt> recordUnmatchedWireReceipt(
+      Mono<RecordUnmatchedWireReceiptRpcRequest> request) {
+    return inbound(request.flatMap(wires::unknown));
+  }
+
+  @Override
+  public Mono<PaymentFact> assignUnmatchedWireReceipt(
+      Mono<AssignUnmatchedWireReceiptRpcRequest> request) {
+    return inbound(request.flatMap(wires::assign));
+  }
+
+  @Override
   public Mono<PaymentFact> recordWireReceipt(Mono<RecordWireReceiptRpcRequest> request) {
     return inbound(request.flatMap(wires::record));
   }

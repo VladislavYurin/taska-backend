@@ -326,6 +326,71 @@ public final class InvoiceStore {
             error -> Mono.just((db, plan, payload, now) -> Mono.error(error)));
   }
 
+  record Replacement(CreateInvoiceRequest payload, CommercialPolicy policy) {}
+
+  // Resolve the provisioned seller outside the settlement transaction. Rebind the current
+  // buyer under the subscription lock before issuing. An unversioned legacy invoice is
+  // the fallback only when the company has never saved a billing profile.
+  Mono<Replacement> prepareReplacement(UUID tenant, UUID invoice) {
+    return transactions
+        .execute(
+            db ->
+                db.sql(
+                        """
+                        SELECT snapshot FROM taska.invoices WHERE tenant_id=:tenant AND id=:id AND purpose='INITIAL'
+                        """)
+                    .bind("tenant", tenant)
+                    .bind("id", invoice)
+                    .map((r, m) -> parsed(r.get("snapshot", String.class)))
+                    .one()
+                    .flatMap(
+                        old ->
+                            BillingProfiles.load(db, tenant)
+                                .map(
+                                    profile -> {
+                                      var p =
+                                          CreateInvoiceRequest.newBuilder()
+                                              .setPurpose(
+                                                  CreateInvoiceRequest.PurposeValue.PURPOSE_INITIAL)
+                                              .setPaymentMethod(
+                                                  CreateInvoiceRequest.PaymentMethodValue
+                                                      .PAYMENT_METHOD_WIRE)
+                                              .setCurrency(
+                                                  CreateInvoiceRequest.CurrencyValue.CURRENCY_EUR)
+                                              .setPlanVersionId(old.getPlanVersionId());
+                                      if (!profile.hasBuyer() && "0".equals(profile.getVersion()))
+                                        p.setBuyer(old.getBuyer());
+                                      return BillingProfiles.bind(profile, p.build());
+                                    })))
+        .flatMap(
+            payload -> commercial.prepare(payload).map(policy -> new Replacement(payload, policy)));
+  }
+
+  Mono<Invoice> replaceWire(
+      DatabaseClient db,
+      UUID tenant,
+      UUID previous,
+      Instant deadline,
+      Instant now,
+      Replacement prepared) {
+    var p = prepared.payload();
+    var obligation =
+        new Obligation(
+            tenant,
+            UUID.randomUUID(),
+            uuid(p.getPlanVersionId()),
+            Invoice.PurposeValue.PURPOSE_INITIAL,
+            "wire-replacement:" + previous,
+            null,
+            null,
+            deadline,
+            previous);
+    return BillingProfiles.load(db, tenant)
+        .map(profile -> BillingProfiles.bind(profile, p))
+        .flatMap(
+            current -> issue(db, tenant, current, Mono.just(obligation), now, prepared.policy()));
+  }
+
   private record Command(
       UUID tenant, UUID actor, String key, byte[] digest, CreateInvoiceRequest payload) {}
 
@@ -716,7 +781,10 @@ public final class InvoiceStore {
             .max(BigDecimal.ZERO)
             .longValueExact();
     return original.toBuilder()
-        .setState(matched>0 && "WIRE".equals(row.get("method")) && "OPEN".equals(row.get("state")) ? Invoice.StateValue.STATE_PARTIALLY_PAID : Invoice.StateValue.valueOf("STATE_" + row.get("state")))
+        .setState(
+            matched > 0 && "WIRE".equals(row.get("method")) && "OPEN".equals(row.get("state"))
+                ? Invoice.StateValue.STATE_PARTIALLY_PAID
+                : Invoice.StateValue.valueOf("STATE_" + row.get("state")))
         .setAllocated(original.getTotal().toBuilder().setAmountMinor(Long.toString(allocated)))
         .setMatchedUnallocated(
             original.getTotal().toBuilder().setAmountMinor(Long.toString(matched)))

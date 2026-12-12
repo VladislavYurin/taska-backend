@@ -120,7 +120,18 @@ message UnmatchedWireReceipt {
 }
 message UnmatchedWireReceiptPage { repeated UnmatchedWireReceipt items = 1; optional string next_cursor = 2; }
 message ListUnmatchedWireReceiptsRpcRequest { RequestContext context = 1; PageRequest page = 2; }
+message RecordUnmatchedWireReceiptRequest {
+ string bank_reference = 1; string provider_account_id = 2; Money amount = 3;
+ string evidence_reference = 4; string evidence_digest = 5; OccurrencePrecision occurred_precision = 6;
+ optional string occurred_at = 7; optional string occurred_not_before = 8; optional string occurred_before = 9;
+ optional string payer_ref = 10;
+}
+message AssignUnmatchedWireReceiptRequest { string invoice_id = 1; string payer_ref = 2; string evidence_reference = 3; string evidence_digest = 4; bool confirmed = 5; }
+message RecordUnmatchedWireReceiptRpcRequest { RequestContext context = 1; RecordUnmatchedWireReceiptRequest payload = 2; MutationOptions mutation = 3; }
+message AssignUnmatchedWireReceiptRpcRequest { RequestContext context = 1; string receipt_id = 2; AssignUnmatchedWireReceiptRequest payload = 3; MutationOptions mutation = 4; }
 service WireReceiptService {
+ rpc RecordUnmatchedWireReceipt(RecordUnmatchedWireReceiptRpcRequest) returns (UnmatchedWireReceipt);
+ rpc AssignUnmatchedWireReceipt(AssignUnmatchedWireReceiptRpcRequest) returns (PaymentFact);
  rpc ListWireReceipts(ListWireReceiptsRpcRequest) returns (PaymentFactPage);
  rpc RecordWireReceipt(RecordWireReceiptRpcRequest) returns (PaymentFact);
  rpc ConfirmWireReceipt(ConfirmWireReceiptRpcRequest) returns (WireReconciliationResult);
