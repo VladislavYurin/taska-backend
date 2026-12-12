@@ -31,7 +31,7 @@ class RefundLocal(BillingProfileLocal):
             INSERT INTO taska.wire_refund_calendars VALUES('owned','SANDBOX','%s','2026-01-01','2032-12-31','{}');
             """ % digest)
 
-    def wire_invoice(self, tenant):
+    def wire_invoice(self, tenant, received=2000):
         invoice, period, operation, fact, match = [str(uuid.uuid4()) for _ in range(5)]
         plan = str(uuid.UUID(self.sql('billing_db', "SELECT id FROM taska.catalog_plan_versions"
                                       " WHERE plan_code='PAID' AND version=1;").strip()))
@@ -50,7 +50,7 @@ class RefundLocal(BillingProfileLocal):
           INSERT INTO taska.payment_facts(id,tenant_id,provider,provider_account_id,environment,external_fact_id,
             fact_kind,root_payment_id,amount_minor,currency,currency_exponent,source_method,occurred_precision,occurred_at,
             observed_at,verified_at,verified_by,payer_ref,evidence_ref,evidence_digest,request_hash)
-          VALUES('{fact}','{tenant}','BANK','owned','SANDBOX','{fact}','PAYMENT','{fact}',2000,'EUR',2,'WIRE',
+          VALUES('{fact}','{tenant}','BANK','owned','SANDBOX','{fact}','PAYMENT','{fact}',{received},'EUR',2,'WIRE',
             'EXACT',now(),now(),now(),gen_random_uuid(),'payer','proof',repeat('a',32)::bytea,repeat('b',32)::bytea);
           INSERT INTO taska.invoice_payment_matches(id,tenant_id,payment_fact_id,invoice_id,amount_minor,operation_id)
             VALUES('{match}','{tenant}','{fact}','{invoice}',2000,gen_random_uuid());
