@@ -562,6 +562,8 @@ message GetMembershipRpcRequest {
   RequestContext context = 1;
   string tenant_id = 2;
   string user_id = 3;
+  // Reject DELETING before opening or rotating a session. Existing requests may replay closure.
+  bool for_session_issuance = 4;
 }
 message BatchValidateMembershipsRpcRequest {
   RequestContext context = 1;
