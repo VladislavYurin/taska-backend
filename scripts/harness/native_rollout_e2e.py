@@ -17,7 +17,7 @@ class NativeRolloutLocal(TenantManagementLocal):
 
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
-        env['JAVA_TOOL_OPTIONS'] = '-Xms64m -Xmx256m -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1'
+        env['JAVA_TOOL_OPTIONS'] = '-Xms64m -Xmx256m -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1'
         if name != 'tenant-service':
             return
         self.token = self.material / 'owned-token'
@@ -132,7 +132,10 @@ class NativeRolloutLocal(TenantManagementLocal):
         owner = self.global_client(actor)
         t.wait_protected_read(owner, root, 200)
         t.wait_protected_read(public, '/api/v1/billing/plans?limit=1', 200)
-        body = {'name': 'Owned FREE creation', 'planVersionId': '00000000-0000-0000-0000-000000000001'}
+        catalog = public.expect('GET', '/api/v1/billing/plans?limit=100', 200).json()
+        free = [item['id'] for item in catalog['items'] if item['kind'] == 'FREE']
+        e.require(len(free) == 1, 'Expected one published FREE plan in the local billing catalog')
+        body = {'name': 'Owned FREE creation', 'planVersionId': free[0]}
         e.require(self.counts() == '0|0', 'Fresh fixture expected')
         error = owner.expect('POST', root, 422, body, self.headers()).json()
         e.require(error['code'] == 'CONFIRMATION_REQUIRED' and self.counts() == '0|0',
