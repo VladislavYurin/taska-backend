@@ -4,6 +4,7 @@ import org.springframework.http.HttpMethod;
 
 /** V1 writes only; method/path/accepted empty responses are server-owned. */
 public enum GatewayMutation {
+  CHANGE_GLOBAL_ACCOUNT(HttpMethod.POST, "/admin/accounts/{userId}/actions", false),
   CREATE_ISSUE(HttpMethod.POST, "/projects/{projectId}/issues", false),
   PATCH_ISSUE(HttpMethod.PATCH, "/issues/{issueId}", false),
   TRANSITION_ISSUE(HttpMethod.PUT, "/issues/{issueId}/transition/{transitionId}", false),

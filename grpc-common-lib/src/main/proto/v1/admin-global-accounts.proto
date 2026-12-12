@@ -1,0 +1,39 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+import "v1/tenant-registry.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+
+message AdminAccountRequest {
+  enum ActionValue { ACTION_UNSPECIFIED = 0; ACTION_BLOCK = 1; ACTION_UNBLOCK = 2; ACTION_SET_USER_ROLE = 3; ACTION_SET_GLOBAL_ADMIN_ROLE = 4; }
+  ActionValue action = 1;
+  string reason = 2;
+  bool confirmed = 3;
+}
+
+message AdminAccount {
+  enum RoleValue { ROLE_UNSPECIFIED = 0; ROLE_USER = 1; ROLE_GLOBAL_ADMIN = 2; }
+  enum StateValue { STATE_UNSPECIFIED = 0; STATE_ACTIVE = 1; STATE_BLOCKED = 2; STATE_DELETED = 3; STATE_INVITED = 4; STATE_LOCKED = 5; }
+  string user_id = 1;
+  RoleValue role = 2;
+  StateValue state = 3;
+  string version = 4;
+}
+
+message GetGlobalAccountRpcRequest {
+  RequestContext context = 1;
+  string user_id = 2;
+}
+message ChangeGlobalAccountRpcRequest {
+  RequestContext context = 1;
+  string user_id = 2;
+  AdminAccountRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+
+
+service AdminUserManagementService {
+  rpc GetGlobalAccount(GetGlobalAccountRpcRequest) returns (AdminAccount);
+  rpc ChangeGlobalAccount(ChangeGlobalAccountRpcRequest) returns (AdminAccount);
+}

@@ -99,6 +99,7 @@ public class GatewayValidationExceptionHandler {
     return ((method == HttpMethod.GET || method == HttpMethod.HEAD)
             && (detail || "/api/v1/tenants".equals(path)))
         || (method == HttpMethod.PATCH && detail)
+        || (method == HttpMethod.POST && path.matches("/api/v1/admin/accounts/[^/]+/actions"))
         || (method == HttpMethod.POST && OWNERSHIP_PATH.matcher(path).matches());
   }
 }

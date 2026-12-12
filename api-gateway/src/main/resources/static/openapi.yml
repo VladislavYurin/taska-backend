@@ -2315,7 +2315,9 @@ paths:
     post:
       x-pat-scope: session
       summary: Блокировка пользователя
-      description: Изменяет статус пользователя на BLOCKED. Требует прав GLOBAL_ADMIN и указания причины.
+      description: >-
+        Только для прежнего режима. При включённых сессиях компаний используйте changeGlobalAccount.
+        Изменяет статус пользователя на BLOCKED. Требует прав GLOBAL_ADMIN и указания причины.
       operationId: blockUser
       tags:
         - admin-user-management
@@ -2368,6 +2370,7 @@ paths:
       x-pat-scope: session
       summary: Разблокировка пользователя
       description: >-
+        Только для прежнего режима. При включённых сессиях компаний используйте changeGlobalAccount.
         Восстанавливает статус до блокировки: INVITED для незавершённого приглашения,
         ACTIVE для активированного аккаунта, в том числе OAuth без пароля.
         Блокировка не расходует токен приглашения: после разблокировки действующая ссылка
@@ -5980,6 +5983,80 @@ paths:
         '503': {$ref: '#/components/responses/ErrorResponse'}
         default: {$ref: '#/components/responses/ErrorResponse'}
 
+  /api/v1/admin/accounts/{userId}:
+    get:
+      operationId: getGlobalAccount
+      tags: [global-accounts]
+      summary: Получить состояние и версию аккаунта
+      description: >-
+        Требуются текущие полномочия управления аккаунтами платформы, как для changeGlobalAccount.
+        Обычный токен и сессия выбранной компании не подходят. Профиль в ответ не входит.
+      x-pat-scope: session
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Состояние глобального аккаунта без профиля
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminAccountDto'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        default: {$ref: '#/components/responses/ErrorResponse'}
+
+  /api/v1/admin/accounts/{userId}/actions:
+    post:
+      operationId: changeGlobalAccount
+      tags: [global-accounts]
+      summary: Изменить глобальную роль или блокировку аккаунта
+      description: >-
+        Действующая глобальная сессия GLOBAL_ADMIN после MFA. Для интеграции требуется явный
+        grant PLATFORM с MODIFY и accounts:manage. Обычные пользовательские токены исключены.
+        Обязательны confirmed=true, обоснование, UUID ключ и версия из getGlobalAccount в кавычках.
+        Нельзя удалить полномочия последнего активного GLOBAL_ADMIN. Смена роли доступна для ACTIVE.
+        При повторе исходного запроса возвращается сохранённый результат после проверки действующих прав.
+      x-pat-scope: session
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string}
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminAccountRequestDto'}
+      responses:
+        '200':
+          description: Зафиксированное состояние глобального аккаунта
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminAccountDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '412': {$ref: '#/components/responses/ErrorResponse'}
+        '428': {$ref: '#/components/responses/ErrorResponse'}
+        default: {$ref: '#/components/responses/ErrorResponse'}
+
   /api/v1/admin/tenants:
     get:
       operationId: listAdministrativeTenants
@@ -8747,6 +8824,58 @@ components:
     TenantCreationClosureReason:
       type: string
       enum: [AUTO_EXPIRED, OWNER_CANCELLED]
+    AdminAccountRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        action:
+          type: string
+          enum:
+          - BLOCK
+          - UNBLOCK
+          - SET_USER_ROLE
+          - SET_GLOBAL_ADMIN_ROLE
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        confirmed:
+          type: boolean
+          description: Требуется явное подтверждение true.
+      required:
+      - action
+      - reason
+      - confirmed
+    AdminAccountDto:
+      type: object
+      additionalProperties: false
+      properties:
+        userId:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum:
+          - USER
+          - GLOBAL_ADMIN
+        state:
+          type: string
+          enum:
+          - ACTIVE
+          - BLOCKED
+          - DELETED
+          - INVITED
+          - LOCKED
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: ^[1-9][0-9]{0,18}$
+      required:
+      - userId
+      - role
+      - state
+      - version
     ConfirmedActionDto:
       type: object
       required: [confirmed]

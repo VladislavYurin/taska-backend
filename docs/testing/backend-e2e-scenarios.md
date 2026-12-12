@@ -1000,6 +1000,23 @@ revocation перед send, accepted-before-off retry, стабильный SMTP
 Общий стенд и Telegram provider не используются. См. [контракт](../../notification-service/TENANT-DELIVERY.md).
 
 
+## TAS-485 — роли и блокировка глобального аккаунта
+
+Локальный прогон `python3 -B scripts/harness/global_accounts_e2e.py` использует
+изолированные PostgreSQL, mTLS и собственные учётные записи без компаний.
+Включить точные рёбра gateway → auth для GetGlobalAccount и ChangeGlobalAccount
+с WEB_GLOBAL, режимом NONE и account:write. Проверить следующее.
+
+1. В сессии GLOBAL_ADMIN с ADMIN_EMAIL_MFA прочитать версию цели через
+   `GET /api/v1/admin/accounts/{userId}`. Ответ содержит только userId, role,
+   state и version. Обычная и неполная сессии не читают и не меняют цель.
+2. Передать в `POST /api/v1/admin/accounts/{userId}/actions` действие, причину,
+   confirmed, UUID Idempotency-Key и версию в кавычках. Проверить BLOCK и UNBLOCK,
+   428 без версии, 412 с устаревшей версией и 409 при подмене тела повтора.
+3. Точный повтор возвращает исходный результат, текущая версия остаётся прежней.
+   Повысить и понизить второго пользователя. Проверить защиту последнего
+   администратора и ровно четыре записи аудита с настоящим actor.
+
 ## TAS-327 — global password recovery
 
 Owned local: `python3 scripts/harness/password_recovery_e2e.py` (параметры `--help`).
