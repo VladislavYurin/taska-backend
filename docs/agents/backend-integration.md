@@ -4,7 +4,7 @@
 
 ### Отдельная проверка API биллинга
 
-[TAS-574](https://jira.ozero.dev/browse/TAS-574) и зависимую [TAS-575](https://jira.ozero.dev/browse/TAS-575) проверяют отдельно. В этом кандидате их нет. Для [PR 418](https://github.com/VladislavYurin/taska-backend/pull/418) на cd8012ae предварительная сверка с 7612c562 выявила два конфликта:
+[TAS-574](https://jira.ozero.dev/browse/TAS-574), [TAS-575](https://jira.ozero.dev/browse/TAS-575) и [TAS-576](https://jira.ozero.dev/browse/TAS-576) проверяют отдельно. В этом кандидате их нет. Для [PR 418](https://github.com/VladislavYurin/taska-backend/pull/418) на cd8012ae предварительная сверка с 7612c562 выявила два конфликта:
 
 - В AdministrativeAccess.java при отдельной проверке учитывать уже существующие операции getTenantExport и downloadTenantExport. Для чтения финансовых фактов в PR 418 добавлены listSubscriptionPeriods, listInvoices и getInvoice. Команды изменения подписки и выставления счёта не должны получить доступ по праву чтения.
 - В docs/testing/backend-e2e-scenarios.md оба изменения добавляют сценарии в одну позицию. Проверки остаются в своих ветках.
