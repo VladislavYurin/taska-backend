@@ -300,6 +300,48 @@ message DownloadInvoiceDocumentRpcRequest {
 }
 message DownloadChunk { bytes data = 1; string content_type = 2; optional int64 total_bytes = 3; }
 
+message CheckoutRequest {
+  enum ReturnTargetValue {
+    RETURN_TARGET_UNSPECIFIED = 0;
+    RETURN_TARGET_BILLING = 1;
+    RETURN_TARGET_CREATION = 2;
+  }
+  ReturnTargetValue return_target = 1;
+  bool confirmed = 2;
+}
+
+message CreateCheckoutRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string invoice_id = 3;
+  CheckoutRequest payload = 4;
+  MutationOptions mutation = 5;
+}
+
+message GetCheckoutRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string checkout_id = 3;
+}
+
+message Checkout {
+  enum StateValue {
+    STATE_UNSPECIFIED = 0;
+    STATE_CREATED = 1;
+    STATE_PENDING = 2;
+    STATE_UNKNOWN = 3;
+    STATE_SUCCEEDED = 4;
+    STATE_FAILED = 5;
+    STATE_EXPIRED = 6;
+  }
+  string id = 1;
+  string invoice_id = 2;
+  StateValue state = 3;
+  // Credential-bearing URL. Never persist, emit as an event or treat as payment evidence.
+  optional string redirect_url = 4;
+  optional string expires_at = 5;
+}
+
 message GetInvoiceRpcRequest {
   RequestContext context = 1;
   string tenant_id = 2;
@@ -568,6 +610,8 @@ service BillingService {
  rpc PutBillingProfile(PutBillingProfileRpcRequest) returns (BillingProfile);
  rpc ListInvoices(ListInvoicesRpcRequest) returns (InvoicePage);
  rpc CreateInvoice(CreateInvoiceRpcRequest) returns (Invoice);
+ rpc CreateCheckout(CreateCheckoutRpcRequest) returns (Checkout);
+ rpc GetCheckout(GetCheckoutRpcRequest) returns (Checkout);
  rpc GetInvoice(GetInvoiceRpcRequest) returns (Invoice);
  rpc DownloadInvoiceDocument(DownloadInvoiceDocumentRpcRequest) returns (stream DownloadChunk);
  rpc GetSubscription(GetSubscriptionRpcRequest) returns (Subscription);

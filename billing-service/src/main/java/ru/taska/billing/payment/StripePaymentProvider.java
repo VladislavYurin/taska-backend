@@ -111,6 +111,19 @@ public final class StripePaymentProvider implements PaymentProvider {
   }
 
   @Override
+  public String hostedDomain() { return "checkout.stripe.com"; }
+
+  @Override
+  public Mono<HostedSession> hostedSession(Merchant merchant, String providerPaymentId) {
+    requireTest(merchant);
+    PaymentProvider.require(providerPaymentId, "providerPaymentId");
+    return request(HttpMethod.GET, "/v1/checkout/sessions/" + encode(providerPaymentId), null, Map.of())
+        .filter(body -> "open".equals(body.path("status").asText()) && state(body) == State.PENDING)
+        .map(body -> new HostedSession(payment(body, null), text(body, "url"),
+            Instant.ofEpochSecond(body.path("expires_at").asLong())));
+  }
+
+  @Override
   public Mono<Payment> fetchPayment(Merchant merchant, String providerPaymentId) {
     requireTest(merchant);
     PaymentProvider.require(providerPaymentId, "providerPaymentId");

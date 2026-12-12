@@ -1,6 +1,8 @@
 package ru.taska.billing.payment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.net.URI;
@@ -33,6 +35,32 @@ class StripePaymentProviderTest {
         () -> new StripePaymentProvider.Configuration(
             URI.create("https://api.stripe.com"), "sk_test_secret", "whsec_test",
             URI.create("http://attacker.example/ok"), URI.create("https://taska.example/cancel"), Set.of("taska.example"), 300));
+  }
+
+  @Test
+  void hostedSessionPerformsOnlyAnOwnedReadAndRedactsTheUrl() {
+    var invoice = java.util.UUID.randomUUID();
+    var web = org.springframework.web.reactive.function.client.WebClient.builder()
+        .exchangeFunction(request -> {
+          assertEquals(org.springframework.http.HttpMethod.GET, request.method());
+          assertEquals("/v1/checkout/sessions/cs_owned", request.url().getPath());
+          var body = """
+              {"id":"cs_owned","status":"open","payment_status":"unpaid","amount_total":2000,
+              "currency":"eur","metadata":{"invoice_id":"%s"},
+              "url":"https://checkout.stripe.com/test-only","expires_at":%s}
+              """.formatted(invoice,NOW.plusSeconds(60).getEpochSecond());
+          return reactor.core.publisher.Mono.just(org.springframework.web.reactive.function.client.ClientResponse
+              .create(org.springframework.http.HttpStatus.OK).body(body).build());
+        });
+    var provider = new StripePaymentProvider(web, configuration("owned"), new ObjectMapper(),
+        Clock.fixed(NOW, ZoneOffset.UTC));
+    var merchant = new PaymentProvider.Merchant("acct_test", PaymentProvider.Environment.TEST);
+    var session = provider.hostedSession(merchant, "cs_owned").block();
+    assertNotNull(session);
+    assertEquals(invoice, session.payment().invoiceId());
+    assertEquals(new PaymentProvider.Money(2000, "EUR"), session.payment().amount());
+    assertEquals(NOW.plusSeconds(60), session.expiresAt());
+    assertFalse(session.toString().contains("test-only"));
   }
 
   @Test

@@ -81,6 +81,7 @@ public final class TenantRestViews {
               "ConsentSnapshot",
               "owner_id owner_version actor_user_id consent_terms_version consent_terms_sha256"
                   + " consent_channel credential_kind payment_method_id consented_at request_id"),
+          Map.entry("Checkout", "id invoice_id state redirect_url expires_at"),
           Map.entry("BillingProfile", "tenant_id version buyer configured_options policy_unavailable"),
           Map.entry("BillingOption", "currency payment_method"),
           Map.entry("BuyerDetails", "kind name email address tax_id"),

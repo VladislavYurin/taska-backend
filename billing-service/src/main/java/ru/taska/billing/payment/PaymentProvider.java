@@ -102,7 +102,20 @@ public interface PaymentProvider {
             String providerPaymentId,
             String hostedUrl,
             State state,
-            String providerIdempotencyKey) {}
+            String providerIdempotencyKey) {
+        @Override public String toString() { return "Checkout[redacted]"; }
+    }
+
+    default String hostedDomain() { return ""; }
+
+    /** Fetch the original open session. This method must never create a new charge. */
+    default Mono<HostedSession> hostedSession(Merchant merchant, String providerPaymentId) {
+        return Mono.empty();
+    }
+
+    record HostedSession(Payment payment, String address, Instant expiresAt) {
+        @Override public String toString() { return "HostedSession[redacted]"; }
+    }
 
     /** Provider-reported financial occurrence; null means insufficient evidence for settlement. */
     record Payment(String providerPaymentId, UUID invoiceId, Money amount, State state, Instant occurredAt) {

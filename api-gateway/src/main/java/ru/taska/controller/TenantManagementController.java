@@ -491,6 +491,28 @@ public class TenantManagementController {
         e, 200, EndpointSecurity.PROTECTED, c -> client.getInvoice(tenantId, invoiceId, c));
   }
 
+  @PostMapping("/api/v1/tenants/{tenantId}/billing/invoices/{invoiceId}/checkout")
+  public Mono<ResponseEntity<Object>> createCheckout(
+      @PathVariable UUID tenantId, @PathVariable UUID invoiceId, ServerWebExchange e) {
+    return response(
+        e,
+        201,
+        EndpointSecurity.PROTECTED,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, false);
+          return TenantRestInput.body(e, Set.of("returnTarget", "confirmed"))
+              .map(BillingOwnerInput::checkout)
+              .flatMap(payload -> client.createCheckout(tenantId, invoiceId, payload, mutation, c));
+        });
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/checkout/{checkoutId}")
+  public Mono<ResponseEntity<Object>> getCheckout(
+      @PathVariable UUID tenantId, @PathVariable UUID checkoutId, ServerWebExchange e) {
+    return response(
+        e, 200, EndpointSecurity.PROTECTED, c -> client.getCheckout(tenantId, checkoutId, c));
+  }
+
   @GetMapping("/api/v1/tenants/{tenantId}/billing/profile")
   public Mono<ResponseEntity<Object>> billingProfile(@PathVariable UUID tenantId, ServerWebExchange e) {
     return response(e, 200, EndpointSecurity.PROTECTED, c -> client.billingProfile(tenantId, c));

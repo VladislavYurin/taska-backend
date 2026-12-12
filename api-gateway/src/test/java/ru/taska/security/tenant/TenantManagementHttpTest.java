@@ -31,6 +31,82 @@ class TenantManagementHttpTest {
   WebTestClient http;
 
   @Test
+  void checkoutAcceptsOnlyAnExplicitIntentAndUsesTheBoundTenant() {
+    var invoice = UUID.randomUUID();
+    var key = UUID.randomUUID();
+    var id = UUID.randomUUID();
+    String base = "/api/v1/tenants/" + tenant + "/billing/";
+    String route = base + "invoices/" + invoice + "/checkout";
+    for (var body :
+        java.util.List.of(
+            Map.of("returnTarget", "BILLING", "confirmed", true, "amount", 1),
+            Map.of("returnTarget", "https://disallowed.invalid", "confirmed", true),
+            Map.of("returnTarget", "CREATION", "confirmed", false))) {
+      http.post()
+          .uri(route)
+          .header("Idempotency-Key", key.toString())
+          .contentType(MediaType.APPLICATION_JSON)
+          .bodyValue(body)
+          .exchange()
+          .expectStatus()
+          .isBadRequest();
+    }
+    verifyNoInteractions(client);
+    var attempt =
+        Checkout.newBuilder()
+            .setInvoiceId(invoice.toString())
+            .setId(id.toString())
+            .setState(Checkout.StateValue.STATE_PENDING)
+            .setRedirectUrl("https://fake.invalid/checkout/test")
+            .build();
+    when(client.createCheckout(
+            eq(tenant),
+            eq(invoice),
+            argThat(
+                p ->
+                    p.getConfirmed()
+                        && p.getReturnTarget()
+                            == CheckoutRequest.ReturnTargetValue.RETURN_TARGET_BILLING),
+            argThat(m -> m.getIdempotencyKey().equals(key.toString())),
+            any()))
+        .thenReturn(Mono.just(attempt));
+    http.post()
+        .uri(route)
+        .header("Idempotency-Key", key.toString())
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(Map.of("returnTarget", "BILLING", "confirmed", true))
+        .exchange()
+        .expectStatus()
+        .isCreated()
+        .expectHeader()
+        .valueEquals("Cache-Control", "private, no-store")
+        .expectBody()
+        .jsonPath("$.redirectUrl")
+        .isEqualTo(attempt.getRedirectUrl())
+        .jsonPath("$.state")
+        .isEqualTo("PENDING")
+        .jsonPath("$.providerPaymentId")
+        .doesNotExist();
+    when(client.getCheckout(eq(tenant), eq(id), any()))
+        .thenReturn(
+            Mono.just(
+                attempt.toBuilder()
+                    .clearRedirectUrl()
+                    .setState(Checkout.StateValue.STATE_UNKNOWN)
+                    .build()));
+    http.get()
+        .uri(base + "checkout/" + id)
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.state")
+        .isEqualTo("UNKNOWN")
+        .jsonPath("$.redirectUrl")
+        .doesNotExist();
+  }
+
+  @Test
   void invoicesUseServerAmountsOwnedProfileAndOriginalMutationKey() {
     String base = "/api/v1/tenants/" + tenant + "/billing/";
     var id = UUID.randomUUID();

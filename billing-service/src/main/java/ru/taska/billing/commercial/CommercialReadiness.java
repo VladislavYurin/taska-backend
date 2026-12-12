@@ -425,9 +425,20 @@ public final class CommercialReadiness {
         fx);
   }
 
+  public record CheckoutTerms(String configurationVersion, CommercialEnvironment environment,
+      Selection selection, long grossMinor) {}
+
   /** Validates the exact stored profile plus current enablement before invoking the actual PSP. */
   public <T> Mono<T> checkout(
       InvoiceTerms invoice,
+      CommercialEnvironment actualEnvironment,
+      Function<PaymentAuthorization, Mono<T>> provider) {
+    return checkout(new CheckoutTerms(invoice.configurationVersion(), invoice.environment(),
+        invoice.selection(), invoice.grossMinor()), actualEnvironment, provider);
+  }
+
+  public <T> Mono<T> checkout(
+      CheckoutTerms invoice,
       CommercialEnvironment actualEnvironment,
       Function<PaymentAuthorization, Mono<T>> provider) {
     return current()

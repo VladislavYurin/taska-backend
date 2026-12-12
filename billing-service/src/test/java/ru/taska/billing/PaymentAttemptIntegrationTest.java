@@ -19,7 +19,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import ru.taska.api.b2b.v1.*;
+import ru.taska.billing.commercial.CommercialReadiness;
 import ru.taska.billing.payment.*;
+import ru.taska.exception.DomainException;
 
 @Testcontainers
 @Timeout(90)
@@ -64,6 +67,162 @@ class PaymentAttemptIntegrationTest {
 
   <T> T as(Mono<T> work) {
     return f.as("createCheckout", work).block(WAIT);
+  }
+
+  HostedCheckouts hosted() {
+    var readiness = mock(CommercialReadiness.class);
+    var env = CommercialEnvironment.COMMERCIAL_ENVIRONMENT_SANDBOX;
+    var currency = CommercialCurrency.COMMERCIAL_CURRENCY_EUR;
+    var buyer = CommercialBuyerType.COMMERCIAL_BUYER_CONSUMER;
+    f.resetInvoices();
+    var q = f.quote.get();
+    var terms =
+        new CommercialReadiness.InvoiceTerms(
+            "v1",
+            env,
+            CommercialSeller.getDefaultInstance(),
+            new CommercialReadiness.Selection(
+                "ES", buyer, currency, CommercialMethod.COMMERCIAL_METHOD_PSP),
+            2000,
+            2000,
+            2000,
+            0,
+            "tax",
+            "test",
+            "0",
+            "test",
+            "test",
+            null);
+    f.quote.set(
+        new InvoiceDependencies.CommercialQuote(
+            q.profileVersion(),
+            q.seller(),
+            q.lines(),
+            q.fxQuote(),
+            q.wireInstructions(),
+            q.validity(),
+            terms));
+    invoice =
+        new PaymentProvider.Invoice(
+            UUID.fromString(f.create("test-hosted").block(WAIT).getId()),
+            new PaymentProvider.Money(2000, "EUR"));
+    doAnswer(
+            call -> {
+              var authorize =
+                  (java.util.function.Function<CommercialReadiness.PaymentAuthorization, Mono<?>>)
+                      call.getArgument(2);
+              return authorize.apply(
+                  new CommercialReadiness.PaymentAuthorization(
+                      "v1", env, merchant.accountId(), "test", "test", 2000, currency));
+            })
+        .when(readiness)
+        .checkout(
+            eq(new CommercialReadiness.CheckoutTerms("v1", env, terms.selection(), 2000)),
+            eq(env),
+            any());
+    var registry =
+        new PaymentProviderRegistry(
+            Map.of(new PaymentProviderRegistry.Identity("stripe", merchant), reg(fake)));
+    var coordinator =
+        new PaymentAttemptCoordinator(
+            store, registry, operations, a -> Mono.fromRunnable(mapped::incrementAndGet));
+    return new HostedCheckouts(
+        f.f.transactions,
+        new FinancialAccess(f.f.readers),
+        readiness,
+        coordinator,
+        registry,
+        f.f.clock);
+  }
+
+  CreateCheckoutRpcRequest command() {
+    return CreateCheckoutRpcRequest.newBuilder()
+        .setTenantId(A.toString())
+        .setInvoiceId(invoice.invoiceId().toString())
+        .setMutation(MutationOptions.newBuilder().setIdempotencyKey(UUID.randomUUID().toString()))
+        .setPayload(
+            CheckoutRequest.newBuilder()
+                .setReturnTarget(CheckoutRequest.ReturnTargetValue.RETURN_TARGET_BILLING)
+                .setConfirmed(true))
+        .build();
+  }
+
+  @Test
+  void hostedSessionIsReadOnlyAndNeverRecreatesTheOriginalPayment() {
+    var api = hosted();
+    var command = command();
+    doAnswer(
+            call ->
+                Mono.just(
+                    new PaymentProvider.Checkout(
+                        "test-only",
+                        "https://unverified.invalid/",
+                        PaymentProvider.State.PENDING,
+                        call.getArgument(3))))
+        .when(fake)
+        .createCheckout(any(), any(), any(), any());
+    var original =
+        new PaymentProvider.Payment(
+            "test-only", invoice.invoiceId(), invoice.total(), PaymentProvider.State.PENDING);
+    var session =
+        new PaymentProvider.HostedSession(
+            original, "https://fake.invalid/checkout/test-only", NOW.plusSeconds(50));
+    doReturn(Mono.just(session)).when(fake).hostedSession(merchant, "test-only");
+    var created = as(api.create(command));
+    assertEquals(Checkout.StateValue.STATE_PENDING, created.getState());
+    assertEquals(session.address(), created.getRedirectUrl());
+    assertEquals(created, as(api.create(command)));
+    var get =
+        GetCheckoutRpcRequest.newBuilder()
+            .setTenantId(A.toString())
+            .setCheckoutId(created.getId())
+            .build();
+    assertEquals(created, f.as("getCheckout", api.get(get)).block(WAIT));
+    var leaked =
+        new PaymentProvider.HostedSession(
+            original, "https://fake.invalid@foreign.invalid/", NOW.plusSeconds(50));
+    doReturn(Mono.just(leaked)).when(fake).hostedSession(merchant, "test-only");
+    assertFalse(f.as("getCheckout", api.get(get)).block(WAIT).hasRedirectUrl());
+    assertThrows(
+        DomainException.class,
+        () ->
+            f.as("getCheckout", api.get(get.toBuilder().setTenantId(B.toString()).build()))
+                .block(WAIT));
+    assertThrows(
+        DomainException.class,
+        () ->
+            as(api.create(command.toBuilder().setInvoiceId(UUID.randomUUID().toString()).build())));
+    verify(fake, times(1)).createCheckout(any(), any(), any(), any());
+    assertEquals(1, mapped.get());
+  }
+
+  @Test
+  void hostedUnknownAndDisabledRemainFenced() {
+    var api = hosted();
+    var command = command();
+    var disabled =
+        new HostedCheckouts(
+            f.f.transactions, new FinancialAccess(f.f.readers), null, null, null, f.f.clock);
+    assertThrows(DomainException.class, () -> as(disabled.create(command)));
+    assertThrows(
+        DomainException.class,
+        () ->
+            as(api.create(command.toBuilder().setInvoiceId(UUID.randomUUID().toString()).build())));
+    assertThrows(
+        DomainException.class,
+        () ->
+            as(
+                api.create(
+                    command.toBuilder()
+                        .setPayload(command.getPayload().toBuilder().setConfirmed(false))
+                        .build())));
+    verify(fake, never()).createCheckout(any(), any(), any(), any());
+    fake.nextPayment(FakePaymentProvider.Scenario.TIMEOUT_ACCEPTED);
+    var result = as(api.create(command));
+    assertEquals(Checkout.StateValue.STATE_UNKNOWN, result.getState());
+    assertFalse(result.hasRedirectUrl());
+    assertEquals(result, as(api.create(command)));
+    verify(fake, times(1)).createCheckout(any(), any(), any(), any());
   }
 
   PaymentAttemptStore.Request request(String key, String snapshot) {

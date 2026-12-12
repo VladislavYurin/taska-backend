@@ -136,6 +136,8 @@ public class BillingConfiguration {
         case "getBillingProfile" -> BillingServiceGrpc.getGetBillingProfileMethod();
         case "putBillingProfile" -> BillingServiceGrpc.getPutBillingProfileMethod();
         case "downloadInvoiceDocument" -> BillingServiceGrpc.getDownloadInvoiceDocumentMethod();
+        case "getCheckout" -> BillingServiceGrpc.getGetCheckoutMethod();
+        case "createCheckout" -> BillingServiceGrpc.getCreateCheckoutMethod();
         case "getInvoice" -> BillingServiceGrpc.getGetInvoiceMethod();
         case "listInvoices" -> BillingServiceGrpc.getListInvoicesMethod();
         case "createInvoice" -> BillingServiceGrpc.getCreateInvoiceMethod();
@@ -143,6 +145,7 @@ public class BillingConfiguration {
       };
       boolean mutation = java.util.Set.of(
           "changeSubscriptionPlan", "cancelSubscriptionRenewal", "resumeSubscriptionRenewal",
+          "createCheckout",
           "setAutopayConsent", "recordDisputeOutcome","putBillingProfile","requestFullSubscriptionRefund","decideRefund","submitRefund","confirmRefund").contains(context.action()) || "createInvoice".equals(context.action());
       if (method == null
           || guard == null
@@ -716,6 +719,12 @@ public class BillingConfiguration {
               Map.entry(
                   BillingServiceGrpc.getDownloadInvoiceDocumentMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),
+              Map.entry(
+                  BillingServiceGrpc.getGetCheckoutMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              Map.entry(
+                  BillingServiceGrpc.getCreateCheckoutMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
               Map.entry(
                   BillingServiceGrpc.getGetInvoiceMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),

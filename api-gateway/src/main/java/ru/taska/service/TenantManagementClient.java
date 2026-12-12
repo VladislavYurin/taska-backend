@@ -59,6 +59,10 @@ import ru.taska.api.b2b.v1.PlanChange;
 import ru.taska.api.b2b.v1.ResumeSubscriptionRenewalRpcRequest;
 import ru.taska.api.b2b.v1.SetAutopayConsentRpcRequest;
 import ru.taska.api.b2b.v1.SubscriptionPeriodPage;
+import ru.taska.api.b2b.v1.Checkout;
+import ru.taska.api.b2b.v1.CheckoutRequest;
+import ru.taska.api.b2b.v1.CreateCheckoutRpcRequest;
+import ru.taska.api.b2b.v1.GetCheckoutRpcRequest;
 import ru.taska.api.b2b.v1.BillingServiceGrpc;
 import ru.taska.api.b2b.v1.BuyerDetails;
 import ru.taska.api.b2b.v1.GetBillingProfileRpcRequest;
@@ -1087,6 +1091,65 @@ public class TenantManagementClient implements AutoCloseable {
                       .withDeadlineAfter(15, TimeUnit.SECONDS)
                       .withInterceptors(auth)
                       .getInvoice(q));
+        });
+  }
+
+  public Mono<Checkout> createCheckout(
+      UUID id,
+      UUID invoiceId,
+      CheckoutRequest payload,
+      MutationOptions mutation,
+      GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "createCheckout",
+              BillingServiceGrpc.getCreateCheckoutMethod().getFullMethodName(),
+              scopes(c, true, ""),
+              true,
+              true,
+              ctx ->
+                  CreateCheckoutRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setInvoiceId(invoiceId.toString())
+                      .setPayload(payload)
+                      .setMutation(mutation)
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(15, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .createCheckout(q));
+        });
+  }
+
+  public Mono<Checkout> getCheckout(UUID id, UUID checkoutId, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "getCheckout",
+              BillingServiceGrpc.getGetCheckoutMethod().getFullMethodName(),
+              Set.of("read"),
+              true,
+              false,
+              ctx ->
+                  GetCheckoutRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setCheckoutId(checkoutId.toString())
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(15, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .getCheckout(q));
         });
   }
 
