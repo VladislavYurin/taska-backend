@@ -21,6 +21,14 @@ public class NativeDeliveryScheduler {
   private final boolean enabled;
   private final List<UUID> tenants;
   private final AtomicBoolean running = new AtomicBoolean();
+  private ru.taska.jobs.TenantWorkScheduler fair;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  void configureQueue(io.r2dbc.spi.ConnectionFactory factory) {
+    fair =
+        new ru.taska.jobs.TenantWorkScheduler(
+            org.springframework.r2dbc.core.DatabaseClient.create(factory), "EMAIL");
+  }
 
   public NativeDeliveryScheduler(
       ManagedServiceContexts contexts,
@@ -44,21 +52,26 @@ public class NativeDeliveryScheduler {
   @Scheduled(fixedDelayString = "${notification.native-delivery.poll-interval:1s}")
   public void tick() {
     if (!enabled || !running.compareAndSet(false, true)) return;
-    Flux.fromIterable(tenants)
-        .concatMap(
-            t ->
-                run(t)
-                    .onErrorResume(
-                        e -> {
-                          log.warn("Tenant notification delivery temporarily unavailable");
-                          return Mono.empty();
-                        }))
+    Mono<Void> tenantWork =
+        fair == null
+            ? Flux.fromIterable(tenants).concatMap(this::run).then()
+            : fair.run(4, tenants, lease -> run(lease.tenantId(), lease).then()).then();
+    tenantWork
+        .onErrorResume(
+            error -> {
+              log.warn("Tenant notification delivery temporarily unavailable");
+              return Mono.empty();
+            })
         .then(run(null))
         .doFinally(s -> running.set(false))
         .subscribe(n -> {}, e -> log.warn("Account notification delivery temporarily unavailable"));
   }
 
   Mono<Integer> run(UUID tenant) {
+    return run(tenant, null);
+  }
+
+  private Mono<Integer> run(UUID tenant, ru.taska.jobs.TenantWorkScheduler.Lease lease) {
     boolean scoped = tenant != null;
     return contexts
         .authorize(
@@ -71,6 +84,9 @@ public class NativeDeliveryScheduler {
             tenant,
             Set.of("notifications:deliver"),
             new RpcContextSecurity.Policy(scoped, false))
-        .flatMap(context -> RpcContextBridge.install(worker.run(scoped), context));
+        .flatMap(
+            context ->
+                RpcContextBridge.install(
+                    lease == null ? worker.run(scoped) : worker.run(lease), context));
   }
 }
