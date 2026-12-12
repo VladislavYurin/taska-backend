@@ -4,10 +4,10 @@ import uuid
 
 import e2e as e
 import trusted_rpc_e2e as t
-from tenant_rename_e2e import TenantRenameLocal
+from tenant_rename_e2e import CommercialRenameLocal
 
 
-class TenantWorkLocal(TenantRenameLocal):
+class TenantWorkLocal(CommercialRenameLocal):
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
         if name == 'tenant-service':
