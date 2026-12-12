@@ -100,6 +100,7 @@ class Lab:
                  RAISE EXCEPTION 'Nullable tenant';
                EXCEPTION WHEN not_null_violation THEN NULL; END;
             END $test$;""")
+        self.verify_cleanup_guards(a, b)
         self.sql('workflow', f"""
             BEGIN;
             SET LOCAL ROLE taska_workflow_app;
@@ -109,6 +110,51 @@ class Lab:
                 INSERT INTO taska.workflow_provisioning_receipts(tenant_id,operation_id,template_id,template_copy_id)
                     VALUES('{b["id"]}',gen_random_uuid(),'11111111-1111-1111-1111-111111111111','{a["templateCopy"]}');
                 RAISE EXCEPTION 'Tenant A copy linked to B';
+              EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+            END $test$;
+            ROLLBACK;""")
+
+
+    def verify_cleanup_guards(self, a, b):
+        # Exercise each owner's real app role. The inserted closure is always rolled back.
+        for service in ('workflow', 'notification'):
+            self.sql(service, f"""
+                BEGIN;
+                SET LOCAL ROLE taska_{service}_app;
+                SET LOCAL app.tenant_id='{a["id"]}';
+                INSERT INTO taska.tenant_cleanup_receipts(tenant_id,operation_id)
+                    VALUES('{a["id"]}','{a["operation"]}');
+                DO $test$ BEGIN
+                    IF (SELECT count(*) FROM taska.tenant_cleanup_receipts) <> 1
+                      THEN RAISE EXCEPTION 'Missing own closure receipt'; END IF;
+                    BEGIN
+                        INSERT INTO taska.tenant_cleanup_receipts(tenant_id,operation_id)
+                            VALUES('{b["id"]}','{b["operation"]}');
+                        RAISE EXCEPTION 'Cross-tenant closure accepted';
+                    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+                END $test$;
+                SET LOCAL app.tenant_id='{b["id"]}';
+                DO $test$ BEGIN
+                    IF EXISTS(SELECT FROM taska.tenant_cleanup_receipts)
+                      THEN RAISE EXCEPTION 'Foreign closure visible'; END IF;
+                END $test$;
+                ROLLBACK;""")
+        self.sql('tenant', f"""
+            BEGIN;
+            SET LOCAL ROLE taska_tenant_app;
+            SET LOCAL app.tenant_id='{a["id"]}';
+            INSERT INTO taska.tenant_deletions(tenant_id,id,actor_id,request_key,challenge_id,accepted_version)
+              VALUES('{a["id"]}','{a["operation"]}','{a["owner"]}',gen_random_uuid(),gen_random_uuid(),1);
+            INSERT INTO taska.tenant_deletion_steps(tenant_id,operation_id,domain)
+              VALUES('{a["id"]}','{a["operation"]}','workflow-service');
+            SET LOCAL app.tenant_id='{b["id"]}';
+            DO $test$ BEGIN
+              IF EXISTS(SELECT FROM taska.tenant_deletion_steps)
+                THEN RAISE EXCEPTION 'Foreign deletion step visible'; END IF;
+              BEGIN
+                INSERT INTO taska.tenant_deletion_steps(tenant_id,operation_id,domain)
+                    VALUES('{b["id"]}','{a["operation"]}','workflow-service');
+                RAISE EXCEPTION 'Foreign operation linked';
               EXCEPTION WHEN foreign_key_violation THEN NULL; END;
             END $test$;
             ROLLBACK;""")

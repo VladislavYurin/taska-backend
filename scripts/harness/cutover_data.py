@@ -13,8 +13,11 @@ ALIASES = {'notification': {'notification_deliveries': 'notification_delivery_re
            'issue': {'issue_type_move_receipts': 'type_migration_receipts',
                      'workflow_binding_receipts': 'type_migration_receipts'}}
 # These migrations declare an inline policy instead of invoking protect-table.sql.
-INLINE_TENANT_GUARDS = {'tenant_deletions', 'tenant_exports', 'tenant_deletion_steps'}
-PENDING = {'tenant': {'tenant_deletion_steps'}}
+INLINE_TENANT_GUARDS = {
+    'tenant': {'tenant_deletions', 'tenant_exports', 'tenant_deletion_steps'},
+    'workflow': {'tenant_cleanup_receipts'},
+    'notification': {'tenant_cleanup_receipts'},
+}
 USER_ROWS = {'credentials', 'refresh_tokens', 'invite_tokens', 'web_sessions', 'tenant_sessions',
              'personal_access_tokens', 'oauth_grants', 'oauth_tokens', 'signup_challenges'}
 TENANT_ROWS = {'tenant_memberships', 'projects', 'project_members', 'project_settings', 'project_issue_types',
@@ -74,16 +77,16 @@ def schema_manifest():
         entries = list(changes(service))
         sql = '\n'.join(text for _, text in entries)
         protected = sorted(set(re.findall(r"guard_table'\s*,\s*'([a-z0-9_]+)'", sql)))
-        if service == 'tenant':
+        if service in INLINE_TENANT_GUARDS:
             direct = set(re.findall(r'CREATE\s+POLICY\s+tenant_guard\s+ON\s+taska\.(\w+)', sql, re.I))
-            protected = sorted(set(protected) | (direct & INLINE_TENANT_GUARDS))
-            require(not (INLINE_TENANT_GUARDS - PENDING.get(service, set()) - set(protected)),
+            protected = sorted(set(protected) | (direct & INLINE_TENANT_GUARDS[service]))
+            require(not (INLINE_TENANT_GUARDS[service] - set(protected)),
                     'Missing inline tenant policy')
         expected = {ALIASES.get(service, {}).get(t['name'], t['name'])
                     for t in model['existing_tables'] + model['new_tables']
                     if t['owner'] == service + '-service' and t['scope'] == 'TENANT'}
         absent = expected - set(protected)
-        require(not (absent - PENDING.get(service, set())), 'Unmapped tenant relation in ' + service)
+        require(not absent, 'Unmapped tenant relation in ' + service)
         require(len(entries) == len(set(k for k, _ in entries)), 'Duplicate change ID')
         out[service] = {'schemaVersion': entries[-1][0], 'schemaHash': digest(entries),
                         'tables': protected, 'pending': sorted(absent)}
@@ -94,7 +97,7 @@ def schema_probe(service, tables):
     require(service in DOMAINS and tables and all(re.fullmatch('[a-z][a-z0-9_]+', t) for t in tables),
             'Invalid schema inventory')
     names = ','.join("'" + t + "'" for t in tables)
-    direct = ','.join("'" + t + "'" for t in sorted(INLINE_TENANT_GUARDS))
+    direct = ','.join("'" + t + "'" for t in sorted(INLINE_TENANT_GUARDS.get(service, set()))) or "''"
     return f"""
     BEGIN READ ONLY;
     SET LOCAL ROLE taska_{service}_app;
@@ -116,7 +119,7 @@ def schema_probe(service, tables):
            AND relforcerowsecurity AND relowner='taska_{service}_migrator'::regrole)
           OR NOT EXISTS(SELECT 1 FROM pg_policy WHERE polrelid=rel AND polname='tenant_guard'
               AND (current_user::regrole=ANY(polroles)
-                   OR ('{service}'='tenant' AND name IN ({direct}) AND 0=ANY(polroles)
+                   OR (name IN ({direct}) AND 0=ANY(polroles)
                        AND has_table_privilege(rel,'SELECT')))
               AND polcmd='*'
               AND pg_get_expr(polqual,polrelid) LIKE '%app.tenant_id%'

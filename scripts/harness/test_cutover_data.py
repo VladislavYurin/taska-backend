@@ -61,7 +61,9 @@ class CutoverDataTest(unittest.TestCase):
         for service, metadata in schemas.items():
             self.assertTrue(metadata['tables'])
             self.assertIn('BEGIN READ ONLY', data.schema_probe(service, metadata['tables']))
-        self.assertTrue({'tenant_deletions', 'tenant_exports'} <= set(schemas['tenant']['tables']))
+        self.assertTrue({'tenant_deletions', 'tenant_exports', 'tenant_deletion_steps'} <= set(schemas['tenant']['tables']))
         self.assertTrue({'refunds', 'disputes', 'settlement_cases'} <= set(schemas['billing']['tables']))
-        self.assertEqual([], schemas['billing']['pending'])
+        for service in ('workflow', 'notification'):
+            self.assertIn('tenant_cleanup_receipts', schemas[service]['tables'])
+        self.assertTrue(all(not metadata['pending'] for metadata in schemas.values()))
         self.assertIn('workflow_authorization_audit', schemas['workflow']['tables'])
