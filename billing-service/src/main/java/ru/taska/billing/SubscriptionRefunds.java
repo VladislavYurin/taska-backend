@@ -258,9 +258,25 @@ final class SubscriptionRefunds {
                               Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")))
                           .flatMap(
                               invoice ->
-                                  RefundPrincipal.lock(db, cmd.tenant(), invoice)
-                                      .flatMap(
-                                          parts -> insert(db, requested(cmd, p, invoice, parts))));
+                                  db.sql(
+                                          """
+                                          SELECT snapshot FROM taska.refunds WHERE tenant_id=:t AND invoice_id=:invoice
+                                            AND state NOT IN ('FAILED','REJECTED','CONFIRMED')
+                                          """)
+                                      .bind("t", cmd.tenant())
+                                      .bind("invoice", invoice)
+                                      .map((row, meta) -> parse(row.get("snapshot", byte[].class)))
+                                      .one()
+                                      .switchIfEmpty(
+                                          Mono.defer(
+                                              () ->
+                                                  RefundPrincipal.lock(db, cmd.tenant(), invoice)
+                                                      .flatMap(
+                                                          parts ->
+                                                              insert(
+                                                                  db,
+                                                                  requested(
+                                                                      cmd, p, invoice, parts))))));
                     }));
   }
 

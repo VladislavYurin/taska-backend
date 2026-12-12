@@ -174,7 +174,11 @@ final class RefundPrincipal {
             """
             UPDATE taska.subscription_periods SET status='REVOKED'
             WHERE tenant_id=:t AND invoice_id=:invoice AND status='GRANTED'
-            RETURNING starts_at<=:at AND ends_at>:at AS active
+            RETURNING starts_at<=:at AND ends_at>:at AND NOT EXISTS (
+              SELECT 1 FROM taska.subscription_periods other
+              WHERE other.tenant_id=:t AND other.invoice_id<>:invoice AND other.status='GRANTED'
+                AND other.starts_at<=:at AND other.ends_at>:at
+            ) AS active
             """)
         .bind("t", tenant)
         .bind("invoice", invoice)

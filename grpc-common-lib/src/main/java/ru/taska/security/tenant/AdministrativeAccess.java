@@ -19,7 +19,8 @@ public final class AdministrativeAccess {
           "TENANT");
 
   public static boolean readOnlyTarget(String action) {
-    return Set.of("getTenant", "getProjectDeletion", "getBillingProfile").contains(action);
+    return Set.of("getTenant", "getProjectDeletion", "getBillingProfile", "getRefund", "listRefunds")
+        .contains(action);
   }
 
   public static boolean selectedWeb(TrustedTenantContext c) {

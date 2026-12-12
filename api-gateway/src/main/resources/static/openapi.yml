@@ -7160,6 +7160,12 @@ paths:
     post:
       operationId: requestFullSubscriptionRefund
       summary: Запросить полный возврат подписки
+      description: >-
+        Доступно владельцу и при финансовом READ_ONLY. 201 возвращает исходный ответ
+        при повторе команды. Для другого ключа при активной заявке по тому же счёту
+        возвращается существующая заявка. Чужой платёж или счёт даёт 404.
+        409 IDEMPOTENCY_CONFLICT означает изменение тела, 409 INVALID_STATE означает
+        отсутствие полного доступного остатка, 422 CONFIRMATION_REQUIRED требует подтверждения.
       tags: [Tenant Management]
       x-policy: OWNER_OR_ADMIN_WRITE
       x-implementation-tas: [TAS-358]
@@ -8936,6 +8942,9 @@ components:
           not:
             anyOf:
               - required: [feeBearer]
+              - required: [businessCalendarId]
+              - required: [calendarVersion]
+              - required: [slaPolicyVersion]
               - required: [evidenceCompletedAt]
               - required: [slaSnapshot]
               - required: [sendDueAt]
@@ -8945,7 +8954,14 @@ components:
             state: {enum: [REQUESTED, REJECTED]}
           required: [feeBearer]
           not:
-            required: [evidenceCompletedAt]
+            anyOf:
+              - required: [businessCalendarId]
+              - required: [calendarVersion]
+              - required: [slaPolicyVersion]
+              - required: [evidenceCompletedAt]
+              - required: [slaSnapshot]
+              - required: [sendDueAt]
+              - required: [decisionDueAt]
         - properties:
             sourceMethod: {enum: [WIRE]}
           required: [feeBearer, evidenceCompletedAt, slaSnapshot, businessCalendarId, calendarVersion, slaPolicyVersion, decisionDueAt, sendDueAt]

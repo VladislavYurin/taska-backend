@@ -129,6 +129,33 @@ public class GatewayContextFactory {
   }
 
   private static TenantTarget tenantTarget(String path, String method) {
+    if (path.contains("/refunds")) {
+      var refunds =
+          java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/billing/refunds(?:/([^/]+))?$")
+              .matcher(path);
+      if (refunds.matches()) {
+        if ("GET".equals(method) || "HEAD".equals(method))
+          return new TenantTarget(
+              canonicalTenantId(refunds.group(1)),
+              refunds.group(2) == null ? "listRefunds" : "getRefund");
+        if ("POST".equals(method) && refunds.group(2) == null)
+          return new TenantTarget(
+              canonicalTenantId(refunds.group(1)), "requestFullSubscriptionRefund");
+      }
+      var operator =
+          java.util.regex.Pattern.compile(
+                  "^/api/v1/admin/tenants/([^/]+)/refunds/[^/]+/(decision|submit|confirm)$")
+              .matcher(path);
+      if ("POST".equals(method) && operator.matches())
+        return new TenantTarget(
+            canonicalTenantId(operator.group(1)),
+            switch (operator.group(2)) {
+              case "decision" -> "decideRefund";
+              case "submit" -> "submitRefund";
+              case "confirm" -> "confirmRefund";
+              default -> throw new IllegalStateException();
+            });
+    }
     if ("GET".equals(method) || "HEAD".equals(method) || "PUT".equals(method)) {
       var profile =
           java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/billing/profile$").matcher(path);

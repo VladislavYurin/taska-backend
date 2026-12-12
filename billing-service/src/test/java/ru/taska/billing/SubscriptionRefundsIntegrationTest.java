@@ -324,7 +324,8 @@ class SubscriptionRefundsIntegrationTest {
         "IDEMPOTENCY_CONFLICT",
         create(
             req.toBuilder().setPayload(req.getPayload().toBuilder().setReason("Other")).build()));
-    pay.f.rejects(DomainStatus.FAILED_PRECONDITION, "INVALID_STATE", create(request()));
+    assertEquals(first, create(request()).block(WAIT));
+    assertEquals(1, pay.count("refunds"));
     pay.f.rejects(
         DomainStatus.PERMISSION_DENIED,
         "SCOPE_DENIED",
@@ -425,12 +426,41 @@ class SubscriptionRefundsIntegrationTest {
     assertEquals(complete, admin("confirmRefund", refunds.confirmRefund(q)));
     assertEquals(4, pay.count("payment_facts"));
     assertEquals("REVOKED", pay.column("subscription_periods", "status"));
+    assertFalse(pay.f.f.get(OWNER_A, A).hasPaidThrough());
     assertEquals("DISABLED", pay.column("subscriptions", "autopay_state"));
     assertEquals("REVOKED", pay.column("autopay_mandates", "state"));
     assertEquals(sent.getSubmittedAt(), complete.getSubmittedAt());
     assertEquals(approved.getDecidedAt(), complete.getDecidedAt());
     assertEquals(ready.getSendDueAt(), complete.getSendDueAt());
     verifyNoInteractions(provider);
+  }
+
+  @Test
+  void oldPaymentDoesNotInvalidateAnIndependentOverlappingPeriodOrItsMandate() {
+    init(Method.PSP);
+    var f = pay.f.f;
+    f.time.set(NOW.plusSeconds(3600));
+    var other = f.proof(A, f.time.get(), Instant.parse("2026-02-28T13:34:56Z"));
+    var current = f.grant(A, other, "second-payment").block(WAIT);
+    activeMandate();
+    var first = create(request()).block(WAIT);
+    var approved = admin("decideRefund", refunds.decideRefund(decision(first, 1)));
+    var result =
+        new PaymentProvider.Refund(
+            "return-id",
+            "paid",
+            new PaymentProvider.Money(2000, "EUR"),
+            PaymentProvider.RefundState.SUCCEEDED,
+            "refund-" + first.getId());
+    when(provider.refund(any(), anyString(), any(), any(), anyString()))
+        .thenReturn(Mono.just(result));
+    when(provider.fetchRefund(any(), eq("paid"), eq("return-id"))).thenReturn(Mono.just(result));
+    var sent = get(submit(approved));
+    var complete = admin("confirmRefund", refunds.confirmRefund(confirmation(sent)));
+    assertEquals(STATE_CONFIRMED, complete.getState());
+    assertEquals(current.getCurrentPeriodId(), f.get(OWNER_A, A).getCurrentPeriodId());
+    assertEquals("ACTIVE", pay.column("autopay_mandates", "state"));
+    assertEquals("CONSENTED", pay.column("subscriptions", "autopay_state"));
   }
 
   @Test

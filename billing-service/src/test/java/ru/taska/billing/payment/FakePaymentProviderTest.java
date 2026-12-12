@@ -107,6 +107,9 @@ class FakePaymentProviderTest extends PaymentProviderContractTest {
                 .expectErrorSatisfies(error -> assertReason(error, UNKNOWN_OUTCOME)).verify();
         Refund replay = fake.refund(merchant, paid.providerPaymentId(), invoice.total(), refundOp, "refund-1").block();
         assertEquals(RefundState.PENDING, replay.state());
+        assertEquals(replay, fake.fetchRefund(merchant, paid.providerPaymentId(), replay.providerRefundId()).block());
+        StepVerifier.create(fake.fetchRefund(merchant, paid.providerPaymentId(), "wrong-ref"))
+                .expectError(ProviderException.class).verify();
         var webhook = fake.confirmRefund(merchant, "refund-1", RefundState.SUCCEEDED, "refund-event");
         assertEquals(RefundState.SUCCEEDED, fake.verifyWebhook(merchant, webhook.rawBody(), webhook.signature()).block().refundState());
         assertEquals(RefundState.SUCCEEDED, fake.refund(merchant, paid.providerPaymentId(), invoice.total(), refundOp, "refund-1").block().state());
