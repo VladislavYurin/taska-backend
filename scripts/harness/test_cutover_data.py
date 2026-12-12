@@ -52,6 +52,10 @@ class CutoverDataTest(unittest.TestCase):
         self.assertNotEqual(a['plan'], b['plan'])
         self.assertNotEqual(a['templateCopy'], b['templateCopy'])
         self.assertEqual(data.seed_statements(ns), data.seed_statements(ns))
+        sql = data.seed_statements(ns)['billing']
+        for item in (a, b):
+            self.assertLess(sql.index('Missing catalog plan for owned fixture ' + item['mode']),
+                            sql.index("SELECT '" + item['id'] + "',id,to_jsonb(p)"))
         with self.assertRaises(data.Unsafe):
             data.seed_statements("';not-a-uuid")
 

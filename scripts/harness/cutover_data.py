@@ -182,6 +182,9 @@ def seed_statements(namespace):
                              VALUES('{tenant}','{tenant}','{resource}',{used})""",
                 f"""EXISTS(SELECT FROM taska.quota_counters WHERE tenant_id='{tenant}' AND resource='{resource}'
                              AND scope_id='{tenant}' AND used={used} AND reserved=0)""")
+        result['billing'].append(f"""DO $plan$ BEGIN IF NOT EXISTS
+               (SELECT FROM taska.catalog_plan_versions WHERE id='{plan}')
+               THEN RAISE EXCEPTION 'Missing catalog plan for owned fixture {mode}'; END IF; END $plan$;""")
         add('billing', f"""INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode)
                SELECT '{tenant}',id,to_jsonb(p),'{mode}' FROM taska.catalog_plan_versions p WHERE id='{plan}'""",
             f"""EXISTS(SELECT FROM taska.subscriptions WHERE tenant_id='{tenant}' AND mode='{mode}'
