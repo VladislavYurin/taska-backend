@@ -69,6 +69,10 @@ class AdministrativeInvitationsLocal(InvitationLifecycleLocal):
         self.sql('auth_db', "UPDATE taska.users SET global_role='USER' WHERE id='%s';" % actor)
         e.require(admin.request('GET', route).status in (401, 403), 'Снятая роль сохранила доступ')
         blocked.expect('POST', accept, 404, {'token': revoked_token}, self.headers())
+        same = client.expect('POST', accept, 200, {'token': token}, self.headers()).json()['membership']
+        e.require(same['userId'] == recipient and same['version'] == member['version']
+                  and self.quota(accepted) == 'ACCEPTED|COMMITTED|1|2',
+                  'Повтор после снятия роли изменил уже принятое членство')
         self.run_worker(tenant)
         e.require(not self.emails('queued@harness.invalid'), 'Письмо отправлено после снятия полномочий')
         self.sql('tenant_db', """UPDATE taska.invitation_private_dispatch SET expiry_retry_at=clock_timestamp()

@@ -314,6 +314,7 @@ class TrustedGatewayContextTest {
   void everyProtectedRouteChecksItsBindingAndRevocationBeforeDispatch() throws Exception {
     Map<String, Object> contract;
     try (var source = getClass().getResourceAsStream("/static/openapi.yml")) {
+      assertNotNull(source, "Protected route inventory requires /static/openapi.yml");
       contract =
           new org.yaml.snakeyaml.Yaml(
                   new org.yaml.snakeyaml.constructor.SafeConstructor(

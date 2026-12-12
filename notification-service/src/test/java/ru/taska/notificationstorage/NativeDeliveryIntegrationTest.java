@@ -396,18 +396,52 @@ class NativeDeliveryIntegrationTest {
     verify(transport,times(2)).send(any());
   }
 
+  private long ambiguousMail(UUID tenant) {
+    try (var sql = getClass().getResourceAsStream("/operations/ambiguous-smtp.sql")) {
+      var query = new String(sql.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+      return run(tenant, tenants.execute(db -> db.sql(query)
+          .map((row, metadata) -> row.get("unresolved", Long.class)).one()));
+    } catch (java.io.IOException error) {
+      throw new java.io.UncheckedIOException(error);
+    }
+  }
+
   @Test
   void unknownSmtpAcceptanceCannotResendAfterLeaseExpiry() {
     enqueue(A, UUID.randomUUID(), false);
     var job=claim(A,NativeDeliveryStore.Queue.TENANT).getFirst();
     when(transport.send(any())).thenReturn(Mono.error(new java.util.concurrent.TimeoutException()));
     run(A,worker.attempt(job));
+    assertEquals(0L, ambiguousMail(A));
     due(job);
+    assertEquals(1L, ambiguousMail(A));
+    assertEquals(0L, ambiguousMail(B));
     assertTrue(claim(A,NativeDeliveryStore.Queue.TENANT).isEmpty());
     assertEquals("ACCEPTED",status(job));
     verify(transport,times(1)).send(any());
     assertEquals(1L,operator.sql("SELECT count(*) n FROM taska.notification_delivery_requests WHERE sending_at IS NOT NULL")
         .map((r,m)->r.get("n",Long.class)).one().block(WAIT));
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(ints = {1, 10})
+  void expiredInvitationRemainsVisibleUntilUnknownSendIsReconciled(int attempts) {
+    producer(A, rpc().enqueue(privateRequest(UUID.randomUUID()), true));
+    var job = claim(A, NativeDeliveryStore.Queue.INVITATION).getFirst();
+    when(source.prepare(any())).thenAnswer(i -> Mono.just(prepared(i.getArgument(0))));
+    when(transport.send(any())).thenReturn(Mono.error(new java.util.concurrent.TimeoutException()));
+    run(A, worker.attempt(job));
+    assertEquals("ACCEPTED", status(job));
+    assertEquals(0L, ambiguousMail(A));
+    sql("UPDATE taska.invitation_email_deliveries SET attempts=" + attempts
+        + ",expires_at=now()-interval '1 second',lease_until=now()-interval '1 second' WHERE id='"
+        + job.id() + "'");
+    assertEquals(1L, ambiguousMail(A));
+    assertTrue(claim(A, NativeDeliveryStore.Queue.INVITATION).isEmpty());
+    assertEquals(attempts == 10 ? "FAILED" : "CANCELLED", status(job));
+    assertEquals(1L, ambiguousMail(A));
+    assertEquals(0L, ambiguousMail(B));
+    verify(transport, times(1)).send(any());
   }
 
   @Test

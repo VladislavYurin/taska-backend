@@ -51,6 +51,10 @@ def validate(receipt, name, sha, environment):
     fields = {'sourceSHA', 'environment', 'check', 'status', 'checks'}
     if not isinstance(receipt, dict) or set(receipt) not in (fields, fields | {'findings'}):
         return 'INVALID', []
+    if (not all(isinstance(receipt[k], str) for k in ('check', 'sourceSHA', 'environment', 'status'))
+            or not isinstance(receipt['checks'], dict)
+            or not all(isinstance(value, str) for value in receipt['checks'].values())):
+        return 'INVALID', []
     if receipt['check'] != name:
         return 'INVALID', []
     if receipt['sourceSHA'] != sha:
@@ -58,7 +62,7 @@ def validate(receipt, name, sha, environment):
     if receipt['environment'] != environment:
         return 'ENVIRONMENT_MISMATCH', []
     cases = receipt['checks']
-    if not isinstance(cases, dict) or set(cases) != set(REQUIRED[name]):
+    if set(cases) != set(REQUIRED[name]):
         return 'INCOMPLETE', []
     findings = receipt.get('findings', [])
     if not isinstance(findings, list) or not all(isinstance(s, str) and s in SEVERITIES for s in findings):
@@ -80,7 +84,16 @@ def evaluate(directory, sha, environment, clean):
         statuses['checkout'] = 'INVALID'
     if environment not in ENVIRONMENTS:
         statuses['environment'] = 'INVALID'
+    try:
+        # Distinguish a missing evidence store from a valid store awaiting individual receipts.
+        if not stat.S_ISDIR(directory.lstat().st_mode):
+            statuses['receipts'] = 'INVALID'
+    except OSError:
+        statuses['receipts'] = 'INVALID'
     for name in sorted(REQUIRED):
+        if 'receipts' in statuses:
+            statuses[name] = 'INVALID'
+            continue
         try:
             receipt = read_receipt(directory / (name + '.json'))
             state, hits = validate(receipt, name, sha, environment)

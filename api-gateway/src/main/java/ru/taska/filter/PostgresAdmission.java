@@ -1,6 +1,7 @@
 package ru.taska.filter;
 
 import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
 import io.r2dbc.spi.Connection;
@@ -34,9 +35,10 @@ final class PostgresAdmission {
     }
   }
 
-  <T> Mono<T> withLease(GatewayAdmission.Key key, Mono<T> work, Runnable releaseFailed) {
+  <T> Mono<T> withLease(
+      GatewayAdmission.Key key, Mono<T> work, Runnable reserveFailed, Runnable releaseFailed) {
     return Mono.usingWhen(
-        reserve(key),
+        reserve(key).doOnError(StatusRuntimeException.class, error -> reserveFailed.run()),
         id -> work,
         id -> release(id, releaseFailed),
         (id, error) -> release(id, releaseFailed),
