@@ -28,6 +28,31 @@ class TenantWorkLocal(TenantRenameLocal):
             time.sleep(0.35)
         raise e.Blocked(failure)
 
+    def broker_outage(self, tenant):
+        # Only pause this run's private Kafka. A late broker acknowledgement and a retry
+        # can both reach the topic, but they must refer to the same immutable event.
+        event = str(uuid.uuid4())
+        self.compose('pause', 'kafka', timeout=30)
+        try:
+            self.sql('tenant_db', f"""
+                INSERT INTO taska.outbox_events(id,tenant_id,aggregate_id,aggregate_type,
+                       aggregate_version,event_type,schema_version,payload,operation_id,status,created_at)
+                VALUES ('{event}','{tenant}','{tenant}','tenant',5001,'BrokerInterrupted',
+                        2,'{{}}'::jsonb,gen_random_uuid(),'NEW',clock_timestamp())
+            """)
+            self.eventually(f"""SELECT attempts>=1 AND status IN ('NEW','PROCESSING')
+                              FROM taska.outbox_events WHERE id='{event}' AND tenant_id='{tenant}'""",
+                            'Publication was lost or acknowledged without a broker')
+        finally:
+            self.compose('unpause', 'kafka', timeout=30)
+        self.eventually(f"""SELECT attempts>=1 AND status='PUBLISHED' AND published_at IS NOT NULL
+                         FROM taska.outbox_events WHERE id='{event}' AND tenant_id='{tenant}'""",
+                        'Original publication did not recover')
+        records = self.kafka_created_events('native.tenant.events', 'BrokerInterrupted')
+        e.require({row['id'] for row in records} == {event}
+                  and all(row['tenantId'] == tenant and row['payload']['eventId'] == event
+                          for row in records), 'Recovery changed the tenant or event identity')
+
     def scenarios(self):
         _, ((first, owner), (second, other)) = self.seed()
         path = '/api/v1/tenants/' + second
@@ -75,7 +100,8 @@ class TenantWorkLocal(TenantRenameLocal):
         renamed = self.kafka_created_events('native.tenant.events', 'TenantRenamed')
         e.require(len({row['id'] for row in renamed if row['tenantId'] == second}) == 1,
                   'Replay introduced another event ID')
-        return {'fairOutbox': 'PASS', 'expiredLeaseRecovery': 'PASS', 'tenantIdentity': 'PASS',
+        self.broker_outage(second)
+        return {'brokerRecovery': 'PASS', 'fairOutbox': 'PASS', 'expiredLeaseRecovery': 'PASS', 'tenantIdentity': 'PASS',
                 'oneLogicalEffect': 'PASS', 'referencePrivacy': 'PASS'}
 
 

@@ -3,6 +3,7 @@ package ru.taska.jobs;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.transaction.reactive.TransactionSynchronizationManager;
@@ -90,7 +91,7 @@ public final class TenantWorkScheduler {
     private final UUID tenant;
     private final long version, observed;
     private final String owner;
-    private volatile Instant due;
+    private final AtomicReference<Instant> due = new AtomicReference<>();
     private volatile boolean failed;
 
     public void failure(TenantWorkMetrics.Failure reason, UUID operation) {
@@ -118,7 +119,7 @@ public final class TenantWorkScheduler {
     }
 
     public void next(Instant time) {
-      due = time;
+      due.set(time);
     }
 
     public void again() {
@@ -160,10 +161,11 @@ public final class TenantWorkScheduler {
       return Mono.defer(
           () -> {
             var sql = bound(db, RELEASE).bind("observed", observed).bind("purpose", purpose);
+            Instant scheduled = due.get();
             return check(
-                due == null
+                scheduled == null
                     ? sql.bindNull("due", OffsetDateTime.class)
-                    : sql.bind("due", due.atOffset(ZoneOffset.UTC)));
+                    : sql.bind("due", scheduled.atOffset(ZoneOffset.UTC)));
           });
     }
   }
@@ -237,7 +239,8 @@ public final class TenantWorkScheduler {
               // The owner handles durable item retries. An admission/authority outage must not
               // discard a wakeup or prevent the other leases in this batch from completing.
               if (error instanceof LeaseLost) return Mono.error(error);
-              lease.next(Instant.now().plusSeconds(5));
+              // A worker may already have read the authoritative next deadline.
+              lease.due.compareAndSet(null, Instant.now().plusSeconds(5));
               return lease.release().then(Mono.error(error));
             })
         .then(lease.release())

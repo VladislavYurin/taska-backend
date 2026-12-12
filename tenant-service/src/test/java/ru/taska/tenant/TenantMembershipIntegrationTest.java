@@ -779,6 +779,110 @@ class TenantMembershipIntegrationTest {
     assertEquals(1L, count("SELECT count(*) n FROM taska.membership_audit"));
   }
 
+  private UUID queuedInvitation() {
+    var event = UUID.randomUUID();
+    operator.sql(
+        """
+        WITH seats AS (
+          INSERT INTO taska.quota_counters(tenant_id,resource,scope_id)
+          VALUES(:tenant,'SEAT',:tenant) RETURNING tenant_id
+        ), reserved AS (
+          INSERT INTO taska.quota_reservations
+            (id,tenant_id,resource,scope_id,operation_id,resource_owner,fence,request_hash,
+             amount,state,entitlement_version,expires_at,created_at)
+          SELECT gen_random_uuid(),tenant_id,'SEAT',tenant_id,gen_random_uuid(),'INVITATION',
+                 1,repeat('0',64),1,'ACTIVE',1,now()+interval '1 hour',now() FROM seats
+          RETURNING tenant_id,id,operation_id,expires_at
+        ), pending AS (
+          INSERT INTO taska.tenant_invitations
+            (id,tenant_id,email_canonical,inviter_id,inviter_version,member_role,token_hash,
+             secret_ref,operation_id,request_hash,reservation_id,state,issued_at,expires_at)
+          SELECT gen_random_uuid(),tenant_id,'guest@fixture.invalid',:inviter,1,'MEMBER',
+                 decode(repeat('00',32),'hex'),gen_random_uuid(),operation_id,
+                 decode(repeat('00',32),'hex'),id,'PENDING',now(),expires_at FROM reserved
+          RETURNING tenant_id,id,secret_ref,expires_at
+        )
+        INSERT INTO taska.invitation_private_dispatch
+          (event_id,tenant_id,invitation_id,secret_ref,expires_at,next_attempt_at)
+        SELECT :event,tenant_id,id,secret_ref,expires_at,now() FROM pending
+        """)
+        .bind("tenant",A).bind("event",event).bind("inviter",OWNER).then().block(WAIT);
+    return event;
+  }
+
+  @Test
+  void failedReceiptCommitIsNotASecondTransportFailure() {
+    var event = queuedInvitation();
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var reads = org.mockito.Mockito.mock(ru.taska.capability.ManagedDomainReads.class, invocation -> {
+      if (!"service".equals(invocation.getMethod().getName()))
+        return org.mockito.Answers.RETURNS_DEFAULTS.answer(invocation);
+      calls.incrementAndGet();
+      return Mono.just(ru.taska.api.b2b.v1.PrivateDeliveryReceipt.newBuilder()
+          .setEventId(event.toString()).build());
+    });
+    var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+    beans.addBean("reads", reads);
+    var worker = new InvitationDeliveryWorker(
+        raw, beans.getBeanProvider(ru.taska.capability.ManagedDomainReads.class));
+    // Reject only success acks. Reinterpreting the write failure as a transport failure
+    // would permit a second ack, advance the retry counter and swallow the database error.
+    operator.sql("ALTER TABLE taska.invitation_private_dispatch ADD CONSTRAINT test_receipt_write "
+        + "CHECK(enqueued_at IS NULL)").then().block(WAIT);
+    try {
+      var failure = assertThrows(org.springframework.dao.DataAccessException.class,
+          () -> worker.poll().block(WAIT));
+      assertEquals("23514", ((io.r2dbc.spi.R2dbcException) failure.getMostSpecificCause()).getSqlState());
+      assertEquals(1, calls.get());
+      assertEquals(1L, count("SELECT count(*) n FROM taska.invitation_private_dispatch "
+          + "WHERE technical_failures=0 AND enqueued_at IS NULL AND work_failure IS NULL"));
+    } finally {
+      operator.sql("ALTER TABLE taska.invitation_private_dispatch DROP CONSTRAINT test_receipt_write")
+          .then().block(WAIT);
+    }
+  }
+
+  @Test
+  void reclaimedInvitationCountsOneTechnicalFailureAndIgnoresTheOldOwner() throws Exception {
+    var event = queuedInvitation();
+    var entered = new java.util.concurrent.CountDownLatch(1);
+    var delayed = reactor.core.publisher.Sinks.<Object>one();
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var reads = org.mockito.Mockito.mock(ru.taska.capability.ManagedDomainReads.class, invocation -> {
+      if (!"service".equals(invocation.getMethod().getName()))
+        return org.mockito.Answers.RETURNS_DEFAULTS.answer(invocation);
+      assertEquals(A, invocation.getArgument(4, UUID.class));
+      return switch (calls.incrementAndGet()) {
+        case 1 -> delayed.asMono().doOnSubscribe(ignored -> entered.countDown());
+        case 2 -> Mono.error(new java.util.concurrent.TimeoutException());
+        default -> Mono.error(io.grpc.Status.PERMISSION_DENIED.asRuntimeException());
+      };
+    });
+    var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+    beans.addBean("reads", reads);
+    var worker = new InvitationDeliveryWorker(
+        raw, beans.getBeanProvider(ru.taska.capability.ManagedDomainReads.class));
+    var expired = worker.poll().toFuture();
+    assertTrue(entered.await(10, java.util.concurrent.TimeUnit.SECONDS));
+    operator.sql("UPDATE taska.tenant_work_partitions SET lease_expires_at=now()-interval '1 second' WHERE tenant_id=:tenant")
+        .bind("tenant", A).then().block(WAIT);
+    worker.poll().block(WAIT);
+    assertTrue(delayed.tryEmitError(new java.util.concurrent.TimeoutException()).isSuccess());
+    var stale = assertThrows(java.util.concurrent.ExecutionException.class,
+        () -> expired.get(10, java.util.concurrent.TimeUnit.SECONDS));
+    assertInstanceOf(ru.taska.jobs.TenantWorkScheduler.LeaseLost.class, stale.getCause());
+    assertEquals(2,calls.get());
+    assertEquals(1L,count("SELECT count(*) n FROM taska.invitation_private_dispatch "
+        + "WHERE technical_failures=1 AND work_failure IS NULL"));
+    operator.sql("UPDATE taska.invitation_private_dispatch SET next_attempt_at=now() WHERE event_id=:event")
+        .bind("event",event).then().block(WAIT);
+    worker.poll().block(WAIT);
+    worker.poll().block(WAIT);
+    assertEquals(3,calls.get());
+    assertEquals(1L,count("SELECT count(*) n FROM taska.invitation_private_dispatch "
+        + "WHERE technical_failures=1 AND work_failure='PERMANENT'"));
+  }
+
   @Test
   void seatRecalculationPreservesActiveInvitationReservation() {
     UUID operation = UUID.randomUUID();

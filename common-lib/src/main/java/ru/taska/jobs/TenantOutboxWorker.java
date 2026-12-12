@@ -136,7 +136,9 @@ public final class TenantOutboxWorker<T> {
   }
 
   private Mono<Void> ack(TenantWorkScheduler.Lease lease, Item<T> item, Outcome outcome) {
-    var delay = TenantWorkScheduler.backoff(item.attempts() + 1);
+    long delay = outcome == Outcome.RETRY
+        ? TenantWorkScheduler.backoff(item.attempts() + 1).toMillis()
+        : 0L;
     var sql =
         db.sql(
                 """
@@ -144,7 +146,8 @@ public final class TenantOutboxWorker<T> {
                   status=CASE WHEN :done THEN 'PUBLISHED' WHEN :retry THEN 'NEW' ELSE 'FAILED' END,
                   published_at=CASE WHEN :done THEN clock_timestamp() ELSE NULL END,
                   processing_started_at=NULL,attempts=attempts+CASE WHEN :done THEN 0 ELSE 1 END,
-                  work_due_at=clock_timestamp()+:delay*interval '1 millisecond',
+                  work_due_at=CASE WHEN :retry THEN clock_timestamp()+:delay*interval '1 millisecond'
+                                   ELSE work_due_at END,
                   %s=CASE WHEN :done THEN NULL ELSE :result END
                 WHERE tenant_id=:tenant AND id=:item AND status='PROCESSING' AND work_epoch=:version
                 """
@@ -154,7 +157,7 @@ public final class TenantOutboxWorker<T> {
             .bind("version", item.epoch())
             .bind("done", outcome == Outcome.DELIVERED)
             .bind("retry", outcome == Outcome.RETRY)
-            .bind("delay", delay.toMillis())
+            .bind("delay", delay)
             .bind("result", outcome.name());
     return sql.fetch()
         .rowsUpdated()
