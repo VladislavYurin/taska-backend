@@ -20,6 +20,12 @@ class Fixture(suite.trusted.TrustedLocal):
     def prepare(self):
         if not self.skip_package:
             raise AssertionError('Second build')
+        for options, expected in (('-Xmx256m', '-Xmx256m -XX:TieredStopAtLevel=1'),
+                                  ('-XX:TieredStopAtLevel=2', '-XX:TieredStopAtLevel=2')):
+            env = {'JAVA_TOOL_OPTIONS': options}
+            self.configure_service('api-gateway', env, {})
+            if env.get('JAVA_TOOL_OPTIONS') != expected:
+                raise AssertionError('Unexpected local JVM profile')
         self.state['jarRevisions'] = suite.hashes(self.modules)
         self.start_applications()
 

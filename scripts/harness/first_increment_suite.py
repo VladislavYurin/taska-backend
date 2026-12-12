@@ -96,6 +96,13 @@ def run_one(result, store, source, jars):
             result['runId'] = state['runId']
             print(name, state['runId'], file=progress, flush=True)
 
+        def configure_service(self, name, env, props):
+            super().configure_service(name, env, props)
+            # Each scenario boots several short-lived JVMs. Match the MCP smoke profile.
+            options = env.get('JAVA_TOOL_OPTIONS', '')
+            if '-XX:TieredStopAtLevel=' not in options:
+                env['JAVA_TOOL_OPTIONS'] = (options + ' -XX:TieredStopAtLevel=1').strip()
+
         def start_applications(self):
             if self.state['jarRevisions'] != expected:
                 raise e.Invalid('Unexpected JAR copy')
