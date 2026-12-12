@@ -40,7 +40,8 @@ class GatewayAdmissionIntegrationTest {
                     + pg.getMappedPort(5432)
                     + "/"
                     + pg.getDatabaseName());
-    var left = new GatewayAdmission(env, null, Clock.systemUTC());
+    var meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+    var left = new GatewayAdmission(env, meters, Clock.systemUTC());
     var right = new GatewayAdmission(env, null, Clock.systemUTC());
     try (var connection =
             DriverManager.getConnection(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
@@ -59,6 +60,10 @@ class GatewayAdmissionIntegrationTest {
       assertThatThrownBy(() -> left.execute(a, work).block())
           .isInstanceOf(io.grpc.StatusRuntimeException.class);
       assertThat(starts.get()).isZero();
+      assertThat(meters.get("taska.gateway.admission").tag("outcome", "reserve_error").counter().count())
+          .isEqualTo(1);
+      assertThat(meters.find("taska.gateway.admission").tag("outcome", "release_error").counter())
+          .isNull();
       statement.execute(new String(schema.readAllBytes(), StandardCharsets.UTF_8));
       var running = new CountDownLatch(1);
       var active =
@@ -92,7 +97,10 @@ class GatewayAdmissionIntegrationTest {
       } finally {
         fresh.close();
       }
+      assertThat(meters.get("taska.gateway.admission").tag("outcome", "reserve_error").counter().count())
+          .isEqualTo(1);
     } finally {
+      meters.close();
       left.close();
       right.close();
     }
