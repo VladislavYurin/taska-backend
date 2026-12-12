@@ -51,6 +51,12 @@ Access JWT: `iss=taska-auth`, `aud=taska-api`, `sub=userId`, `sid`, `jti`, `kind
 
 ## 3. GLOBAL_ADMIN, MFA и административный grant
 
+TAS-566 уточняет [повторы MFA и завершение сессии](../../../auth-service/ADMIN-EMAIL-MFA.md).
+Для `DELETE /api/v1/auth/web-sessions/current` требуется текущая WEB_GLOBAL.
+При неверном коде `INVALID_MFA_CHALLENGE` содержит причину и доступный остаток попыток.
+Пока данные актуальны, повтор успешной проверки с тем же ключом возвращает
+409 `MFA_ALREADY_VERIFIED` без сессии и токенов.
+
 После правильного первого фактора GLOBAL_ADMIN получает только `MfaChallenge`, без полноценного access/refresh. Email code обязателен и после social sign-in; pre-auth challenge нельзя обменять на tenant-session или использовать для выдачи grant. В UI-обмене `POST /api/v1/auth/oauth/exchange` подтверждённый social-фактор возвращает статус `MFA_REQUIRED` и поле `mfaChallenge`. Ответ не выдаёт сессию. Клиент отправляет код на общий маршрут `/api/v1/auth/mfa/challenges/{challengeId}/verify`. Код связан с `(challengeId, accountId, accountGeneration, ADMIN_LOGIN)` и hash; одноразовый consume и выдача сессии атомарны. Все решения D240/D242/D243/D245 сохранены: MFA требуется только GLOBAL_ADMIN; Telegram/TOTP не подменяют email второй фактор. Первичное подключение и recovery почты — аудируемая операторская процедура/другой действующий GLOBAL_ADMIN, без self-service bypass первым фактором.
 
 `AdminScope.kind=TENANT_SET` требует непустой уникальный `tenantIds`; `PLATFORM` требует отсутствия списка. Пустой список не «всё». `level=READ|MODIFY`; `MODIFY` включает чтение. `manageGlobalAccounts=true` соответствует permission `accounts:manage` и допускается только `PLATFORM+MODIFY`. Условия D226 проверяются при block/global-role/delete-account и существующем admin profile/displayName update, независимо от tenant membership. User grant пользователя GLOBAL_ADMIN сохраняет обычные права; его роль не превращает USER_PAT в ADMIN_PAT.
@@ -90,14 +96,15 @@ REST errors всегда `application/problem+json` с `Problem.code`, `requestI
 | HTTP | gRPC | Коды |
 |---:|---|---|
 | 400 | INVALID_ARGUMENT | TENANT_REQUIRED, VALIDATION_FAILED (невалидный формат/поле/cursor/header) |
-| 401 | UNAUTHENTICATED | AUTHENTICATION_REQUIRED, TOKEN_REVOKED; MFA challenge сам не session |
-| 403 | PERMISSION_DENIED | MFA_REQUIRED, SESSION_REQUIRED, SCOPE_DENIED, ADMIN_GRANT_REQUIRED, ADMIN_SCOPE_DENIED, MEMBERSHIP_INACTIVE, OWNER_REQUIRED, READ_ONLY, CAPABILITY_DISABLED |
+| 401 | UNAUTHENTICATED | AUTHENTICATION_REQUIRED, INVALID_MFA_CHALLENGE, TOKEN_REVOKED; MFA challenge сам не session |
+| 403 | PERMISSION_DENIED | ACCOUNT_LOCKED, MFA_DESTINATION_UNVERIFIED, MFA_REQUIRED, SESSION_REQUIRED, SCOPE_DENIED, ADMIN_GRANT_REQUIRED, ADMIN_SCOPE_DENIED, MEMBERSHIP_INACTIVE, OWNER_REQUIRED, READ_ONLY, CAPABILITY_DISABLED |
 | 404 | NOT_FOUND | RESOURCE_NOT_FOUND, TENANT_NOT_FOUND; чужой tenant/resource скрывается; known credential tenant mismatch в explicit selector: TENANT_MISMATCH/403 |
 | 409 | ABORTED или FAILED_PRECONDITION | IDEMPOTENCY_CONFLICT, INVALID_STATE, LAST_ADMIN, OWNER_MEMBERSHIP_PROTECTED, FREE_ELIGIBILITY_USED, PAYMENT_PENDING |
+| 409 | ALREADY_EXISTS | MFA_ALREADY_VERIFIED |
 | 412 | ABORTED | VERSION_CONFLICT при устаревшем If-Match |
 | 422 | FAILED_PRECONDITION | QUOTA_EXCEEDED, INVITATION_EXPIRED, INVITATION_EMAIL_MISMATCH, CONFIRMATION_REQUIRED, CONFIRMATION_EXPIRED |
 | 428 | FAILED_PRECONDITION | VERSION_CONFLICT при отсутствующем обязательном If-Match |
-| 429 | RESOURCE_EXHAUSTED | RATE_LIMITED, Retry-After в секундах |
+| 429 | RESOURCE_EXHAUSTED | RATE_LIMITED, MFA_RETRY_LATER с Retry-After в секундах или RESEND_LIMIT без времени |
 | 503 | UNAVAILABLE | DEPENDENCY_UNAVAILABLE, POLICY_NOT_CONFIGURED |
 
 Для `ABORTED`: VERSION_CONFLICT→412, IDEMPOTENCY_CONFLICT→409. `RESOURCE_EXHAUSTED` используется только для временного rate/concurrency budget; business quota→FAILED_PRECONDITION/422. После auth validation чужой ID даёт одинаковый 404 независимо от существования; не возвращать причину billing/role чужой компании. Мутация с отказом не меняет данные, reserved quotas, financial allocations или idempotency success result.

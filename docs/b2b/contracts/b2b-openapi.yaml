@@ -1428,6 +1428,38 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/PasswordLoginRequest'
+  /api/v1/auth/web-sessions/current:
+    delete:
+      operationId: revokeWebSession
+      summary: Завершить текущую веб-сессию и все дочерние сессии компаний
+      description: >-
+        Требуется WEB_GLOBAL с tenants:select. Сессия определяется по проверенному bearer.
+        Отзываются и соответствующие refresh-токены. Остальные входы остаются действительными.
+        Повтор с уже отозванным bearer не проходит аутентификацию.
+      tags: [Account]
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas: [TAS-566]
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      responses:
+        '204':
+          description: Веб-сессия завершена
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+
   /api/v1/auth/web-sessions/refresh:
     post:
       operationId: refreshWebSession
@@ -4251,6 +4283,8 @@ components:
       - INVALID_MFA_CHALLENGE
       - INVALID_MFA_CODE
       - MFA_RETRY_LATER
+      - ACCOUNT_LOCKED
+      - MFA_ALREADY_VERIFIED
       - TOKEN_REVOKED
       - TENANT_REQUIRED
       - TENANT_MISMATCH
@@ -5267,6 +5301,10 @@ components:
         retryAfterSeconds:
           type: integer
           minimum: 0
+        resendsRemaining:
+          type: integer
+          minimum: 0
+          maximum: 3
       required:
       - challengeId
       - purpose
@@ -5274,6 +5312,7 @@ components:
       - delivery
       - maskedDestination
       - retryAfterSeconds
+      - resendsRemaining
     LoginResult:
       oneOf:
       - $ref: '#/components/schemas/AccessSession'

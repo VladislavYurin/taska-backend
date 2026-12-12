@@ -16,7 +16,7 @@ final class RestErrorContract {
           "/api/v1/admin/billing/(?:unmatched-)?wire-receipts(?:/.*)?",
           "/api/v1/auth/tenant-sessions(?:/.*)?",
           "/api/v1/auth/password-recovery(?:/complete)?",
-          "/api/v1/auth/web-sessions(?:/refresh)?",
+          "/api/v1/auth/web-sessions(?:/(?:refresh|current))?",
           "/api/v1/auth/mfa/challenges/[^/]+/(?:verify|resend)",
           "/api/v1/account/tenant-tokens",
           "/api/v1/account/email-changes(?:/.*)?",

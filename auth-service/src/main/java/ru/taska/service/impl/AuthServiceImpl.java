@@ -491,7 +491,8 @@ public class AuthServiceImpl implements AuthService {
     private DomainException accountLockedError(Instant lockedUntil) {
         return new DomainException(DomainStatus.PERMISSION_DENIED,
                 "Account is locked until " + lockedUntil + ". Try again later.",
-                lockedUntil == null ? Map.of() : Map.of("lockedUntil", lockedUntil.toString()));
+                lockedUntil == null ? Map.of("code", "ACCOUNT_LOCKED")
+                        : Map.of("code", "ACCOUNT_LOCKED", "lockedUntil", lockedUntil.toString()));
     }
 
     /**

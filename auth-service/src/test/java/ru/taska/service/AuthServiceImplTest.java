@@ -267,6 +267,7 @@ class AuthServiceImplTest {
               DomainException domain = (DomainException) error;
               Assertions.assertThat(domain.getStatus()).isEqualTo(DomainStatus.PERMISSION_DENIED);
               Assertions.assertThat(domain.getDetails())
+                  .containsEntry("code", "ACCOUNT_LOCKED")
                   .containsEntry("lockedUntil", deadline.toString());
             })
         .verify();

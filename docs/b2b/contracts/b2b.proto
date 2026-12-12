@@ -46,6 +46,8 @@ enum ErrorCode {
   ERROR_CODE_INVALID_MFA_CHALLENGE = 38;
   ERROR_CODE_INVALID_MFA_CODE = 39;
   ERROR_CODE_MFA_RETRY_LATER = 40;
+  ERROR_CODE_ACCOUNT_LOCKED = 41;
+  ERROR_CODE_MFA_ALREADY_VERIFIED = 44;
   ERROR_CODE_TOKEN_REVOKED = 3;
   ERROR_CODE_TENANT_REQUIRED = 4;
   ERROR_CODE_TENANT_MISMATCH = 5;
@@ -378,6 +380,7 @@ message MfaChallenge {
   DeliveryValue delivery = 4;
   string masked_destination = 5;
   int64 retry_after_seconds = 6;
+  int32 resends_remaining = 7;
 }
 
 message LoginResult { oneof result {
@@ -1291,6 +1294,11 @@ message CreateTenantSessionRpcRequest {
   MutationOptions mutation = 3;
 }
 
+message RevokeWebSessionRpcRequest {
+  RequestContext context = 1;
+  MutationOptions mutation = 2;
+}
+
 message RevokeTenantSessionRpcRequest {
   RequestContext context = 1;
   string session_id = 2;
@@ -1657,6 +1665,7 @@ service AccountService {
   rpc VerifyAdminMfa(VerifyAdminMfaRpcRequest) returns (AccessSession);
   rpc ResendAdminMfa(ResendAdminMfaRpcRequest) returns (MfaChallenge);
   rpc CreateTenantSession(CreateTenantSessionRpcRequest) returns (AccessSession);
+  rpc RevokeWebSession(RevokeWebSessionRpcRequest) returns (google.protobuf.Empty);
   rpc RevokeTenantSession(RevokeTenantSessionRpcRequest) returns (google.protobuf.Empty);
   rpc RequestPasswordRecovery(RequestPasswordRecoveryRpcRequest) returns (DeliveryAcknowledgement);
   rpc CompletePasswordRecovery(CompletePasswordRecoveryRpcRequest) returns (google.protobuf.Empty);

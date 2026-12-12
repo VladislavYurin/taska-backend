@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -55,15 +56,21 @@ public final class AdminMfaStore {
 
   public Mono<MfaChallenge> start(UUID userId, long authVersion, UUID attemptId) {
     return lockUser(userId).flatMap(user -> {
+      if (user.get("email_verified_at") == null)
+        return Mono.error(failure(DomainStatus.PERMISSION_DENIED, "MFA_DESTINATION_UNVERIFIED"));
       if (number(user, "auth_version") != authVersion)
         return Mono.error(failure(DomainStatus.UNAUTHENTICATED, "AUTHENTICATION_REQUIRED"));
       return db.sql("""
               SELECT * FROM taska.confirmation_challenges
               WHERE user_id=:user AND purpose='ADMIN_LOGIN' AND attempt_id=:attempt
               """).bind("user", userId).bind("attempt", attemptId).fetch().one()
-          .flatMap(row -> valid(row, user, clock.instant())
-              ? Mono.fromSupplier(() -> response(row, user))
-              : Mono.error(invalid()))
+          .flatMap(row -> {
+            Instant now = clock.instant();
+            if (exhausted(row, now) && currentVersion(row, user))
+              return Mono.error(retryLater(now, instant(row, "expires_at")));
+            DomainException rejection = rejection(row, user, now, null);
+            return rejection == null ? Mono.just(response(row, user)) : Mono.error(rejection);
+          })
           .switchIfEmpty(Mono.defer(() -> currentOrCreate(userId, user, attemptId)));
     }).as(tx::transactional);
   }
@@ -78,10 +85,11 @@ public final class AdminMfaStore {
         .bind("contact", number(user, "contact_version")).fetch().one()
         .flatMap(row -> {
           Instant now = clock.instant();
-          if (valid(row, user, now)) return Mono.just(response(row, user));
-          if ((row.get("consumed_at") == null && instant(row, "expires_at").isAfter(now))
-              || instant(row, "last_sent_at").plusSeconds(RESEND_SECONDS).isAfter(now))
-            return Mono.error(failure(DomainStatus.RESOURCE_EXHAUSTED, "MFA_RETRY_LATER"));
+          if (rejection(row, user, now, null) == null) return Mono.just(response(row, user));
+          Instant next = instant(row, "last_sent_at").plusSeconds(RESEND_SECONDS);
+          if (exhausted(row, now) && instant(row, "expires_at").isAfter(next))
+            next = instant(row, "expires_at");
+          if (next.isAfter(now)) return Mono.error(retryLater(now, next));
           return create(userId, user, attemptId, now);
         })
         .switchIfEmpty(Mono.defer(() -> create(userId, user, attemptId, clock.instant())));
@@ -105,12 +113,14 @@ public final class AdminMfaStore {
   }
 
   Mono<MfaChallenge> resend(UUID id, UUID key) {
-    return withChallenge(id, (row, user) -> {
+    return withChallenge(id, null, (row, user) -> {
       if (contains(row, "resend_keys", key)) return Mono.just(response(row, user));
       Instant now = clock.instant();
-      if (number(row, "resend_count") >= MAX_RESENDS
-          || instant(row, "last_sent_at").plusSeconds(RESEND_SECONDS).isAfter(now))
-        return Mono.error(failure(DomainStatus.RESOURCE_EXHAUSTED, "MFA_RETRY_LATER"));
+      if (number(row, "resend_count") >= MAX_RESENDS)
+        return Mono.error(new DomainException(DomainStatus.RESOURCE_EXHAUSTED, "MFA_RETRY_LATER",
+            Map.of("code", "MFA_RETRY_LATER", "reason", "RESEND_LIMIT")));
+      Instant next = instant(row, "last_sent_at").plusSeconds(RESEND_SECONDS);
+      if (next.isAfter(now)) return Mono.error(retryLater(now, next));
       UUID ref = UUID.randomUUID();
       String replacement = code(id, ref);
       if (replacement.equals(code(id, (UUID) row.get("secret_ref")))) {
@@ -128,35 +138,52 @@ public final class AdminMfaStore {
 
   Mono<WebSessionStore.Issued> verify(UUID id, UUID key, String code) {
     if (!code.matches("[0-9]{8}")) return Mono.error(failure(DomainStatus.INVALID_ARGUMENT, "INVALID_MFA_CODE"));
-    return withChallenge(id, (row, user) -> {
-      if (contains(row, "rejected_keys", key)) return Mono.empty();
+    return withChallenge(id, key, (row, user) -> {
+      long remaining = number(row, "max_attempts") - number(row, "attempts");
+      if (contains(row, "rejected_keys", key)) return Mono.just(new Verification(null, remaining));
       UUID ref = (UUID) row.get("secret_ref");
       if (!MessageDigest.isEqual(bytes(row.get("code_hash")), hash(id, ref, code))) {
         // Отказ возвращается после транзакции, чтобы не потерять счётчик неверных кодов.
         return db.sql("""
                 UPDATE taska.confirmation_challenges
                 SET attempts=attempts+1,rejected_keys=array_append(rejected_keys,:key) WHERE id=:id
-                """).bind("id", id).bind("key", key).fetch().rowsUpdated().then(Mono.empty());
+                """).bind("id", id).bind("key", key).fetch().rowsUpdated()
+            .thenReturn(new Verification(null, remaining - 1));
       }
       return db.sql("""
-              UPDATE taska.confirmation_challenges SET consumed_at=clock_timestamp(),enqueue_after=NULL
+              UPDATE taska.confirmation_challenges
+              SET consumed_at=clock_timestamp(),verified_key=:key,enqueue_after=NULL
               WHERE id=:id AND expires_at>clock_timestamp() AND consumed_at IS NULL
-              """).bind("id", id).fetch().rowsUpdated()
+              """).bind("id", id).bind("key", key).fetch().rowsUpdated()
           .flatMap(changed -> changed == 1
               ? sessions.openVerifiedAdmin((UUID) row.get("user_id"), number(user, "auth_version"))
-              : Mono.empty());
-    }).as(tx::transactional).switchIfEmpty(Mono.error(invalid()));
+                  .map(issued -> new Verification(issued, 0))
+              : Mono.error(invalid("EXPIRED")));
+    }).as(tx::transactional).flatMap(Verification::result);
   }
 
-  private <T> Mono<T> withChallenge(UUID id,
+  private record Verification(WebSessionStore.Issued issued, long remaining) {
+    Mono<WebSessionStore.Issued> result() {
+      if (issued != null) return Mono.just(issued);
+      if (remaining == 0) return Mono.error(invalid("ATTEMPTS_EXHAUSTED"));
+      return Mono.error(new DomainException(DomainStatus.UNAUTHENTICATED, "INVALID_MFA_CHALLENGE",
+          Map.of("code", "INVALID_MFA_CHALLENGE", "reason", "CODE_MISMATCH",
+              "attemptsRemaining", Long.toString(remaining))));
+    }
+  }
+
+  private <T> Mono<T> withChallenge(UUID id, UUID verifyKey,
       java.util.function.BiFunction<Map<String, Object>, Map<String, Object>, Mono<T>> action) {
     return db.sql("SELECT user_id FROM taska.confirmation_challenges WHERE id=:id AND purpose='ADMIN_LOGIN'")
         .bind("id", id).map((r, m) -> r.get("user_id", UUID.class)).one()
-        .switchIfEmpty(Mono.error(invalid()))
+        .switchIfEmpty(Mono.error(invalid("STALE")))
         .flatMap(userId -> lockUser(userId).flatMap(user ->
             db.sql("SELECT * FROM taska.confirmation_challenges WHERE id=:id FOR UPDATE")
-                .bind("id", id).fetch().one().filter(row -> valid(row, user, clock.instant()))
-                .switchIfEmpty(Mono.error(invalid())).flatMap(row -> action.apply(row, user))));
+                .bind("id", id).fetch().one().switchIfEmpty(Mono.error(invalid("STALE")))
+                .flatMap(row -> {
+                  DomainException rejection = rejection(row, user, clock.instant(), verifyKey);
+                  return rejection == null ? action.apply(row, user) : Mono.error(rejection);
+                })));
   }
 
   private Mono<Map<String, Object>> lockUser(UUID id) {
@@ -164,18 +191,40 @@ public final class AdminMfaStore {
             SELECT email,email_verified_at,auth_version,contact_version FROM taska.users
             WHERE id=:id AND status='ACTIVE' AND global_role='GLOBAL_ADMIN' FOR UPDATE
             """).bind("id", id).fetch().one()
-        .switchIfEmpty(Mono.error(invalid()))
-        .flatMap(user -> user.get("email_verified_at") != null
-            ? Mono.just(user)
-            : Mono.error(failure(DomainStatus.PERMISSION_DENIED, "MFA_DESTINATION_UNVERIFIED")));
+        .switchIfEmpty(Mono.error(invalid("STALE")));
   }
 
-  private boolean valid(Map<String, Object> row, Map<String, Object> user, Instant now) {
-    return row.get("consumed_at") == null
-        && instant(row, "expires_at").isAfter(now)
-        && number(row, "attempts") < number(row, "max_attempts")
+  private static boolean currentVersion(Map<String, Object> row, Map<String, Object> user) {
+    return user.get("email_verified_at") != null
         && number(row, "target_version") == number(user, "auth_version")
         && number(row, "contact_version") == number(user, "contact_version");
+  }
+
+  private static boolean exhausted(Map<String, Object> row, Instant now) {
+    return row.get("consumed_at") == null && instant(row, "expires_at").isAfter(now)
+        && number(row, "attempts") >= number(row, "max_attempts");
+  }
+
+  private static DomainException rejection(
+      Map<String, Object> row, Map<String, Object> user, Instant now, UUID verifyKey) {
+    if (!currentVersion(row, user)) return invalid("STALE");
+    if (!instant(row, "expires_at").isAfter(now)) return invalid("EXPIRED");
+    if (row.get("consumed_at") != null) {
+      if (verifyKey != null && verifyKey.equals(row.get("verified_key")))
+        return failure(DomainStatus.ALREADY_EXISTS, "MFA_ALREADY_VERIFIED");
+      return invalid("CONSUMED");
+    }
+    return exhausted(row, now) ? invalid("ATTEMPTS_EXHAUSTED") : null;
+  }
+
+  private static long secondsUntil(Instant now, Instant deadline) {
+    Duration remaining = Duration.between(now, deadline);
+    return Math.max(0, remaining.getSeconds() + (remaining.getNano() == 0 ? 0 : 1));
+  }
+
+  private static DomainException retryLater(Instant now, Instant next) {
+    return new DomainException(DomainStatus.RESOURCE_EXHAUSTED, "MFA_RETRY_LATER",
+        Map.of("code", "MFA_RETRY_LATER", "retryAfterSeconds", Long.toString(secondsUntil(now, next))));
   }
 
   Flux<Delivery> claimDelivery() {
@@ -224,13 +273,14 @@ public final class AdminMfaStore {
   }
 
   private MfaChallenge response(Map<String, Object> row, Map<String, Object> user) {
-    long retry = Math.max(0, instant(row, "last_sent_at").plusSeconds(RESEND_SECONDS).getEpochSecond()
-        - clock.instant().getEpochSecond());
+    int resends = MAX_RESENDS - Math.toIntExact(number(row, "resend_count"));
+    long retry = resends == 0 ? 0 : secondsUntil(clock.instant(), instant(row, "last_sent_at").plusSeconds(RESEND_SECONDS));
     return MfaChallenge.newBuilder().setChallengeId(row.get("id").toString())
         .setPurpose(MfaChallenge.PurposeValue.PURPOSE_ADMIN_LOGIN)
         .setDelivery(MfaChallenge.DeliveryValue.DELIVERY_EMAIL)
         .setMaskedDestination(DataMaskingHelper.maskEmail((String) user.get("email")))
-        .setExpiresAt(instant(row, "expires_at").toString()).setRetryAfterSeconds(retry).build();
+        .setExpiresAt(instant(row, "expires_at").toString()).setRetryAfterSeconds(retry)
+        .setResendsRemaining(resends).build();
   }
 
   private String code(UUID id, UUID ref) {
@@ -272,8 +322,9 @@ public final class AdminMfaStore {
     return ((OffsetDateTime) row.get(name)).toInstant();
   }
 
-  private static DomainException invalid() {
-    return failure(DomainStatus.UNAUTHENTICATED, "INVALID_MFA_CHALLENGE");
+  private static DomainException invalid(String reason) {
+    return new DomainException(DomainStatus.UNAUTHENTICATED, "INVALID_MFA_CHALLENGE",
+        Map.of("code", "INVALID_MFA_CHALLENGE", "reason", reason));
   }
 
   private static DomainException failure(DomainStatus status, String code) {
