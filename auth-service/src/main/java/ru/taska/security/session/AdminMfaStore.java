@@ -56,10 +56,10 @@ public final class AdminMfaStore {
 
   public Mono<MfaChallenge> start(UUID userId, long authVersion, UUID attemptId) {
     return lockUser(userId).flatMap(user -> {
-      if (user.get("email_verified_at") == null)
-        return Mono.error(failure(DomainStatus.PERMISSION_DENIED, "MFA_DESTINATION_UNVERIFIED"));
       if (number(user, "auth_version") != authVersion)
         return Mono.error(failure(DomainStatus.UNAUTHENTICATED, "AUTHENTICATION_REQUIRED"));
+      if (user.get("email_verified_at") == null)
+        return Mono.error(failure(DomainStatus.PERMISSION_DENIED, "MFA_DESTINATION_UNVERIFIED"));
       return db.sql("""
               SELECT * FROM taska.confirmation_challenges
               WHERE user_id=:user AND purpose='ADMIN_LOGIN' AND attempt_id=:attempt

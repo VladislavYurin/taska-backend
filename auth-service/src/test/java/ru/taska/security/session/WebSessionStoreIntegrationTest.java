@@ -136,6 +136,20 @@ class WebSessionStoreIntegrationTest {
   }
 
   @Test
+  void staleLoginDoesNotDiscloseTheNewEmailVerificationState() {
+    var mfa = adminMfa();
+    db.sql("UPDATE taska.users SET auth_version=2,email_verified_at=NULL WHERE id=:id")
+        .bind("id", USER).fetch().rowsUpdated().block(WAIT);
+
+    failure(mfa.start(USER, 1, UUID.randomUUID()), DomainStatus.UNAUTHENTICATED, "AUTHENTICATION_REQUIRED");
+    failure(mfa.start(USER, 2, UUID.randomUUID()), DomainStatus.PERMISSION_DENIED, "MFA_DESTINATION_UNVERIFIED");
+    assertEquals(0L, db.sql("SELECT count(*) FROM taska.confirmation_challenges")
+        .mapValue(Long.class).one().block(WAIT));
+    assertEquals(0L, db.sql("SELECT count(*) FROM taska.web_sessions")
+        .mapValue(Long.class).one().block(WAIT));
+  }
+
+  @Test
   void adminMfaAttemptsAreDurableAndDoNotResetWithNewLoginKeys() {
     var mfa = adminMfa();
     UUID startKey = UUID.randomUUID();
