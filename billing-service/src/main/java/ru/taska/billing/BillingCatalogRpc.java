@@ -27,6 +27,7 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
   private final AutopayStore autopay;
   private final BillingProfiles profiles;
   private final SubscriptionRefunds refunds;
+  private final PaymentDisputes disputes;
 
   public BillingCatalogRpc(
       BillingCatalog catalog, SubscriptionStore subscriptions, InvoiceStore invoices) {
@@ -47,7 +48,7 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
       InvoiceStore invoices,
       SubscriptionPlanChanges changes,
       AutopayStore autopay) {
-    this(catalog, subscriptions, invoices, changes, autopay, null, null);
+    this(catalog, subscriptions, invoices, changes, autopay, null, null, null);
   }
 
   @org.springframework.beans.factory.annotation.Autowired
@@ -58,7 +59,8 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
       SubscriptionPlanChanges changes,
       AutopayStore autopay,
       BillingProfiles profiles,
-      SubscriptionRefunds refunds) {
+      SubscriptionRefunds refunds, PaymentDisputes disputes) {
+    this.disputes = disputes;
     this.refunds = refunds;
     this.profiles = profiles;
     this.autopay = autopay;
@@ -66,6 +68,18 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
     this.subscriptions = subscriptions;
     this.invoices = invoices;
     this.changes = changes;
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.DisputePage> listDisputes(
+      Mono<ru.taska.api.b2b.v1.ListDisputesRpcRequest> request) {
+    return inbound(request.flatMap(disputes::list));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.Dispute> recordDisputeOutcome(
+      Mono<ru.taska.api.b2b.v1.RecordDisputeOutcomeRpcRequest> request) {
+    return inbound(request.flatMap(disputes::record));
   }
 
   @Override

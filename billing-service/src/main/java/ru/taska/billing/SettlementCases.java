@@ -496,6 +496,8 @@ final class SettlementCases {
              ON a.tenant_id=f.tenant_id AND a.id=f.allocation_id AND a.payment_fact_id=f.root_payment_id
              WHERE f.tenant_id=:t AND f.id=:source AND f.parent_fact_id=:payment AND a.invoice_id=:invoice
                AND f.fact_kind IN ('CHARGEBACK','REFUND') AND f.amount_minor<a.amount_minor
+               AND NOT EXISTS (SELECT 1 FROM taska.disputes d WHERE d.tenant_id=f.tenant_id
+                  AND d.payment_id=f.parent_fact_id AND d.final_outcome IS NULL)
                AND f.amount_minor>(SELECT coalesce(sum(amount_minor),0) FROM taska.payment_facts v
                  WHERE v.tenant_id=f.tenant_id AND v.parent_fact_id=f.id AND v.fact_kind='CHARGEBACK_REVERSAL')
             """)

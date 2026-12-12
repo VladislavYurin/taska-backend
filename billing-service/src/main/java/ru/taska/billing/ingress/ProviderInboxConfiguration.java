@@ -41,13 +41,13 @@ public class ProviderInboxConfiguration {
 
   @Bean
   @DependsOn("safeRuntimeRole")
-  ProviderInboxStore providerInboxStore(ConnectionFactory factory, InboxCipher cipher) {
+  ProviderInboxStore providerInboxStore(ConnectionFactory factory, InboxCipher cipher, ru.taska.billing.PaymentDisputes disputes) {
     return new ProviderInboxStore(
         DatabaseClient.create(factory),
         TransactionalOperator.create(new R2dbcTransactionManager(factory)),
         new TenantTransactionExecutor(factory),
         cipher,
-        Clock.systemUTC());
+        Clock.systemUTC(), disputes);
   }
 
   @Bean

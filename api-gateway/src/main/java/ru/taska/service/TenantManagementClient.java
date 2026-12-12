@@ -94,6 +94,11 @@ import ru.taska.api.b2b.v1.RefreshWebSessionRpcRequest;
 import ru.taska.api.b2b.v1.RemoveTenantMemberRpcRequest;
 import ru.taska.api.b2b.v1.ConfirmRefundRpcRequest;
 import ru.taska.api.b2b.v1.DecideRefundRpcRequest;
+import ru.taska.api.b2b.v1.Dispute;
+import ru.taska.api.b2b.v1.DisputeOutcomeRequest;
+import ru.taska.api.b2b.v1.DisputePage;
+import ru.taska.api.b2b.v1.ListDisputesRpcRequest;
+import ru.taska.api.b2b.v1.RecordDisputeOutcomeRpcRequest;
 import ru.taska.api.b2b.v1.GetRefundRpcRequest;
 import ru.taska.api.b2b.v1.ListRefundsRpcRequest;
 import ru.taska.api.b2b.v1.Refund;
@@ -729,6 +734,32 @@ public class TenantManagementClient implements AutoCloseable {
           ctx -> AppendWireEvidenceRefinementRpcRequest.newBuilder().setContext(ctx).setPaymentId(payment.toString()).setPayload(payload).setMutation(key).build(),
           (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
              .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).appendWireEvidenceRefinement(q));
+    });
+  }
+
+  public Mono<DisputePage> listDisputes(UUID id, UUID invoiceId, PageRequest page, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","listDisputes",BillingServiceGrpc.getListDisputesMethod().getFullMethodName(),
+          Set.of("read"),true,false,ctx->{
+            var builder=ListDisputesRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            if(invoiceId!=null) builder.setInvoiceId(invoiceId.toString()); builder.setPage(page);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).listDisputes(q));
+    });
+  }
+
+  public Mono<Dispute> recordDisputeOutcome(UUID id, UUID disputeId, DisputeOutcomeRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","recordDisputeOutcome",BillingServiceGrpc.getRecordDisputeOutcomeMethod().getFullMethodName(),
+          scopes(c,true,""),true,true,ctx->{
+            var builder=RecordDisputeOutcomeRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            builder.setDisputeId(disputeId.toString()); builder.setMutation(mutation).setPayload(payload);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).recordDisputeOutcome(q));
     });
   }
 

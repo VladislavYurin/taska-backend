@@ -294,6 +294,25 @@ public class TenantManagementController {
   private static final String REFUNDS="/api/v1/tenants/{tenantId}/billing/refunds";
   private static final String ADMIN_REFUND="/api/v1/admin/tenants/{tenantId}/refunds/{refundId}";
 
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/disputes")
+  public Mono<ResponseEntity<Object>> listDisputes(@PathVariable UUID tenantId,
+      @RequestParam(required=false) UUID invoiceId,@RequestParam(required=false) String cursor,
+      @RequestParam(defaultValue="50") int limit,ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,
+        c -> client.listDisputes(tenantId,invoiceId,TenantRestInput.page(cursor,limit),c));
+  }
+
+  @PostMapping("/api/v1/admin/tenants/{tenantId}/disputes/{disputeId}/outcome")
+  public Mono<ResponseEntity<Object>> recordDisputeOutcome(@PathVariable UUID tenantId,
+      @PathVariable UUID disputeId, ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,c -> {
+      var mutation=TenantRestInput.mutation(e,true);
+      return TenantRestInput.body(e,Set.of("outcome","externalReference","evidenceReference"),
+              Set.of("confirmed","confirmedMoneyFactId"))
+          .flatMap(b -> client.recordDisputeOutcome(tenantId,disputeId,RefundInput.outcome(b),mutation,c));
+    });
+  }
+
   @GetMapping(REFUNDS)
   public Mono<ResponseEntity<Object>> listRefunds(@PathVariable UUID tenantId,
       @RequestParam(required=false) UUID invoiceId,@RequestParam(required=false) String cursor,

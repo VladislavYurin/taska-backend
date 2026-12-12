@@ -499,7 +499,53 @@ message ConfirmRefundRpcRequest {
   MutationOptions mutation = 5;
 }
 
+enum FinalDisputeOutcome {
+ FINAL_DISPUTE_OUTCOME_UNSPECIFIED = 0;
+ FINAL_DISPUTE_OUTCOME_WON = 1;
+ FINAL_DISPUTE_OUTCOME_WITHDRAWN_CONFIRMED = 2;
+ FINAL_DISPUTE_OUTCOME_LOST_FULL_REFUND = 3;
+ FINAL_DISPUTE_OUTCOME_LOST_PARTIAL_COVERAGE_REVOKED = 4;
+}
+message Dispute {
+ enum StateValue { STATE_UNSPECIFIED = 0; STATE_OPEN = 1; STATE_WON = 2; STATE_LOST = 3; STATE_WITHDRAWN = 4; STATE_NEEDS_REVIEW = 5; }
+ string id = 1;
+ string tenant_id = 2;
+ string payment_id = 3;
+ StateValue state = 4;
+ string opened_at = 5;
+ optional string resolved_at = 6;
+ string version = 7;
+ optional FinalDisputeOutcome final_outcome = 8;
+ optional string confirmed_money_fact_id = 9;
+ string invoice_id = 10;
+ Money amount = 11;
+ Money chargeback_amount = 12;
+ bool affects_current_coverage = 13;
+}
+message DisputePage { repeated Dispute items = 1; optional string next_cursor = 2; }
+message DisputeOutcomeRequest {
+ FinalDisputeOutcome outcome = 1;
+ string evidence_reference = 2;
+ string external_reference = 3;
+ bool confirmed = 4;
+ optional string confirmed_money_fact_id = 5;
+}
+message ListDisputesRpcRequest {
+ RequestContext context = 1;
+ string tenant_id = 2;
+ PageRequest page = 3;
+ optional string invoice_id = 4;
+}
+message RecordDisputeOutcomeRpcRequest {
+ RequestContext context = 1;
+ string tenant_id = 2;
+ string dispute_id = 3;
+ DisputeOutcomeRequest payload = 4;
+ MutationOptions mutation = 5;
+}
 service BillingService {
+  rpc ListDisputes(ListDisputesRpcRequest) returns (DisputePage);
+  rpc RecordDisputeOutcome(RecordDisputeOutcomeRpcRequest) returns (Dispute);
  rpc ListRefunds(ListRefundsRpcRequest) returns (RefundPage);
  rpc GetRefund(GetRefundRpcRequest) returns (Refund);
  rpc RequestFullSubscriptionRefund(RequestFullSubscriptionRefundRpcRequest) returns (Refund);

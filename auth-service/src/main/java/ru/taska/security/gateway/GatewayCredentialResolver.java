@@ -43,6 +43,8 @@ public final class GatewayCredentialResolver {
           "getTenant",
           "getBillingProfile",
           "putBillingProfile",
+          "listDisputes",
+          "recordDisputeOutcome",
           "listRefunds",
           "getRefund",
           "requestFullSubscriptionRefund",

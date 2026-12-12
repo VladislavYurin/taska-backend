@@ -32,6 +32,11 @@ class RefundLocal(BillingProfileLocal):
             """ % digest)
 
     def wire_invoice(self, tenant, received=2000):
+        return self.paid_invoice(tenant, 'WIRE', received)
+
+    def paid_invoice(self, tenant, method, received=2000):
+        e.require(method in ('WIRE', 'PSP'), 'Unsupported fixture method')
+        provider = 'BANK' if method == 'WIRE' else 'TEST_PSP'
         invoice, period, operation, fact, match = [str(uuid.uuid4()) for _ in range(5)]
         plan = str(uuid.UUID(self.sql('billing_db', "SELECT id FROM taska.catalog_plan_versions"
                                       " WHERE plan_code='PAID' AND version=1;").strip()))
@@ -43,14 +48,14 @@ class RefundLocal(BillingProfileLocal):
             currency,currency_exponent,subtotal_minor,tax_minor,total_minor,issued_at,payable_until,
             terms_snapshot,pricing_snapshot,seller_snapshot,buyer_snapshot,snapshot)
           VALUES('{invoice}','{tenant}','OWNED-{invoice}','{operation}','{invoice}','INITIAL','{plan}',
-            'WIRE','EUR',2,2000,0,2000,now(),now()+interval '7 days','{{}}','{{}}','{{}}','{{}}','');
+            '{method}','EUR',2,2000,0,2000,now(),now()+interval '7 days','{{}}','{{}}','{{}}','{{}}','');
           INSERT INTO taska.invoice_lines(tenant_id,invoice_id,line_no,description,quantity,net_minor,tax_minor,total_minor,taxes_snapshot,snapshot)
-            VALUES('{tenant}','{invoice}',1,'Synthetic wire invoice',1,2000,0,2000,'[]','');
+            VALUES('{tenant}','{invoice}',1,'Synthetic paid invoice',1,2000,0,2000,'[]','');
           UPDATE taska.invoices SET state='OPEN' WHERE id='{invoice}';
           INSERT INTO taska.payment_facts(id,tenant_id,provider,provider_account_id,environment,external_fact_id,
             fact_kind,root_payment_id,amount_minor,currency,currency_exponent,source_method,occurred_precision,occurred_at,
             observed_at,verified_at,verified_by,payer_ref,evidence_ref,evidence_digest,request_hash)
-          VALUES('{fact}','{tenant}','BANK','owned','SANDBOX','{fact}','PAYMENT','{fact}',{received},'EUR',2,'WIRE',
+          VALUES('{fact}','{tenant}','{provider}','owned','SANDBOX','{fact}','PAYMENT','{fact}',{received},'EUR',2,'{method}',
             'EXACT',now(),now(),now(),gen_random_uuid(),'payer','proof',repeat('a',32)::bytea,repeat('b',32)::bytea);
           INSERT INTO taska.invoice_payment_matches(id,tenant_id,payment_fact_id,invoice_id,amount_minor,operation_id)
             VALUES('{match}','{tenant}','{fact}','{invoice}',2000,gen_random_uuid());
@@ -59,12 +64,12 @@ class RefundLocal(BillingProfileLocal):
           INSERT INTO taska.subscription_periods(id,tenant_id,invoice_id,source_financial_fact_id,plan_version_id,
             starts_at,ends_at,anchor_day,anchor_time_utc,activation_operation_id,terms_snapshot,confirmed_at,payment_source)
           SELECT '{period}','{tenant}','{invoice}','{fact}',id,now(),now()+interval '1 day',
-            19,'12:00','{operation}',to_jsonb(p),now(),'WIRE' FROM taska.catalog_plan_versions p WHERE id='{plan}';
+            19,'12:00','{operation}',to_jsonb(p),now(),'{method}' FROM taska.catalog_plan_versions p WHERE id='{plan}';
           UPDATE taska.subscriptions SET current_period_id='{period}' WHERE tenant_id='{tenant}';
           INSERT INTO taska.payment_settlements(id,tenant_id,invoice_id,financial_fact_id,coverage_id,occurred_at,
             invoice_deadline,plan_version_id,outcome,reason_code,response)
           SELECT gen_random_uuid(),tenant_id,id,'{fact}','{period}',issued_at,payable_until,plan_version_id,
-            'APPLIED','WIRE','fixture' FROM taska.invoices WHERE tenant_id='{tenant}' AND id='{invoice}';
+            'APPLIED','{method}','fixture' FROM taska.invoices WHERE tenant_id='{tenant}' AND id='{invoice}';
           UPDATE taska.invoices SET state='PAID' WHERE id='{invoice}';
           COMMIT;
         """)

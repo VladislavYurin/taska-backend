@@ -29,6 +29,24 @@ final class RefundInput {
     };
   }
 
+  static DisputeOutcomeRequest outcome(JsonNode b) {
+    String value = text(b, "outcome", 40);
+    boolean loss = switch (value) {
+      case "WON", "WITHDRAWN_CONFIRMED" -> false;
+      case "LOST_FULL_REFUND", "LOST_PARTIAL_COVERAGE_REVOKED" -> true;
+      default -> throw invalid("outcome");
+    };
+    if (loss != b.has("confirmedMoneyFactId")) throw invalid("confirmedMoneyFactId");
+    var p = DisputeOutcomeRequest.newBuilder()
+        .setConfirmed(consent(b))
+        .setOutcome(FinalDisputeOutcome.valueOf("FINAL_DISPUTE_OUTCOME_" + value))
+        .setExternalReference(text(b, "externalReference", 200))
+        .setEvidenceReference(text(b, "evidenceReference", 200));
+    if (loss) p.setConfirmedMoneyFactId(
+        uuid(text(b, "confirmedMoneyFactId", 36), "confirmedMoneyFactId").toString());
+    return p.build();
+  }
+
   static RefundRequest request(JsonNode b) {
     if (b.has("paymentId") == b.has("invoiceId")) throw invalid("invoiceId");
     var p =

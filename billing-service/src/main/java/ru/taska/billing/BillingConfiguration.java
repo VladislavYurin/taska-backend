@@ -119,6 +119,8 @@ public class BillingConfiguration {
       var guard = securities.getIfAvailable();
       var reads = sources.getIfAvailable();
       var method = switch (context.action()) {
+        case "listDisputes" -> BillingServiceGrpc.getListDisputesMethod();
+        case "recordDisputeOutcome" -> BillingServiceGrpc.getRecordDisputeOutcomeMethod();
         case "listRefunds" -> BillingServiceGrpc.getListRefundsMethod();
         case "getRefund" -> BillingServiceGrpc.getGetRefundMethod();
         case "requestFullSubscriptionRefund" -> BillingServiceGrpc.getRequestFullSubscriptionRefundMethod();
@@ -133,7 +135,7 @@ public class BillingConfiguration {
         case "createInvoice" -> BillingServiceGrpc.getCreateInvoiceMethod();
         default -> null;
       };
-      boolean mutation = java.util.Set.of("putBillingProfile","requestFullSubscriptionRefund","decideRefund","submitRefund","confirmRefund").contains(context.action()) || "createInvoice".equals(context.action());
+      boolean mutation = java.util.Set.of("recordDisputeOutcome","putBillingProfile","requestFullSubscriptionRefund","decideRefund","submitRefund","confirmRefund").contains(context.action()) || "createInvoice".equals(context.action());
       if (method == null
           || guard == null
           || reads == null
@@ -325,6 +327,13 @@ public class BillingConfiguration {
                 == ru.taska.api.b2b.v1.CreateInvoiceRequest.PurposeValue.PURPOSE_PLAN_CHANGE
             ? PlanChangeObligations.resolve(db, tenant, request, policy)
             : Mono.error(CatalogErrors.fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
+  }
+
+  @Bean
+  @DependsOn("safeRuntimeRole")
+  PaymentDisputes paymentDisputes(SubscriptionStore subscriptions,@Value("${BILLING_CATALOG_CURSOR_KEY:}") String key) {
+    var clock=Clock.systemUTC();
+    return new PaymentDisputes(subscriptions,new PeriodCursor(key,clock),clock);
   }
 
   @Bean
@@ -678,6 +687,8 @@ public class BillingConfiguration {
                       .getInitializeSubscriptionMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getListDisputesMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, false)),
+              Map.entry(BillingServiceGrpc.getRecordDisputeOutcomeMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
               Map.entry(BillingServiceGrpc.getListRefundsMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, false)),
               Map.entry(BillingServiceGrpc.getGetRefundMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, false)),
               Map.entry(BillingServiceGrpc.getRequestFullSubscriptionRefundMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),

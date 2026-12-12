@@ -64,4 +64,6 @@ python3 scripts/harness.py check --module billing-service
 
 Явное согласие владельца и автоматическое продление: [TAS-355](AUTOPAY.md). Dispatcher и scheduler закрыты до явной настройки актуальных authority ports и одобренного recurring-провайдера.
 
+[Споры об оплате картой и подтверждение исхода — TAS-490](PAYMENT-DISPUTES.md).
+
 [Полный возврат подписки и календарь банковских переводов — TAS-358](REFUNDS.md).

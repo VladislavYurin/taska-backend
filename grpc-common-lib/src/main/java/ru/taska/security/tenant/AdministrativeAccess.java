@@ -19,7 +19,7 @@ public final class AdministrativeAccess {
           "TENANT");
 
   public static boolean readOnlyTarget(String action) {
-    return Set.of("getTenant", "getProjectDeletion", "getBillingProfile", "getRefund", "listRefunds")
+    return Set.of("getTenant", "getProjectDeletion", "getBillingProfile", "getRefund", "listRefunds", "listDisputes")
         .contains(action);
   }
 
@@ -63,6 +63,8 @@ public final class AdministrativeAccess {
             java.util.Map.entry("TenantService/GetTenantOperation", "getTenantOperation"),
             java.util.Map.entry("TenantService/CancelTenantCreation", "cancelTenantCreation"),
             java.util.Map.entry("BillingService/GetSubscription", "getSubscription"),
+            java.util.Map.entry("BillingService/ListDisputes", "listDisputes"),
+            java.util.Map.entry("BillingService/RecordDisputeOutcome", "recordDisputeOutcome"),
             java.util.Map.entry("BillingService/ListRefunds", "listRefunds"),
             java.util.Map.entry("BillingService/GetRefund", "getRefund"),
             java.util.Map.entry("BillingService/RequestFullSubscriptionRefund", "requestFullSubscriptionRefund"),
@@ -119,7 +121,7 @@ public final class AdministrativeAccess {
   public static boolean nativeWrite(String rpc) {
     return Set.of(
             "AssignUnmatchedWireReceipt", "RecordWireReceipt", "ConfirmWireReceipt", "ReturnUnallocatedReceipt", "AppendWireEvidenceRefinement",
-            "ManageSettlementCase",
+            "RecordDisputeOutcome", "ManageSettlementCase",
             "RequestFullSubscriptionRefund","DecideRefund","SubmitRefund","ConfirmRefund",
             "PutBillingProfile", "CreateInvoice", "ReserveQuota",
             "Cancel", "Open", "Ensure", "Activate",

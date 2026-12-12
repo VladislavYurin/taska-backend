@@ -39,10 +39,22 @@ final class SettlementDisputes {
                     m.kind() == Kind.CHARGEBACK ? "PARTIAL_CHARGEBACK" : "EXTERNAL_PARTIAL_REFUND")
                 .bind("allocation", m.allocationId())
                 .bind("amount", m.amountMinor());
-    return query
-        .bind("t", tenant)
-        .map((r, meta) -> r.get("id", UUID.class))
-        .one()
+    var review =
+        m.kind() == Kind.CHARGEBACK_REVERSAL
+            ? Mono.<Void>empty()
+            : db.sql(
+                    """
+                    UPDATE taska.disputes d SET state='NEEDS_REVIEW',version=version+1
+                    WHERE d.tenant_id=:t AND d.allocation_id=:allocation AND d.state='OPEN'
+                      AND EXISTS (SELECT 1 FROM taska.payment_allocations a WHERE a.tenant_id=d.tenant_id AND a.id=d.allocation_id
+                        AND a.amount_minor>:amount)
+                    """)
+                .bind("t", tenant)
+                .bind("allocation", m.allocationId())
+                .bind("amount", m.amountMinor())
+                .then();
+    return review
+        .then(query.bind("t", tenant).map((r, meta) -> r.get("id", UUID.class)).one())
         .flatMap(
             id ->
                 db.sql(
@@ -54,7 +66,10 @@ final class SettlementDisputes {
                            AND p.invoice_id=c.invoice_id AND (p.source_financial_fact_id=c.payment_fact_id
                             OR EXISTS(SELECT 1 FROM taska.wire_assessments w JOIN taska.payment_settlements d ON d.id=w.decision_id
                               WHERE w.payment_id=c.payment_fact_id AND d.tenant_id=p.tenant_id AND d.coverage_id=p.id))
-                          WHERE c.tenant_id=:t AND c.id=:case AND p.status='GRANTED' AND p.ends_at>:now)
+                          WHERE c.tenant_id=:t AND c.id=:case AND p.status='GRANTED' AND p.starts_at<=:now AND p.ends_at>:now
+                            AND NOT EXISTS(SELECT 1 FROM taska.subscription_periods newer WHERE newer.tenant_id=p.tenant_id
+                              AND newer.status='GRANTED' AND newer.starts_at<=:now AND newer.ends_at>:now
+                              AND (newer.starts_at,newer.id)>(p.starts_at,p.id)))
                         """)
                     .bind("t", tenant)
                     .bind("case", id)

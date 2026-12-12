@@ -129,6 +129,15 @@ public class GatewayContextFactory {
   }
 
   private static TenantTarget tenantTarget(String path, String method) {
+    if (path.contains("/disputes")) {
+      var read = java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/billing/disputes$").matcher(path);
+      if (read.matches() && ("GET".equals(method) || "HEAD".equals(method)))
+        return new TenantTarget(canonicalTenantId(read.group(1)), "listDisputes");
+      var outcome = java.util.regex.Pattern.compile(
+          "^/api/v1/admin/tenants/([^/]+)/disputes/[^/]+/outcome$").matcher(path);
+      if (outcome.matches() && "POST".equals(method))
+        return new TenantTarget(canonicalTenantId(outcome.group(1)), "recordDisputeOutcome");
+    }
     if (path.contains("/refunds")) {
       var refunds =
           java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/billing/refunds(?:/([^/]+))?$")
