@@ -19,6 +19,7 @@ import ru.taska.dto.TableDto;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.repository.MetadataSchemaRepository;
+import ru.taska.service.readonly.AdminReadScope;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -60,10 +61,16 @@ public class MetadataService {
      * Собирает каталог таблиц для всех сервисов, перечисленных в {@code admin.metadata.services}.
      */
     public Mono<CatalogDto> getCatalog() {
-        return Flux.fromIterable(properties.services().entrySet())
-                .flatMap(entry -> buildServiceDto(entry.getKey(), entry.getValue()))
-                .collectList()
-                .map(CatalogDto::new);
+        return Mono.deferContextual(context -> {
+            var scope = AdminReadScope.from(context);
+            return Flux.fromIterable(properties.services().entrySet())
+                    .filter(entry -> scope.allowsService(entry.getKey()))
+                    .flatMap(entry -> buildServiceDto(entry.getKey(), entry.getValue()))
+                    .map(scope::catalog)
+                    .filter(dto -> !scope.trusted() || !dto.tables().isEmpty())
+                    .collectList()
+                    .map(CatalogDto::new);
+        });
     }
 
     /**

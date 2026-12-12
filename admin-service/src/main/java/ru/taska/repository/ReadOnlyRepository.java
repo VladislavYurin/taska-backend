@@ -3,6 +3,9 @@ package ru.taska.repository;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.r2dbc.connection.R2dbcTransactionManager;
+import org.springframework.transaction.reactive.TransactionalOperator;
+import ru.taska.service.readonly.AdminReadScope;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Repository;
 import reactor.core.publisher.Flux;
@@ -48,12 +51,9 @@ public class ReadOnlyRepository {
             String sql,
             List<Object> params
     ){
-        return Flux.defer(()->{
+        return Flux.deferContextual(context -> {
             DatabaseClient client = getClient(serviceKey);
-            return client.sql(sql)
-                    .bindValues(params)
-                    .fetch()
-                    .all();
+            return scoped(client, AdminReadScope.from(context), client.sql(sql).bindValues(params).fetch().all());
         }).onErrorMap(DataAccessException.class, error -> databaseFailure(serviceKey, "SELECT", error));
     }
 
@@ -70,13 +70,22 @@ public class ReadOnlyRepository {
             String sql,
             List<Object> params
     ) {
-        return Mono.defer(()->{
+        return Mono.deferContextual(context -> {
             DatabaseClient client = getClient(serviceKey);
-            return client.sql(sql)
-                    .bindValues(params)
-                    .map(row -> row.get(0, Long.class))
-                    .first();
+            return scoped(client, AdminReadScope.from(context), client.sql(sql).bindValues(params)
+                    .map(row -> row.get(0, Long.class)).all()).singleOrEmpty();
         }).onErrorMap(DataAccessException.class, error -> databaseFailure(serviceKey, "COUNT", error));
+    }
+
+    // SET LOCAL and SELECT must use the same transaction-bound connection, including on a pooled client.
+    private <T> Flux<T> scoped(DatabaseClient client, AdminReadScope scope, Flux<T> query) {
+        if (scope.tenant() == null) return query;
+        var transaction = TransactionalOperator.create(new R2dbcTransactionManager(client.getConnectionFactory()));
+        return client.sql("SELECT set_config('app.tenant_id', :tenant, true), set_config('app.actor_id', :actor, true)")
+                .bind("tenant", scope.tenant().toString())
+                .bind("actor", scope.actor().toString())
+                .fetch().all().thenMany(query)
+                .as(transaction::transactional);
     }
 
     private DomainException databaseFailure(String serviceKey, String operation, DataAccessException error) {

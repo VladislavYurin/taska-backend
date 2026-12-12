@@ -4981,6 +4981,7 @@ paths:
 
             Каждый ключ фильтра может быть указан только один раз.
             При дублировании (?status.equals=active&status.equals=blocked) будет использовано только одно значение.
+        - $ref: '#/components/parameters/AdminReadScope'
       responses:
         '200':
           description: Данные успешно получены
@@ -5138,6 +5139,7 @@ paths:
             type: string
             format: uuid
           description: Идентификатор строки (primary key)
+        - $ref: '#/components/parameters/AdminReadScope'
       responses:
         '200':
           description: Данные успешно получены
@@ -5172,9 +5174,10 @@ paths:
         - name: serviceKey
           in: query
           required: false
-          description: Ключ сервиса для фильтрации (если не указан — все сервисы)
+          description: Фильтр событий по сервису. Счётчики относятся ко всем доступным сервисам в текущей области.
           schema:
             type: string
+        - $ref: '#/components/parameters/AdminReadScope'
       responses:
         '200':
           description: Сводка проблемных outbox-событий
@@ -5197,6 +5200,8 @@ paths:
         - admin
       security:
         - bearerAuth: [ ]
+      parameters:
+        - $ref: '#/components/parameters/AdminReadScope'
       responses:
         '200':
           description: Метаданные успешно получены
@@ -7245,6 +7250,18 @@ paths:
 
 components:
   parameters:
+    AdminReadScope:
+      name: X-Admin-Scope
+      in: header
+      required: false
+      description: >-
+        В trusted-режиме для чтения платформенных таблиц через WEB_GLOBAL требуется PLATFORM,
+        текущая роль GLOBAL_ADMIN и MFA. Для выбранной административной сессии WEB_TENANT
+        заголовок отсутствует, выборка и итоги ограничены выбранной компанией.
+        Заголовок не выдаёт права и не расширяет доступ. Доступные таблицы и поля возвращает каталог.
+      schema:
+        type: string
+        pattern: '^PLATFORM$'
     OAuthProviderPath:
       name: provider
       in: path

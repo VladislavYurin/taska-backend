@@ -61,7 +61,9 @@ final class RpcMessageClaims {
         throw Status.PERMISSION_DENIED.asRuntimeException();
       }
     }
-    if (route.scope().equals("ADMIN_EXPLICIT_SCOPE")) {
+    if (AdminQueryAccess.registered(rpc, c.getAction())) {
+      if (!AdminQueryAccess.permits(c)) throw Status.PERMISSION_DENIED.asRuntimeException();
+    } else if (route.scope().equals("ADMIN_EXPLICIT_SCOPE")) {
       if (!c.hasAdministrativeScope()
           || !c.hasAdministrativeLevel()
           || !c.hasGrantId()

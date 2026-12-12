@@ -36,6 +36,17 @@ class GrpcAdminServiceAdapterTest {
     private GrpcAdminServiceAdapter adapter;
 
     @Test
+    void trustedReadWithoutInboundAuthorityCannotSubscribeToClassicQuery() {
+        org.springframework.test.util.ReflectionTestUtils.setField(adapter, "trustedEnabled", true);
+        Mockito.when(grpcAdminReadonlyService.getCatalog(Mockito.any()))
+                .thenReturn(Mono.error(new AssertionError("classic query subscribed")));
+        StepVerifier.create(adapter.getCatalog(Mono.empty()))
+                .expectErrorSatisfies(ex -> Assertions.assertThat(io.grpc.Status.fromThrowable(ex).getCode())
+                        .isEqualTo(io.grpc.Status.Code.UNAUTHENTICATED))
+                .verify();
+    }
+
+    @Test
     void everyRpcFromProtoIsOverriddenByAdapter() {
         List<Method> rpcMethods = Arrays.stream(ReactorAdminServiceGrpc.AdminServiceImplBase.class.getDeclaredMethods())
                 .filter(m -> Modifier.isPublic(m.getModifiers()) && !Modifier.isStatic(m.getModifiers()))

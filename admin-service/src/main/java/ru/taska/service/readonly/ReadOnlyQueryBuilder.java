@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Строит БЕЗОПАСНЫЕ SQL запросы с параметризацией.
@@ -61,6 +62,18 @@ public class ReadOnlyQueryBuilder {
             Map<String, DbColumnType> columnTypes,
             String primaryKeyColumn
     ) {
+        return buildSafePageableListQueries(serviceKey, schema, tableName, page, pageSize, sort, order,
+                filters, columnTypes, primaryKeyColumn, AdminReadScope.CLASSIC);
+    }
+
+    PageableListQueries buildSafePageableListQueries(
+            String serviceKey, String schema, String tableName, int page, int pageSize, String sort,
+            String order, Map<String, FilterOperatorsDto> filters, Map<String, DbColumnType> metadata,
+            String primaryKeyColumn, AdminReadScope scope
+    ) {
+        var columnTypes = scope.columns(serviceKey, tableName, metadata);
+        if (scope.trusted() && !"id".equals(primaryKeyColumn)) throw AdminReadScope.denied();
+        validator.checkThatStringIsSqlSafe(primaryKeyColumn);
 
         log.debug("Building query for service='{}', table='{}', page={}, pageSize={}, sort='{}', order='{}'",
                 serviceKey, tableName, page, pageSize, sort, order);
@@ -76,14 +89,15 @@ public class ReadOnlyQueryBuilder {
         validator.validateFilterOperatorCompatibility(filters, columnTypes);
 
         // WHERE и params строим за один проход для гарантии согласованности порядка плейсхолдеров и значений
-        ConditionsAndParams conditionsAndParams = buildConditionsAndParams(filters, columnTypes);
+        ConditionsAndParams conditionsAndParams = buildConditionsAndParams(filters, columnTypes, scope.tenant());
         String whereClause = conditionsAndParams.conditions().isEmpty()
                 ? ""
                 : " WHERE " + String.join(" AND ", conditionsAndParams.conditions());
         List<Object> params = conditionsAndParams.params();
 
         String qualifiedTable = qualifyTable(schema, tableName);
-        String selectSql = buildSelectSql(qualifiedTable, whereClause, page, pageSize, sort, order, primaryKeyColumn);
+        String selectSql = buildSelectSql(qualifiedTable, whereClause, page, pageSize, sort, order, primaryKeyColumn,
+                scope.trusted() ? projection(columnTypes) : "*");
         String countSql = "SELECT COUNT(*) FROM " + qualifiedTable + whereClause;
 
         log.debug("Built SELECT query: {}", selectSql);
@@ -124,6 +138,24 @@ public class ReadOnlyQueryBuilder {
         return new SqlQuery(selectSql, List.of(id));
     }
 
+    SqlQuery buildSafeGetByIdQuery(
+            String serviceKey, String schema, String tableName, String pkColumn, String id,
+            Map<String, DbColumnType> metadata, AdminReadScope scope
+    ) {
+        var columns = scope.columns(serviceKey, tableName, metadata);
+        if (!scope.trusted() || !"id".equals(pkColumn)) throw AdminReadScope.denied();
+        validator.validateServiceAndTable(serviceKey, tableName);
+        var key = parseUuidValue(pkColumn, id);
+        String select = "SELECT " + projection(columns) + " FROM " + qualifyTable(schema, tableName);
+        return scope.tenant() == null
+                ? new SqlQuery(select + " WHERE id = $1", List.of(key))
+                : new SqlQuery(select + " WHERE tenant_id = $1 AND id = $2", List.of(scope.tenant(), key));
+    }
+
+    private String projection(Map<String, DbColumnType> columns) {
+        return columns.keySet().stream().map(c -> "\"" + c + "\"").collect(Collectors.joining(", "));
+    }
+
     private String buildSelectSql(
             String qualifiedTable,
             String whereClause,
@@ -131,16 +163,20 @@ public class ReadOnlyQueryBuilder {
             int pageSize,
             String sort,
             String order,
-            String primaryKeyColumn
+            String primaryKeyColumn,
+            String projection
     ) {
         StringBuilder sql = new StringBuilder();
         // 1. SELECT + WHERE
-        sql.append("SELECT * FROM ").append(qualifiedTable).append(whereClause);
+        sql.append("SELECT ").append(projection).append(" FROM ").append(qualifiedTable).append(whereClause);
 
         // 2. ORDER BY
         if (sort != null && !sort.isEmpty()) {
             sql.append(" ORDER BY \"").append(sort).append("\"");
             sql.append(" ").append(parseOrderDirection(order));
+            if (!"*".equals(projection) && !primaryKeyColumn.equals(sort)) {
+                sql.append(", \"").append(primaryKeyColumn).append("\" ASC");
+            }
         } else {
             // Fallback на primary key: без ORDER BY PostgreSQL не гарантирует порядок строк,
             // что приводит к некорректной пагинации — строки могут дублироваться или теряться между страницами.
@@ -148,7 +184,7 @@ public class ReadOnlyQueryBuilder {
         }
 
         // 3. LIMIT и OFFSET (пагинация)
-        int offset = page * pageSize;
+        long offset = (long) page * pageSize;
         sql.append(" LIMIT ").append(pageSize).append(" OFFSET ").append(offset);
 
         return sql.toString();
@@ -183,11 +219,16 @@ public class ReadOnlyQueryBuilder {
      */
     private ConditionsAndParams buildConditionsAndParams(
             Map<String, FilterOperatorsDto> filters,
-            Map<String, DbColumnType> columnTypes
+            Map<String, DbColumnType> columnTypes,
+            UUID tenant
     ) {
         int paramIndex = 1;
         List<String> conditions = new ArrayList<>();
         List<Object> params = new ArrayList<>();
+        if (tenant != null) {
+            conditions.add("tenant_id = $" + paramIndex++);
+            params.add(tenant);
+        }
 
         for (var entry : filters.entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
             String column = entry.getKey();
@@ -254,7 +295,7 @@ public class ReadOnlyQueryBuilder {
         log.warn("Column of type {} does not support to/from operation", type);
         throw new DomainException(DomainStatus.INVALID_ARGUMENT,
                 "Invalid date format for column '" + column
-                        + "': expected ISO-8601 (e.g. 2026-01-01T00:00:00Z), got '" + value + "'");
+                        + "': expected ISO-8601 (e.g. 2026-01-01T00:00:00Z)");
     }
 
     private UUID parseUuidValue(String column, String value) {
@@ -275,10 +316,9 @@ public class ReadOnlyQueryBuilder {
         try {
             return OffsetDateTime.parse(value);
         } catch (Exception e) {
-            log.warn("Invalid date format for column '{}': expected ISO-8601, got '{}'", column, value);
             throw new DomainException(DomainStatus.INVALID_ARGUMENT,
                     "Invalid date format for column '" + column
-                            + "': expected ISO-8601 (e.g. 2026-01-01T00:00:00Z), got '" + value + "'");
+                            + "': expected ISO-8601 (e.g. 2026-01-01T00:00:00Z)");
         }
     }
 
@@ -286,13 +326,13 @@ public class ReadOnlyQueryBuilder {
         try {
             return new BigDecimal(value);
         } catch (NumberFormatException e) {
-            log.warn("Invalid numeric value for column '{}': got '{}'", column, value);
             throw new DomainException(DomainStatus.INVALID_ARGUMENT,
-                    "Invalid numeric value for column '" + column + "': got '" + value + "'");
+                    "Invalid numeric value for column '" + column + "'");
         }
     }
 
     private String qualifyTable(String schema, String tableName) {
+        validator.checkThatStringIsSqlSafe(schema);
         return "\"" + schema + "\".\"" + tableName + "\"";
     }
 
@@ -300,9 +340,8 @@ public class ReadOnlyQueryBuilder {
         if ("true".equalsIgnoreCase(value) || "false".equalsIgnoreCase(value)) {
             return Boolean.parseBoolean(value);
         }
-        log.warn("Invalid boolean value for column '{}': got '{}'", column, value);
         throw new DomainException(DomainStatus.INVALID_ARGUMENT,
                 "Invalid boolean value for column '" + column
-                        + "': expected 'true' or 'false', got '" + value + "'");
+                        + "': expected 'true' or 'false'");
     }
 }

@@ -123,6 +123,12 @@ public class GatewayContextFactory {
 
   private record TenantTarget(String id, String action) {}
 
+  private static boolean isAdminRead(String path, String method) {
+    return ("GET".equals(method) || "HEAD".equals(method))
+        && (path.equals("/api/v1/readonly/catalog")
+            || path.matches("/api/v1/readonly/[^/]+/[^/]+(?:/[^/]+)?"));
+  }
+
   private static boolean isTenantListPath(String path, String method) {
     return ("GET".equals(method) || "HEAD".equals(method)) && "/api/v1/tenants".equals(path);
   }
@@ -287,6 +293,24 @@ public class GatewayContextFactory {
                             .setIssuedAt(now.toString())
                             .setExpiresAt(now.plusSeconds(30).toString())
                             .setAssertionId(java.util.UUID.randomUUID().toString());
+                    var adminScope = exchange.getRequest().getHeaders().getOrEmpty("X-Admin-Scope");
+                    if (!adminScope.isEmpty()) {
+                      if (!adminScope.equals(java.util.List.of("PLATFORM"))
+                          || !isAdminRead(path, method)
+                          || user.globalRole() != GlobalRole.GLOBAL_ADMIN
+                          || binding.hasTenantId() || binding.hasAdministrativeScope()
+                          || binding.getCredentialKind()
+                              != ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL)
+                        return Mono.error(denied("ADMIN_SCOPE_DENIED"));
+                      // This is a requested scope. The next online authorization checks role and MFA.
+                      claims.clearScopes().addScopes("read")
+                          .setAdministrativeScope(ru.taska.api.b2b.v1.AdminScope.newBuilder()
+                              .setKind(ru.taska.api.b2b.v1.AdminScope.KindValue.KIND_PLATFORM))
+                          .setAdministrativeLevel(ru.taska.api.b2b.v1.AdminGrant.LevelValue.LEVEL_READ);
+                    }
+                    if (isAdminRead(path, method)
+                        && !ru.taska.security.tenant.AdminQueryAccess.permits(claims.build()))
+                      return Mono.error(denied("ADMIN_SCOPE_DENIED"));
                     var header =
                         ru.taska.api.common.v1.Header.newBuilder()
                             .setRequestId(requestId)

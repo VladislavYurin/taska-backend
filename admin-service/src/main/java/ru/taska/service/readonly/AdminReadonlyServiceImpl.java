@@ -50,13 +50,15 @@ public class AdminReadonlyServiceImpl implements AdminReadonlyService {
 
     @Override
     public Mono<ListTableRowsResponseDto> listTableRows(ListTableRowsRequestDto requestDto, String requestId, String nodeId) {
-        return Mono.defer(() -> {
+        return Mono.deferContextual(context -> {
+            var scope = AdminReadScope.from(context);
             log.debug("listTableRows request: service='{}', table='{}', page={}, pageSize={}, sort='{}', order='{}'",
                     requestDto.serviceKey(), requestDto.tableName(), requestDto.page(),
                     requestDto.pageSize(), requestDto.sort(), requestDto.order());
 
             String serviceKey = requestDto.serviceKey();
             String tableName = requestDto.tableName();
+            scope.requireTable(serviceKey, tableName);
             String schema = resolveSchema(serviceKey);
 
             int page = normalizePage(requestDto.page());
@@ -72,11 +74,13 @@ public class AdminReadonlyServiceImpl implements AdminReadonlyService {
                 Map<String, DbColumnType> columnTypes = tuple.getT1();
                 String primaryKeyColumn = tuple.getT2();
 
-                PageableListQueries safeQuery = queryBuilder.buildSafePageableListQueries(
-                        serviceKey, schema, tableName, page, pageSize, sort, order, filters, columnTypes, primaryKeyColumn
-                );
+                PageableListQueries safeQuery = scope.trusted()
+                        ? queryBuilder.buildSafePageableListQueries(serviceKey, schema, tableName, page, pageSize,
+                                sort, order, filters, columnTypes, primaryKeyColumn, scope)
+                        : queryBuilder.buildSafePageableListQueries(serviceKey, schema, tableName, page, pageSize,
+                                sort, order, filters, columnTypes, primaryKeyColumn);
 
-                List<String> columnNames = List.copyOf(columnTypes.keySet());
+                List<String> columnNames = List.copyOf(scope.columns(serviceKey, tableName, columnTypes).keySet());
 
                 return readOnlyRepository.executeQuery(serviceKey, safeQuery.selectQuery().parameterizedQuery(), safeQuery.selectQuery().params())
                         .collectList()
@@ -98,27 +102,28 @@ public class AdminReadonlyServiceImpl implements AdminReadonlyService {
 
     @Override
     public Mono<GetTableRowByIdResponseDto> getTableRowById(GetTableRowByIdRequestDto requestDto, String requestId, String nodeId) {
-        return Mono.defer(() -> {
+        return Mono.deferContextual(context -> {
+            var scope = AdminReadScope.from(context);
             String serviceKey = requestDto.serviceKey();
             String tableName = requestDto.tableName();
+            scope.requireTable(serviceKey, tableName);
             String schema = resolveSchema(serviceKey);
             String id = requestDto.id();
 
             log.debug("getTableRowById request: service='{}', table='{}', id='{}'", serviceKey, tableName, id);
 
             return metadataService.getPrimaryKeyColumn(serviceKey, tableName)
-                    .flatMap(pkColumn -> {
-                        SqlQuery safeQuery = queryBuilder.buildSafeGetByIdQuery(
-                                serviceKey, schema, tableName, pkColumn, id
-                        );
-
+                    .flatMap(pkColumn -> scope.trusted()
+                            ? metadataService.getTableColumns(serviceKey, tableName)
+                                    .map(columns -> queryBuilder.buildSafeGetByIdQuery(
+                                            serviceKey, schema, tableName, pkColumn, id, columns, scope))
+                            : Mono.just(queryBuilder.buildSafeGetByIdQuery(serviceKey, schema, tableName, pkColumn, id)))
+                    .flatMap(safeQuery -> {
                         return readOnlyRepository.executeQuery(serviceKey, safeQuery.parameterizedQuery(), safeQuery.params())
                                 .next()
                                 .switchIfEmpty(Mono.defer(() -> {
-                                    log.warn("Row not found: {}.{} = {}", tableName, pkColumn, id);
                                     return Mono.error(new DomainException(
-                                            DomainStatus.NOT_FOUND,
-                                            "Row not found: " + tableName + "." + pkColumn + " = " + id));
+                                            DomainStatus.NOT_FOUND, "Row not found: " + tableName));
                                 }))
                                 .map(row -> {
                                     Map<String, Object> maskedRow = maskService.maskSensitiveData(

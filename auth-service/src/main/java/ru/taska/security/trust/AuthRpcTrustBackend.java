@@ -18,6 +18,7 @@ import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.RpcActorFacts;
 import ru.taska.security.session.WebSessionStore;
+import ru.taska.security.tenant.AdminQueryAccess;
 import ru.taska.security.tenant.ManagedRpcTrust;
 import ru.taska.security.tenant.RpcContextSecurity;
 import ru.taska.security.tenant.RpcTrustBackend;
@@ -65,6 +66,8 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
             () -> {
               if (!trust.allowed(request, rpc, policy)) return Mono.just(false);
               var c = request.getContext();
+              if (AdminQueryAccess.registered(rpc, c.getAction())
+                  && (policy.mutation() || !AdminQueryAccess.permits(c))) return Mono.just(false);
               if (c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_SERVICE)
                 return Mono.just(true);
               if (!c.hasActorUserId() || !c.hasCredentialId()) return Mono.just(false);
@@ -75,14 +78,17 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
               boolean global = c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL;
               boolean pat = c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_USER_PAT;
               boolean administrativeTenant = tenant && c.hasAdministrativeScope();
-              boolean targetAdmin = global && c.hasTenantId()|| administrativeTenant;
+              boolean platformQuery = AdminQueryAccess.platformWeb(c) && !policy.mutation()
+                  && (("gatewayRequest".equals(rpc) && "gatewayRequest".equals(c.getAction()))
+                      || AdminQueryAccess.registered(rpc, c.getAction()));
+              boolean targetAdmin = global && c.hasTenantId() || administrativeTenant || platformQuery;
               boolean administrativeClaims =
                   c.hasAdministrativeScope()
                       || c.hasAdministrativeLevel()
                       || c.getManageGlobalAccounts();
               if (!tenant && !global && !pat) return Mono.just(false);
               if (administrativeClaims || targetAdmin) {
-                if (!targetAdmin || !validWebAdminTarget(request, rpc, policy))
+                if (!targetAdmin || (!platformQuery && !validWebAdminTarget(request, rpc, policy)))
                   return Mono.just(false);
               }
               if ((tenant || pat) && !administrativeTenant
@@ -231,6 +237,8 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
     if (!readOnly && !modify&& !read) return false;
     if ("gatewayRequest".equals(rpc))
       return "gatewayRequest".equals(c.getAction()) && (!policy.mutation() || modify);
+    if (AdminQueryAccess.registered(rpc, c.getAction()))
+      return !policy.mutation() && AdminQueryAccess.permits(c);
     if ("ru.taska.b2b.v1.ProjectDeletionService/GetDeletion".equals(rpc))
       return "getProjectDeletion".equals(c.getAction()) && !policy.mutation();
     if (TENANT_SERVICE_RPC.concat("GetTenant").equals(rpc))
