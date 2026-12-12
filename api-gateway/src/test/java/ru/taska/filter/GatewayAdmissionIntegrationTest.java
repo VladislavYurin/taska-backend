@@ -65,6 +65,7 @@ class GatewayAdmissionIntegrationTest {
       assertThat(meters.find("taska.gateway.admission").tag("outcome", "release_error").counter())
           .isNull();
       statement.execute(new String(schema.readAllBytes(), StandardCharsets.UTF_8));
+      meters.clear();
       var running = new CountDownLatch(1);
       var active =
           left.execute(a, Mono.never().doOnSubscribe(ignored -> running.countDown())).subscribe();
@@ -97,8 +98,28 @@ class GatewayAdmissionIntegrationTest {
       } finally {
         fresh.close();
       }
-      assertThat(meters.get("taska.gateway.admission").tag("outcome", "reserve_error").counter().count())
+      assertThat(meters.find("taska.gateway.admission").tag("outcome", "reserve_error").counter())
+          .isNull();
+      try (var rows = statement.executeQuery(
+          "SELECT bool_and(remove_at >= started_at + interval '60 seconds') FROM gateway_admission.attempt")) {
+        assertThat(rows.next()).isTrue();
+        assertThat(rows.getBoolean(1)).isTrue();
+      }
+      // A failed cleanup must not replace the original work error or count another admission.
+      statement.execute("""
+          CREATE FUNCTION gateway_admission.block_release() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            RAISE EXCEPTION 'fixture release failure';
+          END $$;
+          CREATE TRIGGER block_release BEFORE UPDATE ON gateway_admission.attempt
+          FOR EACH ROW EXECUTE FUNCTION gateway_admission.block_release();
+          """);
+      var failure = new IllegalStateException("fixture work failure");
+      assertThatThrownBy(() -> left.execute(b, Mono.error(failure)).block()).isSameAs(failure);
+      assertThat(meters.get("taska.gateway.admission").tag("outcome", "release_error").counter().count())
           .isEqualTo(1);
+      assertThat(meters.find("taska.gateway.admission").tag("outcome", "reserve_error").counter())
+          .isNull();
     } finally {
       meters.close();
       left.close();
