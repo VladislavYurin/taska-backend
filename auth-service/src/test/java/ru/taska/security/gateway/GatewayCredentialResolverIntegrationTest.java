@@ -297,7 +297,7 @@ class GatewayCredentialResolverIntegrationTest {
     assertEquals(List.of("read"), deletionStatus.getScopesList());
     assertEquals(AdminGrant.LevelValue.LEVEL_READ, deletionStatus.getAdministrativeLevel());
 
-    for (String action : List.of("getBillingProfile")) {
+    for (String action : List.of("getBillingProfile", "getRefund", "listRefunds")) {
       var lookup = resolver.resolve(token, b.toString(), action).block(WAIT).getBinding();
       assertEquals(b.toString(), lookup.getTenantId(), action);
       assertEquals(List.of("read"), lookup.getScopesList(), action);
@@ -305,7 +305,8 @@ class GatewayCredentialResolverIntegrationTest {
     }
 
     for (String action :
-        List.of("renameTenant", "deleteProject", "transferTenantOwnership", "putBillingProfile")) {
+        List.of("renameTenant", "deleteProject", "transferTenantOwnership", "putBillingProfile",
+            "requestFullSubscriptionRefund", "decideRefund", "submitRefund", "confirmRefund")) {
       var mutation = resolver.resolve(token, b.toString(), action).block(WAIT).getBinding();
       assertEquals(b.toString(), mutation.getTenantId(), action);
       assertEquals(List.of("read", "write"), mutation.getScopesList(), action);

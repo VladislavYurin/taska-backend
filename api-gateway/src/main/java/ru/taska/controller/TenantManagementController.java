@@ -291,6 +291,59 @@ public class TenantManagementController {
         e, 200, EndpointSecurity.PROTECTED, c -> client.projectQuota(tenantId, projectId, c));
   }
 
+  private static final String REFUNDS="/api/v1/tenants/{tenantId}/billing/refunds";
+  private static final String ADMIN_REFUND="/api/v1/admin/tenants/{tenantId}/refunds/{refundId}";
+
+  @GetMapping(REFUNDS)
+  public Mono<ResponseEntity<Object>> listRefunds(@PathVariable UUID tenantId,
+      @RequestParam(required=false) UUID invoiceId,@RequestParam(required=false) String cursor,
+      @RequestParam(defaultValue="50") int limit,ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,
+        c -> client.listRefunds(tenantId,invoiceId,TenantRestInput.page(cursor,limit),c));
+  }
+
+  @GetMapping(REFUNDS+"/{refundId}")
+  public Mono<ResponseEntity<Object>> getRefund(@PathVariable UUID tenantId,@PathVariable UUID refundId,
+      ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,c -> client.getRefund(tenantId,refundId,c));
+  }
+
+  @PostMapping(REFUNDS)
+  public Mono<ResponseEntity<Object>> requestFullSubscriptionRefund(@PathVariable UUID tenantId,ServerWebExchange e) {
+    return response(e,201,EndpointSecurity.PROTECTED,c->{
+      var mutation=TenantRestInput.mutation(e,false);
+      return TenantRestInput.body(e, Set.of("reason","reasonCode"),Set.of("invoiceId","paymentId","confirmed"))
+          .flatMap(b->client.requestFullSubscriptionRefund(tenantId,RefundInput.request(b),mutation,c));
+    });
+  }
+
+  @PostMapping(ADMIN_REFUND+"/decision")
+  public Mono<ResponseEntity<Object>> decideRefund(@PathVariable UUID tenantId,@PathVariable UUID refundId,ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,c->{
+      var mutation=TenantRestInput.mutation(e,true);
+      return TenantRestInput.body(e,Set.of("decision","reason"),Set.of("reasonCode","confirmed","evidenceReference"))
+          .flatMap(b->client.decideRefund(tenantId,refundId,RefundInput.decision(b),mutation,c));
+    });
+  }
+
+  @PostMapping(ADMIN_REFUND+"/submit")
+  public Mono<ResponseEntity<Object>> submitRefund(@PathVariable UUID tenantId,@PathVariable UUID refundId,ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,c->{
+      var mutation=TenantRestInput.mutation(e,true);
+      return TenantRestInput.body(e, Set.of("externalReference","evidenceReference"),Set.of("confirmed"))
+          .flatMap(b->client.submitRefund(tenantId,refundId,RefundInput.submit(b),mutation,c));
+    });
+  }
+
+  @PostMapping(ADMIN_REFUND+"/confirm")
+  public Mono<ResponseEntity<Object>> confirmRefund(@PathVariable UUID tenantId,@PathVariable UUID refundId,ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,c->{
+      var mutation=TenantRestInput.mutation(e,true);
+      return TenantRestInput.body(e,Set.of("externalReference","confirmedAt","evidenceReference"),Set.of("confirmed"))
+          .flatMap(b->client.confirmRefund(tenantId,refundId,RefundInput.confirm(b),mutation,c));
+    });
+  }
+
   @GetMapping("/api/v1/tenants/{tenantId}/billing/profile")
   public Mono<ResponseEntity<Object>> billingProfile(@PathVariable UUID tenantId, ServerWebExchange e) {
     return response(e, 200, EndpointSecurity.PROTECTED, c -> client.billingProfile(tenantId, c));

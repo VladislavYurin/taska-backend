@@ -63,3 +63,5 @@ python3 scripts/harness.py check --module billing-service
 [Authenticated durable provider inbox and activation boundaries (TAS-351)](PROVIDER-INBOX.md).
 
 Явное согласие владельца и автоматическое продление: [TAS-355](AUTOPAY.md). Dispatcher и scheduler закрыты до явной настройки актуальных authority ports и одобренного recurring-провайдера.
+
+[Полный возврат подписки и календарь банковских переводов — TAS-358](REFUNDS.md).

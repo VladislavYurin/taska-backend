@@ -159,6 +159,19 @@ public final class FakePaymentProvider implements PaymentProvider {
     }
 
     @Override
+    public Mono<Refund> fetchRefund(Merchant merchant, String providerPaymentId, String providerRefundId) {
+        return Mono.fromSupplier(() -> {
+            payment(merchant,providerPaymentId);
+            var key = refundByPayment.get(providerPaymentId);
+            if (key == null) throw new ProviderException(NOT_FOUND);
+            var attempt = refundAttempts.get(key);
+            if (attempt == null || !attempt.id().equals(providerRefundId))
+                throw new ProviderException(NOT_FOUND);
+            return refundResult(attempt, key.idempotencyKey());
+        });
+    }
+
+    @Override
     public Mono<Refund> refund(
             Merchant merchant,
             String providerPaymentId,
