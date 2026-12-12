@@ -1130,3 +1130,10 @@ actor, при этом membership и проектная роль админис�
 Почтовый MFA здесь — собственная подтверждённая фикстура; доставка и enrollment
 проверяются отдельным admin_email_enrollment_e2e.py. E2E-43 относится к прежнему
 classic-контуру: одна глобальная роль не является native-разрешением после MFA.
+
+### TAS-488 — сроки сверки и уведомление о продлении
+
+В `python3 scripts/harness/wire_receipts_e2e.py` проверить отсутствие точной цели для DAY и неизменяемую дату после подтверждения выписки.
+Два работника, границы окна, отключение банковских платежей и повтор потерянной квитанции проверяются в WireReceiptIntegrationTest на PostgreSQL.
+Независимую доставку и обязательный inbox проверить в NativeDeliveryIntegrationTest, NativeNotificationStorageIntegrationTest и NativeNotificationEventsTest.
+На внешние адреса ничего не отправляется.

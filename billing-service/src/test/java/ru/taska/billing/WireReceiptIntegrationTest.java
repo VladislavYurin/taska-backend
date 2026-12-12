@@ -315,12 +315,28 @@ class WireReceiptIntegrationTest {
         DomainException.class,
         () -> as("appendWireEvidenceRefinement", wires.refine(wrong)).block(WAIT));
     var evidence = as("appendWireEvidenceRefinement", wires.refine(refine)).block(WAIT);
+    assertFalse(fact.hasReconciliationTargetAt());
+    var altered =
+        refine.toBuilder()
+            .setMutation(key())
+            .setPayload(
+                refine.getPayload().toBuilder()
+                    .setDigest("d".repeat(64))
+                    .setOccurredAt(NOW.minusSeconds(30).toString()))
+            .build();
+    assertThrows(
+        DomainException.class,
+        () -> as("appendWireEvidenceRefinement", wires.refine(altered)).block(WAIT));
     var command = confirmation(fact);
     command
         .getPayloadBuilder()
         .setEvidenceId(evidence.getEvidenceId())
         .setEvidenceReference(evidence.getEvidenceRef());
-    assertEquals(OUTCOME_PAID, confirm(command.build()).block(WAIT).getOutcome());
+    var applied = confirm(command.build()).block(WAIT);
+    assertEquals(OUTCOME_PAID, applied.getOutcome());
+    assertEquals(
+        NOW.minusSeconds(20).plusSeconds(86400).toString(),
+        applied.getPayment().getReconciliationTargetAt());
     assertEquals("DAY", p.column("payment_facts", "occurred_precision"));
     assertEquals(1, p.count("payment_facts"));
   }

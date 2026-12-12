@@ -409,7 +409,9 @@ final class WireReceipts {
                                             return db.sql(
                                                     """
                                                     INSERT INTO taska.wire_evidence_refinements(id,payment_id,evidence_ref,digest,payer_ref,occurred_at,verified_by,verified_at)
-                                                    VALUES(:id,:payment,:proof,:digest,:payer,:instant,:actor,:now)
+                                                    SELECT :id,:payment,:proof,:digest,:payer,:instant,:actor,:now
+                                                    WHERE NOT EXISTS (SELECT 1 FROM taska.wire_evidence_refinements
+                                                      WHERE payment_id=:payment AND (occurred_at<>:instant OR payer_ref<>:payer))
                                                     ON CONFLICT(payment_id,digest) DO NOTHING
                                                     """)
                                                 .bind("id", id)
