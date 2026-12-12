@@ -312,6 +312,9 @@ public final class TenantMembershipService {
         .flatMap(
             result ->
                 result.getItems(0).getFound()
+                        && !(request.getForSessionIssuance()
+                            && result.getTenantLifecycle()
+                                == Tenant.LifecycleValue.LIFECYCLE_DELETING)
                     ? Mono.just(result.getItems(0).getMembership())
                     : Mono.error(
                         TenantRegistryService.fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));

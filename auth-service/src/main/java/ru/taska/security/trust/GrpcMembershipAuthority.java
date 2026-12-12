@@ -29,6 +29,15 @@ public final class GrpcMembershipAuthority
 
   @Override
   public Mono<Long> current(UUID tenant, UUID user) {
+    return lookup(tenant, user, false);
+  }
+
+  @Override
+  public Mono<Long> forSession(UUID tenant, UUID user) {
+    return lookup(tenant, user, true);
+  }
+
+  private Mono<Long> lookup(UUID tenant, UUID user, boolean issuing) {
     return Mono.defer(
             () -> {
               var guard = security.get();
@@ -68,6 +77,7 @@ public final class GrpcMembershipAuthority
                                 .withDeadlineAfter(3, TimeUnit.SECONDS);
                         return stub.getMembership(
                             GetMembershipRpcRequest.newBuilder()
+                                .setForSessionIssuance(issuing)
                                 .setContext(context)
                                 .setTenantId(tenant.toString())
                                 .setUserId(user.toString())

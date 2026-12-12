@@ -60,6 +60,12 @@ class TenantIsolationGate(unittest.TestCase):
                     self.assertIn('void ' + method + '(', source, suite)
         self.assertTrue(all(g['suites'] for g in groups.values()))
         self.assertEqual({s for domain in groups.values() for s in domain['suites']}, set(required))
+        self.assertIn('everyProtectedRouteChecksItsBindingAndRevocationBeforeDispatch',
+                      required['TrustedGatewayContextTest'])
+        self.assertIn('everyRegisteredTenantRouteRequiresCurrentAuthorityAndCompanyBeforeDispatch',
+                      required['RpcContextSecurityTest'])
+        self.assertIn('everyCatalogToolChecksCurrentScopeBeforeDispatch',
+                      required['McpToolPolicyTest'])
         self.assertIn('everyTenantContentActionRejectsForeignAndStaleContextWithoutChangingTheOwnerView',
                       required['CapabilityEvaluatorTest'])
         self.assertIn('overlappingCompaniesUseDistinctConnectionsWithoutMixingRows',

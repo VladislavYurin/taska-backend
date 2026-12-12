@@ -31,11 +31,12 @@ OPENSPEC_TELEMETRY=0 openspec validate --archived --no-interactive
 python3 scripts/harness.py docs-check
 python3 scripts/harness.py check --group harness
 python3 docs/b2b/contracts/validate_contracts.py
+python3 -B scripts/verify_backend_candidate.py --contracts
 python3 scripts/verify_retention_policy.py
 ./mvnw -B -ntp test-compile
 ```
 
-Для Python-зависимостей см. [проверку контрактов](../b2b/contracts/README.md). Публичная схема находится в [api-gateway](../../api-gateway/src/main/resources/static/openapi.yml). Проверить её опубликованные операции и каталог MCP совместно с проверками доступа. Дополнительно к CI выбрать изменённые классы, включая IT, и сверить результаты Surefire с фактическим списком. McpComposeE2EIT требует отдельного стека и включается отдельно.
+Для Python-зависимостей см. [проверку контрактов](../b2b/contracts/README.md). Параметр `--contracts` сравнивает метод и путь каждого operationId в публичной схеме и B2B с исходными ветками. Для каталога gRPC сверяет политику каждого маршрута целиком, в том числе audience, обязательность компании и тип операции. Публичная схема находится в [api-gateway](../../api-gateway/src/main/resources/static/openapi.yml). Проверить её опубликованные операции и каталог MCP совместно с проверками доступа. Дополнительно к CI выбрать изменённые классы, включая IT, и сверить результаты Surefire с фактическим списком. McpComposeE2EIT требует отдельного стека и включается отдельно.
 
 ```bash
 base=$(git rev-parse --verify "$(python3 -c 'import json; print(json.load(open("docs/agents/tas-572-sources.json"))["base"])')")

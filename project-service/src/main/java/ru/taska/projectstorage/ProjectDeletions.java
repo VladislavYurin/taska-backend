@@ -11,16 +11,20 @@ import ru.taska.api.b2b.v1.DeleteProjectRpcRequest;
 import ru.taska.api.b2b.v1.ErrorCode;
 import ru.taska.api.b2b.v1.Operation;
 import ru.taska.api.b2b.v1.ProjectDeletionProof;
+import ru.taska.api.b2b.v1.TenantCleanupProof;
 import ru.taska.api.project.v1.ProjectDeletionSummary;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.quota.ProjectDeletionAuthority;
 import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.TenantCleanupOwner;
 import ru.taska.security.tenant.VerifiedTenantContext;
 
 /** Принятие и продолжение необратимого удаления; сеть выполняется вне SQL-транзакции. */
 public final class ProjectDeletions {
   public interface Owners {
+    Mono<TenantCleanupProof> tenantCleanup(UUID tenant, UUID operation);
+
     Mono<Boolean> issues(UUID tenant, UUID project, UUID operation);
 
     Mono<Boolean> workflows(UUID tenant, UUID project, UUID operation);
@@ -226,23 +230,42 @@ public final class ProjectDeletions {
                                 })));
   }
 
+  /** Для дочерней операции право на очистку не переживает новое удержание компании. */
+  private Mono<Void> verifyParent(Map<String, Object> row) {
+    String authority = (String) row.get("authority");
+    boolean service = "CREDENTIAL_KIND_SERVICE".equals(row.get("credential_kind"));
+    boolean cascade = "tenant-deletion".equals(row.get("policy_version"));
+    if (!service && !cascade && !authority.startsWith("tenant-deletion/")) return Mono.empty();
+    UUID tenant = (UUID) row.get("tenant_id"), parent = (UUID) row.get("request_id");
+    if (!service || !cascade || !authority.equals("tenant-deletion/" + parent)
+        || !row.get("project_id").equals(row.get("request_key")))
+      return Mono.error(TenantCleanupOwner.denied());
+    return owners.tenantCleanup(tenant, parent)
+        .filter(
+            proof ->
+                tenant.toString().equals(proof.getTenantId())
+                    && "project-service".equals(proof.getOwner())
+                    && parent.toString().equals(proof.getOperationId())
+                    && row.get("actor_id").toString().equals(proof.getInitiatorId()))
+        .switchIfEmpty(Mono.error(TenantCleanupOwner.denied()))
+        .then();
+  }
+
   public Mono<ProjectDeletionProof> inspect(UUID project, UUID id) {
     return ProjectDeletionAuthority.service()
-        .then(
-            scoped(
-                db ->
-                    requiredContext(db, project, id)
-                        .map(
-                            row ->
-                                ProjectDeletionProof.newBuilder()
-                                    .setOperation(operation(row))
-                                    .setProjectId(project.toString())
-                                    .setAccepted(true)
-                                    .setInitiatorId(row.get("actor_id").toString())
-                                    .setResourcesDeleted(
-                                        List.of("RESOURCES_DELETED", "DELETED", "SUCCEEDED")
-                                            .contains(row.get("state")))
-                                    .build())));
+        .then(scoped(db -> requiredContext(db, project, id)))
+        .flatMap(row -> verifyParent(row).thenReturn(row))
+        .map(
+            row ->
+                ProjectDeletionProof.newBuilder()
+                    .setOperation(operation(row))
+                    .setProjectId(project.toString())
+                    .setAccepted(true)
+                    .setInitiatorId(row.get("actor_id").toString())
+                    .setResourcesDeleted(
+                        List.of("RESOURCES_DELETED", "DELETED", "SUCCEEDED")
+                            .contains(row.get("state")))
+                    .build());
   }
 
   /** Тот же доступ и состояние, что у GetDeletion. Имя исчезает вместе с проектом. */
@@ -319,8 +342,7 @@ public final class ProjectDeletions {
               Mono<Void> issues =
                   (Boolean) row.get("issue_done")
                       ? Mono.empty()
-                      : owners
-                          .issues(t, p, id)
+                      : Mono.defer(() -> owners.issues(t, p, id))
                           .flatMap(
                               done ->
                                   done
@@ -332,8 +354,7 @@ public final class ProjectDeletions {
               Mono<Void> workflow =
                   (Boolean) row.get("workflow_done")
                       ? Mono.empty()
-                      : owners
-                          .workflows(t, p, id)
+                      : Mono.defer(() -> owners.workflows(t, p, id))
                           .flatMap(
                               done ->
                                   done
@@ -342,9 +363,11 @@ public final class ProjectDeletions {
                                           problem(
                                               DomainStatus.UNAVAILABLE,
                                               "PROJECT_CLEANUP_PENDING")));
-              return issues
+              return verifyParent(row)
+                  .then(issues)
                   .then(workflow)
                   .then(transition(t, id, "RESOURCES_DELETED"))
+                  .then(Mono.defer(() -> verifyParent(row)))
                   .then(Mono.defer(() -> owners.removeProject(t, p, id)))
                   .then(transition(t, id, "DELETED"))
                   .then(Mono.defer(() -> owners.releaseQuota(t, p, id)))

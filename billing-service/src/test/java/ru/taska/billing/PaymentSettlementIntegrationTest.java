@@ -473,6 +473,81 @@ class PaymentSettlementIntegrationTest {
     assertEquals(Instant.parse("2026-01-31T12:35:06Z"), instantColumn("starts_at"));
   }
 
+  private String neighborFinancialState() {
+    return operator
+        .sql(
+            """
+            SELECT jsonb_build_array(to_jsonb(s),
+              (SELECT count(*) FROM taska.payment_facts WHERE tenant_id=:b),
+              (SELECT count(*) FROM taska.payment_allocations WHERE tenant_id=:b),
+              (SELECT count(*) FROM taska.subscription_periods WHERE tenant_id=:b),
+              (SELECT count(*) FROM taska.invoices WHERE tenant_id=:b))::text AS snapshot
+              FROM taska.subscriptions s WHERE s.tenant_id=:b
+            """)
+        .bind("b", B)
+        .map((r, m) -> r.get("snapshot", String.class))
+        .one()
+        .block(WAIT);
+  }
+
+  @Test
+  @Timeout(420)
+  void latePaymentAfterDeletionNeverReopensCoverageOrChangesTheNeighbor(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
+    // Capture a genuine movement before the projection restore but intentionally defer delivery.
+    var late = proof(movement(2000, "late-after-restore", Method.PSP, NOW, NOW.plusSeconds(60)));
+    String before = neighborFinancialState();
+    assertNotNull(before);
+    assertNotEquals(A, B);
+    String operation = System.getenv("TASKA_BILLING_DRILL");
+    var receipt = temp.resolve("restore.json");
+    if (operation != null) {
+      assertEquals(operation, UUID.fromString(operation).toString());
+      var child =
+          new ProcessBuilder(
+                  "python3",
+                  "-B",
+                  "../scripts/harness/restore_drill.py",
+                  "--fixture-run",
+                  operation)
+              .redirectOutput(receipt.toFile())
+              .redirectError(temp.resolve("diagnostic").toFile())
+              .start();
+      try {
+        assertTrue(child.waitFor(360, java.util.concurrent.TimeUnit.SECONDS), "Restore timeout");
+        assertEquals(0, child.exitValue(), "Restore failed");
+      } finally {
+        if (child.isAlive()) child.destroyForcibly();
+      }
+      var result =
+          tools.jackson.databind.json.JsonMapper.builder()
+              .build()
+              .readTree(java.nio.file.Files.readString(receipt));
+      assertEquals("PASS", result.path("status").asString());
+      assertEquals("PASS", result.path("cleanup").asString());
+      assertEquals(operation, result.path("operationId").asString());
+      assertEquals(System.getenv("TASKA_BILLING_SHA"), result.path("sha").asString());
+      assertEquals(A.toString(), result.path("targetTenant").asString());
+      assertEquals(B.toString(), result.path("neighborTenant").asString());
+    }
+    f.f.time.set(NOW.plusSeconds(120));
+    root.set(
+        root.get().toBuilder()
+            .setLifecycle(Tenant.LifecycleValue.LIFECYCLE_DELETED)
+            .setVersion("2")
+            .build());
+    review(apply(late).block(WAIT), "TENANT_NOT_ELIGIBLE");
+    review(apply(late).block(WAIT), "TENANT_NOT_ELIGIBLE");
+    assertEquals(1, count("payment_facts"));
+    assertEquals(0, deliveries.get());
+    assertEquals(before, neighborFinancialState());
+    if (operation != null) {
+      // Only a completed recovery and both deliveries can publish the current run's evidence.
+      java.nio.file.Files.copy(
+          receipt, java.nio.file.Path.of("target", "billing-restore-" + operation + ".json"));
+    }
+  }
+
   @Test
   void explicitOwnerCancellationPreservesMoneyButNeverRestoresRights() {
     root.set(

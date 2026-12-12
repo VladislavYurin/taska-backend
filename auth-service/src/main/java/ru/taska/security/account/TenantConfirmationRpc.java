@@ -315,6 +315,7 @@ public class TenantConfirmationRpc
   public Mono<PreparedPrivateDelivery> prepare(PreparePrivateDeliveryRequest q) {
     var base =
         PreparedPrivateDelivery.newBuilder()
+            .setDeliveryId(q.getDeliveryId())
             .setEventId(q.getEventId())
             .setIdentityId(q.getIdentityId())
             .setSecretRef(q.getSecretRef())

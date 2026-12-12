@@ -26,8 +26,12 @@ class TenantDeletionConfiguration {
   }
 
   @Bean
-  TenantCleanupCoordinator cleanupCoordinator(TenantTransactionExecutor tx,SeatQuotaStore seats,ManagedDomainReads reads) {
-    return new TenantCleanupCoordinator(tx,seats,TenantCleanupCoordinator.clients(reads));
+  TenantCleanupCoordinator cleanupCoordinator(
+      TenantTransactionExecutor tx,
+      SeatQuotaStore seats,
+      ManagedDomainReads reads,
+      FreeEligibilityLedger free) {
+    return new TenantCleanupCoordinator(tx, seats, free, TenantCleanupCoordinator.clients(reads));
   }
 
   @Bean
@@ -113,7 +117,20 @@ final class TenantDeletionWorker {
                     .bind("id", id)
                     .fetch()
                     .one())
-        .flatMap(row -> remote.stop(tenant, id))
+        .flatMap(
+            row -> {
+              if (cleanup == null) return remote.stop(tenant, id);
+              // Keep the two obligations independent. Any missing receipt remains first on retry.
+              return cleanup
+                  .revokeAccess(tenant, id)
+                  .onErrorResume(
+                      error -> {
+                        org.slf4j.LoggerFactory.getLogger(TenantDeletionWorker.class)
+                            .warn("Tenant access revocation awaits retry");
+                        return Mono.empty();
+                      })
+                  .then(Mono.defer(() -> remote.stop(tenant, id)));
+            })
         .filter(r -> r.getRenewalStopped())
         .flatMap(
             result ->
@@ -130,7 +147,7 @@ final class TenantDeletionWorker {
                             .bind("pending", result.getPendingFinance())
                             .fetch()
                             .rowsUpdated()))
-        .flatMap(updated -> cleanup==null?Mono.empty():cleanup.advance(tenant,id))
+        .flatMap(updated -> cleanup == null ? Mono.empty() : cleanup.advance(tenant, id))
         .then();
   }
 }

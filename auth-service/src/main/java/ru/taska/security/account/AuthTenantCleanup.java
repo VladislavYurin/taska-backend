@@ -28,7 +28,22 @@ public class AuthTenantCleanup extends TenantCleanupOwner {
 
   @Override
   protected Mono<Boolean> clean(UUID t, UUID operation, UUID actor) {
-    return tx.transactional(clean(db, t));
+    return tx.transactional(
+        db.sql(
+                "INSERT INTO taska.tenant_closures(tenant_id,operation_id) VALUES (:t,:op)"
+                    + " ON CONFLICT (tenant_id) DO NOTHING")
+            .bind("t", t)
+            .bind("op", operation)
+            .fetch()
+            .rowsUpdated()
+            .then(
+                db.sql("SELECT operation_id FROM taska.tenant_closures WHERE tenant_id=:t")
+                    .bind("t", t)
+                    .map((r, m) -> r.get("operation_id", UUID.class))
+                    .one())
+            .filter(operation::equals)
+            .switchIfEmpty(Mono.error(TenantCleanupOwner.denied()))
+            .flatMap(receipt -> clean(db, t)));
   }
 
   private Mono<Boolean> clean(DatabaseClient db, UUID t) {

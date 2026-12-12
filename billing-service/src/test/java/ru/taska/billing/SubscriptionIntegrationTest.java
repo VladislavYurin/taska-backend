@@ -84,8 +84,13 @@ class SubscriptionIntegrationTest {
   @Container static final PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:16");
   static final String APP_PASSWORD = UUID.randomUUID().toString(),
       DEPLOY_PASSWORD = UUID.randomUUID().toString();
-  static final UUID A = UUID.randomUUID(),
-      B = UUID.randomUUID(),
+  private static UUID fixtureTenant(String label) {
+    if (System.getenv("TASKA_BILLING_DRILL") == null) return UUID.randomUUID();
+    return UUID.fromString(System.getenv("TASKA_BILLING_DRILL_" + label));
+  }
+
+  static final UUID A = fixtureTenant("A"),
+      B = fixtureTenant("B"),
       OWNER_A = UUID.randomUUID(),
       OWNER_B = UUID.randomUUID(),
       OTHER = UUID.randomUUID(),
