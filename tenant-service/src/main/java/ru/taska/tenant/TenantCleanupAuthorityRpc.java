@@ -12,7 +12,7 @@ import ru.taska.security.tenant.*;
 @GrpcService
 @ConditionalOnExpression(
     "${taska.rpc.context.enabled:false} && '${taska.rpc.trust.snapshot:}' != ''")
-final class TenantCleanupAuthorityRpc
+class TenantCleanupAuthorityRpc
     extends ReactorTenantCleanupAuthorityGrpc.TenantCleanupAuthorityImplBase {
   private final TenantCleanupCoordinator coordinator;
 

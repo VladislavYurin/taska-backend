@@ -12,7 +12,7 @@ import ru.taska.security.tenant.TenantCleanupOwner;
 @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
     name = "taska.b2b.sessions.enabled",
     havingValue = "true")
-public final class AuthTenantCleanup extends TenantCleanupOwner {
+public class AuthTenantCleanup extends TenantCleanupOwner {
   private final org.springframework.transaction.reactive.TransactionalOperator tx;
   private final DatabaseClient db;
 
