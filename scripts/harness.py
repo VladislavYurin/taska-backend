@@ -418,13 +418,28 @@ def main(argv=None, root=ROOT):
     selection.add_argument('--all', action='store_true')
     sub.add_parser('docs-check', help='Read-only docs, manifest and CI consistency checks')
     import importlib.util
+    if 'b2b-cutover' in (argv or sys.argv):
+        sys.dont_write_bytecode = True
     e2e_spec = importlib.util.spec_from_file_location('taska_e2e', ROOT / 'scripts/harness/e2e.py')
     e2e = importlib.util.module_from_spec(e2e_spec)
     sys.modules[e2e_spec.name] = e2e
     e2e_spec.loader.exec_module(e2e)
     e2e.add_cli(sub)
+    if 'b2b-cutover' in (argv or sys.argv):
+        sys.path.insert(0, str(ROOT / 'scripts/harness'))
+        try:
+            import cutover
+        finally:
+            sys.path.pop(0)
+        cutover.add_cli(sub)
+    else:
+        sub.add_parser('b2b-cutover', help='R01. Scoped clean start and recovery')
     args = parser.parse_args(argv)
     try:
+        if args.command == 'b2b-cutover':
+            report, code = cutover.handle(args)
+            emit(report)
+            return code
         if args.command in ('e2e', 'cleanup'):
             report, code = e2e.handle(args, root)
             emit(report)
