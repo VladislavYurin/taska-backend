@@ -55,6 +55,13 @@ public interface UserRepository extends ReactiveCrudRepository<User, UUID> {
 
     Mono<Boolean> existsByEmail(String email);
 
+    Mono<Boolean> existsByGlobalRole(GlobalRole role);
+
+    // Share the canonical email lock used by signup and invitations.
+    @Query("SELECT TRUE FROM pg_advisory_xact_lock(hashtextextended(:email, 0))")
+    Mono<Boolean> lockBootstrapEmail(String email);
+
+
     Mono<Long> countByGlobalRoleAndStatus(GlobalRole globalRole, UserStatus status);
 
     @Query("""

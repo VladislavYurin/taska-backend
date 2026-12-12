@@ -1,110 +1,110 @@
 package ru.taska.util;
 
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import ru.taska.domain.GlobalRole;
-import ru.taska.entity.Credential;
-import ru.taska.entity.CredentialType;
-import ru.taska.entity.HashingAlgorithm;
-import ru.taska.entity.User;
-import ru.taska.entity.UserStatus;
+import ru.taska.entity.*;
 import ru.taska.repository.CredentialRepository;
 import ru.taska.repository.UserRepository;
 import ru.taska.security.PasswordHashService;
 
-/**
- * Класс для иициализации пользователя, выполняется при старте приложения.
- */
+/** Создание первого администратора выполняется в одной транзакции с его паролем. */
 @Component
-@RequiredArgsConstructor
-@Slf4j
 @Profile("!test")
 public class UserInitializer implements ApplicationRunner {
+  static final String ADMIN_EMAIL = "admin@adminov.ru";
+  static final String DEMO_EMAIL = "defaultuser@mail.ru";
+  private final UserRepository users;
+  private final CredentialRepository credentials;
+  private final PasswordHashService passwords;
+  private final TransactionalOperator transactions;
+  private final String adminPassword;
+  private final boolean demo;
+  private final String demoPassword;
 
-    @Value("${admin.password}")
-    private String adminPass;
+  public UserInitializer(
+      UserRepository users,
+      CredentialRepository credentials,
+      PasswordHashService passwords,
+      @Qualifier("transactionalOperator") TransactionalOperator transactions,
+      @Value("${admin.password:}") String adminPassword,
+      @Value("${taska.initializer.test-demo-enabled:false}") boolean demo,
+      @Value("${taska.initializer.demo-password:}") String demoPassword) {
+    this.users = users;
+    this.credentials = credentials;
+    this.passwords = passwords;
+    this.transactions = transactions;
+    this.adminPassword = adminPassword;
+    this.demo = demo;
+    this.demoPassword = demoPassword;
+  }
 
-    private final UserRepository userRepository;
-    private final CredentialRepository credentialRepository;
-    private final PasswordHashService passwordHashService;
+  @Override
+  public void run(ApplicationArguments args) {
+    if (demo && (demoPassword.isBlank() || demoPassword.equals(adminPassword)))
+      throw new IllegalStateException("A separate demo credential is required");
+    var bootstrap =
+        users
+            .lockBootstrapEmail(ADMIN_EMAIL)
+            .then(Mono.defer(() -> users.existsByGlobalRole(GlobalRole.GLOBAL_ADMIN)))
+            .flatMap(
+                present ->
+                    present
+                        ? Mono.empty()
+                        : seed(ADMIN_EMAIL, "admin", GlobalRole.GLOBAL_ADMIN, adminPassword));
+    if (demo)
+      bootstrap =
+          bootstrap.then(
+              Mono.defer(
+                  () ->
+                      users
+                          .lockBootstrapEmail(DEMO_EMAIL)
+                          .then(seed(DEMO_EMAIL, "defaultUser", GlobalRole.USER, demoPassword))));
+    transactions.transactional(bootstrap).block();
+  }
 
-    @Override
-    public void run(ApplicationArguments args) throws Exception {
-        userRepository.existsByEmail("admin@adminov.ru")
-                      .flatMap(exists -> {
-                          if (exists) {
-                              log.info("Admin user already exists, skipping initialization");
-                              return Mono.empty();
-                          }
-                          return userRepository.save(
-                                                       User.builder()
-                                                           .globalRole(GlobalRole.GLOBAL_ADMIN)
-                                                           .email("admin@adminov.ru")
-                                                           .displayName("admin")
-                                                           .status(UserStatus.ACTIVE)
-                                                           .build())
-                                               .flatMap(user -> credentialRepository.save(
-                                                       Credential.builder()
-                                                                 .userId(user.getId())
-                                                                 .credentialType(CredentialType.PASSWORD)
-                                                                 .secretHash(passwordHashService.encode(
-                                                                         adminPass,
-                                                                         HashingAlgorithm.BCRYPT
-                                                                 ))
-                                                                 .algo(HashingAlgorithm.BCRYPT)
-                                                                 .failedAttempts(0)
-                                                                 .build()))
-                                               .flatMap(cred -> passwordHashService.matches(
-                                                                                           cred,
-                                                                                           adminPass
-                                                                                   )
-                                                                                   .doOnNext(matches -> log.info(
-                                                                                           "Admin user created. Password matches: {}",
-                                                                                           matches
-                                                                                   )));
-                      }).block();
-        userRepository.existsByEmail("defaultuser@mail.ru")
-                      .flatMap(exists -> {
-                          if (exists) {
-                              log.info(
-                                      "DefaultUser user already exists, skipping initialization");
-                              return Mono.empty();
-                          }
-                          return userRepository.save(
-                                                       User.builder()
-                                                           .globalRole(GlobalRole.USER)
-                                                           .email("defaultuser@mail.ru")
-                                                           .displayName("defaultUser")
-                                                           .status(UserStatus.ACTIVE)
-                                                           .build())
-                                               .flatMap(user -> credentialRepository.save(
-                                                       Credential.builder()
-                                                                 .userId(user.getId())
-                                                                 .credentialType(CredentialType.PASSWORD)
-                                                                 .secretHash(passwordHashService.encode(
-                                                                         "defaultPassword",
-                                                                         HashingAlgorithm.BCRYPT
-                                                                 ))
-                                                                 .algo(HashingAlgorithm.BCRYPT)
-                                                                 .failedAttempts(0)
-                                                                 .build()))
-                                               .flatMap(cred -> passwordHashService.matches(
-                                                                                           cred,
-                                                                                           "defaultPassword"
-                                                                                   )
-                                                                                   .doOnNext(
-                                                                                           matches -> log.info(
-                                                                                                   "defaultUser user created. Password matches: {}",
-                                                                                                   matches
-                                                                                           )));
-                      })
-                .block();
-    }
-
+  private Mono<Void> seed(String email, String displayName, GlobalRole role, String password) {
+    return users
+        .findByEmail(email)
+        .hasElement()
+        .flatMap(
+            occupied -> {
+              if (occupied)
+                return role == GlobalRole.GLOBAL_ADMIN
+                    ? Mono.error(new IllegalStateException("Bootstrap address already allocated"))
+                    : Mono.empty();
+              if (password.isBlank())
+                return Mono.error(new IllegalStateException("Bootstrap credential is required"));
+              return Mono.fromCallable(() -> passwords.encode(password, HashingAlgorithm.BCRYPT))
+                  .subscribeOn(Schedulers.boundedElastic())
+                  .flatMap(
+                      hash ->
+                          users
+                              .save(
+                                  User.builder()
+                                      .globalRole(role)
+                                      .email(email)
+                                      .displayName(displayName)
+                                      .status(UserStatus.ACTIVE)
+                                      .build())
+                              .flatMap(
+                                  user ->
+                                      credentials.save(
+                                          Credential.builder()
+                                              .userId(user.getId())
+                                              .credentialType(CredentialType.PASSWORD)
+                                              .secretHash(hash)
+                                              .algo(HashingAlgorithm.BCRYPT)
+                                              .failedAttempts(0)
+                                              .build())))
+                  .then();
+            });
+  }
 }
