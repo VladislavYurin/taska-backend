@@ -20,10 +20,10 @@ import ru.taska.api.b2b.v1.PreparedPrivateDelivery;
 import ru.taska.api.b2b.v1.PrivateDeliveryPurpose;
 import ru.taska.capability.CapabilityFacts.Flag;
 import ru.taska.config.props.TelegramProperties;
+import ru.taska.service.DeliveryFailure;
 import ru.taska.security.tenant.InvitationTokenAddress;
 import ru.taska.security.tenant.RpcContextBridge;
 import ru.taska.security.tenant.VerifiedTenantContext;
-import ru.taska.service.DeliveryFailure;
 
 /** Current authority before every attempt. External sends are outside all database transactions. */
 @Service
@@ -285,12 +285,10 @@ public class NativeDeliveryWorker {
     return privateSource
         .prepare(j)
         .onErrorMap(
-            error ->
-                j.purpose().equals("TENANT_INVITATION")
-                    && error instanceof StatusRuntimeException status
-                    && status.getStatus().getCode() == Status.Code.FAILED_PRECONDITION
-                    && "INVITATION_KEY_MISMATCH"
-                        .equals(GrpcErrorDetails.decode(status.getTrailers()).get("code")),
+            error -> j.purpose().equals("TENANT_INVITATION")
+                && error instanceof StatusRuntimeException status
+                && status.getStatus().getCode() == Status.Code.FAILED_PRECONDITION
+                && "INVITATION_KEY_MISMATCH".equals(GrpcErrorDetails.decode(status.getTrailers()).get("code")),
             error -> new DeliveryFailure("INVITATION_KEY_MISMATCH", true, false, 0))
         .switchIfEmpty(Mono.error(NativeNotificationPolicy.unavailable()))
         .flatMap(
@@ -393,8 +391,7 @@ public class NativeDeliveryWorker {
 
   private String privateBody(PreparedPrivateDelivery delivery) {
     if (delivery.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY) {
-      return "Email аккаунта Taska изменён. Если это сделали не вы, обратитесь в поддержку и"
-                 + " проверьте безопасность аккаунта.";
+      return "Email аккаунта Taska изменён. Если это сделали не вы, обратитесь в поддержку и проверьте безопасность аккаунта.";
     }
     if (delivery.getPurpose() == PrivateDeliveryPurpose.TENANT_INVITATION) {
       try {
@@ -403,9 +400,7 @@ public class NativeDeliveryWorker {
         throw NativeNotificationPolicy.unavailable();
       }
       return "Чтобы вступить в компанию в Taska, откройте ссылку: "
-          + invitationJoinUrl
-          + "?token="
-          + delivery.getSecret();
+          + invitationJoinUrl + "?token=" + delivery.getSecret();
     }
     if (!delivery.getActionUrl().isBlank()) {
       return "Для восстановления пароля откройте ссылку: " + recoveryUrl(delivery);
@@ -417,12 +412,9 @@ public class NativeDeliveryWorker {
     if (configured.isBlank()) return null;
     try {
       URI uri = URI.create(configured);
-      if ("https".equals(uri.getScheme())
-          && uri.getHost() != null
-          && "/join".equals(uri.getRawPath())
-          && uri.getRawUserInfo() == null
-          && uri.getRawQuery() == null
-          && uri.getRawFragment() == null) return uri;
+      if ("https".equals(uri.getScheme()) && uri.getHost() != null
+          && "/join".equals(uri.getRawPath()) && uri.getRawUserInfo() == null
+          && uri.getRawQuery() == null && uri.getRawFragment() == null) return uri;
     } catch (IllegalArgumentException error) {
       throw new IllegalArgumentException("Некорректный адрес принятия приглашения");
     }
