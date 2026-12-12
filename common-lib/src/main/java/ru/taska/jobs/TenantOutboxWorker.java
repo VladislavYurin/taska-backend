@@ -69,7 +69,24 @@ public final class TenantOutboxWorker<T> {
                                                     >= TenantWorkScheduler.MAX_FAILURES
                                                 ? Outcome.QUARANTINED
                                                 : Outcome.RETRY))
-                            .flatMap(result -> authorized(lease, ack(lease, item, result))))
+                            .flatMap(
+                                result ->
+                                    authorized(lease, ack(lease, item, result))
+                                        .doOnSuccess(
+                                            done -> {
+                                              if (result != Outcome.DELIVERED)
+                                                lease.failure(
+                                                    switch (result) {
+                                                      case RETRY -> TenantWorkMetrics.Failure.RETRY;
+                                                      case PERMANENT ->
+                                                          TenantWorkMetrics.Failure
+                                                              .INVALID_ENVELOPE;
+                                                      case QUARANTINED ->
+                                                          TenantWorkMetrics.Failure.QUARANTINED;
+                                                      default -> throw new IllegalStateException();
+                                                    },
+                                                    item.id());
+                                            })))
                 .then(authorized(lease, next(lease))));
   }
 

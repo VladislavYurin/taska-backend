@@ -1,5 +1,8 @@
 package ru.taska.tenant;
 
+import ru.taska.jobs.TenantWorkMetrics;
+import ru.taska.jobs.TenantWorkMetrics.Lane;
+import ru.taska.jobs.TenantWorkMetrics.Failure;
 import java.time.OffsetDateTime;
 import java.util.Set;
 import java.util.UUID;
@@ -160,7 +163,11 @@ final class InvitationDeliveryWorker {
         result == null || result.sentAt() == null
             ? update.bindNull("sent", OffsetDateTime.class)
             : update.bind("sent", result.sentAt());
-    return lease.fence(db).then(complete.then()).as(transactions::transactional);
+    return lease.fence(db).then(complete.fetch().rowsUpdated()).as(transactions::transactional)
+       .doOnNext(n->{
+         if (n==1 && failed) lease.failure(refusal ? Failure.PERMANENT :
+            failures >= TenantWorkScheduler.MAX_FAILURES ? Failure.QUARANTINED : Failure.RETRY,event.event());
+       }).then();
   }
 
   private Mono<Result> enqueue(ManagedDomainReads reads, Dispatch d) {

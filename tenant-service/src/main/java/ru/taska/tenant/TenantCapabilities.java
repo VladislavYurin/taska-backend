@@ -1,5 +1,8 @@
 package ru.taska.tenant;
 
+import ru.taska.jobs.TenantWorkMetrics;
+import ru.taska.jobs.TenantWorkMetrics.Lane;
+import ru.taska.jobs.TenantWorkMetrics.Failure;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
@@ -366,7 +369,11 @@ public final class TenantCapabilities {
                 case PERMISSION_DENIED -> denied();
                 default -> unavailable();
               };
-            });
+            })
+        .doOnError(DomainException.class, error -> {
+           if (error.getStatus()==DomainStatus.UNAVAILABLE)
+             TenantWorkMetrics.current().failed(Lane.PERMISSION,Failure.FAIL_CLOSED,UUID.fromString(tenant),null);
+        });
   }
 
   public static Set<Action> companyActions() {

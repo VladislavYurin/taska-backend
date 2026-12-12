@@ -1,5 +1,8 @@
 package ru.taska.notificationstorage;
 
+import ru.taska.jobs.TenantWorkMetrics;
+import ru.taska.jobs.TenantWorkMetrics.Lane;
+import ru.taska.jobs.TenantWorkMetrics.Failure;
 import java.time.*;
 import java.util.*;
 import java.util.function.Function;
@@ -371,6 +374,14 @@ public final class NativeDeliveryStore {
                                     : error);
                     return a.fetch().rowsUpdated().thenReturn(true);
                   });
+        }).doOnNext(updated->{
+           if (!updated || j.tenant()==null) return;
+           Failure failure=switch (outcome) {
+             case "FAILED" -> Failure.PERMANENT;
+             case "RETRY" -> j.attempts()>=j.queue().attemptLimit() ? Failure.QUARANTINED : Failure.RETRY;
+             default -> null;
+           };
+           if(failure!=null) TenantWorkMetrics.current().failed(Lane.EMAIL,failure,j.tenant(),j.id());
         });
   }
 
