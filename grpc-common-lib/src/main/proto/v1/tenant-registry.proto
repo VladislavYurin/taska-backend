@@ -195,6 +195,32 @@ message InvitationPage {
   optional string next_cursor = 2;
 }
 
+message ListTenantActivityRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  PageRequest page = 3;
+  optional string actor_user_id = 4;
+  repeated string kinds = 5;
+}
+
+// Identity lookup is restricted to page users still active at the time of this read.
+// Only the gateway performs the second, independently authorized directory lookup.
+message TenantActivity {
+  string id = 1;
+  string tenant_id = 2;
+  string created_at = 3;
+  string actor_user_id = 4;
+  bool platform_admin = 5;
+  string kind = 6;
+  string target_type = 7;
+  string target_id = 8;
+}
+message TenantActivityPage {
+  repeated TenantActivity items = 1;
+  optional string next_cursor = 2;
+  repeated string active_user_ids = 3;
+}
+
 message ListTenantInvitationsRpcRequest {
   RequestContext context = 1;
   string tenant_id = 2;
@@ -451,6 +477,7 @@ message LeaveTenantRpcRequest {
 }
 
 service TenantService {
+  rpc ListTenantActivity(ListTenantActivityRpcRequest) returns (TenantActivityPage);
   rpc ListTenantInvitations(ListTenantInvitationsRpcRequest) returns (InvitationPage);
   rpc CreateTenantInvitation(CreateTenantInvitationRpcRequest) returns (Invitation);
   rpc ResendTenantInvitation(MutateTenantInvitationRpcRequest) returns (Invitation);

@@ -461,6 +461,23 @@ public class TenantManagementClient implements AutoCloseable {
         });
   }
 
+  public Mono<ru.taska.api.b2b.v1.TenantActivityPage> activity(
+      UUID id, PageRequest page, UUID actor, java.util.List<String> kinds, GatewayContext c) {
+    return Mono.defer(() -> {
+      tenant(c,id,false);
+      return call(c,"tenant-service","listTenantActivity",
+          TenantServiceGrpc.getListTenantActivityMethod().getFullMethodName(),
+          Set.of("read"),true,false,
+          ctx -> {
+            var q=ru.taska.api.b2b.v1.ListTenantActivityRpcRequest.newBuilder()
+                .setContext(ctx).setTenantId(id.toString()).setPage(page).addAllKinds(kinds);
+            if(actor!=null)q.setActorUserId(actor.toString());
+            return q.build();
+          },
+          (q,auth)->tenants(auth).listTenantActivity(q));
+    });
+  }
+
   public Mono<InvitationPage> invitations(UUID id, PageRequest page, GatewayContext c) {
     return Mono.defer(() -> {
       tenant(c, id, false);

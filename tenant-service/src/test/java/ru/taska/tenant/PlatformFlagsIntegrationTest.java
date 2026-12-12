@@ -190,7 +190,7 @@ class PlatformFlagsIntegrationTest {
   void reset() {
     sql(
         "TRUNCATE"
-            + " taska.platform_configuration_receipts,taska.platform_configuration_versions,taska.global_outbox_events");
+            + " taska.retention_holds,taska.platform_configuration_receipts,taska.platform_configuration_versions,taska.global_outbox_events");
     sql(
         "INSERT INTO taska.platform_configuration_versions SELECT"
             + " key,1,value_type,default_value,now(),NULL,now() FROM"
@@ -453,7 +453,7 @@ class PlatformFlagsIntegrationTest {
                     UpdateFlagRequest.newBuilder().setBooleanValue(false).setIntegerValue("1"))
                 .build())) rejects(DomainStatus.INVALID_ARGUMENT, admin(true, service.update(r)));
     rejects(DomainStatus.NOT_FOUND, admin(true, service.update(bool("SECRET_TOKEN", "1", false))));
-    assertEquals(26, count("platform_configuration_versions"));
+    assertEquals(27, count("platform_configuration_versions"));
     assertEquals(0, count("platform_configuration_receipts"));
     assertEquals(0, count("global_outbox_events"));
   }
@@ -493,7 +493,7 @@ class PlatformFlagsIntegrationTest {
                 .build(),
             service.list(ListPlatformFlagsRpcRequest.getDefaultInstance())));
     rejects(DomainStatus.UNAUTHENTICATED, service.update(r));
-    assertEquals(26, count("platform_configuration_versions"));
+    assertEquals(27, count("platform_configuration_versions"));
   }
 
   @Test
@@ -579,7 +579,7 @@ class PlatformFlagsIntegrationTest {
     }
     assertEquals("1", flag("MCP").getVersion());
     assertEquals(0, count("platform_configuration_receipts"));
-    assertEquals(26, count("platform_configuration_versions"));
+    assertEquals(27, count("platform_configuration_versions"));
   }
 
   @Test
@@ -624,7 +624,7 @@ class PlatformFlagsIntegrationTest {
                 .fetch()
                 .rowsUpdated()
                 .block(WAIT));
-    assertEquals(26, count("platform_configuration_versions"));
+    assertEquals(27, count("platform_configuration_versions"));
   }
 
   @Test

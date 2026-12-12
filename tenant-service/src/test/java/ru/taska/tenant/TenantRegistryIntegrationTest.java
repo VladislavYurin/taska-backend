@@ -173,7 +173,7 @@ class TenantRegistryIntegrationTest {
     operator
         .sql(
             "TRUNCATE"
-                + " taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
+                + " taska.tenant_activity,taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
                 + " taska.account_offboarding,taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.idempotency_records,taska.outbox_events,taska.global_outbox_events,taska.processed_events")
         .fetch()
         .rowsUpdated()
@@ -1283,6 +1283,13 @@ class TenantRegistryIntegrationTest {
     assertTrue(resumed.getRestrictionsList().isEmpty());
     assertEquals("5", resumed.getVersion());
     assertEquals(paused, pause(tenant, 1, key).block(WAIT));
+    assertEquals(
+        List.of("TENANT_PAUSED", "TENANT_BLOCKED", "TENANT_UNBLOCKED", "TENANT_RESUMED"),
+        operator.sql("SELECT kind FROM taska.tenant_activity WHERE tenant_id=:tenant"
+                + " AND kind <> 'TENANT_CREATED' ORDER BY created_at,id")
+            .bind("tenant", tenant)
+            .map((row, meta) -> row.get("kind", String.class))
+            .all().collectList().block(WAIT));
     assertTrue(get(OWNER, tenant).block(WAIT).getRestrictionsList().isEmpty());
     assertEquals(
         4L,
@@ -1458,6 +1465,8 @@ class TenantRegistryIntegrationTest {
             .map((r, m) -> r.get("n", Long.class))
             .one()
             .block(WAIT));
+    assertEquals(0L, operator.sql("SELECT count(*) n FROM taska.tenant_activity WHERE kind='TENANT_PAUSED'")
+        .map((row, meta) -> row.get("n", Long.class)).one().block(WAIT));
     var paused = pause(tenant, 1, key).block(WAIT);
     operator
         .sql(

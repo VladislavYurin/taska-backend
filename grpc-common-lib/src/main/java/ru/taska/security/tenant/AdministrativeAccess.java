@@ -92,6 +92,7 @@ public final class AdministrativeAccess {
             java.util.Map.entry("BillingService/GetEntitlement", "getEntitlement"),
             java.util.Map.entry(
                 "ProjectQuotaReadService/GetProjectTaskQuota", "getProjectTaskQuota"),
+            java.util.Map.entry("TenantService/ListTenantActivity", "listTenantActivity"),
             java.util.Map.entry("TenantService/ListTenantMembers", "listTenantMembers"),
             java.util.Map.entry("TenantService/CreateTenantInvitation", "createTenantInvitation"),
             java.util.Map.entry("TenantService/ListTenantInvitations", "listTenantInvitations"),

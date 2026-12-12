@@ -200,6 +200,8 @@ final class TenantInvitations {
                                   UPDATE taska.invitation_private_dispatch SET delivery_finished_at=clock_timestamp()
                                   WHERE tenant_id=:tenant AND invitation_id=:invite AND delivery_finished_at IS NULL
                                   """).bind("tenant", tenant).bind("invite", command.invitation()).fetch().rowsUpdated())
+              .then(ActivityWriter.append(db,tenant,command.actor().user(),command.actor().administrative(),
+                  "INVITATION_RESENT",command.invitation()))
               .then(enqueue(db, tenant, command.invitation(), ref,
                   Instant.parse(current.invitation().getExpiresAt()), now))
               .then(current(db, command).map(Current::invitation));
@@ -215,7 +217,12 @@ final class TenantInvitations {
     }
     return PendingInvitations.revoke(db, command.actor().tenant(), command.invitation())
         .flatMap(closed -> closed == 0 ? Mono.empty()
-            : seats.reconcileMemberships(db, command.actor().tenant()))
+            : seats.reconcileMemberships(db, command.actor().tenant())
+                .then(current(db,command))
+                .flatMap(updated -> updated.invitation().getState()==Invitation.StateValue.STATE_REVOKED
+                    ? ActivityWriter.append(db,command.actor().tenant(),command.actor().user(),
+                        command.actor().administrative(),"INVITATION_REVOKED",command.invitation())
+                    : Mono.empty()))
         .then(current(db, command).map(Current::invitation));
   }
 
@@ -451,6 +458,8 @@ final class TenantInvitations {
                                 VALUES (:tenant,:id,:project,:role)
                                 """).bind("tenant", actor.tenant()).bind("id", invite).bind("project", UUID.fromString(g.getProjectId()))
             .bind("role", g.getRole().name().substring("ROLE_".length())).fetch().rowsUpdated()))
+        .then(ActivityWriter.append(db,actor.tenant(),actor.user(),actor.administrative(),
+            "INVITATION_CREATED",invite))
         .then(enqueue(db, actor.tenant(), invite, ref, expires, now))
         .then(replay(db, actor, key, draft));
   }

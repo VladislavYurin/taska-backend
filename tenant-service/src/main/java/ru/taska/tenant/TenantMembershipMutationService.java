@@ -515,6 +515,8 @@ public final class TenantMembershipMutationService {
                             .bind("now", now.atOffset(ZoneOffset.UTC))
                             .fetch()
                             .rowsUpdated())
+                    .then(changed ? ActivityWriter.append(db,c.tenant(),c.actor(),c.administrative(),
+                        ActivityWriter.membershipKind(c.action(),newStatus),c.target()) : Mono.empty())
                     .then(
                         !oldStatus.equals(newStatus)
                             ? refreshSeatUsage(db, c.tenant(), now)

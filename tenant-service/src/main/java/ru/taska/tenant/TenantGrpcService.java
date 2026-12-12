@@ -179,6 +179,16 @@ public final class TenantGrpcService extends ReactorTenantServiceGrpc.TenantServ
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
   }
 
+  @org.springframework.beans.factory.annotation.Autowired private TenantActivityReader activity;
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.TenantActivityPage> listTenantActivity(
+      Mono<ru.taska.api.b2b.v1.ListTenantActivityRpcRequest> request) {
+    return RpcContextBridge.inbound(audited(request.flatMap(activity::list)))
+        .onErrorMap(ru.taska.exception.DomainException.class,GrpcExceptionMapper::toStatusRuntimeException)
+        .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
+  }
+
   @Override
   public Mono<InvitationPage> listTenantInvitations(Mono<ListTenantInvitationsRpcRequest> request) {
     return RpcContextBridge.inbound(audited(request.flatMap(invitations::list)))

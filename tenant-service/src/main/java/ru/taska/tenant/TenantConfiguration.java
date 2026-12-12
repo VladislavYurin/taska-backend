@@ -726,6 +726,9 @@ public class TenantConfiguration {
                   ru.taska.api.b2b.v1.AccountOffboardingServiceGrpc.getAdvanceCleanupMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(false, true)),
               java.util.Map.entry(
+                  ru.taska.api.b2b.v1.RetentionControlServiceGrpc.getProcessMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              java.util.Map.entry(
                   ru.taska.api.b2b.v1.AccountOffboardingServiceGrpc.getPrerequisitesMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(false, false)),
@@ -749,6 +752,9 @@ public class TenantConfiguration {
               java.util.Map.entry(
                   ru.taska.api.b2b.v1.TenantInvitationAccessServiceGrpc.getAcceptMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
+              java.util.Map.entry(
+                  TenantServiceGrpc.getListTenantActivityMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
               java.util.Map.entry(
                   TenantServiceGrpc.getListTenantInvitationsMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),
