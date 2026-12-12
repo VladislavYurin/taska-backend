@@ -1604,6 +1604,8 @@ class FreeEligibilityIntegrationTest {
                 + "' AND event_type='TenantMembershipChanged'"));
     var email = emails.remove(A);
     assertThrows(RuntimeException.class, () -> worker.advance(A, op, remaining).block(WAIT));
+    assertEquals(1, count("account_offboarding WHERE state='REMOVING_MEMBERSHIPS' "
+        + "AND processed_tenants=2 AND pending_tenant_id IS NULL"));
     assertEquals(0, count("account_offboarding WHERE state='COMPLETED'"));
     emails.put(A, email);
     assertTrue(worker.advance(A, op, null).block(WAIT).getCompleted());
