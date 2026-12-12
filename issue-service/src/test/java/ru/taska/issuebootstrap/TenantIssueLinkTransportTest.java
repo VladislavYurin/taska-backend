@@ -30,6 +30,18 @@ class TenantIssueLinkTransportTest {
   }
 
   @Test
+  void projectIssueListRequiresTheExistingTenantReadPolicyAndVerifiedTransport() {
+    var method = IssueServiceGrpc.getListIssuesMethod();
+    var route = ru.taska.security.tenant.RpcRoutePolicies.all().get(method.getFullMethodName());
+    assertEquals("issue-service", route.audience());
+    assertEquals("listIssues", route.action());
+    assertEquals("TENANT_RESOURCE_ACL_CAPABILITY", route.scope());
+    assertEquals(new RpcContextSecurity.Policy(true, false), route.policy());
+    assertClosed(method, false, Status.Code.UNAVAILABLE);
+    assertClosed(method, true, Status.Code.UNAUTHENTICATED);
+  }
+
+  @Test
   void linksStayClosedWithoutConfiguredTrust() {
     assertClosed(IssueServiceGrpc.getCreateIssueLinkMethod(), false, Status.Code.UNAVAILABLE);
   }

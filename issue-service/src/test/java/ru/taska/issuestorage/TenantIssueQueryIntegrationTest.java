@@ -26,6 +26,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import reactor.core.publisher.Mono;
+import ru.taska.api.issue.v1.ListIssuesRequestBody;
+import ru.taska.api.issue.v1.ListIssuesResponse;
+import ru.taska.api.issue.v1.ProjectLabelResponse;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.issuestorage.TenantIssueQueries.Board;
@@ -519,6 +522,130 @@ class TenantIssueQueryIntegrationTest {
         String.join("\n", plan).contains("issues_board_updated_cursor_active_idx"),
         plan.toString());
     assertEquals(1, search(Filter.all(), 0, 10).total());
+  }
+
+  private TenantIssueQueryApi listApi() {
+    return new TenantIssueQueryApi(queries, f.access,
+        org.mockito.Mockito.mock(TenantIssueMetadataApi.class),
+        new ru.taska.config.props.IssueProperties(null,
+            new ru.taska.config.props.IssueProperties.Pagination(20, 100), null, null, null, null,
+            new ru.taska.config.props.IssueProperties.Search(3), null));
+  }
+
+  private ListIssuesRequestBody.Builder listRequest() {
+    return ListIssuesRequestBody.newBuilder()
+        .setProjectId(PROJECT.toString()).setActorUserId(ACTOR.toString());
+  }
+
+  private ListIssuesResponse list(ListIssuesRequestBody.Builder request) {
+    return as(A, ACTOR, "listIssues", listApi().list(request.build())).block(WAIT);
+  }
+
+  private void label(UUID tenant, UUID project, UUID issue, UUID label, String name) {
+    sql("INSERT INTO taska.project_labels(tenant_id,id,project_id,name,color,created_by) VALUES('"
+        + tenant + "','" + label + "','" + project + "','" + name + "','#123456','" + ACTOR + "');"
+        + "INSERT INTO taska.issue_labels(tenant_id,project_id,issue_id,label_id,created_by) VALUES('"
+        + tenant + "','" + project + "','" + issue + "','" + label + "','" + ACTOR + "')");
+  }
+
+  @Test
+  void projectListCountsOnlyVisibleActiveIssuesAndOrdersTiesBeforePagination() {
+    assertEquals(0, list(listRequest()).getTotalCount());
+    var first = seed(A, PROJECT, "left");
+    var second = seed(A, PROJECT, "right");
+    var removed = seed(A, PROJECT, "removed");
+    seed(B, PROJECT, "foreign tenant");
+    seed(A, hidden, "hidden project");
+    sql("UPDATE taska.issues SET deleted_at=now() WHERE id='" + removed.id() + "'");
+    sql("UPDATE taska.issues SET created_at='2026-01-01T00:00:00Z' WHERE id IN ('"
+        + first.id() + "','" + second.id() + "')");
+    var newest = seed(A, PROJECT, "newest");
+    sql("UPDATE taska.issues SET created_at='2026-01-02T00:00:00Z' WHERE id='" + newest.id() + "'");
+    var ties = java.util.stream.Stream.of(first.id().toString(), second.id().toString())
+        .sorted(java.util.Comparator.reverseOrder()).toList();
+    var ordered = List.of(newest.id().toString(), ties.getFirst(), ties.getLast());
+    for (int n = 0; n < ordered.size(); n++) {
+      var page = list(listRequest().setPage(n).setPageSize(1));
+      assertEquals(3, page.getTotalCount());
+      assertEquals(1, page.getIssuesCount());
+      var row = page.getIssues(0);
+      assertEquals(ordered.get(n), row.getId());
+      assertEquals(PROJECT.toString(), row.getProjectId());
+      assertEquals(0, row.getLabelsCount());
+      assertEquals("TASK", row.getIssueTypeKey());
+      assertEquals("private description", row.getDescription());
+      assertEquals(1, row.getVersion());
+    }
+    var empty = list(listRequest().setPage(Integer.MAX_VALUE).setPageSize(100));
+    assertEquals(3, empty.getTotalCount());
+    assertEquals(0, empty.getIssuesCount());
+  }
+
+  @Test
+  void projectListIntersectsFiltersButReturnsEveryActiveLabelExactlyOnce() {
+    var selected = seed(A, PROJECT, "selected");
+    var noLabel = seed(A, PROJECT, "unlabelled");
+    var otherActor = seed(A, PROJECT, "other assignee");
+    var otherStatus = seed(A, PROJECT, "other status");
+    var foreign = seed(B, PROJECT, "foreign tenant");
+    var hiddenIssue = seed(A, hidden, "hidden project");
+    sql("UPDATE taska.issues SET assignee_id='" + ACTOR + "' WHERE id<>'" + otherActor.id() + "'");
+    sql("UPDATE taska.issues SET status_key='DONE' WHERE id='" + otherStatus.id() + "'");
+    UUID blue = UUID.randomUUID(), amber = UUID.randomUUID(), gone = UUID.randomUUID();
+    UUID foreignLabel = UUID.randomUUID(), hiddenLabel = UUID.randomUUID();
+    label(A, PROJECT, selected.id(), blue, "blue");
+    label(A, PROJECT, selected.id(), amber, "amber");
+    label(A, PROJECT, selected.id(), gone, "gone");
+    label(B, PROJECT, foreign.id(), foreignLabel, "foreign");
+    label(A, hidden, hiddenIssue.id(), hiddenLabel, "hidden");
+    sql("UPDATE taska.project_labels SET deleted_at=now() WHERE id='" + gone + "'");
+    for (var issue : List.of(otherActor.id(), otherStatus.id())) {
+      sql("INSERT INTO taska.issue_labels(tenant_id,project_id,issue_id,label_id,created_by) VALUES('"
+          + A + "','" + PROJECT + "','" + issue + "','" + blue + "','" + ACTOR + "')");
+    }
+    var before = List.of(f.count("issue_history"), f.count("outbox_events"),
+        f.count("idempotency_keys"), f.count("issue_labels"));
+    assertEquals(3, list(listRequest().setLabelId(blue.toString())).getTotalCount());
+    assertEquals(3, list(listRequest().setStatusKey("TODO")).getTotalCount());
+    assertEquals(3, list(listRequest().setAssigneeId(ACTOR.toString())).getTotalCount());
+    var q = listRequest().setLabelId(blue.toString()).setStatusKey("TODO")
+        .setAssigneeId(ACTOR.toString()).setPageSize(1);
+    var result = list(q);
+    assertEquals(1, result.getTotalCount());
+    assertEquals(1, result.getIssuesCount());
+    var hit = result.getIssues(0);
+    assertEquals(selected.id().toString(), hit.getId());
+    assertEquals(ACTOR.toString(), hit.getAssigneeId());
+    assertEquals(List.of(amber.toString(), blue.toString()),
+        hit.getLabelsList().stream().map(ProjectLabelResponse::getId).toList());
+    assertTrue(hit.getLabelsList().stream().allMatch(l ->
+        l.getProjectId().equals(PROJECT.toString()) && l.hasCreatedAt() && !l.hasDeletedAt()));
+    for (var unavailable : List.of(foreignLabel, hiddenLabel, gone, UUID.randomUUID())) {
+      var none = list(listRequest().setLabelId(unavailable.toString()));
+      assertEquals(0, none.getTotalCount());
+      assertEquals(0, none.getIssuesCount());
+    }
+    assertEquals(before, List.of(f.count("issue_history"), f.count("outbox_events"),
+        f.count("idempotency_keys"), f.count("issue_labels")));
+    assertEquals(1, as(A, ACTOR, TenantIssueStorageIntegrationTest.store.execute(
+        s -> s.findActive(noLabel.id()))).block(WAIT).identity().version());
+  }
+
+  @Test
+  void projectListRequiresCurrentAuthorityOnEveryPageIncludingEmptyResults() {
+    seed(A, PROJECT, "visible");
+    var page = listRequest().setPageSize(1);
+    assertEquals(1, list(page).getTotalCount());
+    allowed = false;
+    assertEquals(DomainStatus.PERMISSION_DENIED,
+        denied(listApi().list(page.setPage(1).build()), "listIssues").getStatus());
+    allowed = true;
+    f.expiry = Instant.EPOCH;
+    assertEquals(DomainStatus.UNAVAILABLE,
+        denied(listApi().list(page.build()), "listIssues").getStatus());
+    assertEquals(1, f.count("issue_history"));
+    assertEquals(1, f.count("outbox_events"));
+    assertEquals(0, f.count("issue_authorization_audit"));
   }
 
   @Test

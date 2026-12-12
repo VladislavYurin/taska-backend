@@ -100,6 +100,12 @@ public final class TenantIssueGrpc extends ReactorIssueServiceGrpc.IssueServiceI
   }
 
   @Override
+  public Mono<ru.taska.api.issue.v1.ListIssuesResponse> listIssues(
+      Mono<ru.taska.api.issue.v1.ListIssuesRequest> request) {
+    return errors(request.flatMap(q -> queries.list(q.getBody())));
+  }
+
+  @Override
   public Mono<ru.taska.api.issue.v1.SearchIssuesResponse> searchIssues(Mono<ru.taska.api.issue.v1.SearchIssuesRequest> q) {
     return errors(q.flatMap(r -> queries.search(r.getBody())));
   }

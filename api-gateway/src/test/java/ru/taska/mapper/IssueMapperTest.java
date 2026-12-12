@@ -429,6 +429,11 @@ class IssueMapperTest {
         Assertions.assertEquals("BUG", result.getItems().get(1).getIssueType());
         Assertions.assertEquals("HIGH", result.getItems().get(1).getPriority().getValue());
         Assertions.assertEquals(5, result.getTotalCount());
+        Assertions.assertTrue(result.getItems().stream().allMatch(item -> item.getLabels().isEmpty()));
+
+        var beyondLast = mapper.toRestListIssuesResponseDto(source.toBuilder().clearIssues().build());
+        Assertions.assertTrue(beyondLast.getItems().isEmpty());
+        Assertions.assertEquals(5, beyondLast.getTotalCount());
     }
 
     @Test
