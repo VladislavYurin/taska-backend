@@ -4,11 +4,13 @@ import lombok.AllArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.MembershipValidationBatch;
 import ru.taska.entity.User;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.security.trust.GrpcMembershipAuthority;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -53,6 +55,29 @@ public class DirectoryMembershipAccess {
                 )))
                 .then();
         });
+    }
+
+    /** BatchValidateMemberships возвращает по одной записи в порядке запроса. */
+    public static MembershipValidationBatch checkedBatch(
+            String tenantId, List<UUID> requested, MembershipValidationBatch batch) {
+        if (!batch.getTenantId().equals(tenantId) || batch.getItemsCount() != requested.size()) {
+            throw invalidDirectoryResponse();
+        }
+        for (int i = 0; i < requested.size(); i++) {
+            var item = batch.getItems(i);
+            String expected = requested.get(i).toString();
+            if (!expected.equals(item.getUserId())) {
+                throw invalidDirectoryResponse();
+            }
+            if (item.getFound()) {
+                var member = item.getMembership();
+                if (!member.getTenantId().equals(tenantId) || !expected.equals(member.getUserId())
+                        || !batch.getTenantMembershipVersion().equals(member.getTenantMembershipVersion())) {
+                    throw invalidDirectoryResponse();
+                }
+            }
+        }
+        return batch;
     }
 
     private static UUID parseResponseUuid(String value) {

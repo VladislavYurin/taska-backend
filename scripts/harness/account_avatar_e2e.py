@@ -1,5 +1,6 @@
 """TAS-366: classic и native с общим Root и собственным версионируемым S3."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
 import secrets
@@ -125,13 +126,17 @@ class AccountAvatarLocal(AccountProfileLocal):
         except (urllib.error.URLError, TimeoutError):
             raise e.Failure('Недоступен собственный endpoint S3') from None
 
-    def upload(self, client, content):
+    def upload_with_ticket(self, client, content):
         ticket = client.expect('POST', self.avatar + '/upload-url', 200,
                                {'fileName': 'owned.png', 'contentType': 'image/png',
                                 'sizeBytes': len(content)}).json()
         e.require(0 < ticket['expiresIn'] <= 300, 'Недопустимый срок PUT')
         self.s3('PUT', ticket['uploadUrl'], (200,), content)
-        return {'objectKey': ticket['objectKey'], 'fileName': 'owned.png', 'contentType': 'image/png'}
+        body = {'objectKey': ticket['objectKey'], 'fileName': 'owned.png', 'contentType': 'image/png'}
+        return body, ticket['uploadUrl']
+
+    def upload(self, client, content):
+        return self.upload_with_ticket(client, content)[0]
 
     def wait_upload_policy(self, client):
         deadline = time.monotonic() + 30
@@ -309,7 +314,7 @@ class AccountAvatarLocal(AccountProfileLocal):
         owner.expect('POST', self.avatar + '/confirm', 400, invalid)
         e.require(owner.expect('GET', self.profile, 200).json()['avatar']['id'] == first['id'],
                   'Невалидный файл заменил текущий аватар')
-        pending = self.upload(other, self.png)
+        pending, put_url = self.upload_with_ticket(other, self.png)
         self.set_upload_flag(actor, False, 2)
         for request in (payload, pending):
             refusal = owner.expect('POST', self.avatar + '/confirm', 403, request).json()
@@ -337,8 +342,22 @@ class AccountAvatarLocal(AccountProfileLocal):
                       'Отказ транзакции потерял предыдущий аватар')
         finally:
             self.sql('auth_db', 'ALTER TABLE taska.user_avatars DROP CONSTRAINT fixture_avatar_fault')
-        second = other.expect('POST', self.avatar + '/confirm', 200, pending).json()
-        e.require(second['id'] != first['id'], 'Действующий intent не заменил аватар')
+        # Повторный PUT в пределах срока ссылки не должен заменить уже проверенную версию.
+        self.s3('PUT', put_url, (200,), bytes(len(self.png)))
+        self.compose('restart', 'auth-service', timeout=90)
+        self.wait_ready('http://' + self.compose('port', 'auth-service', '8080').strip())
+        self.ready_profile(owner)
+        self.wait_upload_policy(owner)
+
+        def recover(client):
+            return client.expect('POST', self.avatar + '/confirm', 200, pending).json()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            second, concurrent = pool.map(recover, (owner, other))
+        e.require(second['id'] == concurrent['id'] == str(pending_id) and second['id'] != first['id'],
+                  'Конкурентное подтверждение изменило результат операции')
+        e.require(self.s3('GET', second['downloadUrl'], (200,)) == self.png,
+                  'После перезапуска опубликована другая версия файла')
         repeated = owner.expect('POST', self.avatar + '/confirm', 200, pending).json()
         e.require(repeated['id'] == second['id'], 'Повтор подтвердил другой объект')
         self.flag(actor, 'FREE_PERSONAL_API_TOKENS', True, 2)
@@ -364,7 +383,7 @@ class AccountAvatarLocal(AccountProfileLocal):
         e.require(quota == self.sql('tenant_db', 'SELECT count(*) FROM taska.quota_reservations'),
                   'Аватар использовал tenant reservation')
         return {'browserUpload': 'PASS', 'crossTenantProfile': 'PASS', 'flagOffAndReplay': 'PASS',
-                'validationAndCopyRecovery': 'PASS',
+                'validationAndCopyRecovery': 'PASS', 'latePutAndConcurrentRestartRecovery': 'PASS',
                 'sessionAndIntentBoundary': 'PASS', 'deleteAndCleanup': 'PASS', 'noTenantQuota': 'PASS',
                 **self.classic_scenarios(global_web), **self.admin_scenarios(actor, global_web, pat)}
 

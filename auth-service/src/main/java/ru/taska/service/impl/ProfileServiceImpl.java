@@ -172,6 +172,7 @@ public class ProfileServiceImpl implements ProfileService {
                                                         .buffer(MEMBERSHIP_BATCH_SIZE)
                                                         .concatMap(uuids ->
                                                                         grpcTenantServiceClient.batchValidateMemberships(tenantId, uuids)
+                                                                                .map(batch -> DirectoryMembershipAccess.checkedBatch(tenantId, uuids, batch))
                                                                                 .switchIfEmpty(Mono.error(new DomainException(
                                                                                         DomainStatus.UNAVAILABLE,
                                                                                         "Tenant service returned no membership batch"
