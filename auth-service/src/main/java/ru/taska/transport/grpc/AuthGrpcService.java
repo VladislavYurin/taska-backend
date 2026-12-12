@@ -25,6 +25,8 @@ public class AuthGrpcService {
     private final AuthService authService;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private ru.taska.security.oauth.AdminGrantAuthority adminGrants;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ru.taska.security.gateway.GatewayCredentialResolver gatewayCredentials;
     private final ru.taska.security.oauth.OAuthTokenService oauthTokens;
 
     public Mono<ru.taska.api.auth.v1.PreviewInvitationResponse> previewInvitation(
@@ -119,6 +121,8 @@ public class AuthGrpcService {
 
     @TrackMetrics(counter = "auth-service_validate-accessToken_grpc_counter", timer = "auth-service_validate-accessToken_grpc_timer")
     public Mono<ValidateAccessTokenResponse> validateAccessToken(Mono<ValidateAccessTokenRequest> request) {
+        // Capture the verified transport identity before Reactor can change threads.
+        String peer = ru.taska.security.tenant.ManagedRpcPeerInterceptor.PEER.get();
         return request.flatMap(req -> {
             var body = req.getBody();
             String token = body.getAccessToken();
@@ -138,10 +142,14 @@ public class AuthGrpcService {
                         if (token.startsWith("tsk_") && !body.getAllowPersonalToken())
                             return Mono.error(new ru.taska.exception.DomainException(ru.taska.exception.DomainStatus.UNAUTHENTICATED,
                                     "This client does not support personal access tokens"));
-                        if (body.getMcpAdminPat() && body.getAllowPersonalToken() &&
-                                token.startsWith("tsk_pat_") && adminGrants != null) {
+                        if (body.getMcpAdminPat() && body.getAllowPersonalToken()
+                                && token.startsWith("tsk_pat_") && (adminGrants != null || gatewayCredentials != null)) {
+                            if (!"mcp-server".equals(peer) || !peer.equals(req.getHeader().getNodeId())
+                                    || adminGrants == null || gatewayCredentials == null)
+                                return Mono.error(new ru.taska.exception.DomainException(
+                                        ru.taska.exception.DomainStatus.UNAUTHENTICATED, "MCP peer required"));
                             return adminGrants.mcpPat(token)
-                                    .switchIfEmpty(Mono.defer(() -> authService.validateAccessToken(token)));
+                                    .switchIfEmpty(Mono.defer(() -> gatewayCredentials.mcpTenantPat(token)));
                         }
                         return authService.validateAccessToken(token);
                     });

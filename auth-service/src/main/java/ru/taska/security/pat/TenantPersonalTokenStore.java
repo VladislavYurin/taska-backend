@@ -367,13 +367,14 @@ public class TenantPersonalTokenStore {
             return Mono.error(failure(DomainStatus.UNAUTHENTICATED, "AUTHENTICATION_REQUIRED"));
           Instant now = now();
           return db.sql(
-                  "SELECT p.id,p.user_id,p.scopes,p.expires_at,p.revoked_at,p.last_used_at,"
+                  "SELECT p.id,p.user_id,p.scopes,LEAST(p.expires_at,g.expires_at) AS expires_at,p.revoked_at,p.last_used_at,"
                       + "g.id AS grant_id,g.kind,g.scope_type,g.tenant_id,g.version,"
                       + "g.expires_at AS grant_expires,g.revoked_at AS grant_revoked,u.status,"
                       + "u.auth_version FROM taska.personal_access_tokens p JOIN"
                       + " taska.integration_grants g ON g.id=p.integration_grant_id AND"
                       + " g.user_id=p.user_id JOIN taska.users u ON u.id=p.user_id WHERE"
-                      + " p.token_hash=:hash")
+                      + " p.token_hash=:hash AND (p.scopes=ARRAY['read']::text[] OR"
+                      + " (g.access_level='MODIFY' AND p.scopes=ARRAY['read','write']::text[]))")
               .bind("hash", DigestUtils.sha256Hex(secret))
               .fetch()
               .one()
