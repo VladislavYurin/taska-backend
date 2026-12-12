@@ -52,7 +52,8 @@ public class OAuthController {
             // The suffix only selects a fixed error page. Database target+binding remain authoritative.
             String cookie = cookie(result.getState(), result.getBrowserToken() + (oauthTarget ? OAUTH_TARGET_SUFFIX : ""), Duration.ofMinutes(10)).toString();
             return redirect(result.getAuthorizationUrl()).header(HttpHeaders.SET_COOKIE, cookie).<Void>build();
-        })).onErrorResume(error -> Mono.just(errorResponse(error, exchange, null, oauthTarget)));
+        })).onErrorResume(error -> !(error instanceof ru.taska.filter.AdmissionRejected),
+                    error -> Mono.just(errorResponse(error, exchange, null, oauthTarget)));
     }
     @GetMapping("/api/v1/auth/oauth/{provider}/callback")
     public Mono<ResponseEntity<Void>> callbackGet(@PathVariable String provider, @RequestParam MultiValueMap<String, String> query, ServerWebExchange exchange) {
@@ -77,7 +78,8 @@ public class OAuthController {
                     var response = redirect(callbackLocation(url, oauthTarget));
                     if (validState(state)) response.header(HttpHeaders.SET_COOKIE, cookie(state, "", Duration.ZERO).toString());
                     return response.<Void>build();
-                })).onErrorResume(error -> Mono.just(errorResponse(error, exchange, state, oauthTarget)));
+                })).onErrorResume(error -> !(error instanceof ru.taska.filter.AdmissionRejected),
+                    error -> Mono.just(errorResponse(error, exchange, state, oauthTarget)));
     }
     @PostMapping("/api/v1/auth/oauth/exchange")
     public Mono<ResponseEntity<OAuthExchangeResponseDto>> exchange(@RequestBody Mono<OAuthExchangeRequestDto> request, ServerWebExchange exchange) {

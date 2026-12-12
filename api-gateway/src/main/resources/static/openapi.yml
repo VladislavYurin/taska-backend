@@ -11,6 +11,10 @@ info:
   version: 1.0.0
   description: |
     Авторитетный контракт API — этот документ /openapi.yml.
+    На любом запросе через GatewayRequestExecutor, в том числе при входе и навигации OAuth,
+    шлюз может отказать до выполнения операции с HTTP 429, code RATE_LIMITED и заголовком
+    Retry-After (целое число секунд). Смена Idempotency-Key не сбрасывает лимит нагрузки.
+    Доменная квота и ограничения конкретных операций учитываются отдельно.
     /v3/api-docs публикует тот же контракт в JSON; совпадение проверяется в CI.
     /v3/api-docs/generated — справочная модель springdoc из Java-аннотаций.
     Включение taska.rpc.context.enabled не меняет code, HTTP-статус и details.reason
