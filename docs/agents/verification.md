@@ -140,6 +140,8 @@ node --test .github/codex/scripts/*.test.js
 PGADMIN_CONTAINER_TEST=1 python3 -m unittest discover -s infra/pgadmin -p 'test_container_startup.py'
 ```
 
+Перед проверкой модуля PR CI запускает `python3 -B scripts/harness/prepare_maven.py`. Команда вызывает `./mvnw --version`. Если загрузчик Wrapper сообщает об ошибке получения архива через wget или curl, выполняются ещё две попытки с задержками 5 и 15 секунд из `ciMavenBootstrap` в manifest. На весь шаг отводится пять минут. Любая другая ошибка останавливает подготовку сразу. Команда `check --module` выполняется один раз. Локальная диагностика `doctor` остаётся без сетевой загрузки.
+
 Также CI проверяет синтаксис Promtail в local/stage через Docker; точный image и mounts брать из workflow. Не объявлять весь CI воспроизведённым после одних Node/Python тестов. Docker images PR собираются по label `docker`; skip этой job не доказывает сборку runtime image.
 
 ## E2E после ревью

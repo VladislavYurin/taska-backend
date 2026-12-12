@@ -80,6 +80,10 @@ jobs:
           java-version: "25"
           cache: maven
 
+      - name: Prepare Maven Wrapper distribution
+        timeout-minutes: 5
+        run: python3 -B scripts/harness/prepare_maven.py
+
       - name: Maven verify and required integration tests
         run: python3 scripts/harness.py check --module ${{ matrix.mod.module }}
 
