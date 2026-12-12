@@ -98,7 +98,7 @@ public final class PaymentSettlement {
         .flatMap(this::afterCommit);
   }
 
-  private Mono<PaymentSettlementResult> afterCommit(PaymentSettlementResult result) {
+  Mono<PaymentSettlementResult> afterCommit(PaymentSettlementResult result) {
     if (!result.getRequiresTenantActivation()) return Mono.just(result);
     UUID tenant = UUID.fromString(result.getTenantId()),
         decision = UUID.fromString(result.getDecisionId());
@@ -153,7 +153,7 @@ public final class PaymentSettlement {
             });
   }
 
-  private Mono<Map<String, Object>> lockSubscription(DatabaseClient db, UUID tenant) {
+  Mono<Map<String, Object>> lockSubscription(DatabaseClient db, UUID tenant) {
     return db.sql("SELECT * FROM taska.subscriptions WHERE tenant_id=:t FOR UPDATE")
         .bind("t", tenant)
         .fetch()
@@ -195,28 +195,7 @@ public final class PaymentSettlement {
         || f.movement() == null
         || f.movement().kind() != Kind.PAYMENT
         || !tenant.equals(f.movement().tenantId())) return Mono.error(invalid());
-    return db.sql(
-"""
-SELECT i.*,i.pricing_snapshot::text pricing_document,billed.plan_code AS invoice_plan_code,
- EXISTS(SELECT 1 FROM taska.change_notices n
-   JOIN taska.catalog_plan_versions announced ON announced.id=n.new_plan_version_id
-   WHERE n.tenant_id=i.tenant_id AND announced.plan_code=billed.plan_code
-     AND selected.plan_code=billed.plan_code AND (
-       (n.state='APPLIED' AND announced.id=selected.id AND billed.version<selected.version
-          AND i.issued_at<=n.effective_at)
-       OR (i.purpose='RENEWAL' AND n.state IN ('NOTICE_CREATED','APPLIED')
-          AND announced.id=billed.id AND billed.version>selected.version
-          AND n.effective_at<=i.period_starts_at))) AS catalog_terms_compatible
-FROM taska.invoices i JOIN taska.catalog_plan_versions billed ON billed.id=i.plan_version_id
-JOIN taska.subscriptions s ON s.tenant_id=i.tenant_id
-JOIN taska.catalog_plan_versions selected ON selected.id=s.selected_plan_version_id
-WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
-""")
-        .bind("t", tenant)
-        .bind("id", f.invoiceId())
-        .fetch()
-        .one()
-        .switchIfEmpty(Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")))
+    return lockInvoice(db, tenant, f.invoiceId())
         .flatMap(
             i -> {
               var m = f.movement();
@@ -253,69 +232,119 @@ WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
                                           return Mono.error(
                                               fail(
                                                   DomainStatus.ABORTED, "FREE_TRANSITION_PENDING"));
-                                        String denial = denial(state, subscription, i, f);
+                                        String denial = denial(state, subscription, i, m, false);
                                         if (denial != null)
                                           return save(db, tenant, c, state, i, fact, null, denial);
                                         if (subscription.get("active_plan_change_id") != null
                                             && !"PLAN_CHANGE".equals(i.get("purpose")))
                                           return Mono.error(
                                               fail(DomainStatus.ABORTED, "PLAN_SELECTION_PENDING"));
-                                        return coverage(db, tenant, subscription, i, fact)
-                                            .flatMap(
-                                                coverage ->
-                                                    ledger
-                                                        .matchConfirmed(
-                                                            db, tenant, fact.id(), f.invoiceId())
-                                                        .flatMap(
-                                                            match ->
-                                                                ledger.allocateConfirmed(
-                                                                    db, tenant, match))
-                                                        .then(
-                                                            db.sql(
-                                                                    "UPDATE taska.invoices SET"
-                                                                        + " state='PAID' WHERE"
-                                                                        + " tenant_id=:t AND id=:id"
-                                                                        + " AND state IN"
-                                                                        + " ('OPEN','PARTIALLY_PAID')")
-                                                                .bind("t", tenant)
-                                                                .bind("id", f.invoiceId())
-                                                                .fetch()
-                                                                .rowsUpdated())
-                                                        .flatMap(
-                                                            n ->
-                                                                n == 1
-                                                                    ? subscriptions.grantConfirmed(
-                                                                        db, tenant, coverage)
-                                                                    : Mono.error(
-                                                                        fail(
-                                                                            DomainStatus.ABORTED,
-                                                                            "INVOICE_CHANGED")))
-                                                        .then(
-                                                            save(
-                                                                db,
-                                                                tenant,
-                                                                c,
-                                                                state,
-                                                                i,
-                                                                fact,
-                                                                coverage,
-                                                                "FULL_TIMELY_VERIFIED")));
+                                        return applyCoverage(
+                                            db,
+                                            tenant,
+                                            c,
+                                            state,
+                                            subscription,
+                                            i,
+                                            fact,
+                                            "FULL_TIMELY_VERIFIED");
                                       })));
             });
+  }
+
+  Mono<Map<String, Object>> lockInvoice(DatabaseClient db, UUID tenant, UUID invoice) {
+    return db.sql(
+"""
+SELECT i.*,i.pricing_snapshot::text pricing_document,billed.plan_code AS invoice_plan_code,
+ EXISTS(SELECT 1 FROM taska.change_notices n
+   JOIN taska.catalog_plan_versions announced ON announced.id=n.new_plan_version_id
+   WHERE n.tenant_id=i.tenant_id AND announced.plan_code=billed.plan_code
+     AND selected.plan_code=billed.plan_code AND (
+       (n.state='APPLIED' AND announced.id=selected.id AND billed.version<selected.version
+          AND i.issued_at<=n.effective_at)
+       OR (i.purpose='RENEWAL' AND n.state IN ('NOTICE_CREATED','APPLIED')
+          AND announced.id=billed.id AND billed.version>selected.version
+          AND n.effective_at<=i.period_starts_at))) AS catalog_terms_compatible
+FROM taska.invoices i JOIN taska.catalog_plan_versions billed ON billed.id=i.plan_version_id
+JOIN taska.subscriptions s ON s.tenant_id=i.tenant_id
+JOIN taska.catalog_plan_versions selected ON selected.id=s.selected_plan_version_id
+WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
+""")
+        .bind("t", tenant)
+        .bind("id", invoice)
+        .fetch()
+        .one()
+        .switchIfEmpty(Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));
+  }
+
+  Mono<PaymentSettlementResult> applyReviewed(
+      DatabaseClient db,
+      UUID tenant,
+      VerifiedTenantContext c,
+      TenantPaymentState state,
+      Map<String, Object> subscription,
+      Map<String, Object> i,
+      FinancialLedger.Fact fact) {
+    var m = fact.movement();
+    if (!m.source().method().name().equals(i.get("method"))
+        || !m.currency().name().equals(i.get("currency")))
+      return Mono.error(fail(DomainStatus.FAILED_PRECONDITION, "PAYMENT_BINDING_MISMATCH"));
+    if ("PREPARED".equals(subscription.get("change_state"))
+        || (subscription.get("active_plan_change_id") != null
+            && !"PLAN_CHANGE".equals(i.get("purpose"))))
+      return Mono.error(fail(DomainStatus.ABORTED, "PLAN_SELECTION_PENDING"));
+    var denial = denial(state, subscription, i, m, true);
+    if (denial != null) return Mono.error(fail(DomainStatus.FAILED_PRECONDITION, denial));
+    return applyCoverage(db, tenant, c, state, subscription, i, fact, "CASE_VERIFIED");
+  }
+
+  private Mono<PaymentSettlementResult> applyCoverage(
+      DatabaseClient db,
+      UUID tenant,
+      VerifiedTenantContext c,
+      TenantPaymentState state,
+      Map<String, Object> subscription,
+      Map<String, Object> i,
+      FinancialLedger.Fact fact,
+      String reason) {
+    return coverage(db, tenant, subscription, i, fact)
+        .flatMap(
+            coverage ->
+                ledger
+                    .matchConfirmed(db, tenant, fact.id(), (UUID) i.get("id"))
+                    .flatMap(match -> ledger.allocateConfirmed(db, tenant, match))
+                    .then(
+                        db.sql(
+                                "UPDATE taska.invoices SET"
+                                    + " state='PAID' WHERE"
+                                    + " tenant_id=:t AND id=:id"
+                                    + " AND state IN"
+                                    + " ('OPEN','PARTIALLY_PAID')")
+                            .bind("t", tenant)
+                            .bind("id", i.get("id"))
+                            .fetch()
+                            .rowsUpdated())
+                    .flatMap(
+                        n ->
+                            n == 1
+                                ? subscriptions.grantConfirmed(db, tenant, coverage)
+                                : Mono.error(fail(DomainStatus.ABORTED, "INVOICE_CHANGED")))
+                    .then(save(db, tenant, c, state, i, fact, coverage, reason)));
   }
 
   private String denial(
       TenantPaymentState state,
       Map<String, Object> s,
       Map<String, Object> i,
-      VerifiedPaymentFact f) {
-    var m = f.movement();
+      FinancialLedgerDependencies.Movement m,
+      boolean reviewed) {
     Instant now = clock.instant();
     if (m.confirmedAt() == null
         || m.confirmedAt().isAfter(now)
         || m.observedAt() == null
         || m.observedAt().isAfter(now)) throw invalid();
-    if (m.amountMinor() != ((Number) i.get("total_minor")).longValue())
+    long total = ((Number) i.get("total_minor")).longValue();
+    if (m.amountMinor() < total || (!reviewed && m.amountMinor() != total))
       return "FULL_PAYMENT_REQUIRED";
     if (!Set.of("OPEN", "PARTIALLY_PAID").contains(i.get("state"))) return "INVOICE_ALREADY_CLOSED";
     if (m.occurrence().precision() != Precision.EXACT) return "PRECISE_PAYMENT_TIME_REQUIRED";
@@ -425,7 +454,7 @@ WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
   private Mono<PaymentSettlementResult> existing(DatabaseClient db, UUID tenant, UUID fact) {
     return db.sql(
             "SELECT response FROM taska.payment_settlements WHERE tenant_id=:t AND"
-                + " financial_fact_id=:fact")
+                + " financial_fact_id=:fact ORDER BY outcome DESC LIMIT 1")
         .bind("t", tenant)
         .bind("fact", fact)
         .map((r, m) -> parse(r.get("response", String.class)))
@@ -574,7 +603,7 @@ WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
     return at.atOffset(ZoneOffset.UTC);
   }
 
-  private static PaymentSettlementResult parse(String encoded) {
+  static PaymentSettlementResult parse(String encoded) {
     try {
       return PaymentSettlementResult.parseFrom(Base64.getDecoder().decode(encoded));
     } catch (com.google.protobuf.InvalidProtocolBufferException e) {

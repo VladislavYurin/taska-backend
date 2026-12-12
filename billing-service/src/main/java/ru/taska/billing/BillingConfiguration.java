@@ -485,6 +485,23 @@ public class BillingConfiguration {
   }
 
   @Bean
+  SettlementCases settlementCases(
+      SubscriptionStore subscriptions,
+      PaymentSettlement settlement,
+      FinancialLedger ledger,
+      PaymentSettlementDependencies.TenantAuthority tenants,
+      @Value("${BILLING_WIRE_RETURN_CALENDAR:}") String calendar,
+      @Value("${BILLING_WIRE_RETURN_CALENDAR_SHA256:}") String digest) {
+    return new SettlementCases(
+        subscriptions,
+        settlement,
+        ledger,
+        tenants,
+        new WireReturnCalendar(calendar, digest),
+        Clock.systemUTC());
+  }
+
+  @Bean
   @GlobalServerInterceptor
   ServerInterceptor registrySecurity(
       ObjectProvider<RpcContextSecurity> provider,
@@ -526,6 +543,14 @@ public class BillingConfiguration {
                   new RpcContextSecurity.Policy(true, true)),
               Map.entry(
                   ru.taska.api.b2b.v1.ProviderInboxServiceGrpc.getProcessProviderWebhookMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.SettlementCasesServiceGrpc.getListSettlementCasesMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.SettlementCasesServiceGrpc.getManageSettlementCaseMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
               Map.entry(
