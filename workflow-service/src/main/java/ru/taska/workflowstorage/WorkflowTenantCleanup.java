@@ -11,7 +11,7 @@ import ru.taska.security.tenant.TenantCleanupOwner;
 
 @GrpcService
 @org.springframework.context.annotation.Profile("tenant-storage")
-public final class WorkflowTenantCleanup extends TenantCleanupOwner {
+public class WorkflowTenantCleanup extends TenantCleanupOwner {
   private final TenantTransactionExecutor tx;
 
   public WorkflowTenantCleanup(
