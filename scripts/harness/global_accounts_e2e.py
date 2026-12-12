@@ -16,7 +16,12 @@ class GlobalAccountsLocal(TenantRenameLocal):
         self.refresh()
 
     def scenarios(self):
-        actor = self.user('admin@harness.invalid', 'GLOBAL_ADMIN')
+        # UserInitializer creates an administrator in this disposable database.
+        # A second one would make self-demotion a valid operation.
+        seeded = self.sql('auth_db', "SELECT id FROM taska.users WHERE status='ACTIVE' "
+                          "AND global_role='GLOBAL_ADMIN' AND account_deleted_at IS NULL").strip().splitlines()
+        e.require(len(seeded) <= 1, 'Expected one isolated bootstrap administrator at most')
+        actor = seeded[0] if seeded else self.user('admin@harness.invalid', 'GLOBAL_ADMIN')
         target = self.user('user@harness.invalid')
         self.sql('auth_db', "UPDATE taska.users SET email_verified_at=now() WHERE id IN ('%s','%s')"
                  % (actor, target))
