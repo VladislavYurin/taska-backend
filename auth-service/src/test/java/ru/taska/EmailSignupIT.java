@@ -19,10 +19,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.Membership;
-import ru.taska.api.b2b.v1.MembershipSnapshot;
-import ru.taska.api.b2b.v1.MembershipValidation;
-import ru.taska.api.b2b.v1.MembershipValidationBatch;
+import ru.taska.util.DirectoryFixturesTest;
 import ru.taska.security.trust.GrpcTenantServiceClient;
 import ru.taska.security.tenant.VerifiedTenantContext;
 import static org.mockito.Mockito.*;
@@ -64,12 +61,9 @@ class EmailSignupIT extends AbstractIT {
         when(context.scopes()).thenReturn(java.util.Set.of("read"));
         when(membership.check(argThat(u -> u != null && admin.getId().equals(u.getId())), eq(tenant)))
                 .thenReturn(Mono.empty());
-        var member = MembershipSnapshot.newBuilder().setTenantId(tenant)
-                .setUserId(user.getId().toString()).setState(Membership.StateValue.STATE_ACTIVE);
-        when(tenantClient.batchValidateMemberships(tenant, List.of(user.getId())))
-                .thenReturn(Mono.just(MembershipValidationBatch.newBuilder().setTenantId(tenant)
-                        .addItems(MembershipValidation.newBuilder().setFound(true)
-                                .setUserId(user.getId().toString()).setMembership(member)).build()));
+        var ids = List.of(user.getId());
+        when(tenantClient.batchValidateMemberships(tenant, ids))
+                .thenReturn(Mono.just(DirectoryFixturesTest.allowed(UUID.fromString(tenant), ids)));
         var verified = reactor.util.context.Context.of(VerifiedTenantContext.class, context);
         var details = profiles.getUserDetailsByIds(List.of(user.getId())).contextWrite(verified);
         assertThat(details.collectList().block(WAIT)).isEmpty();
