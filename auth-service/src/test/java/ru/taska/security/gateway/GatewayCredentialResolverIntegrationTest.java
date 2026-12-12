@@ -297,7 +297,14 @@ class GatewayCredentialResolverIntegrationTest {
     assertEquals(List.of("read"), deletionStatus.getScopesList());
     assertEquals(AdminGrant.LevelValue.LEVEL_READ, deletionStatus.getAdministrativeLevel());
 
-    for (String action : List.of("renameTenant", "deleteProject", "transferTenantOwnership")) {
+    for (String action : List.of("getTenantExport", "downloadTenantExport")) {
+      var scoped = resolver.resolve(token, b.toString(), action).block(WAIT).getBinding();
+      assertEquals(b.toString(), scoped.getTenantId());
+      assertEquals(List.of("read"), scoped.getScopesList());
+      assertEquals(AdminGrant.LevelValue.LEVEL_READ, scoped.getAdministrativeLevel());
+    }
+
+    for (String action : List.of("renameTenant", "deleteProject", "transferTenantOwnership", "createTenantExport")) {
       var mutation = resolver.resolve(token, b.toString(), action).block(WAIT).getBinding();
       assertEquals(b.toString(), mutation.getTenantId(), action);
       assertEquals(List.of("read", "write"), mutation.getScopesList(), action);
@@ -333,6 +340,10 @@ class GatewayCredentialResolverIntegrationTest {
         denied(resolver.resolve(withoutSelection, a.toString(), "getTenant"));
     assertEquals(DomainStatus.PERMISSION_DENIED, missingScope.getStatus());
     assertEquals("SCOPE_DENIED", missingScope.getMessage());
+    for (String action : List.of("getTenantExport", "downloadTenantExport", "createTenantExport")) {
+      var rejected = denied(resolver.resolve(issuer.issue(sessionA), b.toString(), action));
+      assertEquals("TENANT_MISMATCH", rejected.getMessage());
+    }
     var mismatch =
         denied(resolver.resolve(issuer.issue(sessionA), b.toString(), "getTenant"));
     assertEquals(DomainStatus.PERMISSION_DENIED, mismatch.getStatus());

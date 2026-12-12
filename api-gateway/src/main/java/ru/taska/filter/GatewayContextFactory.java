@@ -259,7 +259,7 @@ public class GatewayContextFactory {
                         && !binding
                             .getScopesList()
                             .contains(
-                                java.util.Set.of("getTenant", "getProjectDeletion")
+                                java.util.Set.of("getTenant", "getProjectDeletion", "getTenantExport", "downloadTenantExport")
                                         .contains(target.action())
                                     ? "read"
                                     : "write")) return Mono.error(denied("SCOPE_DENIED"));
