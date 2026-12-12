@@ -3,7 +3,11 @@ package ru.taska.security.recovery;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.grpc.server.service.GrpcService;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.PreparePrivateDeliveryRequest;
+import ru.taska.api.b2b.v1.PreparedPrivateDelivery;
+import ru.taska.api.b2b.v1.PrivateDeliveryPurpose;
+import ru.taska.api.b2b.v1.ReactorPrivateDeliverySourceServiceGrpc;
+import ru.taska.security.session.AdminMfaDeliverySource;
 import ru.taska.security.tenant.RpcContextBridge;
 
 @GrpcService
@@ -14,31 +18,37 @@ public class RecoveryPrivateSourceRpc
   private final ru.taska.security.account.EmailChangeStore email;
 
   private final ru.taska.security.account.AccountDeletionStore deletion;
+  private final AdminMfaDeliverySource adminMfa;
 
   @org.springframework.beans.factory.annotation.Autowired
   public RecoveryPrivateSourceRpc(
       PasswordRecoveryStore store,
       ru.taska.security.account.EmailChangeStore email,
-      ru.taska.security.account.AccountDeletionStore deletion) {
+      ru.taska.security.account.AccountDeletionStore deletion,
+      AdminMfaDeliverySource adminMfa) {
     this.store = store;
     this.email = email;
     this.deletion = deletion;
+    this.adminMfa = adminMfa;
   }
 
   public RecoveryPrivateSourceRpc(PasswordRecoveryStore store) {
-    this(store, null, null);
+    this(store, null, null, null);
   }
 
   public RecoveryPrivateSourceRpc(
       PasswordRecoveryStore store, ru.taska.security.account.EmailChangeStore email) {
-    this(store, email, null);
+    this(store, email, null, null);
   }
 
   private Mono<PreparedPrivateDelivery> prepareSource(PreparePrivateDeliveryRequest q) {
+    if (adminMfa != null && q.getPurpose() == PrivateDeliveryPurpose.ADMIN_LOGIN)
+      return adminMfa.prepare(q);
     if (deletion != null && q.getPurpose() == PrivateDeliveryPurpose.DELETE_ACCOUNT)
       return deletion.prepare(q);
     return email != null
-            && (q.getPurpose() == PrivateDeliveryPurpose.CHANGE_EMAIL
+            && (q.getPurpose() == PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT
+                || q.getPurpose() == PrivateDeliveryPurpose.CHANGE_EMAIL
                 || q.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)
         ? email.prepare(q)
         : store.prepare(q);

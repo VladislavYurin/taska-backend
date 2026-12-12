@@ -147,12 +147,15 @@ class ReadToolsTest {
     var legacy = content(call("list_worklogs", arguments("list_worklogs"))).path("data");
     assertThat(legacy.path("items").get(0).has("version")).isFalse();
     assertThat(legacy.has("maxFutureDays")).isFalse();
+    assertThat(legacy.has("latestWorkDate")).isFalse();
     var page = (ObjectNode) responses.get(path);
     page.put("maxFutureDays", 3);
+    page.put("latestWorkDate", "2026-12-12");
     ((ObjectNode) page.path("items").get(0)).put("version", 4);
 
     var current = content(call("list_worklogs", arguments("list_worklogs"))).path("data");
     assertThat(current.path("maxFutureDays").asInt()).isEqualTo(3);
+    assertThat(current.path("latestWorkDate").asText()).isEqualTo("2026-12-12");
     assertThat(current.path("items").get(0).path("version").asInt()).isEqualTo(4);
   }
 

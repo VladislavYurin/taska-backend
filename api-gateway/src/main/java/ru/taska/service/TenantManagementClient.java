@@ -47,10 +47,15 @@ import ru.taska.api.b2b.v1.InvitationPage;
 import ru.taska.api.b2b.v1.LeaveTenantRpcRequest;
 import ru.taska.api.b2b.v1.ListBillingPlansRpcRequest;
 import ru.taska.api.b2b.v1.ListTenantInvitationsRpcRequest;
+import ru.taska.api.b2b.v1.LoginResult;
 import ru.taska.api.b2b.v1.Membership;
+import ru.taska.api.b2b.v1.MfaChallenge;
+import ru.taska.api.b2b.v1.MfaVerifyRequest;
 import ru.taska.api.b2b.v1.MutationOptions;
+import ru.taska.api.b2b.v1.MutateTenantInvitationRpcRequest;
 import ru.taska.api.b2b.v1.Operation;
 import ru.taska.api.b2b.v1.PageRequest;
+import ru.taska.api.b2b.v1.PasswordLoginRequest;
 import ru.taska.api.b2b.v1.PlanVersionPage;
 import ru.taska.api.b2b.v1.ProjectQuotaReadServiceGrpc;
 import ru.taska.api.b2b.v1.QuotaSnapshot;
@@ -64,15 +69,18 @@ import ru.taska.api.b2b.v1.RefreshSessionRequest;
 import ru.taska.api.b2b.v1.RefreshWebSessionRpcRequest;
 import ru.taska.api.b2b.v1.RemoveTenantMemberRpcRequest;
 import ru.taska.api.b2b.v1.RequestContext;
+import ru.taska.api.b2b.v1.ResendAdminMfaRpcRequest;
 import ru.taska.api.b2b.v1.ResendEmailChangeRequest;
 import ru.taska.api.b2b.v1.RevokeTenantSessionRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberRoleRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberStateRpcRequest;
 import ru.taska.api.b2b.v1.StartEmailChangeRequest;
+import ru.taska.api.b2b.v1.StartWebSessionRpcRequest;
 import ru.taska.api.b2b.v1.Subscription;
 import ru.taska.api.b2b.v1.Tenant;
 import ru.taska.api.b2b.v1.TenantSelectionRequest;
 import ru.taska.api.b2b.v1.TenantServiceGrpc;
+import ru.taska.api.b2b.v1.VerifyAdminMfaRpcRequest;
 import ru.taska.config.props.GrpcClientProperties;
 import ru.taska.domain.GatewayContext;
 import ru.taska.security.tenant.ManagedRpcTrust;
@@ -289,6 +297,30 @@ public class TenantManagementClient implements AutoCloseable {
         .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
   }
 
+  public Mono<LoginResult> startWebSession(String email, String password, MutationOptions mutation) {
+    return Mono.defer(() -> {
+      guard();
+      return sessions().startWebSession(StartWebSessionRpcRequest.newBuilder().setMutation(mutation)
+          .setPayload(PasswordLoginRequest.newBuilder().setEmail(email).setPassword(password)).build());
+    }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+  }
+
+  public Mono<AccessSession> verifyAdminMfa(UUID challenge, String code, MutationOptions mutation) {
+    return Mono.defer(() -> {
+      guard();
+      return sessions().verifyAdminMfa(VerifyAdminMfaRpcRequest.newBuilder().setMutation(mutation)
+          .setChallengeId(challenge.toString()).setPayload(MfaVerifyRequest.newBuilder().setCode(code)).build());
+    }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+  }
+
+  public Mono<MfaChallenge> resendAdminMfa(UUID challenge, MutationOptions mutation) {
+    return Mono.defer(() -> {
+      guard();
+      return sessions().resendAdminMfa(ResendAdminMfaRpcRequest.newBuilder()
+          .setChallengeId(challenge.toString()).setMutation(mutation).build());
+    }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
+  }
+
   public Mono<CreateTenantResponse> createTenant(
       String name, UUID plan, MutationOptions mutation, GatewayContext c) {
     return Mono.defer(
@@ -383,6 +415,32 @@ public class TenantManagementClient implements AutoCloseable {
           ctx -> CreateTenantInvitationRpcRequest.newBuilder().setContext(ctx)
               .setTenantId(id.toString()).setPayload(body).setMutation(mutation).build(),
           (q, auth) -> tenants(auth).createTenantInvitation(q));
+    });
+  }
+
+  public Mono<Invitation> resendInvitation(
+      UUID id, UUID invitation, MutationOptions mutation, GatewayContext context) {
+    return mutateInvitation(id, invitation, mutation, context, "resendTenantInvitation",
+        TenantServiceGrpc.getResendTenantInvitationMethod().getFullMethodName(),
+        (request, auth) -> tenants(auth).resendTenantInvitation(request));
+  }
+
+  public Mono<Invitation> revokeInvitation(
+      UUID id, UUID invitation, MutationOptions mutation, GatewayContext context) {
+    return mutateInvitation(id, invitation, mutation, context, "revokeTenantInvitation",
+        TenantServiceGrpc.getRevokeTenantInvitationMethod().getFullMethodName(),
+        (request, auth) -> tenants(auth).revokeTenantInvitation(request));
+  }
+
+  private Mono<Invitation> mutateInvitation(UUID id, UUID invitation, MutationOptions mutation,
+      GatewayContext context, String action, String rpc,
+      BiFunction<MutateTenantInvitationRpcRequest, ClientInterceptor, Mono<Invitation>> invoke) {
+    return Mono.defer(() -> {
+      tenant(context, id, false);
+      return call(context, "tenant-service", action, rpc, scopes(context, true, ""), true, true,
+          claims -> MutateTenantInvitationRpcRequest.newBuilder().setContext(claims)
+              .setTenantId(id.toString()).setInvitationId(invitation.toString()).setMutation(mutation)
+              .build(), invoke);
     });
   }
 

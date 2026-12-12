@@ -1,0 +1,27 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+import "v1/tenant-registry.proto";
+import "v1/account-email-change.proto";
+import "google/protobuf/empty.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+// Operator backend adapter only; never exposed through public REST/MCP.
+message StartAdminEmailRequest {
+ RequestContext context = 100;
+ string user_id = 1;
+ string new_email = 2;
+ string reason = 3; // case/reference after out-of-band identity verification; no secrets
+ MutationOptions mutation = 4;
+}
+message ConfirmAdminEmailRequest {
+ RequestContext context = 100;
+ string user_id = 1;
+ string challenge_id = 2;
+ string code = 3;
+ MutationOptions mutation = 4;
+}
+service AdminEmailEnrollmentService {
+ rpc Start(StartAdminEmailRequest) returns (EmailChangeChallenge);
+ rpc Confirm(ConfirmAdminEmailRequest) returns (google.protobuf.Empty);
+}

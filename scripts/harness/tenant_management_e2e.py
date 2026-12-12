@@ -45,7 +45,7 @@ class TenantManagementLocal(ProjectDeletionLocal):
                     # Restarting reuses the failed network endpoint. Recreate only this owned
                     # container and restore its read-only trust files before the next attempt.
                     self.compose('rm', '--stop', '--force', name, timeout=60)
-                    self.compose('create', '--no-deps', name, timeout=180)
+                    self.compose('create', name, timeout=180)
                     self.compose('cp', str(self.material / 'trust-install'), name + ':/run/trust')
 
     def configure_service(self, name, env, props):

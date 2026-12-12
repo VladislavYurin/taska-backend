@@ -3,6 +3,7 @@ package ru.taska.service;
 import reactor.core.publisher.Mono;
 import ru.taska.api.common.v1.UserContext;
 import ru.taska.dto.AuthResponseDto;
+import ru.taska.entity.User;
 
 /**
  * Сервис аутентификации и управления сессиями.
@@ -23,6 +24,9 @@ public interface AuthService {
 
     /** Private OAuth login: applies existing lock/password policy without creating a JWT/refresh session. */
     Mono<UserContext> authenticateOAuthCredentials(String email, String password);
+
+    /** Проверяет первый фактор и возвращает версию аккаунта, использованную при проверке. */
+    Mono<User> authenticateWebCredentials(String email, String password);
 
     /**
      * Обновляет пару токенов с использованием валидного refresh-токена.

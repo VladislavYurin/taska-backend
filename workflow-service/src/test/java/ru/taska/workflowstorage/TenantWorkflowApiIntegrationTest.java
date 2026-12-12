@@ -32,7 +32,7 @@ class TenantWorkflowApiIntegrationTest extends TenantWorkflowFixture {
   void prepareApi() {
     facts = mock(TenantDecisionFacts.class);
     access = mock(WorkflowProjectAccess.class);
-    when(facts.current(anyString()))
+    when(facts.currentAdministrative(anyString()))
         .thenAnswer(
             call ->
                 VerifiedTenantContext.current()

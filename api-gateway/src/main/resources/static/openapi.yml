@@ -3,7 +3,6 @@ info:
   x-tas-536-scope:
     readyOperations: 15
     deferred:
-      startWebSession: TAS-328
       invitationsAcceptAndPreview: TAS-336
       invitationsResendAndRevoke: TAS-339
     subsequentOperations:
@@ -595,7 +594,7 @@ paths:
         - name: tenantId
           in: query
           required: false
-          description: Отозвать только подключение этой компании. В доверенном режиме требуется сессия той же компании.
+          description: Отозвать только своё подключение этой компании из любой действующей веб-сессии. Членство в компании подключения не требуется.
           schema: {type: string, format: uuid}
       responses:
         '204':
@@ -1369,11 +1368,11 @@ paths:
     post:
       operationId: exchangeOAuth
       tags: [oauth]
-      summary: Exchange a one-time code for a session or a name-confirmation step
+      summary: Обмен одноразового OAuth-кода на результат входа
       description: >-
-        A syntactically valid, live code is atomically consumed before provider availability and account checks.
-        Therefore 403 and 503 after claim consume the code. Invalid, expired or already consumed codes give 401.
-        A rejected IP quota (429) does not claim it. Codes issued for target=oauth are rejected with401 STATE_INVALID without consumption; only the private browser-bound ClaimSignIn RPC can redeem them.
+        Действующий одноразовый код атомарно погашается до проверки провайдера и аккаунта.
+        При исчерпании IP-квоты код сохраняется. Коды для target=oauth возвращают STATE_INVALID без погашения.
+        Их принимает только приватный ClaimSignIn RPC с проверкой привязки к браузеру.
       requestBody:
         required: true
         content:
@@ -1381,7 +1380,9 @@ paths:
             schema: {$ref: '#/components/schemas/OAuthExchangeRequestDto'}
       responses:
         '200':
-          description: SIGNED_IN or SIGNUP_REQUIRED with a one-time 15-minute signupToken
+          description: >-
+            SIGNED_IN возвращает сессию, SIGNUP_REQUIRED — одноразовый signupToken на 15 минут.
+            MFA_REQUIRED возвращает mfaChallenge без сессии. Для завершения входа нужно подтвердить код из письма.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OAuthExchangeResponseDto'}
@@ -1391,7 +1392,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '403':
-          description: PERMISSION_DENIED with details.reason ACCOUNT_BLOCKED, ACCOUNT_LOCKED (also details.lockedUntil as UTC date-time), or SIGNUP_DISABLED
+          description: PERMISSION_DENIED с details.reason ACCOUNT_BLOCKED, ACCOUNT_LOCKED (с details.lockedUntil), SIGNUP_DISABLED.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
@@ -1401,7 +1402,9 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '429':
-          description: RESOURCE_EXHAUSTED with details.retryAfterSeconds (string); the one-time code/signupToken is not consumed
+          description: >-
+            RESOURCE_EXHAUSTED при исчерпании IP-квоты или при ограничении частоты MFA.
+            При MFA_RETRY_LATER OAuth-код уже погашен.
           headers:
             Retry-After: {schema: {type: string, pattern: '^[1-9][0-9]*$'}, description: Seconds until the next attempt}
           content:
@@ -3102,7 +3105,7 @@ paths:
     post:
       x-pat-scope: write
       summary: Добавление worklog к задаче
-      description: Дата после текущей даты плюс maxFutureDays отклоняется с details.code INVALID_WORK_DATE. Лимит доступен в ответе списка журнала.
+      description: Дата после latestWorkDate из списка записей отклоняется с details.code INVALID_WORK_DATE. Лимит доступен в ответе списка журнала.
       operationId: addIssueWorklog
       tags:
         - worklogs
@@ -3158,7 +3161,7 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление worklog
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Дата после текущей даты плюс maxFutureDays отклоняется с details.code INVALID_WORK_DATE.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Дата после latestWorkDate из списка записей отклоняется с details.code INVALID_WORK_DATE.
       operationId: updateIssueWorklog
       tags:
         - worklogs
@@ -6017,6 +6020,44 @@ paths:
         '503': {$ref: '#/components/responses/ErrorResponse'}
         default: {$ref: '#/components/responses/ErrorResponse'}
 
+  /api/v1/admin/tenants:
+    get:
+      operationId: listAdministrativeTenants
+      tags: [tenant]
+      summary: List companies for the current global administrator
+      description: >-
+        Current GLOBAL_ADMIN with completed email MFA and WEB_GLOBAL session only.
+        Reads company metadata without membership. No caller membership is fabricated.
+        Keyset order (createdAt,id), excludes DELETED. Every successful page is audited.
+      x-pat-scope: session
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema: {type: string, minLength: 1, maxLength: 2048}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Current active memberships, with no shared cache.
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantPageDto'
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+        default: {$ref: '#/components/responses/ErrorResponse'}
+
   /api/v1/tenants/{tenantId}/pause:
     put:
       operationId: pauseTenant
@@ -6349,6 +6390,104 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
+  /api/v1/tenant-invitations/preview:
+    post:
+      operationId: previewTenantInvitation
+      summary: Предварительный просмотр приглашения в компанию
+      description: Ключ запроса сохранён в контракте для клиентов. Предпросмотр не создаёт квитанцию и не расходует приглашение.
+      tags:
+      - tenant-invitations
+      x-policy: INVITATION_BEARER_LIMITED
+      x-implementation-tas:
+      - TAS-336
+      responses:
+        '200':
+          description: Предпросмотр действующего приглашения
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationPreview'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationTokenRequest'
+  /api/v1/tenant-invitations/accept:
+    post:
+      operationId: acceptTenantInvitation
+      x-pat-scope: session
+      summary: Принять приглашение в компанию
+      tags:
+      - tenant-invitations
+      x-policy: VERIFIED_INVITEE
+      description: >-
+        Требуется глобальная или tenant web-сессия с тем же email либо регистрация по ссылке.
+        Если аккаунт получателя уже активен к моменту регистрации, ответ 401 AUTHENTICATION_REQUIRED
+        означает, что нужно войти в этот аккаунт и повторить приём приглашения.
+        Принятие возвращает существующее членство, если оно уже есть, и освобождает лишний резерв.
+        Повтор тем же получателем допустим с новым ключом. После 503 повторите исходный запрос.
+      x-implementation-tas:
+      - TAS-336
+      responses:
+        '200':
+          description: Подтверждённое членство и результат выдачи проектных ролей
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationAcceptance'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - {}
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptInvitationRequest'
   /api/v1/tenants/{tenantId}/invitations:
     get:
       operationId: listTenantInvitations
@@ -6458,6 +6597,123 @@ paths:
             schema:
               $ref: '#/components/schemas/TenantCreateInvitationRequestDto'
 
+  /api/v1/tenants/{tenantId}/invitations/{invitationId}/resend:
+    post:
+      operationId: resendTenantInvitation
+      summary: Повторно отправить приглашение в компанию
+      description: Новый токен заменяет прежний и не меняет срок действия или резерв. При 429 повторите запрос после Retry-After.
+      tags:
+      - tenant-invitations
+      x-pat-scope: write
+      x-policy: TENANT_ADMIN_OR_ADMIN_WRITE
+      x-implementation-tas:
+      - TAS-339
+      responses:
+        '200':
+          description: Обновлённое приглашение
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantInvitationDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          description: Повторная отправка пока недоступна.
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: invitationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+  /api/v1/tenants/{tenantId}/invitations/{invitationId}:
+    delete:
+      operationId: revokeTenantInvitation
+      summary: Отозвать приглашение в компанию
+      description: Для ожидающего приглашения освобождается резерв. Нужна актуальная версия в If-Match.
+      tags:
+      - tenant-invitations
+      x-pat-scope: write
+      x-policy: TENANT_ADMIN_OR_ADMIN_WRITE
+      x-implementation-tas:
+      - TAS-339
+      responses:
+        '204':
+          description: Отзыв выполнен
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: invitationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      - name: If-Match
+        in: header
+        required: true
+        schema: {type: string}
   /api/v1/tenants/{tenantId}/projects/{projectId}/deletion:
     post:
       tags: [Project Deletion]
@@ -6547,6 +6803,159 @@ paths:
       description: Операции компании и PROJECT_DELETE. WEB_GLOBAL читает собственную
         операцию создания; чтение удаления проекта сохраняет actor/admin authority.
         Ошибка зависимости не маскируется поиском у другого владельца.
+
+  "/api/v1/auth/web-sessions":
+    post:
+      operationId: startWebSession
+      summary: Начать глобальную веб-сессию
+      description: >-
+        Повторный вход администратора с любым Idempotency-Key возвращает действующий запрос подтверждения
+        для тех же версий аккаунта и адреса и не сбрасывает лимит проверок кода.
+        Если поколение аутентификации изменилось после проверки пароля, 401 с details.code
+        AUTHENTICATION_REQUIRED означает, что вход нужно начать заново.
+      tags:
+      - Tenant Management
+      x-policy: PUBLIC_AUTH
+      x-implementation-tas:
+      - TAS-328
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResultDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordLoginRequestDto'
+
+  "/api/v1/auth/mfa/challenges/{challengeId}/verify":
+    post:
+      operationId: verifyAdminMfa
+      summary: Подтвердить код входа администратора
+      description: После успешной проверки код погашается. Повтор запроса, включая тот же Idempotency-Key, возвращает 401.
+      tags:
+      - Tenant Management
+      x-policy: MFA_CHALLENGE
+      x-implementation-tas:
+      - TAS-328
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessSessionDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security: []
+      parameters:
+      - name: challengeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfaVerifyRequestDto'
+
+  "/api/v1/auth/mfa/challenges/{challengeId}/resend":
+    post:
+      operationId: resendAdminMfa
+      summary: Повторно отправить код входа администратора
+      tags:
+      - Tenant Management
+      x-policy: MFA_CHALLENGE
+      x-implementation-tas:
+      - TAS-328
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfaChallengeDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security: []
+      parameters:
+      - name: challengeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
 
   "/api/v1/auth/web-sessions/refresh":
     post:
@@ -7019,7 +7428,7 @@ components:
           maxItems: 1000
         policyReady:
           type: boolean
-          description: Key ring, auth dispatch and at least one configured available delivery channel; not external provider health.
+          description: Настроены ключи и отправка, есть хотя бы один готовый канал подтверждения.
         ownedTenantCount:
           type: string
           pattern: "^(0|[1-9][0-9]{0,18})$"
@@ -7041,6 +7450,7 @@ components:
           - INVALID_STATE
           - POLICY_NOT_CONFIGURED
         channels:
+          description: Привязанные каналы, готовые к подтверждению удаления аккаунта.
           type: array
           maxItems: 2
           items:
@@ -7444,6 +7854,68 @@ components:
       oneOf:
       - "$ref": "#/components/schemas/TenantAggregateQuotaBoundedDto"
       - "$ref": "#/components/schemas/TenantAggregateQuotaUnlimitedDto"
+    PasswordLoginRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+      required:
+      - email
+      - password
+    MfaChallengeDto:
+      type: object
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        purpose:
+          type: string
+          enum:
+          - ADMIN_LOGIN
+        expiresAt:
+          type: string
+          format: date-time
+        delivery:
+          type: string
+          enum:
+          - EMAIL
+        maskedDestination:
+          type: string
+          minLength: 1
+          maxLength: 254
+        retryAfterSeconds:
+          type: integer
+          minimum: 0
+      required:
+      - challengeId
+      - purpose
+      - expiresAt
+      - delivery
+      - maskedDestination
+      - retryAfterSeconds
+    LoginResultDto:
+      oneOf:
+      - $ref: '#/components/schemas/AccessSessionDto'
+      - $ref: '#/components/schemas/MfaChallengeDto'
+      description: После первого фактора GLOBAL_ADMIN получает запрос подтверждения почты. Сессия выдаётся после проверки кода.
+    MfaVerifyRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          minLength: 8
+          maxLength: 8
+          pattern: ^[0-9]{8}$
+      required:
+      - code
     AccessSessionDto:
       type: object
       additionalProperties: false
@@ -7475,6 +7947,9 @@ components:
           maximum: 900
         mfaVerified:
           type: boolean
+        administrative:
+          type: boolean
+          description: Explicit administrative tenant session without company membership. Requires current GLOBAL_ADMIN and completed MFA.
       required:
       - sessionId
       - userId
@@ -7630,6 +8105,127 @@ components:
       - email
       - role
       - projectGrants
+    InvitationTokenRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 32
+          maxLength: 512
+      required:
+      - token
+    InvitationPreview:
+      type: object
+      additionalProperties: false
+      properties:
+        tenantName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        invitedEmailMasked:
+          type: string
+          minLength: 1
+          maxLength: 254
+        expiresAt:
+          type: string
+          format: date-time
+        requiresAccount:
+          type: boolean
+          description: >-
+            true для адреса существующего аккаунта, включая INVITED и LOCKED. Нужно войти в этот аккаунт.
+            false для регистрации по ссылке, в том числе при повторе незавершённой регистрации по тому же приглашению.
+        acceptanceOpen:
+          type: boolean
+          description: Приглашение можно принять при текущих ограничениях компании.
+      required:
+      - acceptanceOpen
+      - tenantName
+      - invitedEmailMasked
+      - expiresAt
+      - requiresAccount
+    AcceptInvitationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 32
+          maxLength: 512
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 128
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+        termsAccepted:
+          type: boolean
+          enum:
+          - true
+      required:
+      - token
+      description: >-
+        При существующем аккаунте требуется действующая web-сессия с тем же подтверждённым email.
+        Для нового аккаунта нужны displayName, password и termsAccepted.
+      oneOf:
+      - not:
+          anyOf:
+          - required:
+            - displayName
+          - required:
+            - password
+          - required:
+            - termsAccepted
+      - required:
+        - displayName
+        - password
+        - termsAccepted
+    GrantedInvitationProject:
+      type: object
+      additionalProperties: false
+      properties:
+        projectId: {type: string, format: uuid}
+        projectName: {type: string, minLength: 1}
+        role: {type: string, enum: [ADMIN, MEMBER, VIEWER]}
+      required: [projectId, projectName, role]
+    SkippedProjectGrant:
+      type: object
+      additionalProperties: false
+      properties:
+        projectId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          description: PROJECT_REMOVED означает удалённый проект. PROJECT_UNAVAILABLE означает архив, закрытый приём или недоступную проектную роль.
+          enum:
+          - PROJECT_REMOVED
+          - PROJECT_UNAVAILABLE
+      required:
+      - projectId
+      - reason
+    InvitationAcceptance:
+      type: object
+      additionalProperties: false
+      properties:
+        membership:
+          $ref: '#/components/schemas/TenantMemberDto'
+        grantedProjects:
+          type: array
+          items:
+            $ref: '#/components/schemas/GrantedInvitationProject'
+          maxItems: 100
+        skippedProjects:
+          type: array
+          items:
+            $ref: '#/components/schemas/SkippedProjectGrant'
+          maxItems: 100
+      required:
+      - membership
+      - grantedProjects
+      - skippedProjects
     TenantInvitationDto:
       type: object
       additionalProperties: false
@@ -7708,8 +8304,11 @@ components:
       type: string
       enum:
       - AUTHENTICATION_REQUIRED
-      - ACCOUNT_MISMATCH
       - MFA_REQUIRED
+      - MFA_DESTINATION_UNVERIFIED
+      - INVALID_MFA_CHALLENGE
+      - INVALID_MFA_CODE
+      - MFA_RETRY_LATER
       - TOKEN_REVOKED
       - TENANT_REQUIRED
       - TENANT_MISMATCH
@@ -7739,6 +8338,11 @@ components:
       - DEPENDENCY_UNAVAILABLE
       - POLICY_NOT_CONFIGURED
       - VALIDATION_FAILED
+      - ACCOUNT_MISMATCH
+      - EMAIL_IN_USE
+      - OPERATOR_REQUIRED
+      - REAUTHENTICATION_REQUIRED
+      - ACCOUNT_DELETING
       x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
     MoneyDto:
       type: object
@@ -8136,6 +8740,10 @@ components:
       enum:
         - AUTHENTICATION_REQUIRED
         - MFA_REQUIRED
+        - MFA_DESTINATION_UNVERIFIED
+        - INVALID_MFA_CHALLENGE
+        - INVALID_MFA_CODE
+        - MFA_RETRY_LATER
         - TOKEN_REVOKED
         - TENANT_REQUIRED
         - TENANT_MISMATCH
@@ -8165,6 +8773,7 @@ components:
         - DEPENDENCY_UNAVAILABLE
         - POLICY_NOT_CONFIGURED
         - VALIDATION_FAILED
+        - ACCOUNT_MISMATCH
         - EMAIL_IN_USE
         - OPERATOR_REQUIRED
         - REAUTHENTICATION_REQUIRED
@@ -8335,7 +8944,7 @@ components:
         actorUserId: {type: string, format: uuid}
         policyVersion: {type: string, minLength: 1, maxLength: 100}
         entitlementVersion: {type: string, pattern: '^[1-9][0-9]*$'}
-        membershipVersion: {type: string, pattern: '^[1-9][0-9]*$'}
+        membershipVersion: {type: string, pattern: '^(0|[1-9][0-9]{0,18})$', description: "0 for an administrative session without caller membership; otherwise the actual membership version."}
         flagVersion: {type: string, minLength: 1, maxLength: 100, description: Opaque hash of the complete versioned public configuration; never a maximum per-key version.}
         evaluatedAt: {type: string, format: date-time}
         effectiveAt: {type: string, format: date-time}
@@ -8737,7 +9346,7 @@ components:
       type: object
       required: [status, returnTo]
       properties:
-        status: {type: string, x-extensible-enum: [SIGNED_IN, SIGNUP_REQUIRED]}
+        status: {type: string, x-extensible-enum: [SIGNED_IN, SIGNUP_REQUIRED, MFA_REQUIRED]}
         session:
           nullable: true
           allOf:
@@ -8746,6 +9355,9 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/OAuthSignupStateDto'
+        mfaChallenge:
+          $ref: '#/components/schemas/MfaChallengeDto'
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
         returnTo: {type: string}
     OAuthSignupStateDto:
       type: object
@@ -11096,6 +11708,11 @@ components:
           default: 1
           description: Максимальное число дней вперёд по текущей настройке Issue Service.
           x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+        latestWorkDate:
+          type: string
+          format: date
+          description: Последняя допустимая дата списания включительно, по календарю Issue Service.
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
         hasMore:
           type: boolean
           description: После этой страницы есть другие записи.
@@ -11113,7 +11730,7 @@ components:
         workDate:
           type: string
           format: date
-          description: Дата списания, не позже текущей даты плюс настроенный сервером maxFutureDays
+          description: Дата списания, не позже latestWorkDate из списка записей
           example: "2026-07-13"
         comment:
           type: string
@@ -11124,7 +11741,7 @@ components:
 
     UpdateIssueWorklogRequestDto:
       type: object
-      description: Требуется хотя бы одно изменение; заданная дата не позже текущей даты плюс серверный maxFutureDays.
+      description: Требуется хотя бы одно изменение; заданная дата не позже latestWorkDate из списка записей.
       properties:
         spentMinutes:
           type: integer
@@ -11134,7 +11751,7 @@ components:
         workDate:
           type: string
           format: date
-          description: Дата списания, не позже текущей даты плюс настроенный сервером maxFutureDays
+          description: Дата списания, не позже latestWorkDate из списка записей
         comment:
           type: string
           maxLength: 2000

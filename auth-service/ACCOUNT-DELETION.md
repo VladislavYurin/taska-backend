@@ -84,11 +84,14 @@ HTTP/RPC tests проверяют authority, shape и ошибки, включа
 Owned E2E: `python3 scripts/harness/account_deletion_e2e.py` — REST→signed mTLS→
 auth/tenant PostgreSQL→private SMTP, concurrent retry, access closure и сохранность
 данных компаний. Унаследованы email-change/recovery/notification/plan-terms
-регрессии. Контейнеры/фикстуры собственные, cleanup проверяется отдельно.
+регрессии. Для отдельной проверки удаления используется
+`python3 scripts/harness/account_deletion_e2e.py --focused`. Контейнеры и фикстуры
+принадлежат прогону, cleanup проверяется отдельно.
 Runner не доказывает внешнюю доставку Telegram или физическую очистку.
 
 TAS-560: `policyReady` вычисляет auth по ключам, включённому dispatch и конфигурации
-доступного канала. Notification сообщает готовность SMTP host/from или включённого
+доступного канала. В `channels` входят только привязанные каналы, готовые по текущей
+политике. Notification сообщает готовность SMTP host/from или включённого
 Telegram transport; это не health check внешнего провайдера. Без настройки выбранного
 канала новые команды дают `503 POLICY_NOT_CONFIGURED`, `outcome=NOT_APPLIED` до записи.
 Любой 503 удаления содержит `outcome`; неоднозначные записи/принятый intent — `UNKNOWN`.

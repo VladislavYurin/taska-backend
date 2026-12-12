@@ -198,12 +198,15 @@ public class TenantConfiguration {
 
   @Bean
   @DependsOn("safeRuntimeRole")
-  TenantListService tenantListService(ConnectionFactory factory, MembershipCursor cursors) {
+  TenantListService tenantListService(ConnectionFactory factory, MembershipCursor cursors,
+      org.springframework.beans.factory.ObjectProvider<ru.taska.security.tenant.RpcTrustBackend>
+          identities) {
     return new TenantListService(
         org.springframework.r2dbc.core.DatabaseClient.create(factory),
         org.springframework.transaction.reactive.TransactionalOperator.create(
             new org.springframework.r2dbc.connection.R2dbcTransactionManager(factory)),
-        cursors);
+        cursors,
+        identities.getIfAvailable());
   }
 
   @Bean
@@ -565,8 +568,8 @@ public class TenantConfiguration {
   @Bean
   @DependsOn("safeRuntimeRole")
   TenantMembershipMutationService tenantMembershipMutations(
-      TenantTransactionExecutor transactions) {
-    return new TenantMembershipMutationService(transactions, Clock.systemUTC());
+      TenantTransactionExecutor transactions, SeatQuotaStore seats) {
+    return new TenantMembershipMutationService(transactions, Clock.systemUTC(), seats);
   }
 
   @Bean
@@ -701,6 +704,9 @@ public class TenantConfiguration {
                   TenantServiceGrpc.getListTenantsMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(false, false)),
               java.util.Map.entry(
+                  TenantServiceGrpc.getListAdministrativeTenantsMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, false)),
+              java.util.Map.entry(
                   TenantServiceGrpc.getPauseTenantMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
               java.util.Map.entry(
@@ -728,10 +734,25 @@ public class TenantConfiguration {
                   TenantServiceGrpc.getGetTenantMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),
               java.util.Map.entry(
+                  ru.taska.api.b2b.v1.TenantInvitationAccessServiceGrpc.getPreviewMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              java.util.Map.entry(
+                  ru.taska.api.b2b.v1.TenantInvitationAccessServiceGrpc.getBeginRegistrationMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
+              java.util.Map.entry(
+                  ru.taska.api.b2b.v1.TenantInvitationAccessServiceGrpc.getAcceptMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
+              java.util.Map.entry(
                   TenantServiceGrpc.getListTenantInvitationsMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),
               java.util.Map.entry(
                   TenantServiceGrpc.getCreateTenantInvitationMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
+              java.util.Map.entry(
+                  TenantServiceGrpc.getResendTenantInvitationMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
+              java.util.Map.entry(
+                  TenantServiceGrpc.getRevokeTenantInvitationMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
               java.util.Map.entry(
                   ru.taska.api.b2b.v1.PrivateDeliverySourceServiceGrpc.getPrepareMethod().getFullMethodName(),

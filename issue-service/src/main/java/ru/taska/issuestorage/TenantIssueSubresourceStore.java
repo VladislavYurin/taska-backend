@@ -219,7 +219,7 @@ public final class TenantIssueSubresourceStore {
               return Mono.error(
                   new DomainException(
                       DomainStatus.PERMISSION_DENIED,
-                      "Для изменения записи нужны права автора",
+                      "Only the author may modify this entry",
                       Map.of("code", "RESOURCE_AUTHOR_REQUIRED")));
             String hash = hash(q);
             return receipt(q, hash)
@@ -457,7 +457,7 @@ public final class TenantIssueSubresourceStore {
   private static DomainException missing() {
     return new DomainException(
         DomainStatus.NOT_FOUND,
-        "Запись не найдена или удалена",
+        "Entry not found or deleted",
         Map.of("code", "RESOURCE_NOT_FOUND"));
   }
 

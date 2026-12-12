@@ -30,14 +30,14 @@ Harness объединяет инструкции, доступные инстр
 | Lifetime-квота задач | [TASK admission](../../issue-service/TASK-QUOTAS.md), `issue-service` | Атомарность create/idempotency, current billing, 50/>50, counter tombstones и scoped reads |
 | Квоты проектов | [PROJECT saga](../../tenant-service/PROJECT-QUOTAS.md), `tenant-service` / `project-service` | Hidden provision, owner-confirmed expiry, durable effects и current policy |
 | Квоты мест | [SEAT admission](../../tenant-service/SEAT-QUOTAS.md), `tenant-service` | Membership + reservation atomicity, replay/fence/expiry, scoped admin bypass and safe quota read |
-| Пользователь и доступ | `auth-service` | сессии, refresh rotation, статус пользователя, PAT scopes; [приглашения](../tas-204-invitations-and-directory.md) |
+| Пользователь и доступ | `auth-service` | сессии, refresh rotation, статус пользователя, PAT scopes, [вход администратора](../../auth-service/ADMIN-EMAIL-MFA.md), [приглашения](../tas-204-invitations-and-directory.md) |
 | Проекты и роли | `project-service`, [необратимое удаление](../../project-service/PROJECT-DELETION.md) | ADMIN/MEMBER/VIEWER, последний ADMIN, собственность типов задач |
 | Workflow | `workflow-service` | граф, типы, версии, резервирования; [привязки](../tas-436-workflow-type-bindings.md), [native RPC/ACL](../../workflow-service/TENANT-API.md) |
 | Задачи | `issue-service` | [Native CRUD/ACL](../../issue-service/TENANT-API.md), If-Match, идемпотентность, поиск/доска, история, связи, worklogs; [удаление типа](../tas-433-issue-type-deletion.md) |
 | События и уведомления | `common-lib`, `kafka-lib`, `notification-service` | атомарность outbox, дедупликация, каналы; [Telegram](../tas-387-telegram-notifications.md), [native delivery](../../notification-service/TENANT-DELIVERY.md) |
 | Метки и watchers | [Native metadata TAS-363](../../issue-service/LABELS-WATCHERS.md), issue/project/auth/root | Scoped FK/RLS, current target/recipients, atomic history/outbox, native RPC и owned E2E |
 | Файлы | `storage-lib`, `auth-service`, `issue-service` | presigned URL, confirm, размер/MIME, доступ и очистка объектов |
-| Администрирование | [admin-service](../../admin-service/README.md) | session-only guards, безопасное чтение, аудит, повтор outbox |
+| Администрирование | [Native GLOBAL_ADMIN](../tas-345-global-administrative-access.md), [admin-service](../../admin-service/README.md) | Current role/MFA, administrative tenant selection, business bypass, честные квоты и аудит; classic admin reads/outbox |
 | MCP | [mcp-server](../../mcp-server/README.md) | schemas, catalog snapshot, scopes, owner isolation, REST dispatch |
 | OAuth AS | `oauth-server`, `auth-service`, `api-gateway`, `mcp-server` | [AS и доверие](../tas-413-oauth-backend.md), discovery, PKCE, consent, revocation |
 | Социальный вход | `oauth-server`, `auth-service`, `api-gateway` | [provider flow](../tas-424-oauth.md), [сценарии](../tas-447-social-sign-in-scenarios.md) |

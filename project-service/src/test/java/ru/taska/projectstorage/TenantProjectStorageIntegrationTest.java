@@ -59,7 +59,7 @@ class TenantProjectStorageIntegrationTest {
   static final List<String> TABLES=List.of("projects","project_members","project_settings","project_issue_types",
       "project_type_operations","issue_type_creations","issue_type_deletions","outbox_events","project_creation_operations","project_authorization_audit","project_lifecycle_commands",
           "project_deletion_operations",
-          "project_resource_identities");
+          "project_resource_identities", "invitation_grant_receipts");
   static DatabaseClient operator, raw;
   static ConnectionPool pool;
   static TenantTransactionExecutor tx;
@@ -285,7 +285,9 @@ class TenantProjectStorageIntegrationTest {
   @Test void rolesAndPoliciesHaveNoPrivilegeBypass() {
     assertThrows(Exception.class,()->new TenantStorageConfiguration().safeProjectRuntime(factory(pg.getUsername(),pg.getPassword())).afterPropertiesSet());
     for(String statement:List.of("SET ROLE taska_project_migrator","TRUNCATE taska.projects","ALTER TABLE taska.projects DISABLE ROW LEVEL SECURITY",
-        "CREATE TABLE taska.unsafe(id int)","UPDATE taska.outbox_events SET status='PUBLISHED'"))
+        "CREATE TABLE taska.unsafe(id int)","UPDATE taska.outbox_events SET status='PUBLISHED'",
+        "UPDATE taska.invitation_grant_receipts SET outcome='PROJECT_REMOVED'",
+        "DELETE FROM taska.invitation_grant_receipts"))
       assertThrows(Exception.class,()->raw.sql(statement).then().block(WAIT));
     assertEquals((long) TABLES.size()+3,operator.sql(
                 "SELECT count(*) n FROM pg_class WHERE relnamespace='taska'::regnamespace AND"

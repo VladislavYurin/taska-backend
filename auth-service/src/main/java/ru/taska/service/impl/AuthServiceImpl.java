@@ -60,6 +60,9 @@ import ru.taska.util.PasswordValidator;
 @RequiredArgsConstructor
 public class AuthServiceImpl implements AuthService {
 
+    @org.springframework.beans.factory.annotation.Value("${taska.b2b.sessions.enabled:false}")
+    private boolean nativeWebSessions;
+
     private final UserRepository userRepository;
     private final CredentialRepository credentialRepository;
     private final PasswordHashService passwordHashService;
@@ -144,6 +147,12 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public Mono<UserContext> authenticateOAuthCredentials(String email, String password) {
+        return authenticateWebCredentials(email, password)
+                .flatMap(this::legacyWebAccess).map(this::buildUserContext);
+    }
+
+    @Override
+    public Mono<User> authenticateWebCredentials(String email, String password) {
     if (email == null
         || email.isBlank()
         || email.length() > 320
@@ -188,7 +197,7 @@ public class AuthServiceImpl implements AuthService {
                                                     requiresNewTransactionalOperator.transactional(
                                                         resetFailedAttempts(current, valid)
                                                             .thenReturn(
-                                                                buildUserContext(current)))))));
+                                                                current))))));
     }
 
     /**
@@ -210,6 +219,7 @@ public class AuthServiceImpl implements AuthService {
 
                     return userRepository.findById(userId)
                             .switchIfEmpty(Mono.error(new DomainException(DomainStatus.NOT_FOUND, "User not found")))
+                            .flatMap(this::legacyWebAccess)
                             .flatMap(user -> generateAccessTokenOnlySetRefreshToken(user, newRawRefreshToken));
                 });
     }
@@ -327,6 +337,7 @@ public class AuthServiceImpl implements AuthService {
                       Mono.error(
                           new DomainException(DomainStatus.UNAUTHENTICATED, "Token revoked")))
                   .flatMap(this::validateUserStatus)
+                  .flatMap(this::legacyWebAccess)
                   .map(this::buildUserContext);
             });
         }
@@ -526,6 +537,7 @@ public class AuthServiceImpl implements AuthService {
     private Mono<AuthResponseDto> generateTokens(UUID userId) {
         return userRepository.findById(userId)
                 .switchIfEmpty(Mono.error(new DomainException(DomainStatus.NOT_FOUND, "User not found")))
+                .flatMap(this::legacyWebAccess)
                 .flatMap(user -> jwtService.generateAccessToken(user)
                         .zipWith(refreshTokenService.createRefreshToken(user))
                         .zipWith(jwtService.getExpiresIn())
@@ -541,6 +553,13 @@ public class AuthServiceImpl implements AuthService {
                                     .build();
                         })
                 );
+    }
+
+    private Mono<User> legacyWebAccess(User user) {
+        return nativeWebSessions && user.getGlobalRole() == ru.taska.domain.GlobalRole.GLOBAL_ADMIN
+                ? Mono.error(new DomainException(DomainStatus.PERMISSION_DENIED, "Требуется подтверждение MFA",
+                    java.util.Map.of("code", "MFA_REQUIRED")))
+                : Mono.just(user);
     }
 
     /**

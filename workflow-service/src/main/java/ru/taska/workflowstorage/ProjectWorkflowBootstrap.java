@@ -69,7 +69,9 @@ public class ProjectWorkflowBootstrap
                           RpcContextBridge.details(c),
                           rpc,
                           new RpcContextSecurity.Policy(true, mutation)),
-                      reads.actorMembership(c))
+                      (ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claim)
+                          ? reads.memberships(UUID.fromString(c.tenantId()), java.util.List.of(UUID.fromString(c.actorId())))
+                          : reads.actorMembership(c)))
                   .flatMap(
                       primary -> {
                         var actor = primary.getT1();

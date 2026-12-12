@@ -26,6 +26,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import reactor.core.publisher.Mono;
 import ru.taska.api.issue.v1.AddIssueCommentRequestBody;
 import ru.taska.api.issue.v1.ListIssueCommentsRequestBody;
+import ru.taska.api.issue.v1.ListIssueWorklogsBody;
+import ru.taska.domain.WorklogDatePolicy;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.issuestorage.TenantIssueSubresourceStore.Change;
@@ -319,7 +321,8 @@ class TenantIssueSubresourceIntegrationTest {
             .build());
     var api =
         new TenantIssueSubresourceApi(
-            store, metadata, access, ids -> Mono.just(Map.copyOf(profiles)), 20, 100);
+            store, metadata, access, ids -> Mono.just(Map.copyOf(profiles)), 20, 100,
+            new WorklogDatePolicy(1, Clock.systemDefaultZone()));
     var q =
         AddIssueCommentRequestBody.newBuilder()
             .setProjectId(PROJECT.toString())
@@ -370,7 +373,7 @@ class TenantIssueSubresourceIntegrationTest {
                 org.mockito.ArgumentMatchers.any()))
         .thenReturn(Mono.just(permit(A, ACTOR, PROJECT, false, false)));
     return new TenantIssueSubresourceApi(
-        store, metadata, access, ids -> Mono.just(Map.of()), 20, 100, maxFutureDays, clock);
+        store, metadata, access, ids -> Mono.just(Map.of()), 20, 100, new WorklogDatePolicy(maxFutureDays, clock));
   }
 
   @Test
@@ -503,19 +506,29 @@ class TenantIssueSubresourceIntegrationTest {
 
   @Test
   void worklogDatesHonorConfiguredBoundaryAndEmptyUpdatePreservesState() {
-    var api = api(3, Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), java.time.ZoneOffset.UTC));
+    var api = api(3, Clock.fixed(Instant.parse("2026-12-01T22:30:00Z"), java.time.ZoneId.of("Europe/Moscow")));
+    var list =
+        ListIssueWorklogsBody.newBuilder()
+            .setProjectId(PROJECT.toString())
+            .setIssueId(issue.toString())
+            .setActorUserId(ACTOR.toString())
+            .build();
+    var empty = as(A, ACTOR, "subresource", api.listIssueWorklogs(list)).block(WAIT);
+    assertEquals(0, empty.getWorklogsCount());
+    assertEquals(3, empty.getMaxFutureDays());
+    assertEquals("2026-12-05", empty.getLatestWorkDate());
     var q =
         ru.taska.api.issue.v1.AddIssueWorklogBody.newBuilder()
             .setProjectId(PROJECT.toString())
             .setIssueId(issue.toString())
             .setActorUserId(ACTOR.toString())
             .setSpentMinutes(30)
-            .setWorkDate("2026-12-04")
+            .setWorkDate(empty.getLatestWorkDate())
             .setIdempotencyKey("date-boundary")
             .build();
     var first = as(A, ACTOR, "subresource", api.addIssueWorklog(q)).block(WAIT);
     String before = state();
-    assertEquals("2026-12-04", first.getWorklog().getWorkDate());
+    assertEquals("2026-12-05", first.getWorklog().getWorkDate());
     assertEquals(
         DomainStatus.INVALID_ARGUMENT,
         assertThrows(
@@ -527,7 +540,7 @@ class TenantIssueSubresourceIntegrationTest {
                             "subresource",
                             api.addIssueWorklog(
                                 q.toBuilder()
-                                    .setWorkDate("2026-12-05")
+                                    .setWorkDate("2026-12-06")
                                     .setIdempotencyKey("future-create")
                                     .build()))
                         .block(WAIT))
@@ -557,7 +570,7 @@ class TenantIssueSubresourceIntegrationTest {
                             "subresource",
                             api.updateIssueWorklog(
                                 update.toBuilder()
-                                    .setWorkDate("2026-12-05")
+                                    .setWorkDate("2026-12-06")
                                     .setIdempotencyKey("future-update")
                                     .build()))
                         .block(WAIT))

@@ -12,6 +12,8 @@ import ru.taska.api.b2b.v1.AdminScope;
 import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.TrustedTenantContext;
+import ru.taska.api.oauth.v1.ConnectedAppsServiceGrpc;
+import ru.taska.api.oauth.v1.RevokeConnectedAppRequest;
 
 /** Legacy actor/tenant/header подтверждают проверенное происхождение, но не дают полномочий. */
 final class RpcMessageClaims {
@@ -36,7 +38,8 @@ final class RpcMessageClaims {
     if (route.scope().equals("TENANT_OWNER_OR_ADMIN")) {
       if (hasAdministrativeClaims(c)) {
         var scope = c.getAdministrativeScope();
-        if (c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+        if ((c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+            && c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
             || !c.hasTenantId()
             || c.hasGrantId()
             || c.hasGrantGeneration()
@@ -75,20 +78,51 @@ final class RpcMessageClaims {
           || (route.mutation() && c.getAdministrativeLevel() != AdminGrant.LevelValue.LEVEL_MODIFY))
         throw Status.PERMISSION_DENIED.asRuntimeException();
     }
+    if (route.scope().equals("OPERATOR_ADMIN_EMAIL")) {
+      boolean operator =
+          c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_SERVICE
+              && !c.hasActorUserId()
+              && !c.hasSessionId()
+              && c.getIssuerService().equals("taska-operator")
+              && c.getServiceIdentity().equals("taska-operator")
+              && c.getServicePurpose().equals("ADMIN_EMAIL_RECOVERY")
+              && Set.copyOf(c.getScopesList()).equals(Set.of("admin-email:recover"));
+      boolean web =
+          c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+              && c.getIssuerService().equals("api-gateway")
+              && c.getServiceIdentity().isEmpty()
+              && c.getServicePurpose().isEmpty()
+              && c.hasActorUserId()
+              && c.hasSessionId()
+              && c.getSessionId().equals(c.getCredentialId())
+              && Set.copyOf(c.getScopesList()).equals(Set.of("account:write"));
+      if (c.hasTenantId()
+          || c.hasGrantId()
+          || c.hasGrantGeneration()
+          || c.hasMembershipGeneration()
+          || hasAdministrativeClaims(c)
+          || !(operator || web)) throw Status.PERMISSION_DENIED.asRuntimeException();
+    }
     // Исключение относится только к чтениям профиля; управление credentials остаётся web-only.
-    boolean profileRead = !route.mutation() && rpc.startsWith("ru.taska.profile.v1.ProfileService/");
+    boolean profileRead =
+        !route.mutation() && rpc.startsWith("ru.taska.profile.v1.ProfileService/");
     if (route.scope().equals("GLOBAL_SELF_SESSION_FOR_MUTATION")
         && !profileRead
         && c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
         && c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
-      throw Status.PERMISSION_DENIED.withDescription("Требуется web-сессия аккаунта")
+      throw Status.PERMISSION_DENIED
+          .withDescription("Требуется web-сессия аккаунта")
           .asRuntimeException(GrpcErrorDetails.encode(Map.of("reason", "SESSION_REQUIRED")));
     String scope =
-        route.scope().equals("TENANT_STORAGE_ADMISSION")
-            ? storageAdmissionScope(request)
-            : route.scope().equals("GLOBAL_TENANT_LIST")
-                ? "tenants:select"
-                : route.mutation() ? "write" : "read";
+        route.scope().equals("OPERATOR_ADMIN_EMAIL")
+            ? (c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+                ? "account:write"
+                : "admin-email:recover")
+            : route.scope().equals("TENANT_STORAGE_ADMISSION")
+                ? storageAdmissionScope(request)
+                : route.scope().equals("GLOBAL_TENANT_LIST")
+                    ? "tenants:select"
+                    : route.mutation() ? "write" : "read";
     if (!c.getScopesList().contains(scope)
         && !(route.scope().equals("GLOBAL_SELF_SESSION_FOR_MUTATION")
             && c.getScopesList().contains(route.mutation() ? "account:write" : "account:read")))
@@ -165,6 +199,11 @@ final class RpcMessageClaims {
           && !message.hasField(f))
         check((Message) message.getField(f), c, requestId, rpc, selfUserId);
     }
+    // Компания подключения относится к записи OAuth владельца, а не к его веб-сессии.
+    boolean connectionTarget =
+        message instanceof RevokeConnectedAppRequest
+            && rpc.equals(
+                ConnectedAppsServiceGrpc.getRevokeConnectedAppMethod().getFullMethodName());
     for (var entry : message.getAllFields().entrySet()) {
       var f = entry.getKey();
       if (f.getName().equals("context")) continue;
@@ -184,7 +223,8 @@ final class RpcMessageClaims {
             && !(c.hasAdministrativeScope() && c.hasAdministrativeLevel()))
           throw Status.PERMISSION_DENIED.asRuntimeException();
         if (v instanceof String value && !value.isBlank()) {
-          if ((f.getName().equals("tenant_id") || f.getName().equals("tenant_ids"))
+          if (((f.getName().equals("tenant_id") && !connectionTarget)
+                  || f.getName().equals("tenant_ids"))
               && (!c.hasTenantId() || !c.getTenantId().equals(value)))
             throw Status.PERMISSION_DENIED.asRuntimeException();
           if ((Set.of("actor_user_id", "author_user_id").contains(f.getName())

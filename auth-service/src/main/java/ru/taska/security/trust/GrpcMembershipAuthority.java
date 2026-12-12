@@ -97,6 +97,72 @@ public final class GrpcMembershipAuthority
   }
 
   @Override
+  public Mono<Void> administrativeTarget(UUID tenant, UUID user) {
+    return Mono.defer(
+        () -> {
+          var guard = security.get();
+          if (guard == null) return Mono.error(ManagedRpcTrust.unavailable());
+          var now = Instant.now();
+          var request =
+              RequestContext.newBuilder()
+                  .setHeader(Header.newBuilder().setRequestId(UUID.randomUUID().toString()))
+                  .setContext(
+                      TrustedTenantContext.newBuilder()
+                          .setContextVersion(1)
+                          .setCredentialKind(CredentialKind.CREDENTIAL_KIND_SERVICE)
+                          .setServicePurpose("membership")
+                          .setServiceIdentity("auth-service")
+                          .setActorGeneration(
+                              trust.snapshot().services().get("auth-service").generation())
+                          .setTenantId(tenant.toString())
+                          .addScopes("memberships:read")
+                          .setIssuerService("auth-service")
+                          .setAudienceService("tenant-service")
+                          .setAction("batchValidateMemberships")
+                          .setIssuedAt(now.toString())
+                          .setExpiresAt(now.plusSeconds(30).toString())
+                          .setAssertionId(UUID.randomUUID().toString()))
+                  .build();
+          String method =
+              TenantMembershipServiceGrpc.getBatchValidateMembershipsMethod().getFullMethodName();
+          var policy = new RpcContextSecurity.Policy(true, false);
+          return guard
+              .authorize(request, method, policy)
+              .flatMap(
+                  parent ->
+                      ReactorTenantMembershipServiceGrpc.newReactorStub(channel)
+                          .withInterceptors(
+                              new TenantClientInterceptor(guard, Map.of(method, policy)))
+                          .withOption(RpcContextBridge.OUTBOUND, parent)
+                          .withDeadlineAfter(3, TimeUnit.SECONDS)
+                          .batchValidateMemberships(
+                              BatchValidateMembershipsRpcRequest.newBuilder()
+                                  .setContext(request)
+                                  .setTenantId(tenant.toString())
+                                  .addUserIds(user.toString())
+                                  .build()))
+              .flatMap(
+                  result -> {
+                    if (!tenant.toString().equals(result.getTenantId())
+                        || result.getItemsCount() != 1
+                        || !user.toString().equals(result.getItems(0).getUserId()))
+                      return Mono.error(ManagedRpcTrust.unavailable());
+                    if (result.getTenantLifecycle() == Tenant.LifecycleValue.LIFECYCLE_DELETED
+                        || result.getTenantLifecycle() == Tenant.LifecycleValue.LIFECYCLE_DELETING
+                        || result.getTenantLifecycle()
+                            == Tenant.LifecycleValue.LIFECYCLE_UNSPECIFIED
+                        || result.getTenantLifecycle() == Tenant.LifecycleValue.UNRECOGNIZED)
+                      return Mono.error(
+                          new ru.taska.exception.DomainException(
+                              ru.taska.exception.DomainStatus.NOT_FOUND,
+                              "TENANT_NOT_FOUND",
+                              Map.of("code", "TENANT_NOT_FOUND")));
+                    return Mono.<Void>empty();
+                  });
+        });
+  }
+
+  @Override
   public void close() {
     channel.shutdownNow();
   }

@@ -54,7 +54,8 @@ final class FinancialAccess {
                     default -> false;
                   };
               boolean admin =
-                  switch (c.getCredentialKind()) {
+                  ru.taska.security.tenant.AdministrativeAccess.selectedWeb(c)
+                      || switch (c.getCredentialKind()) {
                     case CREDENTIAL_KIND_WEB_GLOBAL ->
                         c.hasSessionId() && !c.getSessionId().isBlank();
                     case CREDENTIAL_KIND_ADMIN_PAT, CREDENTIAL_KIND_ADMIN_OAUTH ->

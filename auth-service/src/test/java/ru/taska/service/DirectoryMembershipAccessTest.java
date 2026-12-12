@@ -65,6 +65,28 @@ class DirectoryMembershipAccessTest {
         verifyNoMoreInteractions(authority);
     }
 
+    @Test
+    void selectedCurrentAdministratorUsesTargetAuthorityWithoutMembership() {
+        actor.setGlobalRole(ru.taska.domain.GlobalRole.GLOBAL_ADMIN);
+        var session = java.util.UUID.randomUUID().toString();
+        var claims = ru.taska.api.b2b.v1.TrustedTenantContext.newBuilder()
+                .setActorUserId(ACTOR.toString()).setTenantId(TENANT_A.toString())
+                .setCredentialKind(ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+                .setSessionId(session).setCredentialId(session).addScopes("read")
+                .setAdministrativeScope(ru.taska.api.b2b.v1.AdminScope.newBuilder()
+                        .setKind(ru.taska.api.b2b.v1.AdminScope.KindValue.KIND_TENANT_SET)
+                        .addTenantIds(TENANT_A.toString()))
+                .setAdministrativeLevel(ru.taska.api.b2b.v1.AdminGrant.LevelValue.LEVEL_MODIFY).build();
+        when(authority.administrativeTarget(TENANT_A, ACTOR)).thenReturn(Mono.empty());
+        StepVerifier.create(ru.taska.security.tenant.DirectoryContextFixture.withClaims(claims,
+                service.check(actor,TENANT_A.toString()))).verifyComplete();
+        verify(authority).administrativeTarget(TENANT_A, ACTOR);
+        // A primary GA role by itself keeps the ordinary membership requirement.
+        when(authority.current(TENANT_A, ACTOR)).thenReturn(Mono.empty());
+        StepVerifier.create(service.check(actor,TENANT_A.toString()))
+                .expectError(DomainException.class).verify();
+    }
+
     /**
      * Проверяет отказ при отсутствии membership у актора.
      * Пустой ответ authority должен стать PERMISSION_DENIED с понятной причиной.

@@ -42,6 +42,10 @@ enum ErrorCode {
   ERROR_CODE_UNSPECIFIED = 0;
   ERROR_CODE_AUTHENTICATION_REQUIRED = 1;
   ERROR_CODE_MFA_REQUIRED = 2;
+  ERROR_CODE_MFA_DESTINATION_UNVERIFIED = 37;
+  ERROR_CODE_INVALID_MFA_CHALLENGE = 38;
+  ERROR_CODE_INVALID_MFA_CODE = 39;
+  ERROR_CODE_MFA_RETRY_LATER = 40;
   ERROR_CODE_TOKEN_REVOKED = 3;
   ERROR_CODE_TENANT_REQUIRED = 4;
   ERROR_CODE_TENANT_MISMATCH = 5;
@@ -357,6 +361,7 @@ message AccessSession {
   TokenTypeValue token_type = 6;
   int64 expires_in = 7;
   bool mfa_verified = 8;
+  bool administrative = 9;
 }
 
 message PasswordLoginRequest {
@@ -1616,6 +1621,7 @@ service EntitlementService { rpc GetEntitlementSnapshot(GetEntitlementSnapshotRe
 service TenantService {
   rpc CreateTenant(CreateTenantRpcRequest) returns (CreateTenantResponse);
   rpc ListTenants(ListTenantsRpcRequest) returns (TenantPage);
+  rpc ListAdministrativeTenants(ListTenantsRpcRequest) returns (TenantPage);
   rpc GetTenant(GetTenantRpcRequest) returns (Tenant);
   // Current owner or trusted GLOBAL_ADMIN only. With the current version,
   // the same name returns the current Tenant without advancing its version.

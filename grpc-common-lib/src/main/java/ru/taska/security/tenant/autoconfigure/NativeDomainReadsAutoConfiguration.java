@@ -1,14 +1,17 @@
 package ru.taska.security.tenant.autoconfigure;
 
 import java.nio.file.Path;
-import java.util.*;
+import java.util.HashMap;
+import java.util.Map;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
-import org.springframework.context.annotation.*;
+import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
 import ru.taska.capability.ManagedDomainReads;
-import ru.taska.security.tenant.*;
+import ru.taska.security.tenant.FileMtlsRpcChannels;
+import ru.taska.security.tenant.ManagedServiceContexts;
+import ru.taska.security.tenant.RpcContextSecurity;
 
 /** Raw mTLS channels: managed reads sign their own exact request, without legacy interceptors. */
 @AutoConfiguration(after = ManagedRpcTrustAutoConfiguration.class)

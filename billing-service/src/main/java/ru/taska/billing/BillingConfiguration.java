@@ -138,6 +138,8 @@ public class BillingConfiguration {
                     .flatMap(
                         verified -> {
                           var kind = request.getContext().getCredentialKind();
+                          if (ru.taska.security.tenant.AdministrativeAccess.selectedWeb(
+                              request.getContext())) return Mono.just(true);
                           if (kind == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_WEB_TENANT
                               || kind == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_USER_PAT
                               || kind

@@ -9,7 +9,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -17,6 +16,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 import ru.taska.config.props.IssueProperties;
+import ru.taska.domain.WorklogDatePolicy;
 import ru.taska.domain.dto.CreateWorklogDto;
 import ru.taska.domain.dto.ProjectRole;
 import ru.taska.domain.dto.UpdateWorklogDto;
@@ -30,7 +30,10 @@ import ru.taska.repository.WorklogRepository;
 import ru.taska.transport.grpc.profile.GrpcAuthServiceClient;
 import ru.taska.transport.grpc.project.ProjectRoleChecker;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
@@ -61,7 +64,6 @@ class WorklogServiceImplTest {
     @Mock
     private GrpcAuthServiceClient grpcAuthServiceClient;
 
-    @InjectMocks
     private WorklogServiceImpl worklogService;
 
     private static final UUID PROJECT_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
@@ -73,6 +75,10 @@ class WorklogServiceImplTest {
     private static final String REQUEST_ID = "req-001";
     private static final String NODE_ID = "issue-service";
 
+    private static final Clock CLOCK =
+            Clock.fixed(Instant.parse("2026-12-01T22:30:00Z"), ZoneId.of("Europe/Moscow"));
+    private static final LocalDate LATEST_WORK_DATE = LocalDate.of(2026, 12, 5);
+
     private Issue issue;
     private Worklog worklog;
     private CreateWorklogDto createWorklogDto;
@@ -80,6 +86,15 @@ class WorklogServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        worklogService = new WorklogServiceImpl(
+                worklogRepository,
+                issueRepository,
+                projectRoleChecker,
+                issueProperties,
+                worklogExecutor,
+                grpcAuthServiceClient,
+                new WorklogDatePolicy(3, CLOCK)
+        );
         org.mockito.Mockito.lenient().when(projectRoleChecker.checkProjectWriteRole(
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anySet())).thenReturn(Mono.empty());
@@ -98,7 +113,7 @@ class WorklogServiceImplTest {
                 .projectId(PROJECT_ID)
                 .authorUserId(MEMBER_ID)
                 .spentMinutes(30)
-                .workDate(LocalDate.now())
+                .workDate(LocalDate.now(CLOCK))
                 .version(1)
                 .build();
     }
@@ -108,7 +123,7 @@ class WorklogServiceImplTest {
     @Test
     @DisplayName("addIssueWorklog: должен успешно добавить worklog при валидных данных")
     void shouldAddWorklogSuccessfully() {
-        var dto = new CreateWorklogDto(30, LocalDate.now(), "comment");
+        var dto = new CreateWorklogDto(30, LocalDate.now(CLOCK), "comment");
 
         Mockito.when(issueRepository.findActiveById(ISSUE_ID)).thenReturn(Mono.just(issue));
         Mockito.when(issueProperties.allowedRoles()).thenReturn(allowedRoles);
@@ -134,7 +149,7 @@ class WorklogServiceImplTest {
     @Test
     @DisplayName("addIssueWorklog: должен отклонить spentMinutes <= 0")
     void shouldRejectNonPositiveSpentMinutesOnAdd() {
-        var dto = new CreateWorklogDto(0, LocalDate.now(), "comment");
+        var dto = new CreateWorklogDto(0, LocalDate.now(CLOCK), "comment");
         Mockito.when(issueRepository.findActiveById(ArgumentMatchers.any())).thenReturn(Mono.empty());
         StepVerifier.create(worklogService.addIssueWorklog(REQUEST_ID, NODE_ID, ISSUE_ID, MEMBER_ID, dto))
                 .expectErrorSatisfies(error -> {
@@ -151,7 +166,7 @@ class WorklogServiceImplTest {
     @Test
     @DisplayName("addIssueWorklog: должен отклонить workDate дальше maxFutureDays")
     void shouldRejectWorkDateTooFarInFutureOnAdd() {
-        var dto = new CreateWorklogDto(1, LocalDate.now().plusDays(10), "comment");
+        var dto = new CreateWorklogDto(1, LATEST_WORK_DATE.plusDays(1), "comment");
         Mockito.when(issueRepository.findActiveById(ArgumentMatchers.any())).thenReturn(Mono.empty());
 
         StepVerifier.create(worklogService.addIssueWorklog(REQUEST_ID, NODE_ID, ISSUE_ID, MEMBER_ID, dto))
@@ -169,9 +184,8 @@ class WorklogServiceImplTest {
     @Test
     @DisplayName("addIssueWorklog: должен выбросить NOT_FOUND если issue не найден")
     void shouldThrowNotFoundWhenIssueMissingOnAdd() {
-        var dto = new CreateWorklogDto(1, LocalDate.now().plusDays(1), "comment");
+        var dto = new CreateWorklogDto(1, LATEST_WORK_DATE, "comment");
 
-        Mockito.when(issueProperties.maxFutureDays()).thenReturn(1);
         Mockito.when(issueRepository.findActiveById(ISSUE_ID)).thenReturn(Mono.empty());
 
         StepVerifier.create(worklogService.addIssueWorklog(REQUEST_ID, NODE_ID, ISSUE_ID, MEMBER_ID, dto))
@@ -188,9 +202,8 @@ class WorklogServiceImplTest {
     @Test
     @DisplayName("addIssueWorklog: должен выбросить PERMISSION_DENIED если роль не разрешена")
     void shouldThrowPermissionDeniedWhenRoleNotAllowedOnAdd() {
-        var dto = new CreateWorklogDto(1, LocalDate.now(), "comment");
+        var dto = new CreateWorklogDto(1, LocalDate.now(CLOCK), "comment");
 
-        Mockito.when(issueProperties.maxFutureDays()).thenReturn(1);
         Mockito.when(issueRepository.findActiveById(ISSUE_ID)).thenReturn(Mono.just(issue));
         Mockito.when(issueProperties.allowedRoles()).thenReturn(allowedRoles);
         Mockito.when(allowedRoles.addWorklogRoles()).thenReturn(Collections.emptySet());
@@ -213,7 +226,7 @@ class WorklogServiceImplTest {
     @Test
     @DisplayName("updateIssueWorklog: автор должен успешно обновить свой worklog")
     void shouldAllowAuthorToUpdateOwnWorklog() {
-        var dto = new UpdateWorklogDto(30, LocalDate.now(), "comment");
+        var dto = new UpdateWorklogDto(30, LATEST_WORK_DATE, "comment");
 
         Mockito.when(issueRepository.findActiveById(ISSUE_ID)).thenReturn(Mono.just(issue));
         Mockito.when(worklogRepository.findActiveById(WORKLOG_ID)).thenReturn(Mono.just(worklog));
@@ -348,9 +361,8 @@ class WorklogServiceImplTest {
     @Test
     @DisplayName("updateIssueWorklog: должен отклонить workDate дальше maxFutureDays при наличии значения")
     void shouldRejectWorkDateTooFarInFutureOnUpdate() {
-        Mockito.when(issueProperties.maxFutureDays()).thenReturn(1);
         Mockito.when(issueRepository.findActiveById(ArgumentMatchers.any())).thenReturn(Mono.empty());
-        var dto = new UpdateWorklogDto(null, LocalDate.now().plusDays(10), null);
+        var dto = new UpdateWorklogDto(null, LATEST_WORK_DATE.plusDays(1), null);
 
         StepVerifier.create(worklogService.updateIssueWorklog(REQUEST_ID, NODE_ID, ISSUE_ID, WORKLOG_ID, MEMBER_ID, dto))
                 .expectErrorSatisfies(error -> {

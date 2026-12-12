@@ -156,10 +156,12 @@ public final class ProjectQuotaOwner implements Owner {
                       db.sql(
                               "INSERT INTO"
                                   + " taska.project_members(tenant_id,project_id,user_id,role,added_by)"
-                                  + " VALUES(:t,:id,:creator,'ADMIN',:creator)")
+                                  + " SELECT :t,:id,:creator,'ADMIN',:creator WHERE NOT EXISTS"
+                                  + " (SELECT 1 FROM taska.project_creation_operations WHERE tenant_id=:t"
+                                  + " AND operation_id=:op AND actor_membership_generation=0)")
                           .bind("t", r.tenant())
                           .bind("id", r.resource())
-                          .bind("creator", command.creator())
+                          .bind("creator", command.creator()).bind("op", r.operation())
                           .fetch()
                           .rowsUpdated())
                   .then(insertReceipt(db, r, hash, "COMMITTED"))

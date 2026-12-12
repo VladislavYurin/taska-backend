@@ -85,8 +85,9 @@ public final class TenantMembershipService {
                           || verified.actorId() == null
                           || !verified.scopes().contains("read")
                           || c.getActorGeneration().isBlank()
-                          || !c.hasMembershipGeneration()
-                          || c.getMembershipGeneration().isBlank())
+                          || (!ru.taska.security.tenant.AdministrativeAccess.selectedWeb(c)
+                              && (!c.hasMembershipGeneration()
+                          || c.getMembershipGeneration().isBlank())))
                         throw TenantRegistryService.fail(
                             DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED");
                     }
@@ -143,8 +144,8 @@ public final class TenantMembershipService {
                   db ->
                       db.sql(
                               "SELECT t.owner_id,t.membership_version AS generation,t.lifecycle,p.*"
-                                  + " FROM taska.tenants t JOIN taska.tenant_memberships actor ON"
-                                  + " actor.tenant_id=t.id AND actor.user_id=:actor AND"
+                                  + " FROM taska.tenants t LEFT JOIN taska.tenant_memberships actor"
+                                  + " ON actor.tenant_id=t.id AND actor.user_id=:actor AND"
                                   + " actor.status='ACTIVE' AND actor.version::text=:actor_version"
                                   + " LEFT JOIN LATERAL (SELECT"
                                   + " m.tenant_id,m.user_id,m.role,m.status,m.version,m.joined_at"
@@ -153,10 +154,14 @@ public final class TenantMembershipService {
                                   + " t.membership_version=:generation) AND (:has_cursor=false OR"
                                   + " (m.joined_at,m.user_id)>(:after_at,:after_user)) ORDER BY"
                                   + " m.joined_at,m.user_id LIMIT :fetch) p ON true WHERE"
-                                  + " t.id=:tenant AND t.lifecycle<>'DELETED' ORDER BY"
+                                  + " t.id=:tenant AND (:administrative OR actor.user_id IS NOT"
+                                  + " NULL) AND t.lifecycle<>'DELETED' ORDER BY"
                                   + " p.joined_at,p.user_id")
                           .bind("actor", TenantRegistryService.uuid(a.verified().actorId()))
                           .bind("actor_version", a.claims().getMembershipGeneration())
+                          .bind(
+                              "administrative",
+                              ru.taska.security.tenant.AdministrativeAccess.selectedWeb(a.claims()))
                           .bind("tenant", a.tenant())
                           .bind("has_cursor", position != null)
                           .bind("generation", position == null ? 0L : position.generation())

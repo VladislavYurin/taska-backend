@@ -11,11 +11,13 @@ import ru.taska.api.issue.v1.WorklogResponse;
 import ru.taska.domain.aggregate.WorklogPage;
 import ru.taska.domain.dto.UserSummary;
 import ru.taska.domain.entity.Worklog;
-import ru.taska.config.props.IssueProperties;
+import ru.taska.domain.WorklogDatePolicy;
 import ru.taska.mapper.WorklogMapper;
 
 import java.time.Instant;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -23,7 +25,10 @@ import java.util.UUID;
 @DisplayName("WorklogMapper Unit Tests")
 class WorklogMapperTest {
 
-    private final WorklogMapper worklogMapper = new WorklogMapper(new IssueProperties(null, null, null, null, null, null, null, 3));
+    private final WorklogMapper worklogMapper = new WorklogMapper(new WorklogDatePolicy(
+            3,
+            Clock.fixed(Instant.parse("2026-12-01T22:30:00Z"), ZoneId.of("Europe/Moscow"))
+    ));
 
     private Worklog baseWorklog() {
         return Worklog.builder()
@@ -141,6 +146,7 @@ class WorklogMapperTest {
         Assertions.assertThat(response.getWorklogsList()).isEmpty();
         Assertions.assertThat(response.hasMaxFutureDays()).isTrue();
         Assertions.assertThat(response.getMaxFutureDays()).isEqualTo(3);
+        Assertions.assertThat(response.getLatestWorkDate()).isEqualTo("2026-12-05");
     }
 
     @Test
