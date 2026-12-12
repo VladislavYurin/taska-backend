@@ -50,6 +50,10 @@ public final class TenantRestViews {
           Map.entry(
               "PlanTermsNotice",
               "id plan inbox_created_at effective_at state warning_seconds source"),
+          Map.entry("BillingProfile", "tenant_id version buyer configured_options policy_unavailable"),
+          Map.entry("BillingOption", "currency payment_method"),
+          Map.entry("BuyerDetails", "kind name email address tax_id"),
+          Map.entry("BillingAddress", "country postal_code city line1 line2"),
           Map.entry("Money", "amount_minor currency exponent"),
           Map.entry("QuotaLimit", "kind limit unlimited"),
           Map.entry(

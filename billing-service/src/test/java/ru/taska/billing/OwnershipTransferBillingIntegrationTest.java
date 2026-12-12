@@ -127,6 +127,41 @@ class OwnershipTransferBillingIntegrationTest {
   }
 
   @Test
+  void committedTransferClearsEditableBuyerAndReceiptsExactlyOnce() {
+    sql(
+        "INSERT INTO taska.billing_profiles(tenant_id,version,buyer) VALUES('"
+            + A
+            + "',4,decode('120158','hex'))");
+    sql(
+        "INSERT INTO taska.billing_profile_receipts(tenant_id,actor_id,key,request_hash,response)"
+            + " VALUES('"
+            + A
+            + "','"
+            + OWNER_A
+            + "',gen_random_uuid(),decode(repeat('00',32),'hex'),decode('00','hex'))");
+    var fence = prepare();
+    committed(fence);
+    finish();
+    finish();
+    assertEquals(
+        5L,
+        operator
+            .sql("SELECT version FROM taska.billing_profiles WHERE tenant_id=:t AND buyer IS NULL")
+            .bind("t", A)
+            .map((r, m) -> r.get("version", Long.class))
+            .one()
+            .block(WAIT));
+    assertEquals(
+        0L,
+        operator
+            .sql("SELECT count(*) n FROM taska.billing_profile_receipts WHERE tenant_id=:t")
+            .bind("t", A)
+            .map((r, m) -> r.get("n", Long.class))
+            .one()
+            .block(WAIT));
+  }
+
+  @Test
   void fenceStopsCoverageMutationUntilCommittedOutcomeAndRevokesOnce() {
     fixture.consent(true, "owned-consent", fixture.version());
     var fence = prepare();

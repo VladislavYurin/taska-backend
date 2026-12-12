@@ -33,6 +33,179 @@ class InvoiceIntegrationTest {
   AtomicReference<CommercialQuote> quote;
   AtomicBoolean missingAssignment;
 
+  private final AtomicBoolean commercialOffline = new AtomicBoolean();
+
+  InvoiceDependencies.CommercialPolicy invoiceCommercialPolicy() {
+    return (db, plan, request, now) ->
+        Mono.error(CatalogErrors.fail(DomainStatus.UNAVAILABLE, "POLICY_NOT_CONFIGURED"));
+  }
+
+  private BillingProfiles profiles() {
+    var snapshot =
+        MerchantConfigurationSnapshot.newBuilder()
+            .setVersion("1")
+            .setEffectiveAt(NOW.minusSeconds(1).toString())
+            .setConfiguration(CommercialFixtures.profile())
+            .build();
+    var commercial =
+        new ru.taska.billing.commercial.CommercialReadiness(
+            new ru.taska.billing.commercial.CommercialDependencies.ConfigurationSource() {
+              public Mono<MerchantConfigurationSnapshot> current() {
+                return commercialOffline.get() ? Mono.empty() : Mono.just(snapshot);
+              }
+
+              public Mono<MerchantConfigurationSnapshot> version(String version) {
+                return current().filter(s -> s.getVersion().equals(version));
+              }
+            },
+            stripe -> Mono.empty(),
+            (environment, policy) -> Mono.empty(),
+            f.clock);
+    invoices =
+        new InvoiceStore(
+            f.transactions,
+            f.readers,
+            (db, tenant, request, now) -> Mono.just(obligation.get()),
+            new MerchantInvoicePolicy(commercial),
+            catalog,
+            f.clock,
+            new PeriodCursor(Base64.getEncoder().encodeToString(new byte[32]), f.clock));
+    return new BillingProfiles(f.transactions, f.readers, commercial);
+  }
+
+  private PutBillingProfileRpcRequest profile(String name, String version) {
+    return PutBillingProfileRpcRequest.newBuilder()
+        .setTenantId(A.toString())
+        .setBuyer(
+            payload().getBuyer().toBuilder()
+                .setKind(BuyerDetails.KindValue.KIND_BUSINESS)
+                .setName(name)
+                .setTaxId("TEST-BUYER"))
+        .setMutation(
+            MutationOptions.newBuilder()
+                .setExpectedVersion(version)
+                .setIdempotencyKey(UUID.randomUUID().toString()))
+        .build();
+  }
+
+  @Test
+  void freshInvoicesOnlyUseCurrentProfileAndPublishedSellerTerms() {
+    var profiles = profiles();
+    var create = profile("Buyer one", "0");
+    var get = GetBillingProfileRpcRequest.newBuilder().setTenantId(A.toString()).build();
+    assertEquals("0", as("getBillingProfile", profiles.get(get)).block(WAIT).getVersion());
+    var first = as("putBillingProfile", profiles.put(create)).block(WAIT);
+    assertEquals("1", first.getVersion());
+    assertEquals(3, first.getConfiguredOptionsCount());
+    var wire =
+        payload().toBuilder()
+            .clearBuyer()
+            .setBillingProfileVersion("1")
+            .setPaymentMethod(CreateInvoiceRequest.PaymentMethodValue.PAYMENT_METHOD_WIRE)
+            .build();
+    var old = as("createInvoice", invoices.create(request("wire", wire))).block(WAIT);
+    assertEquals(first.getBuyer(), old.getBuyer());
+    assertEquals("1", old.getBillingProfileVersion());
+    assertEquals("TEST ONLY seller", old.getSeller().getLegalName());
+    assertEquals("2000", old.getTotal().getAmountMinor());
+    assertEquals("347", old.getLines(0).getTaxes(0).getAmount().getAmountMinor());
+    assertEquals("0.21", old.getLines(0).getTaxes(0).getRate());
+    assertTrue(old.hasWireInstructions());
+    String pricing =
+        operator
+            .sql("SELECT pricing_snapshot::text AS data FROM taska.invoices")
+            .map((r, m) -> r.get("data", String.class))
+            .one()
+            .block(WAIT);
+    assertTrue(
+        pricing.contains("tax-v1") && pricing.contains("seller-v1") && pricing.contains("doc-v1"));
+    assertFalse(pricing.contains("secret://") || pricing.contains("TEST-MERCHANT"));
+    var second = as("putBillingProfile", profiles.put(profile("Buyer two", "1"))).block(WAIT);
+    assertEquals("2", second.getVersion());
+    assertEquals(old, get(old.getId()));
+    nextTarget("second");
+    rejects(
+        DomainStatus.ABORTED,
+        "VERSION_CONFLICT",
+        as("createInvoice", invoices.create(request("stale", wire))));
+    var current = wire.toBuilder().clearBillingProfileVersion().build();
+    var fresh = as("createInvoice", invoices.create(request("wire2", current))).block(WAIT);
+    assertEquals(second.getBuyer(), fresh.getBuyer());
+    nextTarget("third");
+    rejects(
+        DomainStatus.UNAVAILABLE,
+        "POLICY_NOT_CONFIGURED",
+        as(
+            "createInvoice",
+            invoices.create(request("psp", payload().toBuilder().clearBuyer().build()))));
+    commercialOffline.set(true);
+    assertEquals(first, as("putBillingProfile", profiles.put(create)).block(WAIT));
+    assertEquals(old, as("createInvoice", invoices.create(request("wire", wire))).block(WAIT));
+    assertTrue(as("getBillingProfile", profiles.get(get)).block(WAIT).getPolicyUnavailable());
+    rejects(
+        DomainStatus.UNAVAILABLE,
+        "POLICY_NOT_CONFIGURED",
+        as("createInvoice", invoices.create(request("disabled", current))));
+    assertEquals(2, count("invoices"));
+  }
+
+  @Test
+  void profileProtectsTenantAndOwnerAndSerializesConcurrentWrites() {
+    var profiles = profiles();
+    var base = profile("Buyer", "0");
+    var query = GetBillingProfileRpcRequest.newBuilder().setTenantId(A.toString()).build();
+    rejects(
+        DomainStatus.PERMISSION_DENIED,
+        "TENANT_MISMATCH",
+        as("getBillingProfile", profiles.get(query.toBuilder().setTenantId(B.toString()).build())));
+    rejects(
+        DomainStatus.PERMISSION_DENIED,
+        "OWNER_REQUIRED",
+        RegistryTestContext.withClaims(
+            f.human(OWNER_B, A, "getBillingProfile"), profiles.get(query)));
+    rejects(
+        DomainStatus.PERMISSION_DENIED,
+        "OWNER_REQUIRED",
+        RegistryTestContext.withClaims(
+            f.human(OWNER_B, A, "putBillingProfile").toBuilder().addScopes("write").build(),
+            profiles.put(base)));
+    rejects(
+        DomainStatus.FAILED_PRECONDITION,
+        "CAPABILITY_DISABLED",
+        as(
+            "putBillingProfile",
+            profiles.put(base.toBuilder().setBuyer(payload().getBuyer()).build())));
+    assertEquals(0, count("billing_profiles"));
+    var responses =
+        Flux.just(base, profile("Other", "0"))
+            .flatMap(x -> as("putBillingProfile", profiles.put(x)).materialize(), 2)
+            .collectList()
+            .block(WAIT);
+    assertEquals(1, responses.stream().filter(r -> r.isOnNext()).count());
+    assertEquals(
+        "VERSION_CONFLICT",
+        responses.stream()
+            .filter(r -> r.isOnError())
+            .findFirst()
+            .orElseThrow()
+            .getThrowable()
+            .getMessage());
+    assertEquals(1, count("billing_profile_receipts"));
+    var edit = profile("Final", "1");
+    var saved = as("putBillingProfile", profiles.put(edit)).block(WAIT);
+    assertEquals(saved, as("getBillingProfile", profiles.get(query)).block(WAIT));
+    rejects(
+        DomainStatus.ALREADY_EXISTS,
+        "IDEMPOTENCY_CONFLICT",
+        as("putBillingProfile", profiles.put(edit.toBuilder().setBuyer(base.getBuyer()).build())));
+    f.active.remove(OWNER_A.toString());
+    rejects(
+        DomainStatus.PERMISSION_DENIED,
+        "OWNER_REQUIRED",
+        as("putBillingProfile", profiles.put(edit)));
+    assertEquals(2, count("billing_profile_receipts"));
+  }
+
   @BeforeAll
   static void setupInvoices() throws Exception {
     SubscriptionIntegrationTest.setup();
@@ -466,7 +639,7 @@ class InvoiceIntegrationTest {
                             Mono.error(
                                 CatalogErrors.fail(
                                     DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"))),
-                new BillingConfiguration().invoiceCommercialPolicy(),
+                invoiceCommercialPolicy(),
                 catalog,
                 Base64.getEncoder().encodeToString(new byte[32]),
                 new BillingConfiguration().renewalAuthority());
@@ -888,7 +1061,7 @@ class InvoiceIntegrationTest {
             f.transactions,
             f.readers,
             (db, t, p, now) -> Mono.just(obligation.get()),
-            new BillingConfiguration().invoiceCommercialPolicy(),
+            invoiceCommercialPolicy(),
             catalog,
             f.clock,
             new PeriodCursor(Base64.getEncoder().encodeToString(new byte[32]), f.clock));

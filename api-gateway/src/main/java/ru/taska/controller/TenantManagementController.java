@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
@@ -288,6 +289,20 @@ public class TenantManagementController {
       @PathVariable UUID tenantId, @PathVariable UUID projectId, ServerWebExchange e) {
     return response(
         e, 200, EndpointSecurity.PROTECTED, c -> client.projectQuota(tenantId, projectId, c));
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/profile")
+  public Mono<ResponseEntity<Object>> billingProfile(@PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PROTECTED, c -> client.billingProfile(tenantId, c));
+  }
+
+  @PutMapping("/api/v1/tenants/{tenantId}/billing/profile")
+  public Mono<ResponseEntity<Object>> putBillingProfile(@PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PROTECTED, c -> {
+      var mutation = TenantRestInput.mutation(e, true);
+      return TenantRestInput.body(e, Set.of("buyer"))
+          .flatMap(b -> client.putBillingProfile(tenantId, TenantRestInput.buyer(b), mutation, c));
+    });
   }
 
   @GetMapping("/api/v1/tenants/{tenantId}/billing/subscription")

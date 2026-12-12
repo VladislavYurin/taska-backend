@@ -6,10 +6,33 @@ Field numbers and DTOs match the B2B blueprint. [UTC calendar and guarded renewa
 policy, payment ingress, settlement policy and commercial production activation remain
 separate tasks. [TAS-476](LEDGER.md) adds the immutable ledger storage primitives. This layer issues an obligation; it never charges money or grants coverage.
 
+## Billing profile and upgrade — TAS-356
+
+Apply [0016](src/main/resources/db/changelog/0016-billing-profiles.sql) before enabling the
+new billing binary. The existing tenant guard protects both the current profile and PUT receipts.
+Leave the tables intact on application rollback. Upgrade billing before enabling the new Gateway
+routes and configure the managed RPC edges from [the local scenario](../scripts/harness/billing_profile_e2e.py).
+The billing identity requires the membership read and a tenantless `commercial:resolve` service
+read. Deployments without an approved profile or configured trust edges fail closed.
+
+The owner or an administrator with current scoped access can read and replace the buyer via
+`GET` and `PUT /api/v1/tenants/{tenantId}/billing/profile`. Use a new UUID Idempotency-Key
+per edit and quote the GET version in If-Match, including `"0"` before the first save.
+The owner retains access when paid time expires. A pending transfer blocks edits. Committing
+the transfer clears the buyer and profile receipts and advances any existing version.
+Issued invoices retain independent snapshots. Aborted transfers preserve the buyer.
+
+The buyer type and country must be approved in the current merchant configuration.
+Configured options show market pairs. A fresh check of the actual provider, currency, FX and
+tax inputs still applies when issuing an invoice. A profile remains readable during a policy
+outage with `policyUnavailable=true`. No merchant references or terms are exposed on this route.
+
 ## Issuance and retries
 
 `CreateInvoice` accepts plan UUID, INITIAL/RENEWAL/PLAN_CHANGE, EUR/USD, PSP/WIRE and
-buyer details. It accepts no amount, seller, tax rate, target period, expiry or payment-success
+optional buyer details and billingProfileVersion. A saved buyer is used automatically.
+Supplied details and version must match the current profile. Legacy requests may supply a
+buyer before the first profile is saved. It accepts no amount, seller, tax rate, period or payment-success
 claim. The selected published PAID version supplies the immutable gross company price.
 Historical published versions remain usable when the authoritative assignment permits them.
 
@@ -41,8 +64,10 @@ seller, document or bank details. Issuance leaves subscription version and cover
 ## Commercial snapshots
 
 `CommercialPolicy` is a mandatory provisioned seller/tax/FX/method-readiness adapter. It
-receives the catalog plan, never a caller price. The default returns POLICY_NOT_CONFIGURED;
-missing assignment/financial trust adapters also fail closed. Test commercial data is test-only.
+receives the catalog plan. MerchantInvoicePolicy resolves the private Root profile and external
+inputs before taking the write lock. It rechecks the buyer and calculates exact amounts against
+the locked assignment. Missing merchant configuration returns POLICY_NOT_CONFIGURED.
+Missing assignment or financial trust adapters also fail closed. Synthetic fixtures stay local.
 No fallback invents a seller, tax rate, exchange source or enabled payment method.
 
 Every amount is an exact nonnegative signed-int64 minor-unit integer with exponent 2.

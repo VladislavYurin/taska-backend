@@ -118,9 +118,17 @@ public class BillingConfiguration {
     return context -> {
       var guard = securities.getIfAvailable();
       var reads = sources.getIfAvailable();
-      // This adapter enables the announced-terms read only; other financial adapters keep their
-      // independent readiness and business authorization.
-      if (!"getSubscription".equals(context.action())
+      var method = switch (context.action()) {
+        case "getSubscription" -> BillingServiceGrpc.getGetSubscriptionMethod();
+        case "getBillingProfile" -> BillingServiceGrpc.getGetBillingProfileMethod();
+        case "putBillingProfile" -> BillingServiceGrpc.getPutBillingProfileMethod();
+        case "getInvoice" -> BillingServiceGrpc.getGetInvoiceMethod();
+        case "listInvoices" -> BillingServiceGrpc.getListInvoicesMethod();
+        case "createInvoice" -> BillingServiceGrpc.getCreateInvoiceMethod();
+        default -> null;
+      };
+      boolean mutation = "putBillingProfile".equals(context.action()) || "createInvoice".equals(context.action());
+      if (method == null
           || guard == null
           || reads == null
           || managed.getIfAvailable() == null)
@@ -133,8 +141,8 @@ public class BillingConfiguration {
                 return guard
                     .authorize(
                         request,
-                        BillingServiceGrpc.getGetSubscriptionMethod().getFullMethodName(),
-                        new RpcContextSecurity.Policy(true, false))
+                        method.getFullMethodName(),
+                        new RpcContextSecurity.Policy(true, mutation))
                     .flatMap(
                         verified -> {
                           var kind = request.getContext().getCredentialKind();
@@ -314,11 +322,19 @@ public class BillingConfiguration {
   }
 
   @Bean
-  @ConditionalOnMissingBean
-  InvoiceDependencies.CommercialPolicy invoiceCommercialPolicy() {
-    return (db, plan, request, now) ->
-        Mono.error(CatalogErrors.fail(DomainStatus.UNAVAILABLE, "POLICY_NOT_CONFIGURED"));
+  @DependsOn("safeRuntimeRole")
+  BillingProfiles billingProfiles(ConnectionFactory factory, FinancialReadAuthority readers,
+      ru.taska.billing.commercial.CommercialReadiness commercial) {
+    return new BillingProfiles(new TenantTransactionExecutor(factory), readers, commercial);
   }
+
+  @Bean
+  @ConditionalOnMissingBean
+  InvoiceDependencies.CommercialPolicy merchantInvoicePolicy(
+      ru.taska.billing.commercial.CommercialReadiness commercial) {
+    return new MerchantInvoicePolicy(commercial);
+  }
+
 
   @Bean
   @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
@@ -368,7 +384,10 @@ public class BillingConfiguration {
                   ru.taska.api.b2b.v1.ReactorMerchantConfigurationServiceGrpc
                       .ReactorMerchantConfigurationServiceStub>
               stubs,
-          ObjectProvider<RpcContextSecurity> security) {
+          ObjectProvider<RpcContextSecurity> security,
+          ObjectProvider<ru.taska.capability.ManagedDomainReads> sources) {
+    var reads = sources.getIfAvailable();
+    if (reads != null) return new ru.taska.billing.commercial.ManagedMerchantSource(reads);
     var stub = stubs.getIfAvailable();
     var trust = security.getIfAvailable();
     if (stub != null && trust != null)
@@ -548,6 +567,12 @@ public class BillingConfiguration {
                   ru.taska.api.b2b.v1.BillingProvisioningServiceGrpc
                       .getInitializeSubscriptionMethod()
                       .getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
+              Map.entry(
+                  BillingServiceGrpc.getGetBillingProfileMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              Map.entry(
+                  BillingServiceGrpc.getPutBillingProfileMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
               Map.entry(
                   BillingServiceGrpc.getListInvoicesMethod().getFullMethodName(),

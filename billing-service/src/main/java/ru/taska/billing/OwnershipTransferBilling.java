@@ -209,7 +209,7 @@ public final class OwnershipTransferBilling {
                                                 .then()
                                                 .then(
                                                     committed
-                                                        ? revoke(db, tenant, row)
+                                                        ? revoke(db, tenant, row).then(BillingProfiles.clear(db, tenant))
                                                         : Mono.empty())
                                                 .then(
                                                     db.sql(

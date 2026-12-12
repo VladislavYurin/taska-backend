@@ -7114,6 +7114,110 @@ paths:
           default: 50
       x-pat-scope: read
 
+  "/api/v1/tenants/{tenantId}/billing/profile":
+    get:
+      operationId: getBillingProfile
+      summary: Получить реквизиты покупателя
+      tags: [Tenant Management]
+      x-policy: OWNER_OR_ADMIN_READ
+      x-implementation-tas: [TAS-356]
+      x-pat-scope: read
+      security:
+        - bearerAuth: []
+      description: >-
+        Только действующий владелец или администратор с доступом к этой компании.
+        До первой записи возвращается версия 0 без buyer. При смене владельца реквизиты очищаются с увеличением версии.
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Реквизиты покупателя и версия профиля
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingProfileDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+    put:
+      operationId: putBillingProfile
+      summary: Заменить реквизиты для будущих счетов
+      tags: [Tenant Management]
+      x-policy: OWNER_OR_ADMIN_MODIFY
+      x-implementation-tas: [TAS-356]
+      x-pat-scope: write
+      security:
+        - bearerAuth: []
+      description: >-
+        Только действующий владелец или администратор с доступом к этой компании.
+        Версия берётся из GET. Повтор с тем же ключом и содержимым возвращает прежний результат. Ранее выпущенные счета не меняются.
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string, pattern: '^"(0|[1-9][0-9]{0,18})"$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutBillingProfileDto'
+      responses:
+        '200':
+          description: Реквизиты покупателя и версия профиля
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingProfileDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
   "/api/v1/tenants/{tenantId}/billing/subscription":
     get:
       operationId: getSubscription
@@ -8371,6 +8475,56 @@ components:
       - createdAt
       - updatedAt
       x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    BillingAddressDto:
+      type: object
+      additionalProperties: false
+      required: [country, postalCode, city, line1]
+      properties:
+        country: { type: string, pattern: '^[A-Z]{2}$' }
+        postalCode: { type: string, minLength: 1, maxLength: 32 }
+        city: { type: string, minLength: 1, maxLength: 120 }
+        line1: { type: string, minLength: 1, maxLength: 200 }
+        line2: { type: string, minLength: 1, maxLength: 200 }
+    BuyerDetailsDto:
+      type: object
+      additionalProperties: false
+      required: [kind, name, email, address]
+      properties:
+        kind: { type: string, enum: [BUSINESS, CONSUMER] }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        email: { type: string, format: email, maxLength: 254 }
+        taxId: { type: string, minLength: 1, maxLength: 80 }
+        address:
+          $ref: '#/components/schemas/BillingAddressDto'
+    PutBillingProfileDto:
+      type: object
+      additionalProperties: false
+      required: [buyer]
+      properties:
+        buyer:
+          $ref: '#/components/schemas/BuyerDetailsDto'
+    BillingProfileDto:
+      type: object
+      additionalProperties: false
+      required: [tenantId, version, configuredOptions, policyUnavailable]
+      properties:
+        tenantId: { type: string, format: uuid }
+        version: { type: string, pattern: '^(0|[1-9][0-9]{0,18})$' }
+        buyer:
+          $ref: '#/components/schemas/BuyerDetailsDto'
+        configuredOptions:
+          type: array
+          description: Варианты рынка для этих реквизитов. Перед выпуском счёта повторно проверяются доступность способа, курс и налоги.
+          items:
+            type: object
+            additionalProperties: false
+            required: [currency, paymentMethod]
+            properties:
+              currency: { type: string, enum: [EUR, USD] }
+              paymentMethod: { type: string, enum: [PSP, WIRE] }
+        policyUnavailable:
+          type: boolean
+          description: Профиль получен, но актуальные правила рынка недоступны.
     SubscriptionDto:
       type: object
       additionalProperties: false

@@ -25,6 +25,7 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
   private final InvoiceStore invoices;
   private final SubscriptionPlanChanges changes;
   private final AutopayStore autopay;
+  private final BillingProfiles profiles;
 
   public BillingCatalogRpc(
       BillingCatalog catalog, SubscriptionStore subscriptions, InvoiceStore invoices) {
@@ -39,13 +40,24 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
     this(catalog, subscriptions, invoices, changes, null);
   }
 
-  @org.springframework.beans.factory.annotation.Autowired
   public BillingCatalogRpc(
       BillingCatalog catalog,
       SubscriptionStore subscriptions,
       InvoiceStore invoices,
       SubscriptionPlanChanges changes,
       AutopayStore autopay) {
+    this(catalog, subscriptions, invoices, changes, autopay, null);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public BillingCatalogRpc(
+      BillingCatalog catalog,
+      SubscriptionStore subscriptions,
+      InvoiceStore invoices,
+      SubscriptionPlanChanges changes,
+      AutopayStore autopay,
+      BillingProfiles profiles) {
+    this.profiles = profiles;
     this.autopay = autopay;
     this.catalog = catalog;
     this.subscriptions = subscriptions;
@@ -102,6 +114,18 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
   public Mono<ru.taska.api.b2b.v1.Entitlement> getEntitlement(
       Mono<ru.taska.api.b2b.v1.GetEntitlementRpcRequest> request) {
     return inbound(request.flatMap(subscriptions.entitlements()::get));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.BillingProfile> getBillingProfile(
+      Mono<ru.taska.api.b2b.v1.GetBillingProfileRpcRequest> request) {
+    return inbound(request.flatMap(profiles::get));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.BillingProfile> putBillingProfile(
+      Mono<ru.taska.api.b2b.v1.PutBillingProfileRpcRequest> request) {
+    return inbound(request.flatMap(profiles::put));
   }
 
   @Override

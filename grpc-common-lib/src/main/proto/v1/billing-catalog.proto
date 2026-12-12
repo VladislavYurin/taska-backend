@@ -180,6 +180,31 @@ message BuyerDetails {
   optional string tax_id = 5;
 }
 
+message BillingOption {
+  CreateInvoiceRequest.CurrencyValue currency = 1;
+  CreateInvoiceRequest.PaymentMethodValue payment_method = 2;
+}
+
+message BillingProfile {
+  string tenant_id = 1;
+  string version = 2;
+  optional BuyerDetails buyer = 3;
+  repeated BillingOption configured_options = 4;
+  bool policy_unavailable = 5;
+}
+
+message GetBillingProfileRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+}
+
+message PutBillingProfileRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  BuyerDetails buyer = 3;
+  MutationOptions mutation = 4;
+}
+
 message SellerSnapshot {
   string legal_name = 1;
   string registration_id = 2;
@@ -233,6 +258,9 @@ message Invoice {
   string version = 18;
   optional string replaces_invoice_id = 19;
   Money matched_unallocated = 20;
+  optional string period_starts_at = 21;
+  optional string period_ends_at = 22;
+  optional string billing_profile_version = 23;
 }
 
 message InvoicePage {
@@ -248,7 +276,8 @@ message CreateInvoiceRequest {
   PurposeValue purpose = 2;
   CurrencyValue currency = 3;
   PaymentMethodValue payment_method = 4;
-  BuyerDetails buyer = 5;
+  BuyerDetails buyer = 5; // Legacy input or exact copy of the saved buyer.
+  optional string billing_profile_version = 6;
 }
 
 message ListInvoicesRpcRequest {
@@ -337,6 +366,8 @@ service BillingService {
  rpc CancelSubscriptionRenewal(CancelSubscriptionRenewalRpcRequest) returns (Subscription);
  rpc ResumeSubscriptionRenewal(ResumeSubscriptionRenewalRpcRequest) returns (Subscription);
  rpc GetEntitlement(GetEntitlementRpcRequest) returns (Entitlement);
+ rpc GetBillingProfile(GetBillingProfileRpcRequest) returns (BillingProfile);
+ rpc PutBillingProfile(PutBillingProfileRpcRequest) returns (BillingProfile);
  rpc ListInvoices(ListInvoicesRpcRequest) returns (InvoicePage);
  rpc CreateInvoice(CreateInvoiceRpcRequest) returns (Invoice);
  rpc GetInvoice(GetInvoiceRpcRequest) returns (Invoice);

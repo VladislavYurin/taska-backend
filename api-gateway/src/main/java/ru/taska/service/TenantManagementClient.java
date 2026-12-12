@@ -22,7 +22,11 @@ import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.AccessSession;
 import ru.taska.api.b2b.v1.AccountEmailChangeServiceGrpc;
 import ru.taska.api.b2b.v1.AuthSessionServiceGrpc;
+import ru.taska.api.b2b.v1.BillingProfile;
 import ru.taska.api.b2b.v1.BillingServiceGrpc;
+import ru.taska.api.b2b.v1.BuyerDetails;
+import ru.taska.api.b2b.v1.GetBillingProfileRpcRequest;
+import ru.taska.api.b2b.v1.PutBillingProfileRpcRequest;
 import ru.taska.api.b2b.v1.CancelTenantCreationRpcRequest;
 import ru.taska.api.b2b.v1.ChangeMemberRoleRequest;
 import ru.taska.api.b2b.v1.ChangeMemberStateRequest;
@@ -593,6 +597,58 @@ public class TenantManagementClient implements AutoCloseable {
                       .withDeadlineAfter(10, TimeUnit.SECONDS)
                       .withInterceptors(a)
                       .getProjectTaskQuota(q));
+        });
+  }
+
+  public Mono<BillingProfile> billingProfile(UUID id, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "getBillingProfile",
+              BillingServiceGrpc.getGetBillingProfileMethod().getFullMethodName(),
+              Set.of("read"),
+              true,
+              false,
+              ctx ->
+                  GetBillingProfileRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .getBillingProfile(q));
+        });
+  }
+
+  public Mono<BillingProfile> putBillingProfile(UUID id, BuyerDetails buyer, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "putBillingProfile",
+              BillingServiceGrpc.getPutBillingProfileMethod().getFullMethodName(),
+              scopes(c, true, ""),
+              true,
+              true,
+              ctx ->
+                  PutBillingProfileRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setBuyer(buyer)
+                      .setMutation(mutation)
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .putBillingProfile(q));
         });
   }
 

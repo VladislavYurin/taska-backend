@@ -30,6 +30,38 @@ class TenantManagementHttpTest {
   GatewayContext context;
   WebTestClient http;
 
+  @Test
+  void billingProfileIsVersionedStrictAndNeverCached() {
+    var path = "/api/v1/tenants/" + tenant + "/billing/profile";
+    var key = UUID.randomUUID().toString();
+    var empty = BillingProfile.newBuilder().setTenantId(tenant.toString()).setVersion("0").build();
+    when(client.billingProfile(eq(tenant), any())).thenReturn(Mono.just(empty));
+    http.get().uri(path).exchange().expectStatus().isOk()
+        .expectHeader().valueEquals("Cache-Control", "private, no-store")
+        .expectBody().jsonPath("$.buyer").doesNotExist().jsonPath("$.version").isEqualTo("0")
+        .jsonPath("$.configuredOptions").isEmpty();
+    var buyer = BuyerDetails.newBuilder().setKind(BuyerDetails.KindValue.KIND_CONSUMER)
+        .setName("Buyer").setEmail("buyer@example.test").setAddress(BillingAddress.newBuilder()
+            .setCountry("ES").setPostalCode("28001").setCity("Madrid").setLine1("Example")).build();
+    var body = Map.of("buyer",TenantRestViews.rest(buyer));
+    var updated = empty.toBuilder().setVersion("1").setBuyer(buyer).addConfiguredOptions(
+        BillingOption.newBuilder().setCurrencyValue(1).setPaymentMethodValue(2)).build();
+    var mutation = MutationOptions.newBuilder().setExpectedVersion("0").setIdempotencyKey(key).build();
+    when(client.putBillingProfile(eq(tenant), eq(buyer), eq(mutation), any())).thenReturn(Mono.just(updated));
+    http.put().uri(path).header("Idempotency-Key",key).header("If-Match","\"0\"")
+        .contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange().expectStatus().isOk()
+        .expectHeader().valueEquals("Cache-Control","private, no-store").expectBody()
+        .jsonPath("$.buyer.kind").isEqualTo("CONSUMER").jsonPath("$.buyer.taxId").doesNotExist()
+        .jsonPath("$.configuredOptions[0].currency").isEqualTo("EUR")
+        .jsonPath("$.configuredOptions[0].paymentMethod").isEqualTo("WIRE");
+    http.put().uri(path).header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(body).exchange().expectStatus().isEqualTo(428);
+    http.put().uri(path).header("Idempotency-Key",key).header("If-Match","\"0\"")
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(Map.of("buyer",Map.of("cardNumber","forbidden"))).exchange().expectStatus().isBadRequest();
+    verify(client,times(1)).putBillingProfile(any(),any(),any(),any());
+  }
+
   String operations() {
     return "/api/v1/tenants/" + tenant + "/operations/" + operation;
   }

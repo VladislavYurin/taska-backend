@@ -1025,6 +1025,15 @@ Owned local: `python3 scripts/harness/password_recovery_e2e.py` (парамет�
 отдельными задачами. После финального review повторить affected E2E на final head,
 проверить cleanup и сохранить санитизированный отчёт вне Git.
 
+### TAS-356 — реквизиты покупателя
+
+`python3 scripts/harness/billing_profile_e2e.py` поднимает изолированные Gateway, auth-service,
+tenant-service и billing-service. Проверяет отказ обычному TENANT_ADMIN и чужой компании,
+отсутствие конфигурации, разрешённый рынок тестового продавца, строгий состав полей,
+конфликт версии и точный повтор команды. Выставление счетов отдельно проверяет
+`InvoiceIntegrationTest` с PostgreSQL, включая сохранность суммы, покупателя и налогов.
+Внешние платежи и общий стенд не используются.
+
 ### TAS-483 owned plan terms
 
 `python3 scripts/harness/plan_terms_e2e.py` runs
