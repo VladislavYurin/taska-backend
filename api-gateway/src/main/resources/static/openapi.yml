@@ -6249,8 +6249,8 @@ paths:
       operationId: createTenantDeletionChallenge
       summary: Запросить одноразовый код удаления компании
       tags:
-      - tenant
-      x-pat-scope: write
+      - tenant-deletion
+      x-pat-scope: session
       responses:
         '201':
           description: Success
@@ -6298,8 +6298,8 @@ paths:
       operationId: deleteTenant
       summary: Подтвердить необратимое удаление компании
       tags:
-      - tenant
-      x-pat-scope: write
+      - tenant-deletion
+      x-pat-scope: session
       responses:
         '202':
           description: Success
