@@ -16,11 +16,74 @@ import trusted_rpc_e2e as t
 from account_profile_e2e import AccountProfileLocal, profile_store
 
 
-class AccountAvatarLocal(AccountProfileLocal):
+class AvatarStorage:
     profile = '/api/v1/users/me'
     avatar = profile + '/avatar'
     bucket = 'e2e-avatars'
     png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uUAAAAASUVORK5CYII=')
+
+    def admin_routes(self):
+        for method, action in (('CreateAdminAvatarUploadUrl', 'createAdminAvatarUploadUrl'),
+                               ('ConfirmAdminAvatarUpload', 'confirmAdminAvatarUpload')):
+            self.edge('api-gateway', 'auth-service', 'ru.taska.profile.v1.ProfileService/' + method,
+                      action, ['WEB_GLOBAL'], ['account:write'], mode='NONE')
+
+    def prepare_avatar_storage(self, extra_services=None):
+        compose = json.loads(self.compose_file.read_text())
+        compose['services']['storage']['ports'] = ['127.0.0.1::9000']
+        e.private_json(self.compose_file, compose)
+        self.compose('up', '-d', '--no-deps', 'storage', timeout=180)
+        self.storage = 'http://' + self.compose('port', 'storage', '9000').strip()
+        env = compose['services']['auth-service']['environment']
+        env['STORAGE_PUBLIC_URL'] = self.storage
+        env['STORAGE_BUCKET_AVATARS'] = self.bucket
+        if extra_services:
+            extra_services(compose)
+        e.private_json(self.compose_file, compose)
+        auth_props = self.material / 'auth-service/application.properties'
+        auth_props.write_text(auth_props.read_text() + 'storage.public-url=' + self.storage
+                              + '\nstorage.bucket=' + self.bucket + '\ntaska.avatar.cleanup-delay=PT1S\n')
+        # Используем тот же SDK, который упакован в auth-service.
+        libraries = self.material / 'avatar-s3-libs'
+        libraries.mkdir(mode=0o700)
+        with zipfile.ZipFile(self.dir / 'jars/auth-service.jar') as archive:
+            for entry in archive.namelist():
+                if entry.startswith('BOOT-INF/lib/') and entry.endswith('.jar'):
+                    (libraries / entry.rsplit('/', 1)[1]).write_bytes(archive.read(entry))
+        params = self.material / 'avatar-s3.json'
+        e.private_json(params, {'endpoint': self.storage, 'bucket': self.bucket,
+                                'access': env['STORAGE_ACCESS_KEY'], 'secret': env['STORAGE_SECRET_KEY']})
+        e.run_command(['java', '--class-path', str(libraries / '*'),
+                       str(self.root / 'scripts/harness/AttachmentS3Fixture.java'), str(params)], self.root, 90,
+                      diagnostic_path=self.dir / 'avatar-storage-diagnostic.json')
+
+    def set_upload_flag(self, actor, value, version):
+        self.sql('tenant_db', """
+            INSERT INTO taska.platform_configuration_versions(key,version,value_type,value,effective_at,changed_by,created_at)
+            SELECT key,%d,value_type,'%s'::jsonb,now(),'%s',now()
+            FROM taska.platform_configuration_definitions WHERE key='AVATAR_UPLOAD'
+            """ % (version, str(value).lower(), actor))
+
+    def s3(self, method, url, status, content=None):
+        parsed = urllib.parse.urlsplit(url)
+        expected = urllib.parse.urlsplit(self.storage)
+        e.require((parsed.scheme, parsed.netloc) == (expected.scheme, expected.netloc),
+                  'Ссылка не использует опубликованный адрес собственного S3')
+        e.require(parsed.path.startswith('/' + self.bucket + '/'), 'Ссылка не использует bucket этого RUN')
+        headers = {'Content-Type': 'image/png'} if content is not None else {}
+        request = urllib.request.Request(url, data=content, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=15) as result:
+                e.require(result.status in status, 'Неожиданный статус операции S3')
+                return result.read(2_000_001)
+        except urllib.error.HTTPError as error:
+            e.require(error.code in status, 'Операция S3 вернула HTTP %s' % error.code)
+            return None
+        except (urllib.error.URLError, TimeoutError):
+            raise e.Failure('Недоступен собственный endpoint S3') from None
+
+
+class AccountAvatarLocal(AvatarStorage, AccountProfileLocal):
     classic_identity = 'classic-avatar-reader'
     identities = AccountProfileLocal.identities + (classic_identity,)
 
@@ -66,65 +129,12 @@ class AccountAvatarLocal(AccountProfileLocal):
             self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_TENANT', 'USER_PAT'], ['read', 'write'])
             self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_GLOBAL'],
                       ['account:read', 'account:write'], mode='NONE')
-        for method, action in (('CreateAdminAvatarUploadUrl', 'createAdminAvatarUploadUrl'),
-                               ('ConfirmAdminAvatarUpload', 'confirmAdminAvatarUpload')):
-            self.edge('api-gateway', 'auth-service', 'ru.taska.profile.v1.ProfileService/' + method,
-                      action, ['WEB_GLOBAL'], ['account:write'], mode='NONE')
+        self.admin_routes()
         self.edge(self.classic_identity, 'tenant-service',
                   'ru.taska.b2b.v1.PlatformService/GetPlatformConfigurationSnapshot',
                   'getPlatformConfigurationSnapshot', ['SERVICE'], ['read'], 'admin', 'NONE')
         self.refresh()
-        compose = json.loads(self.compose_file.read_text())
-        compose['services']['storage']['ports'] = ['127.0.0.1::9000']
-        e.private_json(self.compose_file, compose)
-        self.compose('up', '-d', '--no-deps', 'storage', timeout=180)
-        self.storage = 'http://' + self.compose('port', 'storage', '9000').strip()
-        env = compose['services']['auth-service']['environment']
-        env['STORAGE_PUBLIC_URL'] = self.storage
-        env['STORAGE_BUCKET_AVATARS'] = self.bucket
-        self.add_classic(compose)
-        e.private_json(self.compose_file, compose)
-        auth_props = self.material / 'auth-service/application.properties'
-        auth_props.write_text(auth_props.read_text() + 'storage.public-url=' + self.storage
-                              + '\nstorage.bucket=' + self.bucket + '\ntaska.avatar.cleanup-delay=PT1S\n')
-        # Используем тот же SDK, который упакован в auth-service.
-        libraries = self.material / 'avatar-s3-libs'
-        libraries.mkdir(mode=0o700)
-        with zipfile.ZipFile(self.dir / 'jars/auth-service.jar') as archive:
-            for entry in archive.namelist():
-                if entry.startswith('BOOT-INF/lib/') and entry.endswith('.jar'):
-                    (libraries / entry.rsplit('/', 1)[1]).write_bytes(archive.read(entry))
-        params = self.material / 'avatar-s3.json'
-        e.private_json(params, {'endpoint': self.storage, 'bucket': self.bucket,
-                                'access': env['STORAGE_ACCESS_KEY'], 'secret': env['STORAGE_SECRET_KEY']})
-        e.run_command(['java', '--class-path', str(libraries / '*'),
-                       str(self.root / 'scripts/harness/AttachmentS3Fixture.java'), str(params)], self.root, 90,
-                      diagnostic_path=self.dir / 'avatar-storage-diagnostic.json')
-
-    def set_upload_flag(self, actor, value, version):
-        self.sql('tenant_db', """
-            INSERT INTO taska.platform_configuration_versions(key,version,value_type,value,effective_at,changed_by,created_at)
-            SELECT key,%d,value_type,'%s'::jsonb,now(),'%s',now()
-            FROM taska.platform_configuration_definitions WHERE key='AVATAR_UPLOAD'
-            """ % (version, str(value).lower(), actor))
-
-    def s3(self, method, url, status, content=None):
-        parsed = urllib.parse.urlsplit(url)
-        expected = urllib.parse.urlsplit(self.storage)
-        e.require((parsed.scheme, parsed.netloc) == (expected.scheme, expected.netloc),
-                  'Ссылка не использует опубликованный адрес собственного S3')
-        e.require(parsed.path.startswith('/' + self.bucket + '/'), 'Ссылка не использует bucket этого RUN')
-        headers = {'Content-Type': 'image/png'} if content is not None else {}
-        request = urllib.request.Request(url, data=content, method=method, headers=headers)
-        try:
-            with urllib.request.urlopen(request, timeout=15) as result:
-                e.require(result.status in status, 'Неожиданный статус операции S3')
-                return result.read(2_000_001)
-        except urllib.error.HTTPError as error:
-            e.require(error.code in status, 'Операция S3 вернула HTTP %s' % error.code)
-            return None
-        except (urllib.error.URLError, TimeoutError):
-            raise e.Failure('Недоступен собственный endpoint S3') from None
+        self.prepare_avatar_storage(self.add_classic)
 
     def upload_with_ticket(self, client, content):
         ticket = client.expect('POST', self.avatar + '/upload-url', 200,

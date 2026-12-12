@@ -36,6 +36,7 @@ final class AvatarAdminAccess {
                     || claims.hasAdministrativeScope() || claims.hasAdministrativeLevel() || claims.getManageGlobalAccounts()
                     || claims.hasMembershipGeneration() || !claims.hasSessionId()
                     || !claims.getSessionId().equals(claims.getCredentialId())
+                    || claims.getScopesCount() != 1
                     || !verified.scopes().contains("account:write")) return Mono.error(denied());
             try {
                 var operator = new Operator(UUID.fromString(verified.actorId()), UUID.fromString(claims.getSessionId()),

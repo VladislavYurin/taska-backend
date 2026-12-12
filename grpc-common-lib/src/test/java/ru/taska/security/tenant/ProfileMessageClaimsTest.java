@@ -82,6 +82,13 @@ class ProfileMessageClaimsTest {
     assertDoesNotThrow(() -> RpcMessageClaims.validate(confirm, confirmRpc, confirmContext.build()));
     assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(
         confirm.toBuilder().setActorUserId(target).build(), confirmRpc, confirmContext.build()));
+    for (String extra : List.of("tenants:select", "account:read", "account:write")) {
+      var wide = createContext.clone();
+      wide.getContextBuilder().addScopes(extra);
+      assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(create, createRpc, wide.build()));
+      wide.getContextBuilder().setAction("confirmAdminAvatarUpload");
+      assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(confirm, confirmRpc, wide.build()));
+    }
     var integrationClaims = confirmContext.clone();
     integrationClaims.getContextBuilder().setManageGlobalAccounts(true);
     assertThrows(StatusRuntimeException.class,

@@ -126,6 +126,8 @@ final class RpcMessageClaims {
           case "GLOBAL_TENANT_LIST" -> "tenants:select";
           default -> route.mutation() ? "write" : "read";
         };
+    if (globalAdminAvatar && c.getScopesCount() != 1)
+      throw Status.PERMISSION_DENIED.asRuntimeException();
     if (!c.getScopesList().contains(scope)
         && !(route.scope().equals("GLOBAL_SELF_SESSION_FOR_MUTATION")
             && c.getScopesList().contains(route.mutation() ? "account:write" : "account:read")))
