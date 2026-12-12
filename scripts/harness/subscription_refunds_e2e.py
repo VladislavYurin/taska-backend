@@ -33,7 +33,8 @@ class RefundLocal(BillingProfileLocal):
 
     def wire_invoice(self, tenant):
         invoice, period, operation, fact, match = [str(uuid.uuid4()) for _ in range(5)]
-        plan = '00000000-0000-0000-0000-000000000002'
+        plan = str(uuid.UUID(self.sql('billing_db', "SELECT id FROM taska.catalog_plan_versions"
+                                      " WHERE plan_code='PAID' AND version=1;").strip()))
         self.sql('billing_db', f"""
           BEGIN;
           UPDATE taska.subscriptions SET selected_plan_version_id=p.id,selected_terms_snapshot=to_jsonb(p),
