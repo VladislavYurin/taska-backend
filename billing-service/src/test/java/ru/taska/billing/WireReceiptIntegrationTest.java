@@ -472,6 +472,26 @@ class WireReceiptIntegrationTest {
   }
 
   @Test
+  void lateRenewalTopUpCannotRescueAnExpiredPartial() {
+    initialize(Method.WIRE, true);
+    p.root.set(
+        p.root.get().toBuilder()
+            .setLifecycle(Tenant.LifecycleValue.LIFECYCLE_ACTIVE)
+            .setRestrictionVersion("1")
+            .build());
+    var first = record(1000, "waiting");
+    assertEquals(OUTCOME_PARTIAL_WAITING, confirm(first).getOutcome());
+    p.f.f.time.set(NOW.plus(Duration.ofDays(12)));
+    var q = receipt(1000, "late-top-up");
+    q.getPayloadBuilder().setOccurredAt(p.f.f.time.get().toString());
+    assertTrue(confirm(register(q.build()).block(WAIT)).hasRefundId());
+    assertTrue(confirm(first).hasRefundId());
+    assertEquals(2, p.count("refunds"));
+    assertEquals(0, p.count("subscription_periods"));
+    assertEquals(0, p.count("payment_allocations"));
+  }
+
+  @Test
   void actualLateRenewalNeedsCurrentPlatformFactsAndKeepsOwnerPause() {
     initialize(Method.WIRE, true);
     var now = NOW.plus(Duration.ofDays(12));

@@ -168,6 +168,12 @@ final class WireSettlement {
                           if (i.get("replaces_invoice_id") != null
                               && received.isBefore(at(i, "issued_at")))
                             return review(db, c, OUTCOME_MANUAL_REVIEW, true);
+                          // D246 outranks D247 for a late top-up. A partial received after the
+                          // deadline is returnable even if a previous partial was waiting.
+                          if ("RENEWAL".equals(i.get("purpose"))
+                              && received.isAfter(at(i, "payable_until"))
+                              && m.amountMinor() < (long) i.get("total_minor"))
+                            return exceptions.expired(db, c, fact, received);
                           var current = reviewed(c, m, received);
                           var denial = settlement.eligibility(c.root(), s, i, current, true);
                           if (denial != null) {
