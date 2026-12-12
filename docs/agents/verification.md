@@ -140,6 +140,8 @@ node --test .github/codex/scripts/*.test.js
 PGADMIN_CONTAINER_TEST=1 python3 -m unittest discover -s infra/pgadmin -p 'test_container_startup.py'
 ```
 
+До запуска матрицы PR CI один раз в задании `harness` запускает `python3 -B scripts/harness/prepare_maven.py`. Команда вызывает `./mvnw --version`. Если загрузчик Wrapper сообщает об ошибке получения архива через wget или curl, выполняются ещё две попытки с задержками 5 и 15 секунд из `ciMavenBootstrap` в manifest. На весь шаг отводится пять минут. Подготовленный дистрибутив передаётся только в задания текущего запуска. В артефакт попадает отдельный каталог Wrapper без файла адреса загрузки, настроек Maven и локального репозитория. Каждое задание восстанавливает право запуска `bin/mvn` и проверяет версию перед тестами. Любая другая ошибка останавливает подготовку сразу. Команда `check --module` выполняется один раз. Локальная диагностика `doctor` остаётся без сетевой загрузки.
+
 Также CI проверяет синтаксис Promtail в local/stage через Docker; точный image и mounts брать из workflow. Не объявлять весь CI воспроизведённым после одних Node/Python тестов. Docker images PR собираются по label `docker`; skip этой job не доказывает сборку runtime image.
 
 ## E2E после ревью
@@ -263,3 +265,19 @@ TAS-335 требует сборки Gateway, Root, auth, project и notification
 ### TAS-482
 
 Для [финансовых документов](../../billing-service/INVOICE-DOCUMENTS.md) проверить InvoiceIntegrationTest, InvoiceStreamTest, TenantManagementHttpTest, ApiContractIntegrationTest, ArchiveCaseIntegrationTest, PlatformAuditReceiptIntegrationTest и GatewayCredentialResolverIntegrationTest. Для защищённого RPC — `python3 scripts/harness/invoice_documents_e2e.py`.
+
+### TAS-369
+
+`python3 scripts/harness/clean_start_e2e.py` независимо проверяет SQL шести native tenant-схем под прикладными ролями PostgreSQL, повторные A/B и отказ на NULL и чужую связь. Использовать вместе с UserInitializerTest, GatewayCredentialResolverIntegrationTest и [инструкцией чистого запуска](../../scripts/harness/CLEAN-START.md).
+
+### TAS-371
+
+`python3 -B scripts/harness/cutover_drill.py` проверяет смену идентичности и сохранность двух новых версий в одноразовой среде. CLI и протокол — в [описании R01](../../scripts/harness/CLEAN-START.md). Проверки возобновления включены в harness.tests.
+
+### TAS-374
+
+`python3 -B scripts/harness/restore_drill.py` восстанавливает A при доступной B в одноразовом PostgreSQL. [Команды R02 и границы доказательства](../../scripts/harness/TENANT-RESTORE.md). Проверки отказа и повторов включены в harness.tests.
+
+### TAS-571
+
+Проверки [закрытых финансовых периодов](../b2b/billing-retention.md) используют синтетические записи и одноразовые PostgreSQL 16.

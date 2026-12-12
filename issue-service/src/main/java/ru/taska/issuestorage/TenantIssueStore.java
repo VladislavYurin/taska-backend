@@ -129,9 +129,11 @@ public final class TenantIssueStore {
     private final DatabaseClient db;
     private final UUID tenant;
     private final String actor, operation, requestId;
+    private final VerifiedTenantContext context;
 
     private Session(DatabaseClient db, VerifiedTenantContext context) {
       this.db = db;
+      this.context = context;
       tenant = UUID.fromString(context.tenantId());
       actor = context.actorId();
       operation = context.action();
@@ -382,7 +384,7 @@ VALUES(:t,:a,:p,:i,:op,:r,CAST(:b AS jsonb))
               .thenMany(
                   db.sql(
                           """
-SELECT h.id,h.actor_user_id,h.event_type,h.occurred_at,h.payload::text payload FROM taska.issue_history h
+SELECT h.id,h.actor_user_id,h.event_type,h.occurred_at,h.channel,h.payload::text payload FROM taska.issue_history h
 WHERE h.tenant_id=:t AND h.issue_id=:id
  AND (h.event_type NOT IN ('LINK_CREATED','LINK_DELETED') OR EXISTS (
    SELECT 1 FROM taska.issue_links l
@@ -396,8 +398,8 @@ ORDER BY h.occurred_at,h.id
                       .bind("id", id)
                       .bind("p", permit.project())
                       .map(
-                          (r, m) ->
-                              ru.taska.api.issue.v1.IssueHistoryResponse.newBuilder()
+                          (r, m) -> {
+                            var history = ru.taska.api.issue.v1.IssueHistoryResponse.newBuilder()
                                   .setId(r.get("id", UUID.class).toString())
                                   .setIssueId(id.toString())
                                   .setActorUserId(r.get("actor_user_id", UUID.class).toString())
@@ -407,8 +409,11 @@ ORDER BY h.occurred_at,h.id
                                   .setOccurredAt(
                                       TenantIssueApi.timestamp(
                                           r.get("occurred_at", OffsetDateTime.class)))
-                                  .setPayload(r.get("payload", String.class))
-                                  .build())
+                                  .setPayload(r.get("payload", String.class));
+                            String channel = r.get("channel", String.class);
+                            if (channel != null) history.setChannel(channel);
+                            return history.build();
+                          })
                       .all())
               .collectList());
     }
@@ -748,14 +753,15 @@ WHERE tenant_id=:t AND id=:id AND version=:previous AND deleted_at IS NULL
           .then(
               db.sql(
                       """
-INSERT INTO taska.issue_history(tenant_id,issue_id,event_type,actor_user_id,occurred_at,payload)
-VALUES(:t,:id,:e,:a,:now,CAST(:payload AS jsonb))
+INSERT INTO taska.issue_history(tenant_id,issue_id,event_type,actor_user_id,occurred_at,payload,channel)
+VALUES(:t,:id,:e,:a,:now,CAST(:payload AS jsonb),NULLIF(:channel,''))
 """)
                   .bind("t", tenant)
                   .bind("id", r.identity().id())
                   .bind("e", event)
                   .bind("a", UUID.fromString(actor))
                   .bind("now", r.updatedAt())
+                  .bind("channel", Objects.toString(IssueActionChannel.from(context), ""))
                   .bind("payload", payload)
                   .fetch()
                   .rowsUpdated())
@@ -964,9 +970,10 @@ VALUES(:tenant,:id,:project,:number,:key,:type,:summary,:description,:status,:pr
           .then(
               db.sql(
                       "INSERT INTO"
-                          + " taska.issue_history(tenant_id,issue_id,event_type,actor_user_id,occurred_at,payload)"
-                          + " VALUES(:tenant,:id,'CREATED',:actor,:now,CAST(:payload AS jsonb))")
+                          + " taska.issue_history(tenant_id,issue_id,event_type,actor_user_id,occurred_at,payload,channel)"
+                          + " VALUES(:tenant,:id,'CREATED',:actor,:now,CAST(:payload AS jsonb),NULLIF(:channel,''))")
                   .bind("tenant", tenant)
+                  .bind("channel", Objects.toString(IssueActionChannel.from(context), ""))
                   .bind("id", id)
                   .bind("actor", UUID.fromString(actor))
                   .bind("now", now)

@@ -62,8 +62,10 @@ bypass still records actual usage, and the owning admin flow must emit its audit
 The default authority fails UNAVAILABLE until these adapters are configured.
 
 `TenantService.GetTenantQuotas` returns the blueprint-compatible QuotaSnapshot and
-SEAT QuotaUsage. It checks current ACTIVE membership before resolving safe billing
-terms and again under the company lock; authorization is not cached. It reports real
+SEAT QuotaUsage. It checks ACTIVE membership and the signed membership generation before
+reading billing terms and again under the company lock. A verified administrative web
+session scoped to that tenant with read authority may read without membership. The transport
+checks current role and MFA. Administrative token issuance belongs to TAS-499. It reports real
 used/reserved counts and explicit limit/unlimited/version. Other resource kinds are
 added by their owning tasks; unknown usage is not fabricated as zero. RPC requires
 signed context/mTLS through the existing tenant transport policy. Public REST wiring

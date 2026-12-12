@@ -918,6 +918,74 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "billing-tenant-work-0090",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.work_service','billing',true),set_config('taska.work_native','true',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/0090-tenant-work.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-work-monitoring-0091",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.work_service','billing',true),set_config('taska.work_native','true',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/0091-work-monitoring.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-retention-0093",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0093-billing-retention.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-refund-debit-binding-0094",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0094-refund-debit-binding.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

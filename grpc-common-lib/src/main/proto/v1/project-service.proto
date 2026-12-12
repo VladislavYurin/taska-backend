@@ -1,5 +1,6 @@
 syntax = "proto3";
 import "v1/tenant-context.proto";
+import "v1/tenant-registry.proto";
 
 package ru.taska.project.v1;
 
@@ -154,6 +155,8 @@ message ListMyProjectsRequestBody {
   string user_id = 1;
   // TAS-344: полный разрешённый scope поиска, включая архивные проекты.
   optional bool include_archived = 2;
+  // Метаданные удаления нужны экрану проектов, а не поиску задач.
+  bool include_deletions = 3;
 }
 
 /**
@@ -293,6 +296,16 @@ message ListMyProjectsResponse {
   repeated ProjectResponse project_response = 1;
   // Подтверждение поддержки include_archived; старый producer не подтверждает полный scope.
   optional bool includes_archived = 2;
+  repeated ProjectDeletionSummary deletions = 3;
+}
+
+message ProjectDeletionSummary {
+  string project_id = 1;
+  string project_key = 2;
+  optional string name = 3;
+  string operation_id = 4;
+  ru.taska.b2b.v1.Operation.StateValue state = 5;
+  optional ru.taska.b2b.v1.ErrorCode failure_code = 6;
 }
 
 message AddProjectMemberRequest {

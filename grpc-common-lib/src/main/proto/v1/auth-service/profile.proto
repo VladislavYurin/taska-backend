@@ -19,6 +19,29 @@ service ProfileService {
   rpc ConfirmAvatarUpload(ConfirmAvatarUploadRequest) returns (ConfirmAvatarUploadResponse);
   rpc DeleteMyAvatar(DeleteMyAvatarRequest) returns (google.protobuf.Empty);
   rpc GetUserDetailsByIds(GetUserDetailsByIdsRequest) returns (GetUserDetailsByIdsResponse);
+  rpc CreateAdminAvatarUploadUrl(CreateAdminAvatarUploadUrlRequest) returns (CreateAvatarUploadUrlResponse);
+  rpc ConfirmAdminAvatarUpload(ConfirmAdminAvatarUploadRequest) returns (google.protobuf.Empty);
+}
+
+// Создание загрузки для целевого аккаунта из глобальной веб-сессии администратора.
+message CreateAdminAvatarUploadUrlRequest {
+  ru.taska.common.v1.Header header = 1;
+  string actor_user_id = 2;
+  string target_account_id = 3;
+  string content_type = 4;
+  int64 size_bytes = 5;
+  ru.taska.b2b.v1.RequestContext context = 100;
+}
+
+// Подтверждение той же загрузки инициировавшим её администратором.
+message ConfirmAdminAvatarUploadRequest {
+  ru.taska.common.v1.Header header = 1;
+  string actor_user_id = 2;
+  string target_account_id = 3;
+  string object_key = 4;
+  string file_name = 5;
+  string content_type = 6;
+  ru.taska.b2b.v1.RequestContext context = 100;
 }
 
 /**
@@ -51,7 +74,7 @@ message DeleteMyAvatarRequestBody {
 
 /**
  * Запрос на подтверждение загрузки аватара.
- * После успешного вызова старый аватар пользователя удаляется из хранилища и базы данных.
+ * После замены прежний файл удаляется фоновой задачей.
  */
 message ConfirmAvatarUploadRequest {
   // TAS-316: untrusted until verified by the message-bound mTLS/JWS interceptor.
@@ -236,6 +259,16 @@ message GetUserProfileResponse {
    * Данные об аватаре пользователя. Может отсутствовать, если аватар не установлен.
    */
   optional AvatarResponse avatar = 1;
+  AvatarUploadAvailability avatar_upload = 2;
+  bool avatar_unavailable = 3;
+}
+
+message AvatarUploadAvailability {
+  bool allowed = 1;
+  repeated string disabled_flags = 2;
+  int64 max_size_bytes = 3;
+  repeated string content_types = 4;
+  bool unavailable = 5;
 }
 
 /**

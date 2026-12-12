@@ -50,6 +50,11 @@ def wait_protected_read(client, path, expected):
 class TrustedLocal(e.Local):
     modules = MODULES
     identities = IDENTITIES
+    skip_package = False
+    jre_image = "eclipse-temurin:21-jre"
+
+    def applications(self):
+        return self.modules
 
     def configure_service(self, name, env, props):
         pass
@@ -101,7 +106,7 @@ class TrustedLocal(e.Local):
                 # Publish within Linux: host bind-mount inode replacement can transiently fail
                 # through Docker Desktop's file bridge. Never add retries/stale trust in Java.
                 running = set(self.compose('ps', '--services', '--status', 'running').split())
-                for name in self.modules:
+                for name in self.applications():
                     if name in running:
                         self.compose('exec', '-T', '--user', '0', name, 'sh', '-ceu',
                                      'umask 077; cat > /run/trust/.trust.next; chmod 444 /run/trust/.trust.next; mv -f /run/trust/.trust.next /run/trust/trust.json',
@@ -137,8 +142,9 @@ class TrustedLocal(e.Local):
         self.state['composeProject'] = self.project
         self.store.save(self.state)
         with e.mutex(self.store.build_lock, wait=True):
-            e.run_command(['./mvnw', '-B', '-ntp', '-pl', ','.join(self.modules), '-am',
-                           'package', '-DskipTests'], self.root, 1800, diagnostic_path=self.dir / 'build-diagnostic.json')
+            if not self.skip_package:
+                e.run_command(['./mvnw', '-B', '-ntp', '-pl', ','.join(self.modules), '-am',
+                               'package', '-DskipTests'], self.root, 1800, diagnostic_path=self.dir / 'build-diagnostic.json')
             jars = self.dir / 'jars'
             jars.mkdir()
             for module in self.modules:
@@ -236,7 +242,7 @@ class TrustedLocal(e.Local):
             s['volumes'] = [v.replace('./init-databases.sql', str(self.root / 'mcp-server/src/test/compose/init-databases.sql'))
                             for v in s.get('volumes', [])]
             if name in self.modules:
-                s['image'] = 'eclipse-temurin:21-jre'
+                s['image'] = self.jre_image
         compose['networks'] = {'default': {'labels': {e.LABEL: self.state['ownerNonce']}}}
         e.private_json(self.compose_file, compose)
         self.store.save(self.state)
@@ -254,15 +260,17 @@ class TrustedLocal(e.Local):
         install.mkdir(mode=0o755)
         (install / 'trust.json').write_text(json.dumps(self.snapshot))
         (install / 'trust.json').chmod(0o444)
-        self.compose('create', *self.modules, timeout=180)
-        for name in self.modules:
+        # Dependencies already hold this run's schemas and fixture roles. Compose must
+        # not replace a healthy dependency while creating the application containers.
+        self.compose('create', '--no-recreate', *self.applications(), timeout=180)
+        for name in self.applications():
             self.compose('cp', str(install), name + ':/run/trust')
         self.runtime_trust = True
         self.refresh()
         self.refresh_thread = threading.Thread(target=self.refresh_loop, daemon=True)
         self.refresh_thread.start()
         self.start_applications()
-        for name in self.modules:
+        for name in self.applications():
             endpoint = 'http://' + self.compose('port', name, '8080').strip()
             self.wait_ready(endpoint)
             if name == 'api-gateway':
@@ -270,7 +278,7 @@ class TrustedLocal(e.Local):
         self.store.save(self.state)
 
     def start_applications(self):
-        self.compose('up', '-d', *self.modules, timeout=180)
+        self.compose('up', '-d', *self.applications(), timeout=180)
 
     def sql(self, database, sql):
         return self.compose('exec', '-T', 'database', 'psql', '-X', '-qAt', '-U', 'taska', '-d', database,

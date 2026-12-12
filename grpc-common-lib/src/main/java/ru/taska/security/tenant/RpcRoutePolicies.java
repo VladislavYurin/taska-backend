@@ -5,6 +5,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** Explicit versioned claim inventory; unrelated B2B and public RPCs keep their own policies. */
 public final class RpcRoutePolicies {
+  static final String GLOBAL_ADMIN_AVATAR_WEB = "GLOBAL_ADMIN_AVATAR_WEB";
+
   public record Route(
       String audience, String scope, boolean tenantRequired, boolean mutation, String action) {
     public RpcContextSecurity.Policy policy() {

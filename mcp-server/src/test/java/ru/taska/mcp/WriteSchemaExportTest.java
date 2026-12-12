@@ -10,7 +10,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 class WriteSchemaExportTest {
   @Test
-  void everyProtectedMutationUsesWriteScopeInAuthoritativeRestContract() throws Exception {
+  void eachMutationUsesItsOwnRestAuthority() throws Exception {
     Path path = Path.of("../api-gateway/src/main/resources/static/openapi.yml");
     Map<String, Object> api;
     try (var input = Files.newInputStream(path)) {
@@ -26,13 +26,14 @@ class WriteSchemaExportTest {
       assertThat(route).as(operation.path()).isNotNull();
       Map<?, ?> method =
           (Map<?, ?>) route.get(operation.method().name().toLowerCase(java.util.Locale.ROOT));
-      assertThat(method.get("x-pat-scope")).isEqualTo("write");
+      assertThat(method.get("x-pat-scope"))
+          .isEqualTo(operation == GatewayMutation.CHANGE_GLOBAL_ACCOUNT ? "session" : "write");
       assertThat(method.get("security")).isNotNull();
     }
   }
 
   @Test
-  void writeSnapshotMatchesReviewedDtoClosureAndHasAllTwelveOperations() throws Exception {
+  void writeSnapshotMatchesReviewedDtoClosureAndHasAllThirteenOperations() throws Exception {
     var mapper = JsonMapper.builder().build();
     Path root = Path.of("..").toAbsolutePath().normalize();
     String exported =
@@ -43,7 +44,7 @@ class WriteSchemaExportTest {
       ReadSchemaExporter.writeSnapshot(snapshot, exported);
     var actual = mapper.readTree(exported);
     assertThat(mapper.readTree(Files.readString(snapshot))).isEqualTo(actual);
-    assertThat(actual).hasSize(12);
+    assertThat(actual).hasSize(13);
     assertThat(exported).doesNotContain("#/components/", "nullable", "tokenId", "tokenName");
     actual
         .properties()

@@ -224,9 +224,8 @@ public class BillingConfiguration {
 
   @Bean
   @ConditionalOnMissingBean
-  PlanChangeDependencies.Policy subscriptionPlanPolicy() {
-    return (c, command) ->
-        Mono.error(CatalogErrors.fail(DomainStatus.UNAVAILABLE, "PLAN_POLICY_NOT_CONFIGURED"));
+  PlanChangeDependencies.Policy subscriptionPlanPolicy(PaymentSettlementDependencies.TenantAuthority root) {
+    return new CurrentSubscriptionPolicy(root);
   }
 
   @Bean
@@ -604,6 +603,7 @@ public class BillingConfiguration {
       return new TenantServerInterceptor(
           security,
           Map.ofEntries(
+              Map.entry(ru.taska.api.b2b.v1.TenantBillingClosureServiceGrpc.getStopRenewalMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true)),
               Map.entry(
                   ru.taska.api.b2b.v1.PlanTermsServiceGrpc.getRunMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(false, true)),

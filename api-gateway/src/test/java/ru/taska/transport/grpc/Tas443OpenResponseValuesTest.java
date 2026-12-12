@@ -73,12 +73,13 @@ class Tas443OpenResponseValuesTest {
                                 .setPurpose(MfaChallenge.PurposeValue.PURPOSE_ADMIN_LOGIN)
                                 .setDelivery(MfaChallenge.DeliveryValue.DELIVERY_EMAIL)
                                 .setExpiresAt("2026-01-01T10:00:00Z").setMaskedDestination("a***@example.invalid")
-                                .setRetryAfterSeconds(60)).build()));
+                                .setRetryAfterSeconds(60).setResendsRemaining(3)).build()));
         var json = JsonMapper.builder().build();
         var result = new GrpcOAuthClient(stub, mock(AuthMapper.class), json)
                 .exchange(new OAuthExchangeRequestDto().code("one-time-code"), "unknown", context).block();
         assertThat(result.getStatus()).isEqualTo("MFA_REQUIRED");
         assertThat(result.getMfaChallenge().getChallengeId().toString()).isEqualTo(id);
+        assertThat(result.getMfaChallenge().getResendsRemaining()).isEqualTo(3);
         assertThat(result.getSession()).isNull();
         assertThat(result.getSignup()).isNull();
         assertThat(json.writeValueAsString(result)).doesNotContain("accessToken", "refreshToken");

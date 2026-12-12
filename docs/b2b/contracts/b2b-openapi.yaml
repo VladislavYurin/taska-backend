@@ -299,6 +299,11 @@ paths:
     put:
       operationId: pauseTenant
       summary: pauseTenant
+      description: >-
+        При PLATFORM_BLOCK или PAYMENT_DISPUTE новая команда владельца возвращает 403 READ_ONLY
+        с причиной ограничения. TENANT_ADMIN без владения не может управлять паузой.
+        Для административного обхода нужны проверенные полномочия на эту компанию.
+        После проверки прав повтор с исходным ключом и запросом возвращает сохранённый результат.
       tags:
       - Tenant
       x-policy: OWNER_OR_ADMIN_WRITE
@@ -351,8 +356,13 @@ paths:
     delete:
       operationId: resumeTenant
       summary: resumeTenant
-      description: Remove only the owner's pause. This explicit command has no request body or additional confirmation code;
-        Idempotency-Key and If-Match are required. Platform blocks, disputes and missing paid coverage remain independent.
+      description: >-
+        При PLATFORM_BLOCK или PAYMENT_DISPUTE новая команда владельца возвращает 403 READ_ONLY
+        с причиной ограничения. TENANT_ADMIN без владения не может управлять паузой.
+        Для административного обхода нужны проверенные полномочия на эту компанию.
+        После проверки прав повтор с исходным ключом и запросом возвращает сохранённый результат.
+        DELETE без тела требует Idempotency-Key и If-Match. Снимает только OWNER_PAUSE, даже
+        при выключенной установке новых пауз. Не продлевает покрытие и не инициирует платёж.
       tags:
       - Tenant
       x-policy: OWNER_OR_ADMIN_WRITE
@@ -455,7 +465,9 @@ paths:
     get:
       operationId: listTenantMembers
       x-tas-536-ready-contract: >-
-        Текущее tenant membership и read: WEB_TENANT/USER_PAT/USER_OAUTH. Global admin без tenant credential этим REST не поддерживается.
+        Действующее членство с read или проверенная административная сессия выбранной компании.
+        При паузе или блокировке флаг чтения содержимого не закрывает справочник.
+        Ответ содержит данные членства и профиль без данных проектов.
       summary: listTenantMembers
       tags:
       - Tenant
@@ -1012,7 +1024,10 @@ paths:
     get:
       operationId: getTenantQuotas
       x-tas-536-ready-contract: >-
-        Текущее tenant membership и read. Только SEAT, PROJECT, STORAGE_BYTES; projectId и lifetime project quotas в агрегат не публикуются.
+        Сессия участника с read или проверенный административный доступ к выбранной компании.
+        Административный PAT или OAuth требует актуального GLOBAL_ADMIN и права чтения этой компании.
+        Обычные PAT и OAuth не допускаются. Только SEAT, PROJECT, STORAGE_BYTES без projectId и TASK_LIFETIME.
+      x-admin-grant-scope: read
       summary: getTenantQuotas
       tags:
       - Tenant
@@ -1416,6 +1431,38 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/PasswordLoginRequest'
+  /api/v1/auth/web-sessions/current:
+    delete:
+      operationId: revokeWebSession
+      summary: Завершить текущую веб-сессию и все дочерние сессии компаний
+      description: >-
+        Требуется WEB_GLOBAL с tenants:select. Сессия определяется по проверенному bearer.
+        Отзываются и соответствующие refresh-токены. Остальные входы остаются действительными.
+        Повтор с уже отозванным bearer не проходит аутентификацию.
+      tags: [Account]
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas: [TAS-566]
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      responses:
+        '204':
+          description: Веб-сессия завершена
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+
   /api/v1/auth/web-sessions/refresh:
     post:
       operationId: refreshWebSession
@@ -1761,14 +1808,16 @@ paths:
         Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
         Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
         Аккаунт без PASSWORD с устаревшей/неподходящей сессией получает 403 REAUTHENTICATION_REQUIRED.
-        Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        Восьмизначный код подтверждает новый адрес для FREE. Можно указать свой текущий адрес,
+        если он ещё не подтверждён для FREE. Тогда confirm только подтверждает адрес без смены contact_version,
+        события и уведомления о смене. Чужой или уже подтверждённый текущий адрес даёт 409 EMAIL_IN_USE на start и confirm.
         details.violation и violations.code различают REQUIRED (пусто), FORMAT (формат), MISMATCH (пароль/код), REAUTH_REQUIRED (нужен повторный вход).
         TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
         пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
         Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний resend — 429 RATE_LIMITED с точным оставшимся Retry-After (округление вверх до секунды);
         исчерпанный — 429 RATE_LIMITED с details.reason RESEND_LIMIT без Retry-After. Challenge включает resendsRemaining (0–3).
         Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
-        Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
+        При смене адреса confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
       security:
       - bearerAuth: []
       parameters:
@@ -1819,14 +1868,16 @@ paths:
         Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
         Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
         Аккаунт без PASSWORD с устаревшей/неподходящей сессией получает 403 REAUTHENTICATION_REQUIRED.
-        Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        Восьмизначный код подтверждает новый адрес для FREE. Можно указать свой текущий адрес,
+        если он ещё не подтверждён для FREE. Тогда confirm только подтверждает адрес без смены contact_version,
+        события и уведомления о смене. Чужой или уже подтверждённый текущий адрес даёт 409 EMAIL_IN_USE на start и confirm.
         details.violation и violations.code различают REQUIRED (пусто), FORMAT (формат), MISMATCH (пароль/код), REAUTH_REQUIRED (нужен повторный вход).
         TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
         пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
         Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний resend — 429 RATE_LIMITED с точным оставшимся Retry-After (округление вверх до секунды);
         исчерпанный — 429 RATE_LIMITED с details.reason RESEND_LIMIT без Retry-After. Challenge включает resendsRemaining (0–3).
         Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
-        Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
+        При смене адреса confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
       security:
       - bearerAuth: []
       parameters:
@@ -1873,14 +1924,16 @@ paths:
         Только собственная текущая web-сессия обычного аккаунта. GLOBAL_ADMIN получает 403 OPERATOR_REQUIRED (операторский процесс TAS-481).
         Start требует currentPassword при наличии PASSWORD credential; иначе SOCIAL session возрастом <=5 минут.
         Аккаунт без PASSWORD с устаревшей/неподходящей сессией получает 403 REAUTHENTICATION_REQUIRED.
-        Email меняется только после восьмизначного кода. Занятый адрес — 409 EMAIL_IN_USE на start и confirm.
+        Восьмизначный код подтверждает новый адрес для FREE. Можно указать свой текущий адрес,
+        если он ещё не подтверждён для FREE. Тогда confirm только подтверждает адрес без смены contact_version,
+        события и уведомления о смене. Чужой или уже подтверждённый текущий адрес даёт 409 EMAIL_IN_USE на start и confirm.
         details.violation и violations.code различают REQUIRED (пусто), FORMAT (формат), MISMATCH (пароль/код), REAUTH_REQUIRED (нужен повторный вход).
         TTL 10 минут, 5 ошибочных попыток. Ошибочный пароль/код — 400 VALIDATION_FAILED (violations.currentPassword/code),
         пятая ошибка/expiry — 422 CONFIRMATION_EXPIRED, неизвестный/потраченный/заменённый challenge — 404 RESOURCE_NOT_FOUND.
         Resend через 60 секунд до трёх раз меняет код без продления TTL/сброса attempts; ранний resend — 429 RATE_LIMITED с точным оставшимся Retry-After (округление вверх до секунды);
         исчерпанный — 429 RATE_LIMITED с details.reason RESEND_LIMIT без Retry-After. Challenge включает resendsRemaining (0–3).
         Start ограничен 5/min IP и 10/hour account. Повтор принятого key/body хранится 24h; другое тело — 409 IDEMPOTENCY_CONFLICT.
-        Confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
+        При смене адреса confirm сохраняет accountId/memberships/authorship/auth_version/сессии, увеличивает contact_version, уведомляет прежний адрес без секрета.
       security:
       - bearerAuth: []
       parameters:
@@ -4239,6 +4292,8 @@ components:
       - INVALID_MFA_CHALLENGE
       - INVALID_MFA_CODE
       - MFA_RETRY_LATER
+      - ACCOUNT_LOCKED
+      - MFA_ALREADY_VERIFIED
       - TOKEN_REVOKED
       - TENANT_REQUIRED
       - TENANT_MISMATCH
@@ -4249,6 +4304,8 @@ components:
       - ADMIN_GRANT_REQUIRED
       - ADMIN_SCOPE_DENIED
       - RESOURCE_NOT_FOUND
+      - PROJECT_DELETING
+      - ISSUE_TYPE_OPERATION_PENDING
       - VERSION_CONFLICT
       - IDEMPOTENCY_CONFLICT
       - QUOTA_EXCEEDED
@@ -5255,6 +5312,10 @@ components:
         retryAfterSeconds:
           type: integer
           minimum: 0
+        resendsRemaining:
+          type: integer
+          minimum: 0
+          maximum: 3
       required:
       - challengeId
       - purpose
@@ -5262,6 +5323,7 @@ components:
       - delivery
       - maskedDestination
       - retryAfterSeconds
+      - resendsRemaining
     LoginResult:
       oneOf:
       - $ref: '#/components/schemas/AccessSession'

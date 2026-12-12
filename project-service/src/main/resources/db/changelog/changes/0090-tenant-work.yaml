@@ -1,0 +1,23 @@
+{
+  "databaseChangeLog": [
+    {
+      "changeSet": {
+        "id": "project-tenant-work-0090",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SELECT set_config('taska.work_service','project',true),set_config('taska.work_native','false',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/0090-tenant-work.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

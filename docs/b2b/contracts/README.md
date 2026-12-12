@@ -35,7 +35,7 @@ UUID — canonical lowercase UUID string; сервер генерирует reso
 
 Для `setAutopayConsent` precondition — `Subscription.version` из `GET /api/v1/tenants/{tenantId}/billing/subscription`, а не `AutopayMandate.version`. Родительская subscription существует до первого consent; отсутствие mandate допустимо, отсутствие самой subscription → `INVALID_STATE`/409 без выдуманной версии. Под subscription row lock повторно проверяются версия, текущий owner и admission fences; изменение mandate и увеличение `subscriptions.version` выполняются в одной локальной транзакции с outbox/idempotency result. Неуспех не меняет ни mandate, ни version. Перед следующей командой клиент снова читает subscription; версия mandate из ответа не заменяет родительский precondition. `x-version-source` у versioned command задаёт operation/schema/property для этого чтения.
 
-Для `changeGlobalAccount` и `adminDeleteAccount` precondition берётся из `GET /api/v1/admin/accounts/{userId}` → `AdminAccount.version`. Это decimal projection **целевой** `auth-service.taska.users.account_version` (bigint, initial1, положительная); в baseline колонка ещё не реализована. Auth-service под lock пользователя проверяет текущую версию и увеличивает её в той же транзакции при фактическом изменении global_role/status/deleted_at любым writer, включая логическое удаление; retry/no-op не увеличивают её повторно. Timestamp, session generation и schema_version не подменяют account version. Для удаления `payload.expectedAccountVersion` обязан равняться числу внутри `If-Match`; расхождение → `VALIDATION_FAILED`/400, stale current version → `VERSION_CONFLICT`/412, отсутствие header →428. Проверки owner/last-admin, fence и revoke остаются обязательными. GET возвращает только userId/role/state/version, не profile PII; secret и command bodies не логируются. Read-модель включает исходные INVITED/LOCKED; это не расширяет допустимые business transitions команд. После purge account возвращается404; retained tombstone не восстанавливает identity и не выдаёт прежние email/displayName/avatar.
+Для `changeGlobalAccount` и `adminDeleteAccount` precondition берётся из `GET /api/v1/admin/accounts/{userId}` → `AdminAccount.version`. Это decimal projection **целевой** `auth-service.taska.users.account_version` (bigint, initial1, положительная); колонку и триггер создаёт миграция auth-service 0028 (TAS-485). Auth-service под lock пользователя проверяет текущую версию и увеличивает её в той же транзакции при фактическом изменении global_role/status/account_deleted_at любым writer, включая логическое удаление; retry/no-op не увеличивают её повторно. Timestamp, session generation и schema_version не подменяют account version. Для удаления `payload.expectedAccountVersion` обязан равняться числу внутри `If-Match`; расхождение → `VALIDATION_FAILED`/400, stale current version → `VERSION_CONFLICT`/412, отсутствие header →428. Проверки owner/last-admin, fence и revoke остаются обязательными. GET возвращает только userId/role/state/version, не profile PII; secret и command bodies не логируются. Read-модель включает исходные INVITED/LOCKED; это не расширяет допустимые business transitions команд. После purge account возвращается404; retained tombstone не восстанавливает identity и не выдаёт прежние email/displayName/avatar.
 
 ## 2. Credential и независимые web-сессии
 
@@ -50,6 +50,12 @@ Access JWT: `iss=taska-auth`, `aud=taska-api`, `sub=userId`, `sid`, `jti`, `kind
 Обычные интеграции не изменяют displayName/avatar/password/email, не удаляют аккаунт и не выпускают PAT. Владение компанией не обходит D221. Tenant owner финансовые действия допустимы через user integration при `write`, flags и актуальных owner-правах; это не глобальное изменение аккаунта. MCP принимает тот же credential и не хранит расширенную authority в transport session.
 
 ## 3. GLOBAL_ADMIN, MFA и административный grant
+
+TAS-566 уточняет [повторы MFA и завершение сессии](../../../auth-service/ADMIN-EMAIL-MFA.md).
+Для `DELETE /api/v1/auth/web-sessions/current` требуется текущая WEB_GLOBAL.
+При неверном коде `INVALID_MFA_CHALLENGE` содержит причину и доступный остаток попыток.
+Пока данные актуальны, повтор успешной проверки с тем же ключом возвращает
+409 `MFA_ALREADY_VERIFIED` без сессии и токенов.
 
 После правильного первого фактора GLOBAL_ADMIN получает только `MfaChallenge`, без полноценного access/refresh. Email code обязателен и после social sign-in; pre-auth challenge нельзя обменять на tenant-session или использовать для выдачи grant. В UI-обмене `POST /api/v1/auth/oauth/exchange` подтверждённый social-фактор возвращает статус `MFA_REQUIRED` и поле `mfaChallenge`. Ответ не выдаёт сессию. Клиент отправляет код на общий маршрут `/api/v1/auth/mfa/challenges/{challengeId}/verify`. Код связан с `(challengeId, accountId, accountGeneration, ADMIN_LOGIN)` и hash; одноразовый consume и выдача сессии атомарны. Все решения D240/D242/D243/D245 сохранены: MFA требуется только GLOBAL_ADMIN; Telegram/TOTP не подменяют email второй фактор. Первичное подключение и recovery почты — аудируемая операторская процедура/другой действующий GLOBAL_ADMIN, без self-service bypass первым фактором.
 
@@ -90,14 +96,15 @@ REST errors всегда `application/problem+json` с `Problem.code`, `requestI
 | HTTP | gRPC | Коды |
 |---:|---|---|
 | 400 | INVALID_ARGUMENT | TENANT_REQUIRED, VALIDATION_FAILED (невалидный формат/поле/cursor/header) |
-| 401 | UNAUTHENTICATED | AUTHENTICATION_REQUIRED, TOKEN_REVOKED; MFA challenge сам не session |
-| 403 | PERMISSION_DENIED | MFA_REQUIRED, SESSION_REQUIRED, SCOPE_DENIED, ADMIN_GRANT_REQUIRED, ADMIN_SCOPE_DENIED, MEMBERSHIP_INACTIVE, OWNER_REQUIRED, READ_ONLY, CAPABILITY_DISABLED |
+| 401 | UNAUTHENTICATED | AUTHENTICATION_REQUIRED, INVALID_MFA_CHALLENGE, TOKEN_REVOKED; MFA challenge сам не session |
+| 403 | PERMISSION_DENIED | ACCOUNT_LOCKED, MFA_DESTINATION_UNVERIFIED, MFA_REQUIRED, SESSION_REQUIRED, SCOPE_DENIED, ADMIN_GRANT_REQUIRED, ADMIN_SCOPE_DENIED, MEMBERSHIP_INACTIVE, OWNER_REQUIRED, READ_ONLY, CAPABILITY_DISABLED |
 | 404 | NOT_FOUND | RESOURCE_NOT_FOUND, TENANT_NOT_FOUND; чужой tenant/resource скрывается; known credential tenant mismatch в explicit selector: TENANT_MISMATCH/403 |
 | 409 | ABORTED или FAILED_PRECONDITION | IDEMPOTENCY_CONFLICT, INVALID_STATE, LAST_ADMIN, OWNER_MEMBERSHIP_PROTECTED, FREE_ELIGIBILITY_USED, PAYMENT_PENDING |
+| 409 | ALREADY_EXISTS | MFA_ALREADY_VERIFIED |
 | 412 | ABORTED | VERSION_CONFLICT при устаревшем If-Match |
 | 422 | FAILED_PRECONDITION | QUOTA_EXCEEDED, INVITATION_EXPIRED, INVITATION_EMAIL_MISMATCH, CONFIRMATION_REQUIRED, CONFIRMATION_EXPIRED |
 | 428 | FAILED_PRECONDITION | VERSION_CONFLICT при отсутствующем обязательном If-Match |
-| 429 | RESOURCE_EXHAUSTED | RATE_LIMITED, Retry-After в секундах |
+| 429 | RESOURCE_EXHAUSTED | RATE_LIMITED, MFA_RETRY_LATER с Retry-After в секундах или RESEND_LIMIT без времени |
 | 503 | UNAVAILABLE | DEPENDENCY_UNAVAILABLE, POLICY_NOT_CONFIGURED |
 
 Для `ABORTED`: VERSION_CONFLICT→412, IDEMPOTENCY_CONFLICT→409. `RESOURCE_EXHAUSTED` используется только для временного rate/concurrency budget; business quota→FAILED_PRECONDITION/422. После auth validation чужой ID даёт одинаковый 404 независимо от существования; не возвращать причину billing/role чужой компании. Мутация с отказом не меняет данные, reserved quotas, financial allocations или idempotency success result.
@@ -256,3 +263,15 @@ Billing разрешает auth-service только `readReferencedPlanVersion`
 `read,catalog:read`, без tenant payload. Это не даёт auth-service `resolvePublishedPlan`,
 создание или публикацию тарифов. Приёмка auth/module проверяется с реальными Spring proxy:
 native gRPC handlers не final, чтобы включённая method validation не ломала startup.
+
+### Административные подключения TAS-499
+
+Для `GET`, `POST`, `PUT` и `DELETE /api/v1/admin/integration-grants` обязательна собственная активная сессия `WEB_GLOBAL` после email MFA. Список и создание обращаются к коллекции, для изменения и отзыва добавьте `/{grantId}`. Нужны `account:read` для списка и `account:write` для изменений. Все изменения требуют `Idempotency-Key` в формате UUID. Для PUT и DELETE требуется `If-Match` с целой версией в двойных кавычках. Повтор выдачи PAT с исходным ключом и тем же телом в течение минуты возвращает исходный секрет, пока версия актуальна. После этого срока секрет недоступен. В списке секретов нет. Изменение PAT сохраняет его значение и увеличивает поколение. Изменение OAuth требует повторного согласия.
+
+Для `TENANT_SET` передают от одной до 1000 разных компаний. Для `PLATFORM` поле `tenantIds` пропускают. URL одной компании, заголовок `X-Tenant-Id` и единственная компания разрешения должны согласовываться. Из нескольких компаний для ресурсной операции выбирается одна. Проверка на первичном источнике ограничивает выборку и запись выбранной целью. Выбор компании снимает `accounts:manage` на весь запрос. Для чтения перед изменением глобального аккаунта и для самих действий требуется `PLATFORM`, `MODIFY` и `manageGlobalAccounts=true` одновременно.
+
+В MCP при включённом `taska.rpc.context.enabled` соединение с auth-service использует mTLS. Нужны `taska.rpc.tls.ca-certificate`, `taska.rpc.tls.certificate`, `taska.rpc.tls.private-key` и путь окружения `DEPLOY_ENVIRONMENT`. Отсутствие обязательного материала не переключает соединение на обычный транспорт.
+
+Для OAuth обязателен `oauthClientId`. В режиме `taska.oauth.tenant-grants=true` один активный грант OAuth данной версии связывается с одним согласием того же владельца и клиента через параметр `tenant_grant`. Для управления аккаунтами клиент дополнительно запрашивает `accounts:manage` вместе с `read write`. При обмене и обновлении не меняются тип, клиент, версия и пределы согласия. Срок привилегированного семейства ограничен семью днями. Оригинальный токен предназначен для MCP, в gateway передаётся подписанная делегация. На каждом RPC проверяются текущий пользователь, поколение, grant и конкретный PAT либо родительский OAuth-токен.
+
+До включения необходимы миграции auth 0030 и OAuth 0004, обновлённые сервисы и доверенные правила. Управление грантами разрешают только на связке api-gateway → auth-service с `WEB_GLOBAL` и нужным account scope. Для `ADMIN_PAT` и `ADMIN_OAUTH` регистрируют gatewayRequest и точные методы в режиме NONE для платформы и BOUND для выбранной компании. Изменение разрешения через интеграцию исключено. Пример минимальных правил для чтения и управления находится в `scripts/harness/admin_integration_grant_e2e.py`. Штатная политика при отсутствии правил закрывает доступ. Журнал в auth_db фиксирует идентификаторы автора и гранта, версию, канал и действие без тела запроса и секретов.

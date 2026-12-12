@@ -62,6 +62,8 @@ import ru.taska.api.b2b.v1.Entitlement;
 import ru.taska.api.b2b.v1.GetMembershipRpcRequest;
 import ru.taska.api.b2b.v1.GetTenantQuotasRpcRequest;
 import ru.taska.api.b2b.v1.LeaveTenantRpcRequest;
+import ru.taska.api.b2b.v1.ListTenantActivityRpcRequest;
+import ru.taska.api.b2b.v1.TenantActivityPage;
 import ru.taska.api.b2b.v1.ListTenantMembersRpcRequest;
 import ru.taska.api.b2b.v1.ListTenantsRpcRequest;
 import ru.taska.api.b2b.v1.Membership;
@@ -175,12 +177,35 @@ class TenantMembershipIntegrationTest {
     if (pool != null) pool.disposeLater().block(WAIT);
   }
 
+  private boolean offline;
+  private UUID expiredTenant;
+
+  private Mono<Entitlement> commercialTerms(UUID tenant, long minimum) {
+    if (offline) return Mono.empty();
+    var e =
+        Entitlement.newBuilder()
+            .setTenantId(tenant.toString())
+            .setVersion("1")
+            .setPlanVersionId(id(500).toString())
+            .setValidFrom(NOW.minusSeconds(1).toString())
+            .setIssuedAt(NOW.toString());
+    for (var kind :
+        List.of(
+            QuotaLimit.KindValue.KIND_SEAT,
+            QuotaLimit.KindValue.KIND_PROJECT,
+            QuotaLimit.KindValue.KIND_STORAGE_BYTES,
+            QuotaLimit.KindValue.KIND_TASK_LIFETIME))
+      e.addLimits(QuotaLimit.newBuilder().setKind(kind).setLimit("50"));
+    if (tenant.equals(expiredTenant)) e.setPaidThrough(NOW.toString());
+    return Mono.just(e.build());
+  }
+
   @BeforeEach
   void seed() {
     operator
         .sql(
             "TRUNCATE"
-                + " taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
+                + " taska.tenant_activity,taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
                 + " taska.account_offboarding,taska.tenant_rename_audit,taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.outbox_events,taska.idempotency_records,taska.membership_audit")
         .fetch()
         .rowsUpdated()
@@ -257,7 +282,7 @@ class TenantMembershipIntegrationTest {
             transactions, cursor, Set.of("auth-service", "project-service"));
     mutations = new TenantMembershipMutationService(transactions, clock,
         new SeatQuotaStore(transactions, (context, command) -> Mono.empty(),
-            (tenant, minimum) -> Mono.empty(), clock));
+            this::commercialTerms, clock));
     owner = human(OWNER, A, "1", "session-owner");
   }
 
@@ -318,7 +343,7 @@ class TenantMembershipIntegrationTest {
         null,
         clock,
         db -> Mono.just(Duration.ofDays(30)),
-        tenantLists);
+        tenantLists, this::commercialTerms);
   }
 
   Mono<ru.taska.api.b2b.v1.TenantPage> tenantList(
@@ -446,6 +471,72 @@ class TenantMembershipIntegrationTest {
     return operator.sql(sql).map((r, m) -> r.get("n", Long.class)).one().block(WAIT);
   }
 
+  void restrict(String kind) {
+    operator.sql("INSERT INTO taska.tenant_restrictions"
+            + "(tenant_id,kind,source_id,active,version,reason_code,created_at)"
+            + " VALUES(:t,:kind,:id,true,1,:kind,:now)")
+        .bind("t", A).bind("kind", kind).bind("id", UUID.randomUUID())
+        .bind("now", NOW.atOffset(ZoneOffset.UTC)).fetch().rowsUpdated().block(WAIT);
+  }
+
+  @Test
+  void newCommandsAreBlockedOnlyInRestrictedTenantAndExitRemainsAvailable() {
+    restrict("OWNER_PAUSE");
+    var failure = assertThrows(DomainException.class,
+        () -> role(writer(OWNER, A, "1", "setTenantMemberRole"), SHARED,
+            "ROLE_TENANT_ADMIN", "3", UUID.randomUUID().toString()).block(WAIT));
+    assertEquals("READ_ONLY", failure.getDetails().get("code"));
+    assertEquals("OWNER_PAUSE", failure.getDetails().get("reason"));
+    rejects(DomainStatus.PERMISSION_DENIED, remove(writer(OWNER, A, "1", "removeTenantMember"),
+        SHARED, "3", UUID.randomUUID().toString()));
+    rejects(DomainStatus.PERMISSION_DENIED, rename(writer(OWNER, A, "1", "renameTenant"),
+        "Denied", "1", UUID.randomUUID().toString()));
+    assertEquals("3", get(A, SHARED).block(WAIT).getVersion());
+    assertEquals(0L, count("SELECT count(*) n FROM taska.membership_audit"));
+    assertEquals(0L, count("SELECT count(*) n FROM taska.idempotency_records"));
+    assertEquals(0L, count("SELECT count(*) n FROM taska.outbox_events"));
+    assertEquals(0L, count("SELECT count(*) n FROM taska.quota_counters"));
+    assertEquals("100", role(writer(OWNER_B, B, "2", "setTenantMemberRole"), FOREIGN,
+        "ROLE_TENANT_ADMIN", "99", UUID.randomUUID().toString()).block(WAIT).getVersion());
+    assertEquals(Operation.StateValue.STATE_SUCCEEDED,
+        leave(writer(SHARED, A, "3", "leaveTenant"), "3", UUID.randomUUID().toString())
+            .block(WAIT).getState());
+  }
+
+  @Test
+  void commercialSnapshotGatesNewWritesButDoesNotReapplyAnAcceptedReceipt() {
+    var admin = writer(OWNER, A, "1", "setTenantMemberRole");
+    String key = UUID.randomUUID().toString();
+    var changed = role(admin, SHARED, "ROLE_TENANT_ADMIN", "3", key).block(WAIT);
+    expiredTenant = A;
+    var failure = assertThrows(DomainException.class,
+        () -> role(admin, SHARED, "ROLE_MEMBER", "4", UUID.randomUUID().toString()).block(WAIT));
+    assertEquals("PAYMENT_EXPIRED", failure.getDetails().get("reason"));
+    offline = true;
+    rejects(
+        DomainStatus.UNAVAILABLE,
+        role(admin, SHARED, "ROLE_MEMBER", "4", UUID.randomUUID().toString()));
+    restrict("PLATFORM_BLOCK");
+    assertEquals(changed, role(admin, SHARED, "ROLE_TENANT_ADMIN", "3", key).block(WAIT));
+    assertEquals(1L, count("SELECT count(*) n FROM taska.membership_audit"));
+    assertEquals(1L, count("SELECT count(*) n FROM taska.outbox_events"));
+  }
+
+  @Test
+  void disputePreventsRecoveryButExpiredPaymentAllowsIt() {
+    restrict("NONPAYMENT");
+    restrict("QUOTA_EXCEEDED");
+    var admin = writer(OWNER, A, "1", "removeTenantMember");
+    var key = UUID.randomUUID().toString();
+    var success = remove(admin, SHARED, "3", key).block(WAIT);
+    restrict("FINANCIAL_DISPUTE");
+    assertEquals(success, remove(admin, SHARED, "3", key).block(WAIT));
+    rejects(DomainStatus.PERMISSION_DENIED,
+        remove(admin, SUSPENDED, "5", UUID.randomUUID().toString()));
+    assertEquals("5", get(A, SUSPENDED).block(WAIT).getVersion());
+    assertEquals(1L, count("SELECT count(*) n FROM taska.membership_audit"));
+  }
+
   @Test
   void inactiveTargetAndStaleActorHaveDistinctErrorsWithoutMutatingState() {
     var admin = writer(OWNER, A, "1", "setTenantMemberRole");
@@ -539,6 +630,78 @@ class TenantMembershipIntegrationTest {
     assertEquals("4", get(A, SHARED).block(WAIT).getVersion());
     assertEquals(1L, count("SELECT count(*) n FROM taska.membership_audit"));
     assertEquals(1L, count("SELECT count(*) n FROM taska.outbox_events"));
+  }
+
+
+  Mono<TenantActivityPage> activity(TrustedTenantContext identity, ListTenantActivityRpcRequest.Builder request) {
+    var claims = identity.toBuilder().setAction("listTenantActivity").setCredentialId(identity.getSessionId()).build();
+    return as(claims, new TenantActivityReader(transactions,cursor).list(request.build()));
+  }
+
+  @Test
+  void activityRechecksTenantAndCurrentRoleEvenWithNoMatches() {
+    var request = ListTenantActivityRpcRequest.newBuilder().setTenantId(A.toString()).setActorUserId(OWNER_B.toString());
+    var admin=human(ADMIN,A,"11","admin-session");
+    assertTrue(activity(admin,request).block(WAIT).getItemsList().isEmpty());
+    rejects(DomainStatus.PERMISSION_DENIED,activity(human(OWNER_B,B,"2","b"),request));
+    rejects(DomainStatus.PERMISSION_DENIED,activity(human(SHARED,A,"3","member"),request));
+    rejects(DomainStatus.PERMISSION_DENIED,activity(human(SUSPENDED,A,"5","old-session"),request));
+    rejects(DomainStatus.PERMISSION_DENIED,activity(human(ADMIN,A,"10","stale"),request));
+    rejects(DomainStatus.PERMISSION_DENIED,activity(admin.toBuilder().setCredentialKind(CREDENTIAL_KIND_USER_PAT).build(),request));
+    rejects(DomainStatus.INVALID_ARGUMENT,activity(owner,request.addKinds("UNKNOWN")));
+    request.clearKinds();
+    assertEquals(OWNER.toString(),activity(admin,request.clearActorUserId()).block(WAIT).getItems(0).getActorUserId());
+    role(writer(OWNER,A,"1","setTenantMemberRole"),ADMIN,"ROLE_MEMBER","11",UUID.randomUUID().toString()).block(WAIT);
+    rejects(DomainStatus.PERMISSION_DENIED,activity(admin,request));
+    rejects(DomainStatus.PERMISSION_DENIED,activity(human(ADMIN,A,"12","new"),request));
+  }
+
+  @Test
+  void activityKeysetIsBoundToActorSessionFiltersAndPolicy() {
+    var admin = writer(OWNER,A,"1","setTenantMemberRole");
+    var key=UUID.randomUUID().toString();
+    role(admin,SHARED,"ROLE_MEMBER","3",UUID.randomUUID().toString()).block(WAIT);
+    role(admin,SHARED,"ROLE_TENANT_ADMIN","3",key).block(WAIT);
+    role(admin,SHARED,"ROLE_TENANT_ADMIN","3",key).block(WAIT);
+    var request = ListTenantActivityRpcRequest.newBuilder().setTenantId(A.toString())
+        .setPage(PageRequest.newBuilder().setLimit(1));
+    var first=activity(owner,request).block(WAIT);
+    assertTrue(first.hasNextCursor());
+    assertEquals("ROLE_CHANGED",first.getItems(0).getKind());
+    assertEquals(SHARED.toString(),first.getItems(0).getTargetId());
+    assertEquals(Set.of(SHARED.toString(),OWNER.toString()),Set.copyOf(first.getActiveUserIdsList()));
+    request.getPageBuilder().setCursor(first.getNextCursor());
+    var second=activity(owner,request).block(WAIT);
+    assertEquals("TENANT_CREATED",second.getItems(0).getKind());
+    assertFalse(second.hasNextCursor());
+    rejects(DomainStatus.INVALID_ARGUMENT,activity(human(OWNER,A,"1","other"),request));
+    rejects(DomainStatus.INVALID_ARGUMENT,activity(owner,request.clone().addKinds("ROLE_CHANGED")));
+    rejects(DomainStatus.INVALID_ARGUMENT,activity(owner,request.clone().setActorUserId(OWNER.toString())));
+    var filtered=request.clone().clearPage().addKinds("ROLE_CHANGED").setActorUserId(OWNER.toString());
+    assertEquals(first.getItemsList(),activity(owner,filtered).block(WAIT).getItemsList());
+    time.set(NOW.plusSeconds(901));
+    rejects(DomainStatus.INVALID_ARGUMENT,activity(owner,request));
+  }
+
+  @Test
+  void activityHonorsRetentionAndRejectsRuntimeChangesToHistory() {
+    operator.sql("""
+        INSERT INTO taska.tenant_activity(tenant_id,actor_id,administrative,kind,target_id,created_at)
+        VALUES(:tenant,:actor,true,'MEMBER_REMOVED',:target,clock_timestamp()-interval '2 years'),
+              (:tenant,:actor,true,'MEMBER_SUSPENDED',:target,clock_timestamp())
+        """).bind("tenant",A).bind("actor",FOREIGN).bind("target",REMOVED).then().block(WAIT);
+    var request=ListTenantActivityRpcRequest.newBuilder().setTenantId(A.toString()).setActorUserId(FOREIGN.toString());
+    var page=activity(owner,request).block(WAIT);
+    assertEquals(1,page.getItemsCount());
+    assertTrue(page.getActiveUserIdsList().isEmpty());
+    assertTrue(page.getItems(0).getPlatformAdmin());
+    assertEquals("MEMBER_SUSPENDED",page.getItems(0).getKind());
+    for (String command : List.of("DELETE FROM taska.tenant_activity","UPDATE taska.tenant_activity SET administrative=false")) {
+      StepVerifier.create(as(owner,transactions.execute(db->db.sql(command).fetch().rowsUpdated())))
+          .expectErrorMatches(e->e.getCause() instanceof io.r2dbc.spi.R2dbcException sql && "42501".equals(sql.getSqlState()))
+          .verify(WAIT);
+    }
+    assertEquals(page,activity(owner,request).block(WAIT));
   }
 
   @Test
@@ -779,6 +942,110 @@ class TenantMembershipIntegrationTest {
     assertEquals(1L, count("SELECT count(*) n FROM taska.membership_audit"));
   }
 
+  private UUID queuedInvitation() {
+    var event = UUID.randomUUID();
+    operator.sql(
+        """
+        WITH seats AS (
+          INSERT INTO taska.quota_counters(tenant_id,resource,scope_id)
+          VALUES(:tenant,'SEAT',:tenant) RETURNING tenant_id
+        ), reserved AS (
+          INSERT INTO taska.quota_reservations
+            (id,tenant_id,resource,scope_id,operation_id,resource_owner,fence,request_hash,
+             amount,state,entitlement_version,expires_at,created_at)
+          SELECT gen_random_uuid(),tenant_id,'SEAT',tenant_id,gen_random_uuid(),'INVITATION',
+                 1,repeat('0',64),1,'ACTIVE',1,now()+interval '1 hour',now() FROM seats
+          RETURNING tenant_id,id,operation_id,expires_at
+        ), pending AS (
+          INSERT INTO taska.tenant_invitations
+            (id,tenant_id,email_canonical,inviter_id,inviter_version,member_role,token_hash,
+             secret_ref,operation_id,request_hash,reservation_id,state,issued_at,expires_at)
+          SELECT gen_random_uuid(),tenant_id,'guest@fixture.invalid',:inviter,1,'MEMBER',
+                 decode(repeat('00',32),'hex'),gen_random_uuid(),operation_id,
+                 decode(repeat('00',32),'hex'),id,'PENDING',now(),expires_at FROM reserved
+          RETURNING tenant_id,id,secret_ref,expires_at
+        )
+        INSERT INTO taska.invitation_private_dispatch
+          (event_id,tenant_id,invitation_id,secret_ref,expires_at,next_attempt_at)
+        SELECT :event,tenant_id,id,secret_ref,expires_at,now() FROM pending
+        """)
+        .bind("tenant",A).bind("event",event).bind("inviter",OWNER).then().block(WAIT);
+    return event;
+  }
+
+  @Test
+  void failedReceiptCommitIsNotASecondTransportFailure() {
+    var event = queuedInvitation();
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var reads = org.mockito.Mockito.mock(ru.taska.capability.ManagedDomainReads.class, invocation -> {
+      if (!"service".equals(invocation.getMethod().getName()))
+        return org.mockito.Answers.RETURNS_DEFAULTS.answer(invocation);
+      calls.incrementAndGet();
+      return Mono.just(ru.taska.api.b2b.v1.PrivateDeliveryReceipt.newBuilder()
+          .setEventId(event.toString()).build());
+    });
+    var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+    beans.addBean("reads", reads);
+    var worker = new InvitationDeliveryWorker(
+        raw, beans.getBeanProvider(ru.taska.capability.ManagedDomainReads.class));
+    // Reject only success acks. Reinterpreting the write failure as a transport failure
+    // would permit a second ack, advance the retry counter and swallow the database error.
+    operator.sql("ALTER TABLE taska.invitation_private_dispatch ADD CONSTRAINT test_receipt_write "
+        + "CHECK(enqueued_at IS NULL)").then().block(WAIT);
+    try {
+      var failure = assertThrows(org.springframework.dao.DataAccessException.class,
+          () -> worker.poll().block(WAIT));
+      assertEquals("23514", ((io.r2dbc.spi.R2dbcException) failure.getMostSpecificCause()).getSqlState());
+      assertEquals(1, calls.get());
+      assertEquals(1L, count("SELECT count(*) n FROM taska.invitation_private_dispatch "
+          + "WHERE technical_failures=0 AND enqueued_at IS NULL AND work_failure IS NULL"));
+    } finally {
+      operator.sql("ALTER TABLE taska.invitation_private_dispatch DROP CONSTRAINT test_receipt_write")
+          .then().block(WAIT);
+    }
+  }
+
+  @Test
+  void reclaimedInvitationCountsOneTechnicalFailureAndIgnoresTheOldOwner() throws Exception {
+    var event = queuedInvitation();
+    var entered = new java.util.concurrent.CountDownLatch(1);
+    var delayed = reactor.core.publisher.Sinks.<Object>one();
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var reads = org.mockito.Mockito.mock(ru.taska.capability.ManagedDomainReads.class, invocation -> {
+      if (!"service".equals(invocation.getMethod().getName()))
+        return org.mockito.Answers.RETURNS_DEFAULTS.answer(invocation);
+      assertEquals(A, invocation.getArgument(4, UUID.class));
+      return switch (calls.incrementAndGet()) {
+        case 1 -> delayed.asMono().doOnSubscribe(ignored -> entered.countDown());
+        case 2 -> Mono.error(new java.util.concurrent.TimeoutException());
+        default -> Mono.error(io.grpc.Status.PERMISSION_DENIED.asRuntimeException());
+      };
+    });
+    var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+    beans.addBean("reads", reads);
+    var worker = new InvitationDeliveryWorker(
+        raw, beans.getBeanProvider(ru.taska.capability.ManagedDomainReads.class));
+    var expired = worker.poll().toFuture();
+    assertTrue(entered.await(10, java.util.concurrent.TimeUnit.SECONDS));
+    operator.sql("UPDATE taska.tenant_work_partitions SET lease_expires_at=now()-interval '1 second' WHERE tenant_id=:tenant")
+        .bind("tenant", A).then().block(WAIT);
+    worker.poll().block(WAIT);
+    assertTrue(delayed.tryEmitError(new java.util.concurrent.TimeoutException()).isSuccess());
+    var stale = assertThrows(java.util.concurrent.ExecutionException.class,
+        () -> expired.get(10, java.util.concurrent.TimeUnit.SECONDS));
+    assertInstanceOf(ru.taska.jobs.TenantWorkScheduler.LeaseLost.class, stale.getCause());
+    assertEquals(2,calls.get());
+    assertEquals(1L,count("SELECT count(*) n FROM taska.invitation_private_dispatch "
+        + "WHERE technical_failures=1 AND work_failure IS NULL"));
+    operator.sql("UPDATE taska.invitation_private_dispatch SET next_attempt_at=now() WHERE event_id=:event")
+        .bind("event",event).then().block(WAIT);
+    worker.poll().block(WAIT);
+    worker.poll().block(WAIT);
+    assertEquals(3,calls.get());
+    assertEquals(1L,count("SELECT count(*) n FROM taska.invitation_private_dispatch "
+        + "WHERE technical_failures=1 AND work_failure='PERMANENT'"));
+  }
+
   @Test
   void seatRecalculationPreservesActiveInvitationReservation() {
     UUID operation = UUID.randomUUID();
@@ -924,7 +1191,7 @@ class TenantMembershipIntegrationTest {
   Mono<Tenant> rename(TrustedTenantContext claims, String name, String version, String key) {
     return as(
         claims,
-        new TenantRenameService(transactions, clock)
+        new TenantRenameService(transactions, clock, new TenantCommandGuard(this::commercialTerms, clock))
             .rename(renameRequest(UUID.fromString(claims.getTenantId()), name, version, key)));
   }
 
@@ -1023,6 +1290,7 @@ class TenantMembershipIntegrationTest {
 
   @Test
   void selectedAdministratorCanManageMembersWithoutBecomingOne() {
+    restrict("PLATFORM_BLOCK");
     var selected =
         writer(FOREIGN, A, "1", "setTenantMemberRole").toBuilder()
             .clearMembershipGeneration()
@@ -1059,6 +1327,9 @@ class TenantMembershipIntegrationTest {
             "ROLE_MEMBER",
             changed.getVersion(),
             UUID.randomUUID().toString()));
+    var log=activity(owner,ListTenantActivityRpcRequest.newBuilder().setTenantId(A.toString()).addKinds("ROLE_CHANGED")).block(WAIT);
+    assertTrue(log.getItems(0).getPlatformAdmin());
+    assertFalse(log.getActiveUserIdsList().contains(FOREIGN.toString()));
     var listed =
         as(
                 selected.toBuilder().setAction("listTenantMembers").build(),
@@ -1185,19 +1456,26 @@ class TenantMembershipIntegrationTest {
 
   /** Paid tenant created after the seed; FK owner→membership is checked at commit. */
   void paidTenant(UUID tenant, UUID owner, String lifecycle, String closure, int minutes) {
+    seedTenant(tenant, owner, lifecycle, closure, minutes, "PAID");
+  }
+
+  void seedTenant(
+      UUID tenant, UUID owner, String lifecycle, String closure, int minutes, String kind) {
     var insert =
         operator
             .sql(
                 "INSERT INTO"
                     + " taska.tenants(id,name,owner_id,lifecycle,creation_kind,creation_deadline_at,created_at,plan_version_id,creation_actor_id,creation_request_hash,creation_operation_id,creation_closure_reason,creation_closed_at)"
-                    + " VALUES (:id,'paid',:owner,:lifecycle,'PAID',now()+interval '30"
-                    + " days',now()+make_interval(mins=>:minutes),:plan,:owner,decode(repeat('00',32),'hex'),:operation,:closure,CASE"
+                    + " VALUES (:id,'fixture-company',:owner,:lifecycle,:kind,CASE WHEN"
+                    + " :kind='PAID' THEN now()+interval '30 days'"
+                    + " END,now()+make_interval(mins=>:minutes),:plan,:owner,decode(repeat('00',32),'hex'),:operation,:closure,CASE"
                     + " WHEN :closure::text IS NULL THEN NULL ELSE now() END)")
             .bind("id", tenant)
             .bind("owner", owner)
             .bind("lifecycle", lifecycle)
+            .bind("kind", kind)
             .bind("minutes", minutes)
-            .bind("plan", id(501))
+            .bind("plan", id("FREE".equals(kind) ? 500 : 501))
             .bind("operation", UUID.randomUUID());
     insert =
         closure == null
@@ -1446,9 +1724,9 @@ class TenantMembershipIntegrationTest {
         DomainStatus.PERMISSION_DENIED,
         as(
             writer(OWNER, A, "1", "renameTenant"),
-            new TenantRenameService(transactions, clock).rename(request)));
+            new TenantRenameService(transactions, clock, new TenantCommandGuard(this::commercialTerms, clock)).rename(request)));
     rejects(
-        DomainStatus.UNAUTHENTICATED, new TenantRenameService(transactions, clock).rename(request));
+        DomainStatus.UNAUTHENTICATED, new TenantRenameService(transactions, clock, new TenantCommandGuard(this::commercialTerms, clock)).rename(request));
     assertEquals(0L, count("SELECT count(*) n FROM taska.tenant_rename_audit"));
     assertEquals(0L, count("SELECT count(*) n FROM taska.outbox_events"));
   }
@@ -1609,7 +1887,7 @@ class TenantMembershipIntegrationTest {
             .addField(
                 99, com.google.protobuf.UnknownFieldSet.Field.newBuilder().addVarint(1).build())
             .build();
-    var renameService = new TenantRenameService(transactions, clock);
+    var renameService = new TenantRenameService(transactions, clock, new TenantCommandGuard(this::commercialTerms, clock));
     rejects(
         DomainStatus.INVALID_ARGUMENT,
         as(claims, renameService.rename(request.toBuilder().setUnknownFields(unknown).build())));
@@ -1671,12 +1949,8 @@ class TenantMembershipIntegrationTest {
     assertEquals(0L, count("SELECT count(*) n FROM taska.outbox_events"));
     assertEquals(0L, count("SELECT count(*) n FROM taska.idempotency_records"));
 
-    operator
-        .sql("UPDATE taska.tenants SET lifecycle='ACTIVE' WHERE id=:tenant")
-        .bind("tenant", A)
-        .then()
-        .block(WAIT);
-    assertEquals("Admin web", rename(claims, "Admin web", "1", key).block(WAIT).getName());
+    var active = claims.toBuilder().setTenantId(B.toString()).build();
+    assertEquals("Admin web", rename(active, "Admin web", "1", key).block(WAIT).getName());
     assertEquals(
         1L, count("SELECT count(*) n FROM taska.tenant_rename_audit WHERE administrative"));
   }
@@ -2294,21 +2568,7 @@ class TenantMembershipIntegrationTest {
             (actor, command) ->
                 Mono.error(new DomainException(DomainStatus.UNAVAILABLE, "purpose not configured")),
             (tenant, minimum) -> {
-              var e =
-                  Entitlement.newBuilder()
-                      .setTenantId(tenant.toString())
-                      .setVersion("1")
-                      .setPlanVersionId(id(500).toString())
-                      .setValidFrom(NOW.minusSeconds(1).toString())
-                      .setIssuedAt(NOW.toString());
-              for (var kind :
-                  List.of(
-                      QuotaLimit.KindValue.KIND_SEAT,
-                      QuotaLimit.KindValue.KIND_PROJECT,
-                      QuotaLimit.KindValue.KIND_STORAGE_BYTES,
-                      QuotaLimit.KindValue.KIND_TASK_LIFETIME))
-                e.addLimits(QuotaLimit.newBuilder().setKind(kind).setLimit("50"));
-              return Mono.just(e.build());
+              return commercialTerms(tenant, minimum);
             },
             clock,
             t ->
@@ -2343,7 +2603,8 @@ class TenantMembershipIntegrationTest {
             clock,
             db -> Mono.just(Duration.ofDays(30)),
             new TenantListService(
-                raw, TransactionalOperator.create(new R2dbcTransactionManager(pool)), cursor));
+                raw, TransactionalOperator.create(new R2dbcTransactionManager(pool)), cursor),
+            this::commercialTerms);
     var server =
         io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder.forAddress(
                 new java.net.InetSocketAddress("127.0.0.1", 0))
@@ -2764,6 +3025,20 @@ class TenantMembershipIntegrationTest {
   }
 
   @Test
+  void deletingOwnerMustWaitBeforeClosingAdmission() {
+    offboardingSql("UPDATE taska.tenants SET lifecycle='DELETING' WHERE id='" + A + "'");
+    var operation = UUID.randomUUID();
+    var refusal = deletionPrerequisites(OWNER, operation).block(WAIT);
+    assertFalse(refusal.path("allowed").asBoolean());
+    assertEquals("OWNER_MEMBERSHIP_PROTECTED", refusal.path("reason").asString());
+    assertEquals("WAIT_FOR_DELETION",
+        refusal.path("ownedTenants").get(0).path("resolutions").get(0).asString());
+    assertFalse(refusal.has("offboardingFence"));
+    assertEquals(0L, operator.sql("SELECT count(*) AS n FROM taska.account_offboarding WHERE operation_id=:op")
+        .bind("op", operation).map((r, m) -> r.get("n", Long.class)).one().block(WAIT));
+  }
+
+  @Test
   void accountDeletionLifecycleOwnerPrecedenceAndEmptyUniverse() {
     for (String lifecycle :
         List.of(
@@ -2774,8 +3049,9 @@ class TenantMembershipIntegrationTest {
             "DELETING",
             "OWNER_CANCELLED",
             "DELETED")) {
-      offboardingSql("UPDATE taska.tenants SET lifecycle='" + lifecycle + "' WHERE id='" + A + "'");
-      var p = deletionPrerequisites(OWNER, null).block(WAIT);
+      UUID subject = UUID.randomUUID();
+      seedTenant(UUID.randomUUID(), subject, lifecycle, null, 3, "FREE");
+      var p = deletionPrerequisites(subject, null).block(WAIT);
       boolean terminal = Set.of("OWNER_CANCELLED", "DELETED").contains(lifecycle);
       assertEquals(terminal, p.path("allowed").asBoolean());
       assertEquals(terminal ? "0" : "1", p.path("ownedTenantCount").asString());
@@ -3046,5 +3322,28 @@ class TenantMembershipIntegrationTest {
     assertFalse(repeated.path("allowed").asBoolean());
     assertEquals("OWNER_MEMBERSHIP_PROTECTED", repeated.path("reason").asString());
     assertFalse(repeated.has("offboardingFence"));
+  }
+
+  @Test
+  void closingTenantRefusesSessionIssuanceButAllowsExistingOwnerCommandReplay() {
+    var request =
+        GetMembershipRpcRequest.newBuilder()
+            .setTenantId(A.toString())
+            .setUserId(OWNER.toString())
+            .setForSessionIssuance(true)
+            .build();
+    assertEquals(
+        "1", as(backend(A, "getMembership"), service.get(request)).block(WAIT).getVersion());
+    operator
+        .sql("UPDATE taska.tenants SET lifecycle='DELETING' WHERE id=:t")
+        .bind("t", A)
+        .then()
+        .block(WAIT);
+    var error =
+        assertThrows(
+            DomainException.class,
+            () -> as(backend(A, "getMembership"), service.get(request)).block(WAIT));
+    assertEquals(DomainStatus.NOT_FOUND, error.getStatus());
+    assertEquals("1", get(A, OWNER).block(WAIT).getVersion());
   }
 }

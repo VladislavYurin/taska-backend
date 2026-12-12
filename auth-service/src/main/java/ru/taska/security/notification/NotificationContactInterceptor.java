@@ -31,6 +31,7 @@ public class NotificationContactInterceptor implements ServerInterceptor {
           NotificationContactServiceGrpc.getReadMethod().getFullMethodName(),
           new RpcContextSecurity.Policy(false, false),
           InvitationAccountServiceGrpc.getFindMethod().getFullMethodName(), TENANT_READ,
+          InvitationAccountServiceGrpc.getCheckAdministrativeInviterMethod().getFullMethodName(), TENANT_READ,
           InvitationRegistrationServiceGrpc.getStageMethod().getFullMethodName(), TENANT_WRITE,
           InvitationRegistrationServiceGrpc.getRegisterMethod().getFullMethodName(), TENANT_WRITE,
           InvitationRegistrationServiceGrpc.getResolveInviteeMethod().getFullMethodName(), TENANT_READ,

@@ -1,0 +1,14 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+
+// Restricted to tenant-service. Never include contact fields in events or public actor facts.
+message FreeIdentityRequest { RequestContext context = 1; string user_id = 2; }
+message FreeIdentityProof {
+  string user_id = 1;
+  string canonical_email = 2;
+  string canonicalization_version = 3;
+}
+service FreeIdentityService { rpc ReadFreeIdentity(FreeIdentityRequest) returns (FreeIdentityProof); }

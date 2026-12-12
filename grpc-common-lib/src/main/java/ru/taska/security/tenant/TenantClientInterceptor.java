@@ -3,6 +3,7 @@ package ru.taska.security.tenant;
 import com.google.protobuf.Message;
 import io.grpc.*;
 import java.util.Map;
+import java.util.Set;
 import reactor.core.Disposable;
 
 /** Delays transport start until the final protobuf message has been signed. */
@@ -72,8 +73,10 @@ public final class TenantClientInterceptor implements ClientInterceptor {
           var field = proto.getDescriptorForType().findFieldByName("context");
           Message prepared = proto;
           if (route != null && field != null && !proto.hasField(field)) {
+            var scopes = RpcRoutePolicies.GLOBAL_ADMIN_AVATAR_WEB.equals(route.scope())
+                ? Set.of("account:write") : parent.scopes();
             var delegated =
-                security.delegate(parent, route.audience(), route.action(), parent.scopes());
+                security.delegate(parent, route.audience(), route.action(), scopes);
             prepared = proto.toBuilder().setField(field, delegated).build();
           }
           var header = prepared.getDescriptorForType().findFieldByName("header");

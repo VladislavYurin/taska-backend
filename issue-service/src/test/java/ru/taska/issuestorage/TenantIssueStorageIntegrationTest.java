@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static ru.taska.security.tenant.IssueStorageTestContext.as;
+import static ru.taska.security.tenant.IssueStorageTestContext.attributed;
+import static ru.taska.security.tenant.IssueStorageTestContext.gateway;
 
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
@@ -295,8 +297,8 @@ class TenantIssueStorageIntegrationTest {
 
   @Test
   void typeMigrationFenceRejectsCreateWithoutNumberQuotaHistoryOrOutboxEffects() {
-    create(A,"before-fence");
-    UUID operation=UUID.randomUUID(), generation=UUID.randomUUID();
+    create(A, "before-fence");
+    UUID operation = UUID.randomUUID(), generation = UUID.randomUUID();
     operator
         .sql(
             "INSERT INTO"
@@ -325,8 +327,8 @@ class TenantIssueStorageIntegrationTest {
         assertThrows(DomainException.class, () -> create(A, "blocked-fence")).getStatus());
     for (String table : List.of("issues", "issue_history", "outbox_events", "idempotency_keys"))
       assertEquals(1L, count(table), table);
-    assertEquals(1L,lifetime(A,PROJECT));
-    assertEquals(1,create(B,"other-tenant").number());
+    assertEquals(1L, lifetime(A, PROJECT));
+    assertEquals(1, create(B, "other-tenant").number());
     as(
             A,
             ACTOR,
@@ -341,8 +343,8 @@ class TenantIssueStorageIntegrationTest {
         .bind("o", operation)
         .then()
         .block(WAIT);
-    assertEquals(2,create(A,"blocked-fence").number());
-    assertEquals(2L,lifetime(A,PROJECT));
+    assertEquals(2, create(A, "blocked-fence").number());
+    assertEquals(2L, lifetime(A, PROJECT));
     assertThrows(
         Exception.class,
         () ->
@@ -798,11 +800,13 @@ class TenantIssueStorageIntegrationTest {
                     "project_labels",
                     "project_cleanup_receipts",
                     "project_cleanup_uploads",
-                    "type_migration_receipts", "type_migration_fences",
+                    "type_migration_receipts",
+                    "type_migration_fences",
                     "issue_resource_identities",
                     "issue_comments",
                     "issue_worklogs",
-                    "issue_subresource_receipts", "issue_links"))
+                    "issue_subresource_receipts",
+                    "issue_links"))
             .toList()) {
       assertTrue(
           operator
@@ -825,7 +829,7 @@ class TenantIssueStorageIntegrationTest {
                 .safeIssueRuntime(factory(pg.getUsername(), pg.getPassword()))
                 .afterPropertiesSet());
     assertEquals(
-        14L,
+        17L,
         operator
             .sql("SELECT count(*) n FROM issue_liquibase.databasechangelog")
             .map((r, m) -> r.get("n", Long.class))
@@ -1619,6 +1623,58 @@ class TenantIssueStorageIntegrationTest {
   }
 
   @Test
+  void historyUsesOriginalChannelOnReplayAndReadWithoutExportingCredential() {
+    var token = UUID.randomUUID();
+    var first =
+        attributed(
+                gateway(A, ACTOR, "createIssue", "MCP", token),
+                api.create(createRequest("mcp-create")))
+            .block(WAIT);
+    assertEquals(first, nativeCreate("mcp-create"));
+    var transition =
+        ru.taska.api.issue.v1.TransitionIssueRequestBody.newBuilder()
+            .setIssueId(first.identity().id().toString())
+            .setActorUserId(ACTOR.toString())
+            .setTransitionId(UUID.randomUUID().toString())
+            .setExpectedVersion(1)
+            .build();
+    var done =
+        attributed(
+                gateway(A, ACTOR, "transitionIssue", "MCP", token),
+                api.transition(transition, "mcp-move"))
+            .block(WAIT);
+    assertEquals(done,
+        attributed(
+                gateway(A, ACTOR, "transitionIssue", "API_TOKEN", token),
+                api.transition(transition, "mcp-move"))
+            .block(WAIT));
+    var read = ru.taska.api.issue.v1.GetIssueRequestBody.newBuilder()
+        .setIssueId(first.identity().id().toString())
+        .setActorUserId(ACTOR.toString())
+        .build();
+    var history =
+        attributed(gateway(A, ACTOR, "getIssue", "UI", null), api.getWithHistory(read))
+            .block(WAIT).getHistoryList();
+    assertEquals(2, history.size());
+    history.forEach(event -> {
+      assertEquals("MCP", event.getChannel());
+      assertFalse(event.toString().contains(token.toString()));
+    });
+    assertEquals(0, count("issue_history WHERE token_id IS NOT NULL"));
+    assertEquals(0, count("outbox_events WHERE payload::text LIKE '%" + token + "%'"));
+  }
+
+  @Test
+  void forgedChannelRollsBackIssueAndCounters() {
+    var forged = gateway(A, ACTOR, "createIssue", "MCP", UUID.randomUUID()).toBuilder();
+    forged.getContextBuilder().setCredentialId(UUID.randomUUID().toString());
+    var error = assertThrows(DomainException.class,
+        () -> attributed(forged.build(), api.create(createRequest("forged"))).block(WAIT));
+    assertEquals(DomainStatus.PERMISSION_DENIED, error.getStatus());
+    assertEmpty();
+  }
+
+  @Test
   void transitionAndSoftDeleteAreIdempotentAndDoNotReclaimLifetimeQuota() {
     var first = nativeCreate("transition");
     var q =
@@ -2170,6 +2226,53 @@ VALUES(:id,:t,:p,:i,:a,:key,:staging,:r,:op,1,'CONFIRMED',1,1,
             .bind("t", A)
             .bind("p", PROJECT)
             .map((r, m) -> r.get("lifetime_created", Long.class))
+            .one()
+            .block(WAIT));
+  }
+
+  @Test
+  void cleanupSharesAnOperationAcrossCompaniesWithoutSharingAssignments() {
+    var own = create(A, "former-own");
+    var other = create(B, "former-other");
+    var operation = UUID.randomUUID();
+    var cleanup = new AccountAssignmentCleanup(pool);
+    sql("UPDATE taska.issues SET assignee_id='" + assignee + "' WHERE id IN ('"
+        + own.id() + "','" + other.id() + "')");
+    long history = count("issue_history");
+    for (var tenant : java.util.List.of(A, B)) {
+      assertEquals(1L, as(tenant, ACTOR, "clearAccountAssignments",
+          cleanup.clear(tenant, assignee, operation)).block(WAIT));
+      assertEquals(0L, as(tenant, ACTOR, "clearAccountAssignments",
+          cleanup.clear(tenant, assignee, operation)).block(WAIT));
+      assertEquals(1L, count("outbox_events WHERE tenant_id='" + tenant + "' AND request_id='"
+          + operation + "' AND payload->>'action'='ACCOUNT_REMOVED'"));
+    }
+    assertEquals(history + 2, count("issue_history"));
+  }
+
+  @Test
+  void accountDeletionUnassignsOnceAndCannotClearReplacementOrAnotherCompany() {
+    var issue = nativeCreate("account-cleanup");
+    UUID id = issue.identity().id(), op = UUID.randomUUID();
+    var cleanup = new AccountAssignmentCleanup(pool);
+    sql("UPDATE taska.issues SET assignee_id='" + assignee + "' WHERE id='" + id + "'");
+    assertEquals(
+        0L, as(B, ACTOR, "clearAccountAssignments", cleanup.clear(B, assignee, op)).block(WAIT));
+    long before = count("issue_history");
+    assertEquals(
+        1L, as(A, ACTOR, "clearAccountAssignments", cleanup.clear(A, assignee, op)).block(WAIT));
+    assertEquals(
+        0L, as(A, ACTOR, "clearAccountAssignments", cleanup.clear(A, assignee, op)).block(WAIT));
+    sql("UPDATE taska.issues SET assignee_id='" + ACTOR + "' WHERE id='" + id + "'");
+    assertEquals(
+        0L, as(A, ACTOR, "clearAccountAssignments", cleanup.clear(A, assignee, op)).block(WAIT));
+    assertEquals(before + 1, count("issue_history"));
+    assertEquals(
+        ACTOR,
+        operator
+            .sql("SELECT assignee_id FROM taska.issues WHERE id=:i")
+            .bind("i", id)
+            .map((row, meta) -> row.get("assignee_id", UUID.class))
             .one()
             .block(WAIT));
   }

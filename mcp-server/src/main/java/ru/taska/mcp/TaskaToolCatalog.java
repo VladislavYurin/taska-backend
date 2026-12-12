@@ -26,7 +26,7 @@ public class TaskaToolCatalog {
                       .annotations(
                           McpSchema.ToolAnnotations.builder()
                               .readOnlyHint(definition.readOnly())
-                              .destructiveHint(false)
+                              .destructiveHint("change_global_account".equals(definition.name()))
                               .openWorldHint(false)
                               .idempotentHint(definition.idempotent())
                               .build())

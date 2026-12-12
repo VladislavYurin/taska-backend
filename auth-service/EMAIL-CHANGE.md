@@ -22,12 +22,20 @@ Challenge включает `resendsRemaining` (3/2/1/0). Ранний resend: 42
 Ошибочный пароль/код: 400 VALIDATION_FAILED с полем и `violation=MISMATCH`; пустое поле —
 `REQUIRED`, формат — `FORMAT`, изменившийся reauth proof — `REAUTH_REQUIRED`; пятая ошибка/expiry: 422
 CONFIRMATION_EXPIRED; unknown/used/superseded/чужой challenge: 404 RESOURCE_NOT_FOUND.
-Занятый canonical email на start/confirm: 409 EMAIL_IN_USE. Принятый idempotency key/body
+Чужой или уже подтверждённый текущий адрес на start/confirm даёт 409 EMAIL_IN_USE. Принятый idempotency key/body
 повторяет результат 24 часа, изменённое тело даёт IDEMPOTENCY_CONFLICT. Повтор ошибки
 кода с тем же key не расходует попытку. После успешного confirm receipt проверяется
 перед used/version; повтор не создаёт эффектов.
 
-Auth транзакционно меняет email/contact_version, consume, receipt и outbox. UUID,
+В TAS-561 обычный пользователь может указать собственный ещё не подтверждённый для FREE
+адрес. Проверка текущего пароля или недавнего SOCIAL и восьмизначный код обязательны.
+Confirm в этом случае только связывает подтверждение с версией контакта и погашает запрос.
+Адрес, его версия, привилегии, подтверждение GLOBAL_ADMIN и сессии сохраняются.
+Событие смены контакта и уведомление о смене не отправляются.
+Если исходный адрес изменился, старый запрос больше не действует.
+
+При смене адреса auth транзакционно меняет email/contact_version, consume, receipt и outbox.
+Последняя версия контакта становится подтверждённой для FREE в той же транзакции. UUID,
 memberships, авторство, profile_version, auth_version и сессии сохраняются. PASSWORD
 hash/re-auth вычисляется вне SQL transaction на boundedElastic, затем версии/hash
 перепроверяются под user lock. Canonical unique index защищает также конкурентные

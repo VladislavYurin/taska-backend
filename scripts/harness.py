@@ -237,6 +237,8 @@ def test_reports(root, reports, before):
     selectors = reports['selectors']
     found = {s: [] for s in selectors}
     required = reports.get('requiredCases', {})
+    if not set(required).issubset(selectors):
+        return {'status': 'FAIL', 'reason': 'Required case suite is missing from selectors'}
     pending = {(suite, case) for suite, cases in required.items() for case in cases}
     try:
         for p in directory.glob('TEST-*.xml'):
@@ -311,7 +313,8 @@ def docs_errors(root, m):
             if wanted not in c['argv']:
                 errors.append('IT argv/report selectors differ: ' + c['id'])
     ci = (root / '.github/workflows/pr-check.yml').read_text()
-    for binding in ('python3 scripts/harness.py check --module ${{ matrix.mod.module }}',
+    for binding in ('python3 -B scripts/harness/prepare_maven.py',
+                    'python3 scripts/harness.py check --module ${{ matrix.mod.module }}',
                     'python3 scripts/harness.py check --group config',
                     'python3 scripts/harness.py check --group harness',
                     "['modules']"):
@@ -438,13 +441,35 @@ def main(argv=None, root=ROOT):
     selection.add_argument('--all', action='store_true')
     sub.add_parser('docs-check', help='Read-only docs, manifest and CI consistency checks')
     import importlib.util
+    if {'b2b-cutover', 'b2b-restore'}.intersection(argv or sys.argv):
+        sys.dont_write_bytecode = True
     e2e_spec = importlib.util.spec_from_file_location('taska_e2e', ROOT / 'scripts/harness/e2e.py')
     e2e = importlib.util.module_from_spec(e2e_spec)
     sys.modules[e2e_spec.name] = e2e
     e2e_spec.loader.exec_module(e2e)
     e2e.add_cli(sub)
+    if {'b2b-cutover', 'b2b-restore'}.intersection(argv or sys.argv):
+        sys.path.insert(0, str(ROOT / 'scripts/harness'))
+        try:
+            import cutover
+            import restore
+        finally:
+            sys.path.pop(0)
+        cutover.add_cli(sub)
+        restore.add_cli(sub)
+    else:
+        sub.add_parser('b2b-restore', help='R02. Restore a single tenant')
+        sub.add_parser('b2b-cutover', help='R01. Scoped clean start and recovery')
     args = parser.parse_args(argv)
     try:
+        if args.command == 'b2b-restore':
+            report, code = restore.handle(args)
+            emit(report)
+            return code
+        if args.command == 'b2b-cutover':
+            report, code = cutover.handle(args)
+            emit(report)
+            return code
         if args.command in ('e2e', 'cleanup'):
             report, code = e2e.handle(args, root)
             emit(report)

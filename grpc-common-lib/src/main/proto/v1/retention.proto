@@ -1,0 +1,67 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+import "google/protobuf/empty.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+
+// Private signed service calls. No payload, subject email, operator ticket or bearer.
+message RetentionStep {
+ RequestContext context = 100;
+ enum Phase { UNSPECIFIED = 0; SNAPSHOT = 1; ADMIT = 2; CONFIRM = 3; }
+ Phase phase = 1;
+ string case_id = 2;
+ string subject_id = 3;
+ string record_id = 4;
+ string dataset = 5;
+ int64 source_version = 6;
+ string start_event_at = 7;
+ int64 policy_version = 8;
+ int64 hold_version = 9;
+ string decision_id = 10;
+ string anchor = 11;
+ bool confirmed = 12;
+ bool extensions_verified = 13;
+ map<string,string> extensions = 14;
+ string book_id = 15;
+ string fiscal_period_id = 16;
+ int64 closing_revision = 17;
+ string source_evidence_ref = 18;
+ bool book_closed = 19;
+ bool oss_applies = 20;
+ string legal_case = 21;
+}
+message RetentionResult {
+ string state = 1;
+ string reason = 2;
+ int64 policy_version = 3;
+ int64 hold_version = 4;
+ string deadline = 5;
+ string disposition = 6;
+ string decision_id = 7;
+}
+service RetentionControlService {
+ rpc Process(RetentionStep) returns (RetentionResult);
+}
+
+message RetentionReceipt {
+ RequestContext context = 100;
+ string id = 1;
+ string case_id = 2;
+ string decision_id = 3;
+ string event = 4;
+ string actor_id = 5;
+ int64 policy_version = 6;
+ string subject_id = 7;
+ string owner = 8;
+ string dataset = 9;
+ string record_id = 10;
+ int64 source_version = 11;
+ string start_event_at = 12;
+ string erase_after = 13;
+ repeated string legal_basis = 14;
+ string disposition = 15;
+}
+service RetentionAuditService {
+ rpc Append(RetentionReceipt) returns (google.protobuf.Empty);
+}

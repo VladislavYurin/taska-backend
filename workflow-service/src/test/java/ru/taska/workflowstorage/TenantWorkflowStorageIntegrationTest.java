@@ -338,4 +338,26 @@ class TenantWorkflowStorageIntegrationTest extends TenantWorkflowFixture {
       assertEquals(200,response.statusCode());assertTrue(response.body().contains("UP"));
     }
   }
+
+
+  @Test void confirmedClosureErasesOnlyTheScopedTemplateCopiesAndRejectsLateWrites() {
+    var a=copy(A);
+    var b=copy(B);
+    assertThrows(Exception.class,()->as(A,ACTOR,tx.execute(db -> db.sql(
+        "DELETE FROM taska.tenant_workflow_templates WHERE tenant_id=:t").bind("t",A).then())).block(WAIT));
+    var readers=new org.springframework.beans.factory.support.StaticListableBeanFactory()
+       .getBeanProvider(ru.taska.capability.ManagedDomainReads.class);
+    var cleanup=new WorkflowTenantCleanup(readers,pool);
+    UUID op=UUID.randomUUID();
+    assertThrows(Exception.class,()->as(B,ACTOR,cleanup.clean(A,op,ACTOR)).block(WAIT));
+    assertTrue(as(A,ACTOR,cleanup.clean(A,op,ACTOR)).block(WAIT));
+    assertTrue(as(A,ACTOR,cleanup.clean(A,op,ACTOR)).block(WAIT));
+    assertEquals(1,count("tenant_cleanup_receipts"));
+    assertThrows(Exception.class,()->copy(A));
+    assertEquals(b.id(),copy(B).id());
+    assertNotEquals(a.id(),b.id());
+    assertEquals(1,count("tenant_workflow_templates"));
+    assertEquals(1,count("workflow_templates"));
+  }
+
 }

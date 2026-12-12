@@ -14,9 +14,10 @@ final class RestErrorContract {
           "/api/v1/tenant-invitations/(?:preview|accept)",
           "/api/v1/admin/tenants(?:/.*)?",
           "/api/v1/admin/billing/(?:unmatched-)?wire-receipts(?:/.*)?",
+          "/api/v1/admin/accounts/[^/]+(?:/actions|/deletion)?",
           "/api/v1/auth/tenant-sessions(?:/.*)?",
           "/api/v1/auth/password-recovery(?:/complete)?",
-          "/api/v1/auth/web-sessions(?:/refresh)?",
+          "/api/v1/auth/web-sessions(?:/(?:refresh|current))?",
           "/api/v1/auth/mfa/challenges/[^/]+/(?:verify|resend)",
           "/api/v1/account/tenant-tokens",
           "/api/v1/account/email-changes(?:/.*)?",
@@ -48,7 +49,11 @@ final class RestErrorContract {
   static boolean isIssueCreationQuota(ServerWebExchange exchange, String code) {
     return ("QUOTA_EXCEEDED".equals(code) || "READ_ONLY".equals(code))
         && exchange.getRequest().getMethod() == org.springframework.http.HttpMethod.POST
-        && exchange.getRequest().getPath().pathWithinApplication().value()
+        && exchange
+            .getRequest()
+            .getPath()
+            .pathWithinApplication()
+            .value()
             .matches("/api/v1/projects/[^/]+/issues");
   }
 
@@ -75,6 +80,9 @@ final class RestErrorContract {
   static boolean usesProblemContract(ServerWebExchange exchange, Map<String, String> details) {
     String path = exchange.getRequest().getPath().pathWithinApplication().value();
     if (COMPANY_PATHS.stream().anyMatch(path::matches)) return true;
+    if ("SESSION_REQUIRED".equals(details.get("code"))
+        && exchange.getRequest().getMethod() == org.springframework.http.HttpMethod.POST
+        && path.matches("/api/v1/auth/(?:login|refresh)")) return true;
 
     // Эти новые ошибки lifecycle опубликованы рядом с прежним контрактом проекта.
     String code = details.getOrDefault("code", details.get("reason"));

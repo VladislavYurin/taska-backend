@@ -1,0 +1,29 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+
+message TenantCleanupRequest {
+ RequestContext context = 1;
+ string operation_id = 2;
+ string owner = 3;
+}
+message TenantCleanupProof {
+ string tenant_id = 1;
+ string operation_id = 2;
+ string owner = 3;
+ string initiator_id = 4;
+}
+message TenantCleanupReceipt {
+ string tenant_id = 1;
+ string operation_id = 2;
+ string owner = 3;
+ bool complete = 4;
+}
+service TenantCleanupAuthority {
+ rpc Inspect(TenantCleanupRequest) returns (TenantCleanupProof);
+}
+service TenantCleanup {
+ rpc Clean(TenantCleanupRequest) returns (TenantCleanupReceipt);
+}

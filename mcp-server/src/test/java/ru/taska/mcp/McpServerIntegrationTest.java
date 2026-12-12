@@ -133,8 +133,10 @@ class McpServerIntegrationTest {
               "add_comment",
               "add_label",
               "assign_issue",
+              "change_global_account",
               "create_issue",
               "get_board",
+              "get_global_account",
               "get_issue",
               "get_project",
               "link_issues",
@@ -347,6 +349,7 @@ class McpServerIntegrationTest {
                       value -> {
                         AUTH_CALLS.incrementAndGet();
                         assertThat(value.getBody().getAllowPersonalToken()).isTrue();
+                        assertThat(value.getBody().getMcpAdminPat()).isTrue();
                         assertThat(value.getHeader().getNodeId()).isEqualTo("mcp-server");
                         if (REVOKED.get()) {
                           return Mono.error(Status.UNAUTHENTICATED.asRuntimeException());

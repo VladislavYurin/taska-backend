@@ -17,7 +17,13 @@ public class AccountOffboardingRpc
   private final DatabaseClient db;
   private final TransactionalOperator tx;
 
-  public AccountOffboardingRpc(ConnectionFactory factory) {
+  private final SeatQuotaStore seats;
+  private final FreeEligibilityLedger free;
+
+  public AccountOffboardingRpc(
+      ConnectionFactory factory, SeatQuotaStore seats, FreeEligibilityLedger free) {
+    this.seats = seats;
+    this.free = free;
     db = DatabaseClient.create(factory);
     tx = TransactionalOperator.create(new R2dbcTransactionManager(factory));
   }
@@ -60,6 +66,127 @@ public class AccountOffboardingRpc
                                               .build())
                                   .one();
                             }))));
+  }
+
+  @Override
+  public Mono<AccountCleanupResult> advanceCleanup(Mono<AccountCleanupRequest> request) {
+    return safe(
+        request.flatMap(
+            q ->
+                AccountSecurityAuthority.require(
+                        "auth-service", "advanceAccountCleanup", "account-security:offboard")
+                    .then(
+                        Mono.defer(
+                            () -> {
+                              if (!q.getUnknownFields().asMap().isEmpty())
+                                throw TenantRegistryService.fail(
+                                    ru.taska.exception.DomainStatus.INVALID_ARGUMENT,
+                                    "VALIDATION_FAILED");
+                              return advance(
+                                  TenantRegistryService.uuid(q.getUserId()),
+                                  TenantRegistryService.uuid(q.getOperationId()),
+                                  q.hasAcknowledgedTenantId()
+                                      ? TenantRegistryService.uuid(q.getAcknowledgedTenantId())
+                                      : null);
+                            }))));
+  }
+
+  private Mono<Void> bindActor(UUID user) {
+    return db.sql("SELECT set_config('app.account_deletion_actor',:u,true)")
+        .bind("u", user.toString())
+        .then();
+  }
+
+  Mono<AccountCleanupResult> advance(UUID user, UUID operation, UUID ack) {
+    var query =
+        db.sql("SELECT * FROM taska.next_account_cleanup(:u,:o,:ack)")
+            .bind("u", user)
+            .bind("o", operation);
+    var next = ack == null ? query.bindNull("ack", UUID.class) : query.bind("ack", ack);
+    return tx.transactional(
+            bindActor(user)
+                .then(next.fetch().one())
+                .flatMap(
+                    row -> {
+                      UUID company = (UUID) row.get("company");
+                      if (company == null)
+                        return Mono.just(
+                            AccountCleanupResult.newBuilder()
+                                .setCompleted(Boolean.TRUE.equals(row.get("completed")))
+                                .build());
+                      return detach(user, operation, company)
+                          .thenReturn(
+                              AccountCleanupResult.newBuilder()
+                                  .setPendingTenantId(company.toString())
+                                  .build());
+                    }))
+        .flatMap(
+            step -> {
+              if (step.getCompleted() || step.hasPendingTenantId()) return Mono.just(step);
+              // KMS and identity reads happen outside the membership transaction.
+              return free.minimizeClosedAccount(user, operation)
+                  .then(
+                      tx.transactional(
+                          bindActor(user)
+                              .then(
+                                  db.sql("SELECT taska.complete_account_cleanup(:u,:o)")
+                                      .bind("u", user)
+                                      .bind("o", operation)
+                                      .then())))
+                  .thenReturn(AccountCleanupResult.newBuilder().setCompleted(true).build());
+            });
+  }
+
+  private Mono<Void> detach(UUID user, UUID operation, UUID company) {
+    return db.sql("SELECT set_config('app.tenant_id',:tenant,true)")
+        .bind("tenant", company.toString())
+        .then()
+        .then(
+            db.sql(
+                    "SELECT id FROM taska.tenants WHERE id=:t AND (owner_id<>:u OR lifecycle IN"
+                        + " ('DELETED','OWNER_CANCELLED')) FOR UPDATE")
+                .bind("t", company)
+                .bind("u", user)
+                .fetch()
+                .one()
+                .switchIfEmpty(
+                    Mono.error(
+                        TenantRegistryService.fail(
+                            ru.taska.exception.DomainStatus.FAILED_PRECONDITION,
+                            "OWNER_MEMBERSHIP_PROTECTED"))))
+        .then(
+            db.sql(
+                    """
+                    WITH prior AS (
+                      SELECT * FROM taska.tenant_memberships WHERE tenant_id=:t AND user_id=:u
+                        AND status IN ('ACTIVE','SUSPENDED') FOR UPDATE
+                    ), removed AS (
+                      UPDATE taska.tenant_memberships m SET status='REMOVED',removed_at=now(),version=m.version+1
+                      FROM prior p WHERE m.user_id=p.user_id AND m.tenant_id=p.tenant_id
+                      RETURNING m.role,m.version,p.status AS previous
+                    ), changed AS (
+                      UPDATE taska.tenants SET membership_version=membership_version+1,updated_at=now()
+                      WHERE id=:t AND EXISTS(SELECT 1 FROM removed)
+                    ), logged AS (
+                      INSERT INTO taska.membership_audit(id,tenant_id,actor_id,target_user_id,action,result,old_role,
+                        new_role,old_status,new_status,membership_version,operation_id,created_at)
+                      SELECT gen_random_uuid(),:t,:u,:u,'removeTenantMember','SUCCEEDED',role,role,previous,'REMOVED',version,:o,now()
+                      FROM removed
+                    )
+                    INSERT INTO taska.outbox_events(id,tenant_id,aggregate_type,aggregate_id,aggregate_version,
+                      event_type,schema_version,payload,operation_id,status,created_at)
+                    SELECT gen_random_uuid(),:t,'MEMBERSHIP',:u,version,'TenantMembershipChanged',2,
+                      jsonb_build_object('tenantId',:t::text,'userId',:u::text,'actorId',:u::text,'role',role,
+                        'status','REMOVED','result','SUCCEEDED','previousVersion',version-1,'revokedAt',now(),
+                        'cleanupScopes',jsonb_build_array('PROJECT_GRANTS','ISSUE_ASSIGNMENTS','PENDING_INVITATIONS')),
+                      :o,'NEW',now() FROM removed
+                    """)
+                .bind("t", company)
+                .bind("u", user)
+                .bind("o", operation)
+                .then())
+        .then(PendingInvitations.revokeForClosedAccount(db, company, user))
+        .then(seats.refreshAfterOffboarding(db, company));
   }
 
   private <T> Mono<T> safe(Mono<T> m) {

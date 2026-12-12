@@ -4,12 +4,17 @@ import jakarta.mail.internet.MimeMessage;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.UUID;
+import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
+import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
+import org.springframework.mail.MailAuthenticationException;
+import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.*;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import ru.taska.service.DeliveryFailure;
 import ru.taska.service.TelegramSender;
 
 /**
@@ -50,12 +55,31 @@ class NativeNetworkDelivery implements NativeDeliveryTransport {
     this.from = from;
   }
 
+  // Only an explicit SMTP negative response to this one-message send permits automatic retry.
+  static RuntimeException classify(MailSendException error) {
+    var failures = error.getMessageExceptions();
+    if (failures.length == 1) {
+      Throwable cause = failures[0];
+      for (int depth = 0; cause != null && depth < 6; depth++, cause = cause.getCause()) {
+        int code =
+            switch (cause) {
+              case SMTPSendFailedException smtp -> smtp.getReturnCode();
+              case SMTPAddressFailedException smtp -> smtp.getReturnCode();
+              default -> 0;
+            };
+        if (code >= 400 && code < 600)
+          return new DeliveryFailure("SMTP_REJECTED", code >= 500, false, 0);
+      }
+    }
+    return new IllegalStateException("Unconfirmed mail delivery");
+  }
+
   @Override
   public Mono<Void> send(Message m) {
     return Mono.defer(
         () -> {
           if (!Instant.now().isBefore(m.until()))
-            return Mono.error(new IllegalStateException("Delivery authorization expired"));
+            return Mono.error(new DeliveryFailure("PRE_SEND_EXPIRED", false, false, 0));
           if (m.channel().equals("TELEGRAM"))
             return telegram
                 .reply(m.chat(), m.title() + "\n\n" + m.body())
@@ -65,7 +89,7 @@ class NativeNetworkDelivery implements NativeDeliveryTransport {
                     // BoundedElastic scheduling may wait: check the short authority lease inside
                     // the actual send task.
                     if (!Instant.now().isBefore(m.until()))
-                      throw new IllegalStateException("Delivery authorization expired");
+                      throw new DeliveryFailure("PRE_SEND_EXPIRED", false, false, 0);
                     try {
                       MimeMessage msg =
                           new MimeMessage((jakarta.mail.Session) null) {
@@ -82,8 +106,10 @@ class NativeNetworkDelivery implements NativeDeliveryTransport {
                       h.setSubject(m.title());
                       h.setText(m.body(), false);
                       mail.send(msg);
-                    } catch (jakarta.mail.MessagingException e) {
-                      throw new IllegalStateException("Mail preparation unavailable");
+                    } catch (MailSendException e) {
+                      throw classify(e);
+                    } catch (jakarta.mail.MessagingException | MailAuthenticationException e) {
+                      throw new DeliveryFailure("MAIL_PREPARATION", false, false, 0);
                     }
                   })
               .subscribeOn(Schedulers.boundedElastic())

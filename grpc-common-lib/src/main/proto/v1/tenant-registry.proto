@@ -188,6 +188,7 @@ message Invitation {
   string version = 9;
   string issued_at = 10;
   optional string last_sent_at = 11;
+  optional string resend_available_at = 12;
 }
 
 message InvitationPage {
@@ -195,10 +196,37 @@ message InvitationPage {
   optional string next_cursor = 2;
 }
 
+message ListTenantActivityRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  PageRequest page = 3;
+  optional string actor_user_id = 4;
+  repeated string kinds = 5;
+}
+
+// Identity lookup is restricted to page users still active at the time of this read.
+// Only the gateway performs the second, independently authorized directory lookup.
+message TenantActivity {
+  string id = 1;
+  string tenant_id = 2;
+  string created_at = 3;
+  string actor_user_id = 4;
+  bool platform_admin = 5;
+  string kind = 6;
+  string target_type = 7;
+  string target_id = 8;
+}
+message TenantActivityPage {
+  repeated TenantActivity items = 1;
+  optional string next_cursor = 2;
+  repeated string active_user_ids = 3;
+}
+
 message ListTenantInvitationsRpcRequest {
   RequestContext context = 1;
   string tenant_id = 2;
   PageRequest page = 3;
+  optional Invitation.StateValue state = 4;
 }
 
 message CreateTenantInvitationRpcRequest {
@@ -225,8 +253,19 @@ message FindInvitationAccountRequest {
 
 message FindInvitationAccountResponse { optional string user_id = 1; }
 
+message CheckAdministrativeInviterRequest {
+  RequestContext context = 100;
+  string inviter_id = 1;
+  int64 account_generation = 2;
+}
+
+message AdministrativeInviterState {
+  optional bool active = 1;
+}
+
 service InvitationAccountService {
   rpc Find(FindInvitationAccountRequest) returns (FindInvitationAccountResponse);
+  rpc CheckAdministrativeInviter(CheckAdministrativeInviterRequest) returns (AdministrativeInviterState);
 }
 
 // Сверка выбранных проектов у владельца в пределах проверенной компании.
@@ -253,6 +292,7 @@ message TenantInvitationPreview {
   string expires_at = 3;
   bool requires_account = 4;
   bool acceptance_open = 5;
+  repeated string acceptance_blocked_reasons = 6;
 }
 message InvitationRegistrationGrant { string grant_id = 1; }
 message ExistingInvitationSession {
@@ -439,7 +479,86 @@ message LeaveTenantRpcRequest {
   MutationOptions mutation = 4;
 }
 
+message ConfirmationChallenge {
+  enum PurposeValue { PURPOSE_UNSPECIFIED = 0; PURPOSE_DELETE_TENANT = 1; PURPOSE_DELETE_ACCOUNT = 2; PURPOSE_CHANGE_EMAIL = 3; }
+  enum DeliveryValue { DELIVERY_UNSPECIFIED = 0; DELIVERY_EMAIL = 1; DELIVERY_TELEGRAM = 2; }
+  string challenge_id = 1;
+  PurposeValue purpose = 2;
+  string expires_at = 3;
+  DeliveryValue delivery = 4;
+  string masked_destination = 5;
+}
+
+message DeletionChallengeRequest {
+  enum ChannelValue { CHANNEL_UNSPECIFIED = 0; CHANNEL_EMAIL = 1; CHANNEL_TELEGRAM = 2; }
+  ChannelValue channel = 1;
+}
+
+message DeleteTenantRequest {
+  string challenge_id = 1;
+  string code = 2;
+  bool confirmed = 3;
+  string confirmed_name = 4;
+}
+
+message CreateTenantDeletionChallengeRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  DeletionChallengeRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+
+message DeleteTenantRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  DeleteTenantRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+
+message ExportRequest {
+  enum FormatValue { FORMAT_UNSPECIFIED = 0; FORMAT_JSON_ZIP = 1; }
+  bool include_attachments = 1;
+  FormatValue format = 2;
+}
+
+message Export {
+  enum StateValue { STATE_UNSPECIFIED = 0; STATE_QUEUED = 1; STATE_RUNNING = 2; STATE_READY = 3; STATE_FAILED = 4; STATE_EXPIRED = 5; }
+  string id = 1;
+  string tenant_id = 2;
+  StateValue state = 3;
+  string created_at = 4;
+  optional string expires_at = 5;
+  optional string size_bytes = 6;
+  optional string download_path = 7;
+}
+
+message CreateTenantExportRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  ExportRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+
+message GetTenantExportRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string export_id = 3;
+}
+
+message DownloadTenantExportRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string export_id = 3;
+}
+
+message ExportDownloadChunk { bytes data = 1; string content_type = 2; optional int64 total_bytes = 3; }
 service TenantService {
+  rpc ListTenantActivity(ListTenantActivityRpcRequest) returns (TenantActivityPage);
+  rpc CreateTenantDeletionChallenge(CreateTenantDeletionChallengeRpcRequest) returns (ConfirmationChallenge);
+  rpc DeleteTenant(DeleteTenantRpcRequest) returns (Operation);
+  rpc CreateTenantExport(CreateTenantExportRpcRequest) returns (Export);
+  rpc GetTenantExport(GetTenantExportRpcRequest) returns (Export);
+  rpc DownloadTenantExport(DownloadTenantExportRpcRequest) returns (stream ExportDownloadChunk);
   rpc ListTenantInvitations(ListTenantInvitationsRpcRequest) returns (InvitationPage);
   rpc CreateTenantInvitation(CreateTenantInvitationRpcRequest) returns (Invitation);
   rpc ResendTenantInvitation(MutateTenantInvitationRpcRequest) returns (Invitation);
@@ -481,6 +600,8 @@ message GetMembershipRpcRequest {
   RequestContext context = 1;
   string tenant_id = 2;
   string user_id = 3;
+  // Reject DELETING before opening or rotating a session. Existing requests may replay closure.
+  bool for_session_issuance = 4;
 }
 message BatchValidateMembershipsRpcRequest {
   RequestContext context = 1;

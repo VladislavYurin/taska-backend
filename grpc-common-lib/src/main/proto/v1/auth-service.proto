@@ -73,6 +73,8 @@ message ValidateAccessTokenRequestBody {
   bool allow_personal_token = 2;
   bool allow_oauth_token = 3;
   bool allow_delegated_token = 4;
+  // MCP bearer admission only. This returns identity, never an administrative assertion.
+  bool mcp_admin_pat = 5;
 }
 
 message ValidateAccessTokenResponse {

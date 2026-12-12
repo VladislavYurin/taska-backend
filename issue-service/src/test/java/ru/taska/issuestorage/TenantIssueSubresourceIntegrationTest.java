@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static ru.taska.security.tenant.IssueStorageTestContext.as;
+import static ru.taska.security.tenant.IssueStorageTestContext.attributed;
+import static ru.taska.security.tenant.IssueStorageTestContext.gateway;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -299,6 +301,68 @@ class TenantIssueSubresourceIntegrationTest {
   }
 
   @Test
+  void commentKeepsCreationChannelWhileHistoryAttributesEachMutationSeparately() {
+    var api = api();
+    var token = UUID.randomUUID();
+    var add = AddIssueCommentRequestBody.newBuilder()
+        .setProjectId(PROJECT.toString())
+        .setIssueId(issue.toString())
+        .setAuthorUserId(ACTOR.toString())
+        .setBody("Первый текст")
+        .setIdempotencyKey("comment-mcp")
+        .build();
+    var created =
+        attributed(gateway(A, ACTOR, "subresource", "MCP", token), api.addIssueComment(add))
+            .block(WAIT).getComment();
+    assertEquals("MCP", created.getChannel());
+    assertFalse(created.toString().contains(token.toString()));
+    assertEquals(created,
+        attributed(gateway(A, ACTOR, "subresource", "UI", null), api.addIssueComment(add))
+            .block(WAIT).getComment());
+    var permit = permit(A, ACTOR, PROJECT, false, false);
+    var edit = change(Kind.COMMENT, Operation.UPDATE, UUID.fromString(created.getId()),
+        "Второй текст", null, 1, "comment-edit");
+    attributed(gateway(A, ACTOR, "subresource", "UI", null), store.mutate(permit, edit))
+        .block(WAIT);
+    var work = change(Kind.WORKLOG, Operation.CREATE, null, "Работа", 30, null, "work");
+    attributed(gateway(A, ACTOR, "subresource", "API_TOKEN", token), store.mutate(permit, work))
+        .block(WAIT);
+    var list = ListIssueCommentsRequestBody.newBuilder()
+        .setActorUserId(ACTOR.toString())
+        .setProjectId(PROJECT.toString())
+        .setIssueId(issue.toString())
+        .build();
+    var comments = as(A, ACTOR, "subresource", api.listIssueComments(list)).block(WAIT);
+    assertEquals(1, comments.getTotalCount());
+    assertEquals("MCP", comments.getComments(0).getChannel());
+    assertEquals("Второй текст", comments.getComments(0).getBody());
+    var history = as(A, ACTOR, "subresource",
+        TenantIssueStorageIntegrationTest.store.execute(s -> s.history(issue, permit))).block(WAIT);
+    assertEquals(4, history.size());
+    assertFalse(history.getFirst().hasChannel());
+    assertEquals(List.of("", "MCP", "UI", "API_TOKEN"),
+        history.stream().map(e -> e.getChannel()).toList());
+    assertFalse(history.toString().contains(token.toString()));
+    assertEquals(0, fixtures.count("issue_history WHERE token_id IS NOT NULL"));
+    assertEquals(0, fixtures.count("issue_subresource_receipts WHERE result::text LIKE '%" + token + "%'"));
+  }
+
+  @Test
+  void wrongPeerCannotStampCommentEvenWithMatchingUserToken() {
+    var forged = gateway(A, ACTOR, "subresource", "MCP", UUID.randomUUID()).toBuilder();
+    forged.getContextBuilder().setIssuerService("project-service");
+    forged.getHeaderBuilder().setNodeId("project-service");
+    var add = change(Kind.COMMENT, Operation.CREATE, null, "Текст", null, null, "wrong-peer");
+    var before = state();
+    var error = assertThrows(DomainException.class,
+        () -> attributed(forged.build(), store.mutate(permit(A, ACTOR, PROJECT, false, false), add))
+            .block(WAIT));
+    assertEquals(DomainStatus.PERMISSION_DENIED, error.getStatus());
+    assertEquals(before, state());
+    assertEquals(0, fixtures.count("issue_comments"));
+  }
+
+  @Test
   void authorPlaceholderUsesCurrentDirectoryAndDoesNotRewriteBody() {
     var metadata =
         new TenantIssueMetadataStore(
@@ -346,7 +410,8 @@ class TenantIssueSubresourceIntegrationTest {
             .setIssueId(issue.toString())
             .build();
     var result = as(A, ACTOR, "subresource", api.listIssueComments(list)).block(WAIT);
-    assertEquals("Удалённый пользователь", result.getComments(0).getAuthor().getDisplayName());
+    assertFalse(result.getComments(0).hasAuthor());
+    assertEquals(ACTOR.toString(), result.getComments(0).getAuthorUserId());
     assertEquals(q.getBody(), result.getComments(0).getBody());
     assertEquals(
         1,

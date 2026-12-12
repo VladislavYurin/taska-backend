@@ -210,6 +210,29 @@ public final class WriteSchemaExporter {
         object(
             props("notification_id", uuid, "read", Map.of("type", "boolean", "const", true)),
             List.of("notification_id", "read")));
+    add(
+        output,
+        dtos,
+        "change_global_account",
+        props(
+            "user_id",
+            uuid,
+            "action",
+            Map.of(
+                "type",
+                "string",
+                "enum",
+                List.of("BLOCK", "UNBLOCK", "SET_GLOBAL_ADMIN_ROLE", "SET_USER_ROLE")),
+            "reason",
+            string(1, 1000),
+            "confirmed",
+            Map.of("type", "boolean", "const", true),
+            "version",
+            Map.of("type", "string", "pattern", "^[1-9][0-9]{0,18}$"),
+            "idempotency_key",
+            uuid),
+        List.of("user_id", "action", "reason", "confirmed", "version", "idempotency_key"),
+        ref("AdminAccountDto"));
     return JsonMapper.builder().build().writerWithDefaultPrettyPrinter().writeValueAsString(output)
         + "\n";
   }

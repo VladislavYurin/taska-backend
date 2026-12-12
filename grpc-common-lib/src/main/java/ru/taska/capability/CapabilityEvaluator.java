@@ -16,7 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** One domain policy. Current authentication/scope/integrity precede all business exceptions. */
 public final class CapabilityEvaluator {
-  public static final String POLICY_VERSION = "TAS-360/SA-2026-11-03/v1";
+  public static final String POLICY_VERSION = "TAS-535/v2";
 
   public interface Source {
     /**
@@ -455,11 +455,35 @@ public final class CapabilityEvaluator {
   private static boolean denied(
       String profile, RestrictionCode reason, CapabilityFacts f, Set<ErrorCode> errors) {
     return switch (profile) {
-      case "CONTENT_READ", "DIRECTORY", "EXPORT", "INBOX" ->
+      case "DIRECTORY" -> reason == RESTRICTION_CODE_PENDING_FIRST_PAYMENT;
+      case "CONTENT_READ", "EXPORT", "INBOX" ->
           reason == RESTRICTION_CODE_PENDING_FIRST_PAYMENT
               || ((reason == RESTRICTION_CODE_OWNER_PAUSE
                       || reason == RESTRICTION_CODE_PLATFORM_BLOCK)
                   && !flag(f, Flag.READ_WHILE_RESTRICTED, errors));
+      default -> deniedByRestriction(profile, reason);
+    };
+  }
+
+  /** Only the restriction layer. Callers must also verify current identity, ACL and integrity. */
+  public static List<RestrictionCode> tenantCommandRestrictions(
+      Action action, Set<RestrictionCode> active) {
+    var rule = RULES.get(action);
+    if (!"TENANT".equals(rule.scope())
+        || !"MODIFY".equals(rule.effect())
+        || !Set.of("NORMAL", "RECOVERY", "INVITE_ACCEPT", "OWNER_CONTROL", "TRANSFER",
+                "COMPANY_DELETE", "LEAVE")
+            .contains(rule.profile()))
+      throw new IllegalArgumentException("Expected a tenant command");
+    if (!REASON_ORDER.containsAll(active)) throw new IllegalArgumentException("Unknown restriction");
+    return REASON_ORDER.stream()
+        .filter(active::contains)
+        .filter(reason -> deniedByRestriction(rule.profile(), reason))
+        .toList();
+  }
+
+  private static boolean deniedByRestriction(String profile, RestrictionCode reason) {
+    return switch (profile) {
       case "NORMAL", "UPLOAD", "UPLOAD_FINISH" -> true;
       case "RECOVERY", "INVITE_ACCEPT", "OWNER_CONTROL", "AUTOPAY" ->
           Set.of(

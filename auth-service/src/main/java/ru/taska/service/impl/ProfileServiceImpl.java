@@ -4,15 +4,17 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.Membership;
+import ru.taska.avatar.AvatarLifecycle;
+import ru.taska.avatar.AvatarLimits;
+import ru.taska.avatar.AvatarObjects;
+import ru.taska.avatar.AvatarUploadPolicy;
 import ru.taska.dto.AvatarDto;
 import ru.taska.dto.UserDetailsDto;
 import ru.taska.dto.UserProfileDto;
 import ru.taska.entity.User;
-import ru.taska.entity.UserAvatar;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.mapper.ProfileMapper;
@@ -23,7 +25,6 @@ import ru.taska.security.trust.GrpcTenantServiceClient;
 import ru.taska.service.DirectoryAccess;
 import ru.taska.service.DirectoryMembershipAccess;
 import ru.taska.service.ProfileService;
-import ru.taska.storage.client.StorageClient;
 import ru.taska.storage.dto.PresignedUploadResult;
 
 import java.util.List;
@@ -38,9 +39,11 @@ public class ProfileServiceImpl implements ProfileService {
 
     private final UserRepository userRepository;
     private final UserAvatarRepository userAvatarRepository;
-    private final StorageClient storageClient;
+    private final AvatarObjects avatarObjects;
+    private final AvatarLifecycle lifecycle;
+    private final AvatarUploadPolicy uploadPolicy;
+    private final AvatarLimits avatarLimits;
     private final ProfileMapper profileMapper;
-    private final TransactionalOperator transactionalOperator;
     private final DirectoryMembershipAccess membership;
     private final DirectoryAccess access;
     private final ObjectProvider<GrpcTenantServiceClient> grpcTenantServiceClientsProvider;
@@ -56,7 +59,7 @@ public class ProfileServiceImpl implements ProfileService {
     public Mono<String> getAvatarDownloadUrl(UUID actorUserId) {
         return readableAvatarOwner(actorUserId)
                 .then(Mono.defer(() -> userAvatarRepository.findByUserId(actorUserId)))
-                .flatMap(avatar -> storageClient.createPresignedDownloadUrl(avatar.getObjectKey()));
+                .flatMap(avatar -> avatarObjects.readLink(avatar.getObjectKey(), avatar.getObjectVersion()));
     }
 
     /** Чужой глобальный аватар доступен native actor только через текущий tenant directory. */
@@ -76,123 +79,32 @@ public class ProfileServiceImpl implements ProfileService {
 
     @Override
     public Mono<PresignedUploadResult> createAvatarUploadUrl(UUID actorUserId, String contentType, long sizeBytes) {
-        return verifyUserExists(actorUserId)
-                .then(Mono.defer(() -> storageClient.createPresignedUploadUrl(contentType, sizeBytes,
-                        "avatars/" + actorUserId + "/" + UUID.randomUUID())));
+        return lifecycle.initiate(actorUserId, contentType, sizeBytes);
     }
 
     @Override
     public Mono<UserProfileDto> getUserProfile(UUID userId) {
-        return verifyUserExists(userId)
-                .flatMap(user -> userAvatarRepository.findByUserId(userId)
-                        .flatMap(avatar -> storageClient.createPresignedDownloadUrl(avatar.getObjectKey())
-                                .map(url -> profileMapper.toAvatarDto(avatar, url)))
-                        .map(avatarDto -> UserProfileDto.builder().avatar(avatarDto).build())
-                        .defaultIfEmpty(UserProfileDto.builder().build()));
+        return verifyUserExists(userId).then(Mono.defer(() -> {
+            var avatar = userAvatarRepository.findByUserId(userId)
+                    .flatMap(row -> avatarObjects.readLink(row.getObjectKey(), row.getObjectVersion())
+                            .map(url -> UserProfileDto.builder().avatar(profileMapper.toAvatarDto(row, url))))
+                    .switchIfEmpty(Mono.fromSupplier(UserProfileDto::builder))
+                    .onErrorReturn(UserProfileDto.builder().avatarUnavailable(true));
+            return Mono.zip(avatar, uploadPolicy.availability(), (profile, policy) -> profile
+                    .avatarUpload(policy)
+                    .maxAvatarBytes(avatarLimits.maxSizeBytes())
+                    .build());
+        }));
     }
 
-    /**
-     * Подтверждает загрузку аватара: валидирует файл в S3, заменяет запись в БД и удаляет старый файл.
-     *
-     * <p>Удаление старого файла из S3 выполняется после фиксации транзакции в БД,
-     * чтобы при сбое сохранения пользователь не потерял аватар. Если удаление старого файла
-     * из S3 не удастся — файл останется мусором, но консистентность данных не пострадает.</p>
-     */
     @Override
-    public Mono<AvatarDto> confirmAvatarUpload(
-            UUID actorUserId,
-            String objectKey,
-            String fileName,
-            String contentType) {
-        return verifyUserExists(actorUserId)
-                .then(Mono.defer(() -> verifyAvatarKeyOwner(actorUserId, objectKey)))
-                .then(Mono.defer(() -> storageClient.objectExists(objectKey)))
-                .flatMap(exists -> {
-                    if (!exists) {
-                        return Mono.error(new DomainException(
-                                DomainStatus.NOT_FOUND, "An object with this key was not found in the storage."));
-                    }
-                    return Mono.empty();
-                })
-                .then(Mono.defer(() -> storageClient.validateAndGetUploadedObjectMetadata(objectKey)))
-                .flatMap(metadata -> replaceAvatarInDb(actorUserId, objectKey, fileName, contentType, metadata.sizeBytes()))
-                .flatMap(savedAvatar -> {
-                    String oldKey = savedAvatar.oldObjectKey();
-                    Mono<Void> deleteOldFile = oldKey != null
-                            ? storageClient.deleteObject(oldKey)
-                            .doOnError(e -> log.error("Failed to delete old avatar file from storage: {}", e.getMessage()))
-                            .onErrorComplete()
-                            : Mono.empty();
-                    return deleteOldFile
-                            .then(storageClient.createPresignedDownloadUrl(savedAvatar.avatar().getObjectKey())
-                                    .map(url -> profileMapper.toAvatarDto(savedAvatar.avatar(), url)));
-                });
+    public Mono<AvatarDto> confirmAvatarUpload(UUID actorUserId, String objectKey, String fileName, String contentType) {
+        return lifecycle.confirm(actorUserId, objectKey, fileName, contentType);
     }
 
-    /**
-     * Атомарно заменяет запись аватара в БД: удаляет старую (если есть) и вставляет новую
-     * в рамках одной транзакции. Возвращает ключ старого файла для последующей очистки в S3.
-     */
-    private Mono<SavedAvatarResult> replaceAvatarInDb(
-            UUID userId,
-            String objectKey,
-            String fileName,
-            String contentType,
-            long sizeBytes) {
-        UserAvatar newAvatar = profileMapper.toUserAvatar(userId, objectKey, fileName, contentType, sizeBytes);
-        return transactionalOperator.transactional(
-                userAvatarRepository.findByUserId(userId)
-                        .flatMap(oldAvatar -> {
-                            if (Objects.equals(oldAvatar.getObjectKey(), objectKey)) {
-                                return Mono.just(new SavedAvatarResult(oldAvatar, null));
-                            }
-                            return userAvatarRepository.delete(oldAvatar)
-                                    .then(userAvatarRepository.save(newAvatar))
-                                    .map(saved -> new SavedAvatarResult(saved, oldAvatar.getObjectKey()));
-                        })
-                        .switchIfEmpty(Mono.defer(() -> userAvatarRepository.save(newAvatar)
-                                .map(saved -> new SavedAvatarResult(saved, null))))
-        );
-    }
-
-    private Mono<Void> verifyAvatarKeyOwner(UUID userId, String objectKey) {
-        String prefix = "avatars/" + userId + "/";
-        if (objectKey != null && objectKey.startsWith(prefix)) {
-            String suffix = objectKey.substring(prefix.length());
-            try {
-                if (UUID.fromString(suffix).toString().equals(suffix)) {
-                    return Mono.empty();
-                }
-            } catch (IllegalArgumentException ignored) {
-                // Неканонический ключ не считается выданным этому пользователю.
-            }
-        }
-        // Старые ключи без префикса разрешены только для уже сохранённого собственного аватара.
-        return userAvatarRepository.findByUserId(userId)
-                .filter(avatar -> objectKey != null && objectKey.equals(avatar.getObjectKey()))
-                .switchIfEmpty(Mono.error(new DomainException(DomainStatus.NOT_FOUND,
-                        "An object with this key was not found in the storage.")))
-                .then();
-    }
-
-    /**
-     * Удаляет запись аватара из БД, затем удаляет файл из хранилища.
-     * Операция идемпотентна: если аватар отсутствует, завершается успешно.
-     *
-     * <p>Удаление из хранилища выполняется после фиксации транзакции в БД.
-     * Если удаление файла из хранилища не удастся — файл останется мусором,
-     * но консистентность данных не пострадает.</p>
-     */
     @Override
     public Mono<Void> deleteMyAvatar(UUID actorUserId) {
-        return verifyUserExists(actorUserId)
-                .then(Mono.defer(() -> userAvatarRepository.findByUserId(actorUserId)))
-                .flatMap(avatar -> userAvatarRepository.delete(avatar)
-                        .then(storageClient.deleteObject(avatar.getObjectKey())
-                                .doOnError(e -> log.error("Failed to delete avatar file from storage: {}", e.getMessage()))
-                                .onErrorComplete()))
-                .switchIfEmpty(Mono.fromRunnable(() ->
-                        log.debug("User {} has no avatar, nothing to delete", actorUserId)));
+        return lifecycle.delete(actorUserId);
     }
 
     /**
@@ -260,6 +172,7 @@ public class ProfileServiceImpl implements ProfileService {
                                                         .buffer(MEMBERSHIP_BATCH_SIZE)
                                                         .concatMap(uuids ->
                                                                         grpcTenantServiceClient.batchValidateMemberships(tenantId, uuids)
+                                                                                .map(batch -> DirectoryMembershipAccess.checkedBatch(tenantId, uuids, batch))
                                                                                 .switchIfEmpty(Mono.error(new DomainException(
                                                                                         DomainStatus.UNAVAILABLE,
                                                                                         "Tenant service returned no membership batch"
@@ -307,8 +220,8 @@ public class ProfileServiceImpl implements ProfileService {
 
     private Mono<UserDetailsDto> enrichWithAvatarUrl(UserDetailsDto user) {
         return Mono.justOrEmpty(user.avatar())
-                .mapNotNull(AvatarDto::getObjectKey)
-                .flatMap(storageClient::createPresignedDownloadUrl)
+                .filter(avatar -> avatar.getObjectKey() != null)
+                .flatMap(avatar -> avatarObjects.readLink(avatar.getObjectKey(), avatar.getObjectVersion()))
                 .doOnNext(url -> user.avatar().setDownloadUrl(url))
                 .doOnError(ex -> log.warn(
                         "Failed to generate presigned URL for userId: {}. Cause: {}",
@@ -349,9 +262,4 @@ public class ProfileServiceImpl implements ProfileService {
         );
     }
 
-    /**
-     * Результат замены аватара в БД: новая сущность + ключ старого файла для удаления из S3.
-     */
-    private record SavedAvatarResult(UserAvatar avatar, String oldObjectKey) {
-    }
 }

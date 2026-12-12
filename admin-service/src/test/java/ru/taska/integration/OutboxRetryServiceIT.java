@@ -160,6 +160,20 @@ class OutboxRetryServiceIT {
                     request_id text
                 )
                 """);
+        // The trigger observes the actual UPDATE connection, including when using the pool.
+        executeSql("""
+                CREATE FUNCTION taska.check_retry_scope() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                  IF NEW.tenant_id IS NOT NULL AND NEW.status = 'NEW' AND
+                     (current_setting('app.tenant_id', true) IS DISTINCT FROM NEW.tenant_id::text OR
+                      current_setting('app.actor_id', true) IS DISTINCT FROM '%s') THEN
+                    RAISE EXCEPTION 'Missing transaction-local retry context';
+                  END IF;
+                  RETURN NEW;
+                END $$;
+                CREATE TRIGGER check_retry_scope BEFORE UPDATE ON taska.outbox_events
+                  FOR EACH ROW EXECUTE FUNCTION taska.check_retry_scope()
+                """.formatted(ACTOR_USER_ID));
     }
 
     /**

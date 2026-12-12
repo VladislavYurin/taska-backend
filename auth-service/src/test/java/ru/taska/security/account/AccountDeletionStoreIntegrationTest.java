@@ -278,10 +278,7 @@ class AccountDeletionStoreIntegrationTest {
   @Test
   void prerequisitesReturnOnlyBoundChannelsReadyForDelivery() {
     var telegram =
-        AccountDeletionChannel.newBuilder()
-            .setChannel("TELEGRAM")
-            .setBindingVersion("1")
-            .build();
+        AccountDeletionChannel.newBuilder().setChannel("TELEGRAM").setBindingVersion("1").build();
     var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
     for (boolean emailReady : List.of(true, false)) {
       var available =
@@ -295,7 +292,9 @@ class AccountDeletionStoreIntegrationTest {
       assertTrue(result.path("allowed").asBoolean());
       assertTrue(result.path("policyReady").asBoolean());
       assertEquals(1, result.path("channels").size());
-      assertEquals(emailReady ? "EMAIL" : "TELEGRAM", result.path("channels").get(0).path("channel").asText());
+      assertEquals(
+          emailReady ? "EMAIL" : "TELEGRAM",
+          result.path("channels").get(0).path("channel").asText());
     }
     assertEquals(0, count("SELECT count(*) FROM taska.account_deletion_challenges"));
   }
@@ -718,5 +717,139 @@ class AccountDeletionStoreIntegrationTest {
     }
     assertNotNull(confirm(challenge, proof, key));
     assertEquals(1, count("SELECT count(*) FROM taska.account_deletion_operations"));
+  }
+
+  @Test
+  void incompleteOrContradictoryCleanupReceiptsCannotAdvanceToAnonymization() {
+    var challenge = start();
+    var id = UUID.fromString(confirm(challenge, code(challenge), UUID.randomUUID()).getId());
+    when(remote.advance(user, id, null)).thenReturn(
+        Mono.just(AccountCleanupResult.getDefaultInstance()),
+        Mono.just(AccountCleanupResult.newBuilder().setCompleted(true)
+            .setPendingTenantId(UUID.randomUUID().toString()).build()),
+        Mono.just(AccountCleanupResult.newBuilder().setCompleted(true).build()));
+    for (int attempt = 0; attempt < 2; attempt++) {
+      assertEquals(0, store.cleanupAccounts().block(WAIT));
+      assertEquals(1, count("SELECT count(*) FROM taska.account_deletion_operations"
+          + " WHERE state='REMOVING_MEMBERSHIPS' AND steps->>'retryAfter' IS NOT NULL"));
+      sql("UPDATE taska.account_deletion_operations SET steps=steps-'retryAfter'");
+    }
+    verify(remote, never()).clearAssignments(any(), any(), any());
+    assertEquals(1, store.cleanupAccounts().block(WAIT));
+    assertEquals(1, count("SELECT count(*) FROM taska.account_deletion_operations"
+        + " WHERE state='ANONYMIZING' AND steps->>'retryAfter' IS NULL"));
+  }
+
+  @Test
+  void assignmentTimeoutLeavesFenceAndManifestPendingUntilDurableRetry() {
+    UUID grant = UUID.randomUUID();
+    sql(
+        "INSERT INTO"
+            + " taska.integration_grants(id,user_id,kind,scope_type,access_level,permissions,version,created_at)"
+            + " VALUES('"
+            + grant
+            + "','"
+            + user
+            + "','ADMIN','PLATFORM','MODIFY',ARRAY['ACCOUNT_ADMIN'],1,now())");
+    var c = start();
+    var result = confirm(c, code(c), UUID.randomUUID());
+    UUID id = UUID.fromString(result.getId()), tenant = UUID.randomUUID();
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.integration_grants WHERE id='"
+                + grant
+                + "' AND revoked_at IS NOT NULL AND version=2"));
+    when(remote.advance(user, id, null))
+        .thenReturn(
+            Mono.just(
+                AccountCleanupResult.newBuilder().setPendingTenantId(tenant.toString()).build()));
+    when(remote.clearAssignments(user, id, tenant))
+        .thenReturn(Mono.error(new IllegalStateException()), Mono.empty());
+    when(remote.advance(user, id, tenant))
+        .thenReturn(Mono.just(AccountCleanupResult.newBuilder().setCompleted(true).build()));
+    assertEquals(0, store.cleanupAccounts().block(WAIT));
+    verify(remote, never()).advance(user, id, tenant);
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.account_deletion_operations WHERE"
+                + " state='REMOVING_MEMBERSHIPS'"));
+    sql("UPDATE taska.account_deletion_operations SET steps=steps-'retryAfter'");
+    assertEquals(1, store.cleanupAccounts().block(WAIT));
+    assertEquals(0, store.cleanupAccounts().block(WAIT));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.account_deletion_operations WHERE state='ANONYMIZING' AND"
+                + " steps->>'assignments'='CLEARED' AND steps->>'free'='MINIMIZED'"));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.integration_grants WHERE id='"
+                + grant
+                + "' AND version=2"));
+  }
+
+  @Test
+  void selfServiceDoesNotBypassTheLastGlobalAdministratorGuard() {
+    sql("UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='" + user + "'");
+    var c = start();
+    String proof = code(c);
+    fails("LAST_ADMIN", () -> confirm(c, proof, UUID.randomUUID()));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.users WHERE id='"
+                + user
+                + "' AND status='ACTIVE' AND account_deleted_at IS NULL"));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.account_deletion_operations WHERE state='FAILED' AND"
+                + " failure_code='LAST_ADMIN' AND fence_released_at IS NOT NULL"));
+  }
+
+  @Test
+  void tenantChallengeBoundToPurposeTargetAndSingleReceipt() {
+    var keys=new AccountSecurityKeys("k1:"+Base64.getEncoder().encodeToString(new byte[32]),"k1");
+    var rpc=new TenantConfirmationRpc(db,tx,keys,remote,null,true);
+    var tenant=UUID.randomUUID();
+    var q=TenantConfirmationRequest.newBuilder().setActorId(user.toString()).setChannel("EMAIL")
+       .setTenantVersion(3).setOperationKey(UUID.randomUUID().toString()).build();
+    var actor=db.sql("SELECT * FROM taska.users WHERE id=:id").bind("id",user).fetch().one().block(WAIT);
+    long version=((Number)actor.get("contact_version")).longValue();
+    var c=rpc.issue(user,UUID.randomUUID(),tenant,q,actor,version).block(WAIT);
+    var prepare=PreparePrivateDeliveryRequest.newBuilder().setEventId(c.get("event_id").toString())
+       .setIdentityId(c.get("secret_ref").toString()).setSecretRef(c.get("secret_ref").toString())
+       .setDeliveryId(UUID.randomUUID().toString())
+       .setPurpose(PrivateDeliveryPurpose.DELETE_TENANT).build();
+    assertFalse(rpc.prepare(prepare.toBuilder().setPurpose(PrivateDeliveryPurpose.DELETE_ACCOUNT).build()).block(WAIT).getActive());
+    var delivery=rpc.prepare(prepare).block(WAIT);
+    assertEquals(prepare.getDeliveryId(),delivery.getDeliveryId());
+    assertEquals(prepare.getIdentityId(),delivery.getIdentityId());
+    assertEquals(prepare.getEventId(),delivery.getEventId());
+    assertEquals(prepare.getSecretRef(),delivery.getSecretRef());
+    assertEquals(prepare.getPurpose(),delivery.getPurpose());
+    assertTrue(delivery.getActive());
+    assertTrue(delivery.getSecret().matches("[0-9]{8}"));
+    var channels=AccountDeletionChannels.newBuilder().setEmailDeliveryReady(true)
+      .setValidUntil(Instant.now().plusSeconds(10).toString()).build();
+    var proof=q.toBuilder().setChallengeId(c.get("id").toString()).setCode(delivery.getSecret()).build();
+    var wrong=proof.toBuilder().setOperationKey(UUID.randomUUID().toString())
+      .setCode(delivery.getSecret().equals("00000000")?"11111111":"00000000").build();
+    assertFalse(rpc.consume(c,actor,wrong,channels).block(WAIT));
+    assertFalse(rpc.consume(c,actor,wrong,channels).block(WAIT));
+    assertEquals(1,count("SELECT attempts FROM taska.confirmation_challenges WHERE purpose='DELETE_TENANT'"));
+    assertTrue(rpc.consume(c,actor,proof,channels).block(WAIT));
+    var consumed=rpc.prepare(prepare).block(WAIT);
+    assertFalse(consumed.getActive());
+    assertEquals(prepare.getDeliveryId(),consumed.getDeliveryId());
+    assertTrue(consumed.getSecret().isEmpty());
+    var used=db.sql("SELECT * FROM taska.confirmation_challenges WHERE id=:id")
+       .bind("id",c.get("id")).fetch().one().block(WAIT);
+    assertTrue(rpc.consume(used,actor,proof,channels).block(WAIT));
+    assertFalse(rpc.consume(used,actor,proof.toBuilder().setOperationKey(UUID.randomUUID().toString()).build(),channels).block(WAIT));
+    assertEquals(0,count("SELECT count(*) FROM taska.account_deletion_operations"));
   }
 }

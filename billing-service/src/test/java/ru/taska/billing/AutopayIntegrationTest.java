@@ -186,6 +186,31 @@ class AutopayIntegrationTest {
   }
 
   @Test
+  void withdrawalRemainsAvailableWithoutProviderAndCannotReactivateAnOldConsent() {
+    var original = consent(true, "active", 1);
+    var root = (PaymentSettlementDependencies.TenantAuthority) tenant ->
+        restrictionState(tenant).map(
+            state -> state.toBuilder()
+                .setOwnerId(OWNER_A.toString())
+                .setOwnerVersion("1")
+                .setOwnershipTransferPending(false)
+                .build());
+    store = new AutopayStore(fixture.f.store, new AutopayConfiguration.ClosedPolicy(root),
+        null, fixture.f.clock, root);
+    rootOffline.set(true);
+    denied(store.consent(request(false, "withdrawn", 2)), DomainStatus.UNAVAILABLE);
+    assertEquals(2, version());
+    rootOffline.set(false);
+    var withdrawn = consent(false, "withdrawn", 2);
+    assertEquals(AutopayMandate.StateValue.STATE_DISABLED, withdrawn.getState());
+    assertEquals(withdrawn, consent(false, "withdrawn", 2));
+    assertEquals(original, consent(true, "active", 1));
+    denied(store.consent(request(true, "new", 3)), DomainStatus.UNAVAILABLE);
+    assertEquals(3, version());
+    assertEquals(2, count("idempotency_records"));
+  }
+
+  @Test
   void firstConsentUsesSubscriptionVersionAndReplayIsFrozen() {
     assertEquals(1, version());
     var first = consent(true, "enable", 1);

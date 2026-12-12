@@ -2,6 +2,10 @@ package ru.taska.tenant;
 
 import static io.r2dbc.spi.ConnectionFactoryOptions.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 
 import io.r2dbc.pool.*;
 import io.r2dbc.spi.*;
@@ -18,6 +22,8 @@ import ru.taska.api.b2b.v1.*;
 import ru.taska.exception.*;
 import ru.taska.r2dbc.TenantTransactionExecutor;
 import ru.taska.security.tenant.RegistryTestContext;
+import ru.taska.security.tenant.RpcContextSecurity;
+import ru.taska.security.tenant.RpcTrustBackend;
 
 @Testcontainers
 @Timeout(90)
@@ -126,7 +132,7 @@ class SeatQuotaIntegrationTest {
     sql(
         "TRUNCATE"
             + " taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
-            + " taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.idempotency_records,taska.outbox_events");
+            + " taska.quota_observed_counters,taska.quota_observed_active, taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.idempotency_records,taska.outbox_events");
     Mono<Void> fixtures =
         Flux.fromIterable(List.of(A, B))
             .concatMap(
@@ -177,6 +183,33 @@ class SeatQuotaIntegrationTest {
                     projectUsage().toBuilder()
                         .setKind(QuotaUsage.KindValue.KIND_STORAGE_BYTES)
                         .build()));
+  }
+
+  @Test
+  void quotaObservationShowsDriftAndRecoveryButOnlyAggregatesAreAccessible() {
+    var registry=new io.micrometer.prometheusmetrics.PrometheusMeterRegistry(
+        io.micrometer.prometheusmetrics.PrometheusConfig.DEFAULT);
+    try {
+      var sampler=new QuotaObservation(raw,registry);
+      reserve(A,UUID.randomUUID());
+      sampler.poll().block(WAIT);
+      var drift=registry.get("taska.quota.drift").tag("resource","SEAT").gauge();
+      assertEquals(0.0,drift.value());
+      assertEquals(1.0,registry.get("taska.policy.ready").gauge().value());
+      assertTrue(registry.get("taska.quota.sample.timestamp.seconds").gauge().value()>0);
+      assertThrows(RuntimeException.class,()->raw.sql("SELECT * FROM taska.quota_observed_active").fetch().all().collectList().block(WAIT));
+      assertThrows(RuntimeException.class,()->raw.sql("SELECT * FROM taska.work_quarantine_markers").fetch().all().collectList().block(WAIT));
+      sql("UPDATE taska.quota_counters SET reserved=reserved+1 WHERE resource='SEAT'");
+      sampler.poll().block(WAIT);
+      assertEquals(1.0,drift.value());
+      var text=registry.scrape();
+      assertTrue(text.contains("taska_quota_drift{resource=\"SEAT\"} 1.0"));
+      assertFalse(text.contains(A.toString()));
+      assertFalse(text.contains(OWNER.toString()));
+      sql("UPDATE taska.quota_counters SET reserved=reserved-1 WHERE resource='SEAT'");
+      sampler.poll().block(WAIT);
+      assertEquals(0.0,drift.value());
+    } finally {registry.close();}
   }
 
   SeatQuotaStore withTasks(ru.taska.entitlement.TenantTaskQuotaSource source) {
@@ -259,6 +292,11 @@ class SeatQuotaIntegrationTest {
   }
 
   SeatQuotaStore withStorage(ru.taska.quota.StorageQuotaProtocol.UsageSource source) {
+    return withStorage(source, null);
+  }
+
+  SeatQuotaStore withStorage(
+      ru.taska.quota.StorageQuotaProtocol.UsageSource source, RpcTrustBackend primary) {
     return new SeatQuotaStore(
         tx,
         (c, command) -> Mono.just(new SeatQuotaStore.Grant(false)),
@@ -266,7 +304,7 @@ class SeatQuotaIntegrationTest {
         clock,
         t -> Mono.just(taskSummary(t, 0, 1)),
         t -> Mono.just(projectUsage()),
-        source);
+        source, primary);
   }
 
   @Test
@@ -557,6 +595,21 @@ class SeatQuotaIntegrationTest {
   }
 
   @Test
+  void administrativeAdmissionBypassesExpiredPaymentButLimitOnlyGrantCannot() {
+    var expired = entitlement(A).toBuilder().setPaidThrough(NOW.toString()).build();
+    var restricted = new SeatQuotaStore(tx, (c, command) -> Mono.just(new SeatQuotaStore.Grant(true)),
+        (tenant, minimum) -> Mono.just(expired), clock);
+    UUID id = UUID.randomUUID();
+    var refusal = assertThrows(DomainException.class,
+        () -> as(A, restricted.reserve(id, id, NOW.plusSeconds(60))).block(WAIT));
+    assertEquals("PAYMENT_EXPIRED", refusal.getDetails().get("reason"));
+    assertEquals(0, count("quota_reservations"));
+    as(A, restricted.admitInvitation(A, true,
+        (db, reserve) -> reserve.reserve(id, NOW.plusSeconds(60)))).block(WAIT);
+    assertEquals(1, count("quota_reservations"));
+  }
+
+  @Test
   void outageBlocksNewReservationButOldInvitationCanBeAcceptedDuringFinancialReadOnly() {
     var r = reserve(A, UUID.randomUUID());
     online.set(false);
@@ -579,6 +632,108 @@ class SeatQuotaIntegrationTest {
                         db -> Mono.empty()))
                 .block(WAIT));
     assertEquals("1", usage(A).getReserved());
+  }
+
+  @Test
+  void quotaReadRequiresCurrentGenerationOrSelectedReadAuthority() {
+    sql("UPDATE taska.tenant_memberships SET version=version+1 WHERE tenant_id='" + A + "'");
+    assertThrows(DomainException.class, () -> usage(A));
+    assertEquals(0, count("quota_counters"));
+    String sessionId = UUID.randomUUID().toString();
+    var selected = TrustedTenantContext.newBuilder()
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+        .setActorUserId(MEMBER.toString()).setActorGeneration("2")
+        .setSessionId(sessionId).setCredentialId(sessionId)
+        .setTenantId(A.toString()).setAction("getTenantQuotas").addScopes("read")
+        .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_READ)
+        .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_TENANT_SET)
+            .addTenantIds(A.toString())).build();
+    var request = GetTenantQuotasRpcRequest.newBuilder().setTenantId(A.toString()).build();
+    var snapshot = RegistryTestContext.withClaims(selected, store.get(request)).block(WAIT);
+    assertEquals("1", snapshot.getQuotas(0).getUsed());
+    var foreign = selected.toBuilder().setAdministrativeScope(
+        selected.getAdministrativeScope().toBuilder().setTenantIds(0, B.toString())).build();
+    assertThrows(DomainException.class,
+        () -> RegistryTestContext.withClaims(foreign, store.get(request)).block(WAIT));
+    var ordinary = selected.toBuilder().clearAdministrativeLevel().clearAdministrativeScope()
+        .setActorUserId(OWNER.toString()).setMembershipGeneration("2").build();
+    assertEquals("1", RegistryTestContext.withClaims(ordinary, store.get(request))
+        .block(WAIT).getQuotas(0).getUsed());
+  }
+
+  @Test
+  void scopedQuotaReadRequiresLiveGrantBeforeAndAfterReadingSources() {
+    var claims = TrustedTenantContext.newBuilder()
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_ADMIN_PAT)
+        .setActorUserId(MEMBER.toString()).setActorGeneration("2")
+        .setIssuerService("api-gateway").setAudienceService("tenant-service")
+        .setCredentialId(UUID.randomUUID().toString()).setGrantId(UUID.randomUUID().toString())
+        .setGrantGeneration("3")
+        .setTenantId(A.toString()).setAction("getTenantQuotas").addScopes("read")
+        .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_READ)
+        .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_TENANT_SET)
+            .addTenantIds(A.toString())).build();
+    var request = GetTenantQuotasRpcRequest.newBuilder().setTenantId(A.toString()).build();
+    var missing = assertThrows(DomainException.class,
+        () -> RegistryTestContext.withClaims(claims, store.get(request)).block(WAIT));
+    assertEquals(DomainStatus.UNAVAILABLE, missing.getStatus());
+    var primary = org.mockito.Mockito.mock(RpcTrustBackend.class);
+    var allowed = new AtomicBoolean(true);
+    var revokeWhileReading = new AtomicBoolean(true);
+    var checks = new AtomicInteger();
+    org.mockito.Mockito.when(primary.allowed(
+        org.mockito.ArgumentMatchers.any(RequestContext.class),
+        org.mockito.ArgumentMatchers.eq(TenantServiceGrpc.getGetTenantQuotasMethod().getFullMethodName()),
+        org.mockito.ArgumentMatchers.eq(new RpcContextSecurity.Policy(true, false))))
+        .thenAnswer(call -> {
+          var check = call.getArgument(0, RequestContext.class).getContext();
+          assertEquals(A.toString(), check.getTenantId());
+          assertEquals(claims.getGrantId(), check.getGrantId());
+          assertEquals(MEMBER.toString(), check.getActorUserId());
+          assertEquals("3", check.getGrantGeneration());
+          checks.incrementAndGet();
+          return Mono.just(allowed.get());
+        });
+    // The real storage owner refreshes its ledger as part of a read. Force an actual nested
+    // PostgreSQL write before revocation, then assert the complete tenant transaction rolls back.
+    store = withStorage(t -> tx.execute(db -> db.sql(
+            "INSERT INTO taska.quota_counters(tenant_id,resource,scope_id)"
+                + " VALUES(:t,'STORAGE_BYTES',:t) ON CONFLICT DO NOTHING")
+        .bind("t", t).fetch().rowsUpdated().map(updated -> {
+          if (revokeWhileReading.get()) allowed.set(false);
+          return projectUsage().toBuilder().setKind(QuotaUsage.KindValue.KIND_STORAGE_BYTES).build();
+        })), primary);
+    for (var invalid : List.of(
+        claims.toBuilder().clearScopes().addScopes("write").build(),
+        claims.toBuilder().setIssuerService("billing-service").build(),
+        claims.toBuilder().setAudienceService("project-service").build(),
+        claims.toBuilder().setMembershipGeneration("1").setActorUserId(OWNER.toString()).build(),
+        claims.toBuilder().setAdministrativeScope(
+            claims.getAdministrativeScope().toBuilder().setTenantIds(0, B.toString())).build()))
+      assertThrows(DomainException.class,
+          () -> RegistryTestContext.withClaims(invalid, store.get(request)).block(WAIT));
+    assertThrows(DomainException.class, () -> RegistryTestContext.withClaims(claims,
+        store.get(request.toBuilder().setTenantId(B.toString()).build())).block(WAIT));
+    assertEquals(0, checks.get());
+    assertThrows(DomainException.class,
+        () -> RegistryTestContext.withClaims(claims, store.get(request)).block(WAIT));
+    assertEquals(2, checks.get());
+    assertFalse(allowed.get());
+    assertThrows(DomainException.class,
+        () -> RegistryTestContext.withClaims(claims, store.get(request)).block(WAIT));
+    assertEquals(3, checks.get());
+    assertEquals(0, count("quota_counters"));
+    revokeWhileReading.set(false);
+    allowed.set(true);
+    for (var kind : List.of(CredentialKind.CREDENTIAL_KIND_ADMIN_PAT, CredentialKind.CREDENTIAL_KIND_ADMIN_OAUTH)) {
+      var selected = claims.toBuilder().setCredentialKind(kind).build();
+      var snapshot = RegistryTestContext.withClaims(selected, store.get(request)).block(WAIT);
+      assertEquals(A.toString(), snapshot.getTenantId());
+      assertEquals("1", snapshot.getQuotas(0).getUsed());
+    }
+    assertEquals(7, checks.get());
+    assertEquals(2, count("quota_counters"));
+    assertEquals(2, count("tenant_memberships"));
   }
 
   @Test
@@ -806,6 +961,118 @@ class SeatQuotaIntegrationTest {
     assertEquals(0, count("quota_effects"));
     assertEquals("1", usage(A).getReserved());
     assertEquals("1", usage(A).getUsed());
+  }
+
+  @Test
+  void administrativeInviterRequiresAnExistingPendingInvitationAndLiveAuthority() {
+    var invitation = UUID.randomUUID();
+    var seat = reserve(A, invitation);
+    var clients = new org.springframework.beans.factory.support.DefaultListableBeanFactory()
+        .getBeanProvider(ru.taska.capability.ManagedDomainReads.class);
+    var inviters = new AdministrativeInviters(tx, clients);
+    assertFalse(as(A, inviters.current(A, invitation)).block(WAIT));
+    sql("""
+        INSERT INTO taska.tenant_invitations
+          (id,tenant_id,email_canonical,inviter_id,inviter_version,member_role,token_hash,secret_ref,
+           operation_id,request_hash,reservation_id,state,issued_at,expires_at)
+        VALUES('%1$s','%2$s','invitation@example.invalid','%3$s',1,'MEMBER',decode(repeat('00',32),'hex'),
+          gen_random_uuid(),'%1$s',decode(repeat('00',32),'hex'),'%4$s','PENDING',now(),now()+interval '1 day')
+        """.formatted(invitation, A, OWNER, seat.id()));
+    assertTrue(as(A, inviters.current(A, invitation)).block(WAIT));
+    assertFalse(as(B, inviters.current(B, invitation)).block(WAIT));
+    sql("UPDATE taska.tenant_memberships SET version=version+1 WHERE tenant_id='" + A + "'");
+    assertFalse(as(A, inviters.current(A, invitation)).block(WAIT));
+    sql("UPDATE taska.tenant_invitations SET administrative_inviter=true WHERE id='" + invitation + "'");
+    assertEquals(DomainStatus.UNAVAILABLE, assertThrows(DomainException.class,
+        () -> as(A, inviters.current(A, invitation)).block(WAIT)).getStatus());
+    var active = new AtomicBoolean(true);
+    var live = authority(active);
+    assertTrue(as(A, live.current(A, invitation)).block(WAIT));
+    active.set(false);
+    assertFalse(as(A, live.current(A, invitation)).block(WAIT));
+    // The membership change above invalidated the original quota reader too.
+    assertEquals(DomainStatus.PERMISSION_DENIED,
+        assertThrows(DomainException.class, () -> usage(A)).getStatus());
+    String session = UUID.randomUUID().toString();
+    var owner = TrustedTenantContext.newBuilder()
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+        .setActorUserId(OWNER.toString()).setTenantId(A.toString())
+        .setSessionId(session).setCredentialId(session).setMembershipGeneration("2")
+        .setAction("getTenantQuotas").addScopes("read").build();
+    var request = GetTenantQuotasRpcRequest.newBuilder().setTenantId(A.toString()).build();
+    java.util.function.Supplier<String> reserved = () ->
+        RegistryTestContext.withClaims(owner, store.get(request)).block(WAIT).getQuotas(0).getReserved();
+    assertEquals("1", reserved.get());
+    assertEquals(1L, as(A, tx.execute(db -> PendingInvitations.revoke(db, A, invitation))).block(WAIT));
+    assertEquals(0L, as(A, tx.execute(db -> PendingInvitations.revoke(db, A, invitation))).block(WAIT));
+    assertFalse(as(A, inviters.current(A, invitation)).block(WAIT));
+    assertEquals("0", reserved.get());
+  }
+
+  private AdministrativeInviters authority(AtomicBoolean active) {
+    var reads = mock(ru.taska.capability.ManagedDomainReads.class);
+    doAnswer(call -> Mono.just(AdministrativeInviterState.newBuilder().setActive(active.get()).build()))
+        .when(reads).service(eq("membership"), eq("auth-service"),
+            eq(InvitationAccountServiceGrpc.getCheckAdministrativeInviterMethod().getFullMethodName()),
+            eq("checkAdministrativeInviter"), eq(A), eq(Set.of("invitation:issuer")), any(), any());
+    var providers = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+    providers.registerSingleton("reads", reads);
+    return new AdministrativeInviters(tx, providers.getBeanProvider(ru.taska.capability.ManagedDomainReads.class));
+  }
+
+  @Test
+  void contendedAdmissionRequiresANewAuthDecisionAndStaleWritesRollBack() {
+    var active = new AtomicBoolean(true);
+    var live = authority(active);
+    var sender = new AdministrativeInviters.Sender(OWNER, 1, true);
+    var attempt = as(A, live.admit(A, sender, db -> store.lock(db, A).thenReturn(true)));
+    var other = Mono.from(operatorFactory.create()).block(WAIT);
+    try {
+      Mono.from(other.beginTransaction()).block(WAIT);
+      Flux.from(other.createStatement("SELECT id FROM taska.tenants WHERE id='" + A + "' FOR UPDATE")
+          .execute()).concatMap(Result::getRowsUpdated).then().block(WAIT);
+      assertEquals(DomainStatus.UNAVAILABLE,
+          assertThrows(DomainException.class, () -> attempt.block(WAIT)).getStatus());
+    } finally {
+      Mono.from(other.rollbackTransaction()).then(Mono.from(other.close())).block(WAIT);
+    }
+    active.set(false);
+    assertEquals(DomainStatus.NOT_FOUND,
+        assertThrows(DomainException.class, () -> attempt.block(WAIT)).getStatus());
+    active.set(true);
+    assertTrue(attempt.block(WAIT));
+    var expired = as(A, live.admit(A, sender, db -> mutation(A, MEMBER).apply(db)
+        .then(Mono.delay(Duration.ofMillis(1100)))));
+    assertEquals(DomainStatus.UNAVAILABLE,
+        assertThrows(DomainException.class, () -> expired.block(WAIT)).getStatus());
+    assertEquals(2, count("tenant_memberships"));
+  }
+
+  @Test
+  void administrativeProofCannotAuthorizeAnotherSenderOrGeneration() {
+    var checked = new AdministrativeInviters.Sender(OWNER, 7, true);
+    checked.requireSame(new AdministrativeInviters.Sender(OWNER, 7, true));
+    for (var different : List.of(new AdministrativeInviters.Sender(MEMBER, 7, true),
+        new AdministrativeInviters.Sender(OWNER, 8, true),
+        new AdministrativeInviters.Sender(OWNER, 7, false))) {
+      assertEquals(DomainStatus.NOT_FOUND, assertThrows(DomainException.class,
+          () -> checked.requireSame(different)).getStatus());
+    }
+  }
+
+  @Test
+  void administrativeFailuresKeepTheRefusalCategoryWithoutDetailsFromTheTransport() {
+    var denied = new DomainException(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED");
+    assertSame(denied, AdministrativeInviters.failure(denied));
+    for (var pair : Map.of(io.grpc.Status.PERMISSION_DENIED, DomainStatus.PERMISSION_DENIED,
+        io.grpc.Status.INVALID_ARGUMENT, DomainStatus.INVALID_ARGUMENT,
+        io.grpc.Status.UNAUTHENTICATED, DomainStatus.UNAUTHENTICATED,
+        io.grpc.Status.DEADLINE_EXCEEDED, DomainStatus.UNAVAILABLE).entrySet()) {
+      var failure = assertInstanceOf(DomainException.class, AdministrativeInviters.failure(
+          pair.getKey().withDescription("private diagnostic").asRuntimeException()));
+      assertEquals(pair.getValue(), failure.getStatus());
+      assertFalse(failure.getMessage().contains("private diagnostic"));
+    }
   }
 
   @Test

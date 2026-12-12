@@ -19,6 +19,13 @@ public class OAuthIdentityGrpcService
   private final ru.taska.oauth.OAuthFlowService flow;
   private final ru.taska.oauth.OAuthProviderCatalog providers;
   private final ObjectProvider<TenantOAuthGrantStore> tenantGrants;
+  @org.springframework.beans.factory.annotation.Autowired(required=false)
+  private AdminGrantAuthority admins;
+
+  private Mono<TenantOAuthGrantBinding> administrative(String grant, String actor,
+      String client, String state, boolean claim, Long generation) {
+    return admins==null?Mono.empty():admins.consent(id(grant),id(actor),client,state,claim,generation);
+  }
 
   public OAuthIdentityGrpcService(AuthService auth, OAuthTokenService oauth, ru.taska.oauth.OAuthFlowService flow, ru.taska.oauth.OAuthProviderCatalog providers,
       ObjectProvider<TenantOAuthGrantStore> tenantGrants) {
@@ -88,7 +95,8 @@ public class OAuthIdentityGrpcService
       Mono<ClaimTenantOAuthGrantRequest> request) {
     return request
         .flatMap(
-            req ->
+            req -> administrative(req.getGrantId(),req.getUserId(),req.getClientId(),req.getAuthorizationRequestId(),false,null)
+                .switchIfEmpty(Mono.defer(() ->
                 store()
                     .flatMap(
                         grants ->
@@ -96,8 +104,8 @@ public class OAuthIdentityGrpcService
                                 id(req.getGrantId()),
                                 id(req.getUserId()),
                                 req.getClientId(),
-                                req.getAuthorizationRequestId())))
-        .map(OAuthIdentityGrpcService::binding)
+                                req.getAuthorizationRequestId()))
+                    .map(OAuthIdentityGrpcService::binding))))
         .transform(GrpcExceptionHandler.withErrorHandling("oauthTenantGrantInspect"));
   }
 
@@ -106,7 +114,8 @@ public class OAuthIdentityGrpcService
       Mono<ClaimTenantOAuthGrantRequest> request) {
     return request
         .flatMap(
-            req ->
+            req -> administrative(req.getGrantId(),req.getUserId(),req.getClientId(),req.getAuthorizationRequestId(),true,null)
+                .switchIfEmpty(Mono.defer(() ->
                 store()
                     .flatMap(
                         grants ->
@@ -114,8 +123,8 @@ public class OAuthIdentityGrpcService
                                 id(req.getGrantId()),
                                 id(req.getUserId()),
                                 req.getClientId(),
-                                req.getAuthorizationRequestId())))
-        .map(OAuthIdentityGrpcService::binding)
+                                req.getAuthorizationRequestId()))
+                    .map(OAuthIdentityGrpcService::binding))))
         .transform(GrpcExceptionHandler.withErrorHandling("oauthTenantGrantClaim"));
   }
 
@@ -124,7 +133,8 @@ public class OAuthIdentityGrpcService
       Mono<ValidateTenantOAuthGrantRequest> request) {
     return request
         .flatMap(
-            req ->
+            req -> administrative(req.getGrantId(),req.getUserId(),req.getClientId(),null,false,generation(req.getGrantGeneration()))
+                .switchIfEmpty(Mono.defer(() ->
                 store()
                     .flatMap(
                         grants ->
@@ -133,8 +143,8 @@ public class OAuthIdentityGrpcService
                                 id(req.getUserId()),
                                 req.getClientId(),
                                 generation(req.getGrantGeneration()),
-                                null)))
-        .map(OAuthIdentityGrpcService::binding)
+                                null))
+                    .map(OAuthIdentityGrpcService::binding))))
         .transform(GrpcExceptionHandler.withErrorHandling("oauthTenantGrantValidate"));
   }
 

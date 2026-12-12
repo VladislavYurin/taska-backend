@@ -87,6 +87,23 @@ public class OAuthAccountService {
                 .orElseGet(() -> Mono.error(OAuthErrors.failure("SIGNUP_REQUIRED"))));
     }
     private Mono<Optional<User>> resolve(OAuthIdentity identity, String displayName, String requestId, boolean allowCreate, boolean allowAdminChallenge) {
+        return resolveSubject(identity, displayName, requestId, allowCreate, allowAdminChallenge)
+                .flatMap(subject -> {
+                    if (subject.isEmpty() || subject.get().getGlobalRole() != GlobalRole.USER)
+                        return Mono.just(subject);
+                    // The provider confirms its current email. A stable subject may still be bound
+                    // to a different local address, which this login cannot verify.
+                    return database.sql("""
+                            UPDATE taska.users SET free_verified_contact_version=contact_version
+                            WHERE id=:u AND global_role='USER' AND status='ACTIVE' AND account_deleted_at IS NULL
+                              AND lower(btrim(email))=lower(btrim(:email))
+                              AND free_verified_contact_version IS DISTINCT FROM contact_version
+                            """).bind("u", subject.get().getId()).bind("email", identity.email())
+                            .then().thenReturn(subject);
+                });
+    }
+
+    private Mono<Optional<User>> resolveSubject(OAuthIdentity identity, String displayName, String requestId, boolean allowCreate, boolean allowAdminChallenge) {
         return Mono.defer(() -> {
             String name = displayName == null ? null : DisplayNames.normalize(displayName);
             return mutex("oauth:" + identity.provider() + ":" + identity.subject()).then(mutex(identity.email()))

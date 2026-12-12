@@ -43,7 +43,9 @@ public class NativeDomainReadsAutoConfiguration {
             "issue-service",
             9094,
             "notification-service",
-            9095);
+            9095,
+            "admin-service",
+            9097);
     var channels = new HashMap<String, io.grpc.ManagedChannel>();
     try {
       ports.forEach(
