@@ -1,4 +1,5 @@
 """TAS-374. Disposable PostgreSQL restore exercise with A and B on one instance."""
+import argparse
 import base64
 import hashlib
 import json
@@ -22,9 +23,9 @@ def identity():
     return str(uuid.uuid4())
 
 
-def fixture(base, sha):
+def fixture(base, sha, namespace=None):
     key = secrets.token_bytes(32)
-    namespace = identity()
+    namespace = identity() if namespace is None else uid(namespace)
     a, b = fixtures(namespace)
     tenant = a['id']
     project, issue, upload, version = [identity() for _ in range(4)]
@@ -130,10 +131,13 @@ class DatabaseDrill(Local):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--fixture-run', type=uid, help='Shared isolated fixture identifier for TAS-378')
+    namespace = parser.parse_args().fixture_run
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     with tempfile.TemporaryDirectory() as work, Lab() as lab:
         lab.migrate(schema_manifest())
-        args, _, backup = fixture(Path(work), sha)
+        args, _, backup = fixture(Path(work), sha, namespace)
         lab.verify(args.run_id)
         source = DatabaseDrill(args.lab_state, lab, args.run_id)
         start = time.monotonic()
@@ -146,6 +150,8 @@ def main():
                 and live['security']['owner'] != backup['previousOwner'], 'New facts lost')
         record = json.loads(source.sql("SELECT record FROM live WHERE kind='issues'"))
         require(record['content'] == backup['rows']['issues'][0]['content'], 'Issue content lost')
+    if namespace:
+        result.update(targetTenant=source.a, neighborTenant=source.b)
     print(json.dumps({**result, 'cleanup': 'PASS', 'acknowledgedSeconds': elapsed, 'databaseChecksums': source.before}))
 
 

@@ -1388,6 +1388,7 @@
             "assignmentChecksAdminTenantIdempotencyAndVersionUnderContention"
           ],
           "PaymentSettlementIntegrationTest": [
+            "latePaymentAfterDeletionNeverReopensCoverageOrChangesTheNeighbor",
             "timelyWireReceiptConfirmedAfterInvoiceDeadlineStartsItsMonthAtConfirmation",
             "successfulRootDeliveryIsRememberedAfterRevocationAndDeliveryOutage"
           ],
