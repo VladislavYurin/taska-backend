@@ -33,7 +33,21 @@ message ChangeGlobalAccountRpcRequest {
 }
 
 
+message AdminDeleteAccountRequest {
+  bool confirmed = 1;
+  string reason = 2;
+  string expected_account_version = 3;
+}
+
+message AdminDeleteAccountRpcRequest {
+  RequestContext context = 1;
+  string user_id = 2;
+  AdminDeleteAccountRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+
 service AdminUserManagementService {
+  rpc AdminDeleteAccount(AdminDeleteAccountRpcRequest) returns (Operation);
   rpc GetGlobalAccount(GetGlobalAccountRpcRequest) returns (AdminAccount);
   rpc ChangeGlobalAccount(ChangeGlobalAccountRpcRequest) returns (AdminAccount);
 }

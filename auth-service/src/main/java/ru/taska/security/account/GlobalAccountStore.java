@@ -42,7 +42,7 @@ final class GlobalAccountStore {
     throw error(INVALID_ARGUMENT, "VALIDATION_FAILED");
   }
 
-  private static long version(String text) {
+  static long version(String text) {
     try {
       long n = Long.parseLong(text);
       if (n > 0 && Long.toString(n).equals(text)) return n;
@@ -51,9 +51,9 @@ final class GlobalAccountStore {
     throw error(INVALID_ARGUMENT, "VALIDATION_FAILED");
   }
 
-  private record Actor(UUID id, UUID credential, long generation, UUID grant, long grantVersion) {}
+  record Actor(UUID id, UUID credential, long generation, UUID grant, long grantVersion) {}
 
-  private static Actor actor(TrustedTenantContext c, String action) {
+  static Actor actor(TrustedTenantContext c, String action) {
     if (!"api-gateway".equals(c.getIssuerService())
         || !"auth-service".equals(c.getAudienceService())
         || !c.getAction().equals(action)
@@ -127,7 +127,7 @@ final class GlobalAccountStore {
         .then();
   }
 
-  private Mono<Void> lock(Actor a, UUID target, boolean write) {
+  Mono<Void> lock(Actor a, UUID target, boolean write) {
     // Serialize the last-admin decision even for two unrelated targets.
     Mono<Void> fence = write ? db.sql("SELECT pg_advisory_xact_lock(485,1)").then() : Mono.empty();
     return fence
@@ -152,7 +152,7 @@ final class GlobalAccountStore {
         .build();
   }
 
-  private Mono<AdminAccount> current(UUID target) {
+  Mono<AdminAccount> current(UUID target) {
     return db.sql(
             """
             SELECT global_role, account_version,
@@ -179,7 +179,7 @@ final class GlobalAccountStore {
         });
   }
 
-  private static byte[] digest(UUID target, AdminAccountRequest payload, long expected) {
+  static byte[] digest(UUID target, com.google.protobuf.MessageLite payload, long expected) {
     try {
       var hash = MessageDigest.getInstance("SHA-256");
       hash.update((target + "/" + expected + "/").getBytes(StandardCharsets.UTF_8));
@@ -277,19 +277,7 @@ final class GlobalAccountStore {
           default -> throw error(INVALID_ARGUMENT, "VALIDATION_FAILED");
         };
     if (assignment == null) return Mono.just(before);
-    Mono<Void> integrity = Mono.empty();
-    if (role.equals("GLOBAL_ADMIN") && state.equals("ACTIVE"))
-      integrity =
-          db.sql(
-                  """
-                  SELECT id FROM taska.users WHERE status='ACTIVE' AND global_role='GLOBAL_ADMIN'
-                    AND id<>:target AND account_deleted_at IS NULL ORDER BY id LIMIT 1 FOR SHARE
-                  """)
-              .bind("target", target)
-              .fetch()
-              .one()
-              .switchIfEmpty(Mono.error(error(FAILED_PRECONDITION, "LAST_ADMIN")))
-              .then();
+    Mono<Void> integrity = protectLastAdmin(target, before);
     return integrity
         .then(
             db.sql(
@@ -308,7 +296,7 @@ final class GlobalAccountStore {
                     : Mono.error(error(ABORTED, "VERSION_CONFLICT")));
   }
 
-  private Mono<Void> revoke(UUID user) {
+  Mono<Void> revoke(UUID user) {
     return reactor.core.publisher.Flux.fromIterable(
             List.of(
                 "UPDATE taska.web_sessions SET state='REVOKED',revoked_at=now() WHERE user_id=:u"
@@ -389,5 +377,24 @@ final class GlobalAccountStore {
             .bind("event", state(after).equals("BLOCKED") ? "USER_BLOCKED" : "USER_UNBLOCKED")
             .bind("request", operation.toString())
             .then());
+  }
+
+  Mono<Void> protectLastAdmin(UUID target, AdminAccount before) {
+    String role = before.getRole().name().substring(5),
+        state = before.getState().name().substring(6);
+    Mono<Void> integrity = Mono.empty();
+    if (role.equals("GLOBAL_ADMIN") && state.equals("ACTIVE"))
+      integrity =
+          db.sql(
+                  """
+                  SELECT id FROM taska.users WHERE status='ACTIVE' AND global_role='GLOBAL_ADMIN'
+                    AND id<>:target AND account_deleted_at IS NULL ORDER BY id LIMIT 1 FOR SHARE
+                  """)
+              .bind("target", target)
+              .fetch()
+              .one()
+              .switchIfEmpty(Mono.error(error(FAILED_PRECONDITION, "LAST_ADMIN")))
+              .then();
+    return integrity;
   }
 }

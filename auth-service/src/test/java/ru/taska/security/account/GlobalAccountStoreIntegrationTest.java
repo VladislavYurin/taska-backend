@@ -58,7 +58,9 @@ class GlobalAccountStoreIntegrationTest {
 
   @BeforeEach
   void seed() {
-    sql("TRUNCATE taska.users, taska.global_account_audit, taska.outbox_events CASCADE");
+    sql(
+        "TRUNCATE taska.users, taska.administrative_deletions, taska.global_account_audit,"
+            + " taska.outbox_events CASCADE");
     for (UUID id : List.of(admin, other, target)) {
       db.sql(
               """
@@ -263,5 +265,161 @@ class GlobalAccountStoreIntegrationTest {
     sql("UPDATE taska.integration_grants SET revoked_at=now() WHERE id='" + grant + "'");
     denied("SCOPE_DENIED", store.read(full, target));
     assertEquals(0, count("SELECT count(*) FROM taska.global_account_audit"));
+  }
+
+  private AdminDeleteAccountRpcRequest deletion(UUID user, long v, UUID key) {
+    String version = Long.toString(v);
+    return AdminDeleteAccountRpcRequest.newBuilder()
+        .setUserId(user.toString())
+        .setPayload(
+            AdminDeleteAccountRequest.newBuilder()
+                .setConfirmed(true)
+                .setExpectedAccountVersion(version)
+                .setReason("owned evidence"))
+        .setMutation(
+            MutationOptions.newBuilder()
+                .setIdempotencyKey(key.toString())
+                .setExpectedVersion(version))
+        .build();
+  }
+
+  @Test
+  void operatorCanDeleteWithoutVictimOtpAndReplayAfterCredentialClosure() {
+    var remote = org.mockito.Mockito.mock(AccountDeletionDependencies.class);
+    var service = new AdministrativeDeletion(db, tx, store, remote);
+    var request = deletion(target, 1, UUID.randomUUID());
+    var claims = web(admin, "adminDeleteAccount");
+    org.mockito.Mockito.when(
+            remote.close(
+                org.mockito.ArgumentMatchers.eq(target), org.mockito.ArgumentMatchers.any()))
+        .thenReturn(Mono.just(AccountDeletionStoreIntegrationTest.CLOSED));
+    var op = service.delete(claims, request).block(WAIT);
+    assertEquals(Operation.StateValue.STATE_RUNNING, op.getState());
+    assertEquals(op, service.delete(claims, request).block(WAIT));
+    denied(
+        "IDEMPOTENCY_CONFLICT",
+        service.delete(
+            claims,
+            request.toBuilder()
+                .setPayload(request.getPayload().toBuilder().setReason("different"))
+                .build()));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.administrative_deletions WHERE state='APPLIED' AND"
+                + " actor_id='"
+                + admin
+                + "' AND target_id='"
+                + target
+                + "'"));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.account_deletion_operations WHERE"
+                + " state='REMOVING_MEMBERSHIPS' AND administrative_id=id AND challenge_id IS"
+                + " NULL"));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.users WHERE id='"
+                + target
+                + "' AND account_version=2 AND status='BLOCKED' AND account_deleted_at IS NOT"
+                + " NULL"));
+    assertEquals(
+        0,
+        count(
+            "SELECT count(*) FROM taska.web_sessions WHERE user_id='"
+                + target
+                + "' AND state='ACTIVE'"));
+    sql("UPDATE taska.users SET global_role='USER' WHERE id='" + admin + "'");
+    denied("SCOPE_DENIED", service.delete(claims, request));
+  }
+
+  @Test
+  void noIntentOnStaleVersionWeakRightsOrLastAdministrator() {
+    var remote = org.mockito.Mockito.mock(AccountDeletionDependencies.class);
+    var service = new AdministrativeDeletion(db, tx, store, remote);
+    var request = deletion(target, 1, UUID.randomUUID());
+    var claims = web(admin, "adminDeleteAccount");
+    denied("SCOPE_DENIED", service.delete(web(target, "adminDeleteAccount"), request));
+    denied("VERSION_CONFLICT", service.delete(claims, deletion(target, 2, UUID.randomUUID())));
+    denied(
+        "VALIDATION_FAILED",
+        service.delete(
+            claims,
+            request.toBuilder()
+                .setPayload(request.getPayload().toBuilder().setExpectedAccountVersion("4"))
+                .build()));
+    sql("UPDATE taska.users SET global_role='USER' WHERE id='" + other + "'");
+    denied("LAST_ADMIN", service.delete(claims, deletion(admin, 1, UUID.randomUUID())));
+    assertEquals(0, count("SELECT count(*) FROM taska.administrative_deletions"));
+    org.mockito.Mockito.verifyNoInteractions(remote);
+  }
+
+  @Test
+  void ownershipConflictAndDemotionDuringFencePreserveTheTarget() {
+    var remote = org.mockito.Mockito.mock(AccountDeletionDependencies.class);
+    var service = new AdministrativeDeletion(db, tx, store, remote);
+    var claims = web(admin, "adminDeleteAccount");
+    org.mockito.Mockito.when(
+            remote.release(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+        .thenReturn(Mono.empty());
+    org.mockito.Mockito.when(
+            remote.close(
+                org.mockito.ArgumentMatchers.eq(target), org.mockito.ArgumentMatchers.any()))
+        .thenReturn(
+            Mono.just("{\"allowed\":false,\"reason\":\"OWNER_MEMBERSHIP_PROTECTED\"}"),
+            db.sql("UPDATE taska.users SET global_role='USER' WHERE id=:a")
+                .bind("a", admin)
+                .then()
+                .thenReturn(AccountDeletionStoreIntegrationTest.CLOSED));
+    denied(
+        "OWNER_MEMBERSHIP_PROTECTED",
+        service.delete(claims, deletion(target, 1, UUID.randomUUID())));
+    denied("SCOPE_DENIED", service.delete(claims, deletion(target, 1, UUID.randomUUID())));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.users WHERE id='"
+                + target
+                + "' AND account_version=1 AND status='ACTIVE'"));
+    assertEquals(0, count("SELECT count(*) FROM taska.account_deletion_operations"));
+    assertEquals(
+        2, count("SELECT count(*) FROM taska.administrative_deletions WHERE state='CANCELLED'"));
+  }
+
+  @Test
+  void staleVersionAfterTenantFenceAndAmbiguousTimeoutNeverApplyWithoutFreshAuthority() {
+    var remote = org.mockito.Mockito.mock(AccountDeletionDependencies.class);
+    var service = new AdministrativeDeletion(db, tx, store, remote);
+    var claims = web(admin, "adminDeleteAccount");
+    org.mockito.Mockito.when(
+            remote.release(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+        .thenReturn(Mono.empty());
+    org.mockito.Mockito.when(
+            remote.close(
+                org.mockito.ArgumentMatchers.eq(target), org.mockito.ArgumentMatchers.any()))
+        .thenReturn(
+            db.sql("UPDATE taska.users SET status='LOCKED' WHERE id=:t")
+                .bind("t", target)
+                .then()
+                .thenReturn(AccountDeletionStoreIntegrationTest.CLOSED),
+            Mono.error(new IllegalStateException("dependency timeout")));
+    denied("VERSION_CONFLICT", service.delete(claims, deletion(target, 1, UUID.randomUUID())));
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.delete(claims, deletion(target, 2, UUID.randomUUID())).block(WAIT));
+    sql("UPDATE taska.administrative_deletions SET updated_at=now()-interval '3 minutes'");
+    service.recover().block(WAIT);
+    service.recover().block(WAIT);
+    assertEquals(
+        2, count("SELECT count(*) FROM taska.administrative_deletions WHERE state='CANCELLED'"));
+    assertEquals(0, count("SELECT count(*) FROM taska.account_deletion_operations"));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.users WHERE id='"
+                + target
+                + "' AND status='LOCKED' AND account_deleted_at IS NULL"));
   }
 }

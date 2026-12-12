@@ -769,4 +769,23 @@ class AccountDeletionStoreIntegrationTest {
                 + grant
                 + "' AND version=2"));
   }
+
+  @Test
+  void selfServiceDoesNotBypassTheLastGlobalAdministratorGuard() {
+    sql("UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='" + user + "'");
+    var c = start();
+    String proof = code(c);
+    fails("LAST_ADMIN", () -> confirm(c, proof, UUID.randomUUID()));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.users WHERE id='"
+                + user
+                + "' AND status='ACTIVE' AND account_deleted_at IS NULL"));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.account_deletion_operations WHERE state='FAILED' AND"
+                + " failure_code='LAST_ADMIN' AND fence_released_at IS NOT NULL"));
+  }
 }

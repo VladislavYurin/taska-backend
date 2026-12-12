@@ -1050,6 +1050,16 @@ Owned local: `python3 scripts/harness/password_recovery_e2e.py` (парамет�
 and notification regressions. The final group uses a historical receipt fixture; it
 does not simulate thirty elapsed wall-clock days. See [runtime scope](../../billing-service/PLAN-TERMS.md).
 
+### TAS-487 — удаление аккаунта оператором
+
+В локальной среде выполнить `python3 -B scripts/harness/administrative_deletion_e2e.py`.
+Получить версию цели через GET и передать её в теле и сильном If-Match для
+`POST /api/v1/admin/accounts/{userId}/deletion`. Обычный пользователь не может
+выполнить команду. Несогласованные версии дают 400, устаревшие 412, владелец
+действующей компании получает 409. Для участника первый вызов возвращает 202,
+повтор с тем же ключом возвращает тот же ID. Проверить отказ прежней сессии,
+отсутствие OTP и запись actor в отдельном журнале.
+
 ### TAS-461 и TAS-494 — удаление глобального аккаунта
 
 `python3 scripts/harness/account_deletion_e2e.py` проверяет собственные REST,

@@ -173,7 +173,7 @@ public final class AccountDeletionStore {
                 .switchIfEmpty(Mono.error(error("SESSION_REQUIRED"))));
   }
 
-  private static Map<String, Object> object(String raw) {
+  static Map<String, Object> object(String raw) {
     var tree = JSON.readTree(raw);
     if (!tree.isObject() || !tree.path("allowed").isBoolean())
       throw error("DEPENDENCY_UNAVAILABLE");
@@ -184,7 +184,7 @@ public final class AccountDeletionStore {
     return remote.prerequisites(actor).map(AccountDeletionStore::object);
   }
 
-  private static void allowed(Map<String, Object> p) {
+  static void allowed(Map<String, Object> p) {
     if (!Boolean.TRUE.equals(p.get("allowed"))) {
       String reason = Objects.toString(p.get("reason"), "");
       throw error(
@@ -970,7 +970,9 @@ public final class AccountDeletionStore {
       Map<String, Object> original, Instant destinationUntil) {
     UUID user = (UUID) original.get("user_id"), id = (UUID) original.get("id");
     return tx.transactional(
-        row("SELECT id FROM taska.users WHERE id=:u FOR UPDATE", Map.of("u", user))
+        db.sql("SELECT pg_advisory_xact_lock(485,1)")
+            .then()
+            .then(row("SELECT id FROM taska.users WHERE id=:u FOR UPDATE", Map.of("u", user)))
             .then(operation(id))
             .flatMap(
                 op -> {
@@ -978,6 +980,21 @@ public final class AccountDeletionStore {
                   if (!now().isBefore(destinationUntil))
                     return Mono.error(new DestinationLeaseExpired());
                   return own(new Actor(user, (UUID) op.get("session_id")), false)
+                      .flatMap(
+                          current -> {
+                            if (!"GLOBAL_ADMIN".equals(current.get("global_role")))
+                              return Mono.just(current);
+                            return db.sql(
+                                    """
+                                    SELECT id FROM taska.users WHERE global_role='GLOBAL_ADMIN' AND status='ACTIVE'
+                                    AND id<>:u AND account_deleted_at IS NULL ORDER BY id LIMIT 1 FOR SHARE
+                                    """)
+                                .bind("u", user)
+                                .fetch()
+                                .one()
+                                .switchIfEmpty(Mono.error(error("LAST_ADMIN")))
+                                .thenReturn(current);
+                          })
                       .flatMap(
                           u ->
                               challenge((UUID) op.get("challenge_id"))
@@ -1021,9 +1038,11 @@ public final class AccountDeletionStore {
                       .onErrorResume(
                           DomainException.class,
                           e ->
-                              e.getMessage().equals("SESSION_REQUIRED")
-                                  ? fail(id, "CONFIRMATION_EXPIRED")
-                                  : Mono.error(e));
+                              e.getMessage().equals("LAST_ADMIN")
+                                  ? fail(id, "LAST_ADMIN")
+                                  : e.getMessage().equals("SESSION_REQUIRED")
+                                      ? fail(id, "CONFIRMATION_EXPIRED")
+                                      : Mono.error(e));
                 }));
   }
 

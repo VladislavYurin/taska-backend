@@ -13,7 +13,10 @@ public class GlobalAccountRpc
     extends ReactorAdminUserManagementServiceGrpc.AdminUserManagementServiceImplBase {
   private final GlobalAccountStore store;
 
-  GlobalAccountRpc(GlobalAccountStore store) {
+  private final AdministrativeDeletion deletion;
+
+  GlobalAccountRpc(GlobalAccountStore store, AdministrativeDeletion deletion) {
+    this.deletion = deletion;
     this.store = store;
   }
 
@@ -25,10 +28,15 @@ public class GlobalAccountRpc
         .map(c -> RpcContextBridge.details(c).getContext());
   }
 
-  private static Mono<AdminAccount> safe(Mono<AdminAccount> work) {
+  private static <T> Mono<T> safe(Mono<T> work) {
     return RpcContextBridge.inbound(work)
         .onErrorMap(DomainException.class, mapper.GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(mapper.GrpcExceptionMapper::toGrpcStatus);
+  }
+
+  @Override
+  public Mono<Operation> adminDeleteAccount(Mono<AdminDeleteAccountRpcRequest> request) {
+    return safe(request.flatMap(q -> authority().flatMap(c -> deletion.delete(c, q))));
   }
 
   @Override

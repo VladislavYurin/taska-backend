@@ -11,10 +11,13 @@ import reactor.core.publisher.Mono;
 import ru.taska.api.GlobalAccountsApi;
 import ru.taska.api.b2b.v1.AdminAccount;
 import ru.taska.api.b2b.v1.AdminAccountRequest;
+import ru.taska.api.b2b.v1.AdminDeleteAccountRequest;
 import ru.taska.api.b2b.v1.MutationOptions;
 import ru.taska.domain.EndpointSecurity;
 import ru.taska.domain.dto.AdminAccountDto;
 import ru.taska.domain.dto.AdminAccountRequestDto;
+import ru.taska.domain.dto.AdminDeleteAccountRequestDto;
+import ru.taska.domain.dto.OperationDto;
 import ru.taska.filter.GatewayRequestExecutor;
 import ru.taska.service.TenantManagementClient;
 
@@ -70,22 +73,7 @@ public class GlobalAccountController implements GlobalAccountsApi {
             exchange,
             EndpointSecurity.PROTECTED,
             c -> {
-              var headers = exchange.getRequest().getHeaders();
-              if (headers.getOrEmpty("Idempotency-Key").size() != 1
-                  || headers.getOrEmpty("If-Match").size() != 1
-                  || !ifMatch.matches("\"[1-9][0-9]{0,18}\"")) throw invalid();
-              String version = ifMatch.substring(1, ifMatch.length() - 1);
-              try {
-                if (!UUID.fromString(idempotencyKey).toString().equals(idempotencyKey)
-                    || Long.parseLong(version) < 1) throw invalid();
-              } catch (IllegalArgumentException ex) {
-                throw invalid();
-              }
-              var options =
-                  MutationOptions.newBuilder()
-                      .setIdempotencyKey(idempotencyKey)
-                      .setExpectedVersion(version)
-                      .build();
+              var options = options(exchange, idempotencyKey, ifMatch);
               return payload
                   .switchIfEmpty(Mono.error(invalid()))
                   .flatMap(
@@ -108,5 +96,67 @@ public class GlobalAccountController implements GlobalAccountsApi {
                       });
             })
         .map(ResponseEntity::ok);
+  }
+
+  private static MutationOptions options(
+      ServerWebExchange exchange, String idempotencyKey, String ifMatch) {
+    var headers = exchange.getRequest().getHeaders();
+    if (headers.getOrEmpty("Idempotency-Key").size() != 1
+        || headers.getOrEmpty("If-Match").size() != 1
+        || !ifMatch.matches("\"[1-9][0-9]{0,18}\"")) throw invalid();
+    String version = ifMatch.substring(1, ifMatch.length() - 1);
+    try {
+      if (!UUID.fromString(idempotencyKey).toString().equals(idempotencyKey)
+          || Long.parseLong(version) < 1) throw invalid();
+    } catch (IllegalArgumentException ex) {
+      throw invalid();
+    }
+    return MutationOptions.newBuilder()
+        .setIdempotencyKey(idempotencyKey)
+        .setExpectedVersion(version)
+        .build();
+  }
+
+  @Override
+  public Mono<ResponseEntity<OperationDto>> adminDeleteAccount(
+      UUID userId,
+      String idempotencyKey,
+      String ifMatch,
+      Mono<AdminDeleteAccountRequestDto> payload,
+      ServerWebExchange exchange) {
+    exchange.getResponse().getHeaders().setCacheControl("private, no-store");
+    return executor
+        .execute(
+            exchange,
+            EndpointSecurity.PROTECTED,
+            c -> {
+              var options = options(exchange, idempotencyKey, ifMatch);
+              return payload
+                  .switchIfEmpty(Mono.error(invalid()))
+                  .flatMap(
+                      p -> {
+                        if (!Boolean.TRUE.equals(p.getConfirmed())
+                            || p.getReason() == null
+                            || p.getReason().isBlank()
+                            || !options.getExpectedVersion().equals(p.getExpectedAccountVersion()))
+                          throw invalid();
+                        var body =
+                            AdminDeleteAccountRequest.newBuilder()
+                                .setReason(p.getReason())
+                                .setConfirmed(true)
+                                .setExpectedAccountVersion(p.getExpectedAccountVersion())
+                                .build();
+                        return client.adminDeleteAccount(userId, body, options, c);
+                      })
+                  .map(
+                      op ->
+                          new OperationDto(
+                              UUID.fromString(op.getId()),
+                              op.getType(),
+                              OperationDto.StateEnum.valueOf(op.getState().name().substring(6)),
+                              java.time.OffsetDateTime.parse(op.getCreatedAt()),
+                              java.time.OffsetDateTime.parse(op.getUpdatedAt())));
+            })
+        .map(dto -> ResponseEntity.accepted().body(dto));
   }
 }

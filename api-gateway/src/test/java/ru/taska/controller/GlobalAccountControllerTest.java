@@ -156,4 +156,53 @@ class GlobalAccountControllerTest {
         .isBadRequest();
     verifyNoInteractions(client);
   }
+
+  @Test
+  void operatorDeletionRequiresMatchingStrongVersionAndReturnsAcceptedOperation() {
+    var body = Map.of("confirmed", true, "reason", "evidence", "expectedAccountVersion", "7");
+    http.post()
+        .uri(path() + "/deletion")
+        .header(HttpHeaders.AUTHORIZATION, "Bearer fixture")
+        .header("Idempotency-Key", key)
+        .bodyValue(body)
+        .exchange()
+        .expectStatus()
+        .isEqualTo(428);
+    http.post()
+        .uri(path() + "/deletion")
+        .header(HttpHeaders.AUTHORIZATION, "Bearer fixture")
+        .header("Idempotency-Key", key)
+        .header("If-Match", "\"8\"")
+        .bodyValue(body)
+        .exchange()
+        .expectStatus()
+        .isBadRequest();
+    org.mockito.Mockito.verifyNoInteractions(client);
+    var id = UUID.randomUUID();
+    var op =
+        ru.taska.api.b2b.v1.Operation.newBuilder()
+            .setId(id.toString())
+            .setType("DELETE_ACCOUNT")
+            .setState(ru.taska.api.b2b.v1.Operation.StateValue.STATE_RUNNING)
+            .setCreatedAt("2026-12-01T10:00:00Z")
+            .setUpdatedAt("2026-12-01T10:00:00Z")
+            .build();
+    when(client.adminDeleteAccount(eq(tenant), any(), any(), any())).thenReturn(Mono.just(op));
+    http.post()
+        .uri(path() + "/deletion")
+        .header(HttpHeaders.AUTHORIZATION, "Bearer fixture")
+        .header("Idempotency-Key", key)
+        .header("If-Match", "\"7\"")
+        .bodyValue(body)
+        .exchange()
+        .expectStatus()
+        .isAccepted()
+        .expectBody()
+        .jsonPath("$.id")
+        .isEqualTo(id.toString())
+        .jsonPath("$.state")
+        .isEqualTo("RUNNING")
+        .jsonPath("$.reason")
+        .doesNotExist();
+  }
 }

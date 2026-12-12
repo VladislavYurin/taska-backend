@@ -13,7 +13,7 @@ final class RestErrorContract {
           "/api/v1/tenants(?:/.*)?",
           "/api/v1/tenant-invitations/(?:preview|accept)",
           "/api/v1/admin/tenants(?:/.*)?",
-          "/api/v1/admin/accounts/[^/]+(?:/actions)?",
+          "/api/v1/admin/accounts/[^/]+(?:/actions|/deletion)?",
           "/api/v1/auth/tenant-sessions(?:/.*)?",
           "/api/v1/auth/password-recovery(?:/complete)?",
           "/api/v1/auth/web-sessions(?:/refresh)?",
@@ -48,7 +48,11 @@ final class RestErrorContract {
   static boolean isIssueCreationQuota(ServerWebExchange exchange, String code) {
     return ("QUOTA_EXCEEDED".equals(code) || "READ_ONLY".equals(code))
         && exchange.getRequest().getMethod() == org.springframework.http.HttpMethod.POST
-        && exchange.getRequest().getPath().pathWithinApplication().value()
+        && exchange
+            .getRequest()
+            .getPath()
+            .pathWithinApplication()
+            .value()
             .matches("/api/v1/projects/[^/]+/issues");
   }
 

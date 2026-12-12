@@ -751,6 +751,35 @@ public class TenantManagementClient implements AutoCloseable {
             .withDeadlineAfter(10, TimeUnit.SECONDS).withInterceptors(auth).changeGlobalAccount(q)));
   }
 
+  public Mono<ru.taska.api.b2b.v1.Operation> adminDeleteAccount(
+      UUID user,
+      ru.taska.api.b2b.v1.AdminDeleteAccountRequest payload,
+      MutationOptions mutation,
+      GatewayContext c) {
+    return Mono.defer(
+        () ->
+            call(
+                c,
+                "auth-service",
+                "adminDeleteAccount",
+                AdminUserManagementServiceGrpc.getAdminDeleteAccountMethod().getFullMethodName(),
+                accountManagementScope(c),
+                false,
+                true,
+                ctx ->
+                    ru.taska.api.b2b.v1.AdminDeleteAccountRpcRequest.newBuilder()
+                        .setContext(ctx)
+                        .setUserId(user.toString())
+                        .setPayload(payload)
+                        .setMutation(mutation)
+                        .build(),
+                (q, auth) ->
+                    ReactorAdminUserManagementServiceGrpc.newReactorStub(channel("auth-service"))
+                        .withDeadlineAfter(10, TimeUnit.SECONDS)
+                        .withInterceptors(auth)
+                        .adminDeleteAccount(q)));
+  }
+
   public Mono<EmailChangeChallenge> startEmailChange(
       String email, String password, String ip, MutationOptions mutation, GatewayContext c) {
     return Mono.defer(

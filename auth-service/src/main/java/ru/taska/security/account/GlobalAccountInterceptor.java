@@ -16,6 +16,8 @@ import ru.taska.security.tenant.*;
 public class GlobalAccountInterceptor implements ServerInterceptor {
   private static final Map<String, RpcContextSecurity.Policy> POLICIES =
       Map.of(
+          AdminUserManagementServiceGrpc.getAdminDeleteAccountMethod().getFullMethodName(),
+              new RpcContextSecurity.Policy(false, true),
           AdminUserManagementServiceGrpc.getGetGlobalAccountMethod().getFullMethodName(),
               new RpcContextSecurity.Policy(false, false),
           AdminUserManagementServiceGrpc.getChangeGlobalAccountMethod().getFullMethodName(),
