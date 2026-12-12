@@ -188,6 +188,65 @@ class RetentionControlIT {
   }
 
   @Test
+  void billingBookAndRecordAreBoundToOneAdmission() {
+    var record = UUID.randomUUID();
+    var financial =
+        source.toBuilder()
+            .setSubjectId(user.toString())
+            .setRecordId(record.toString())
+            .setDataset("invoices")
+            .setAnchor("BOOK_LAST_ENTRY_AT")
+            .setBookId(UUID.randomUUID().toString())
+            .setFiscalPeriodId(UUID.randomUUID().toString())
+            .setClosingRevision(3)
+            .setBookClosed(true)
+            .setSourceEvidenceRef(UUID.randomUUID().toString())
+            .setExtensionsVerified(true)
+            .setStartEventAt("2016-02-29T12:15:05.123456Z")
+            .build();
+    java.util.function.Function<RetentionStep, RetentionResult> billing =
+        step -> control.process("billing-service", step).block(WAIT);
+    assertEquals(
+        "HELD", billing.apply(financial.toBuilder().setBookClosed(false).build()).getState());
+    var first = billing.apply(financial);
+    assertEquals("DUE", first.getState());
+    assertEquals("2022-02-28T12:15:05.123456Z", first.getDeadline());
+    sql(
+        register()
+            .replace("'ACCOUNT'", "'FINANCIAL_FACT'")
+            .replace("auth-service", "billing-service")
+            .replace("deleted_account_profile", "invoices")
+            .replace("GDPR_17", "COMMERCIAL_ART_30"));
+    var blocked = financial.toBuilder().setRecordId(user.toString()).build();
+    assertEquals("LEGAL_HOLD", billing.apply(blocked).getReason());
+    var command =
+        financial.toBuilder()
+            .setPhase(RetentionStep.Phase.ADMIT)
+            .setPolicyVersion(first.getPolicyVersion())
+            .setHoldVersion(first.getHoldVersion())
+            .build();
+    var decision = billing.apply(command);
+    assertEquals("ADMITTED", decision.getState());
+    assertEquals(decision, billing.apply(command));
+    assertEquals(
+        "SOURCE_CHANGED",
+        billing.apply(command.toBuilder().setClosingRevision(4).build()).getReason());
+    var confirm =
+        command.toBuilder()
+            .setDecisionId(decision.getDecisionId())
+            .setPhase(RetentionStep.Phase.CONFIRM)
+            .build();
+    assertEquals(
+        "HELD",
+        billing
+            .apply(confirm.toBuilder().setFiscalPeriodId(UUID.randomUUID().toString()).build())
+            .getState());
+    assertEquals("APPLIED", billing.apply(confirm).getState());
+    assertEquals("APPLIED", billing.apply(confirm).getState());
+    assertEquals(2, count("retention_receipts", "decision_id='" + decision.getDecisionId() + "'"));
+  }
+
+  @Test
   void lostAuditAckRetriesExactAdmissionOnlyAndHoldCannotResurrect() {
     var q = admit(run(source));
     when(receipts.flush(any(), eq("RETENTION_DECISION")))

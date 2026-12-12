@@ -254,3 +254,7 @@ TAS-335 требует сборки Gateway, Root, auth, project и notification
 Выполнить `tenant-service.verify` с `PlatformFlagsIntegrationTest` и `SeatQuotaIntegrationTest`,
 а также [E2E-51](../testing/backend-e2e-scenarios.md#e2e-51-выпуск-приглашения-и-резерв-места-в-компании-tas-335)
 с собственным SMTP. После замечаний повторить затронутые проверки на финальной версии.
+
+### TAS-571
+
+Проверки [закрытых финансовых периодов](../b2b/billing-retention.md) используют синтетические записи и одноразовые PostgreSQL 16.
