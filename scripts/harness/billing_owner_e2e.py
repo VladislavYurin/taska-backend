@@ -1,4 +1,7 @@
 """TAS-574. Подписанные команды владельца в изолированном стеке без связи с PSP."""
+import hashlib
+from pathlib import Path
+import tempfile
 import uuid
 
 import e2e as e
@@ -40,5 +43,11 @@ class BillingOwnerLocal(BillingProfileLocal):
         return result
 
 
+def owner_store(root):
+    checkout = hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
+    directory = Path(tempfile.gettempdir()).resolve() / ('taska-billing-owner-' + checkout)
+    return e.StateStore(root, artifact_directory=directory)
+
+
 if __name__ == '__main__':
-    t.main(description=__doc__, scenario='billing-owner', local_cls=BillingOwnerLocal)
+    t.main(description=__doc__, scenario='billing-owner', local_cls=BillingOwnerLocal, store_factory=owner_store)
