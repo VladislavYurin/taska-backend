@@ -224,7 +224,12 @@ public class InvitationRegistrationRpc
                       : Mono.error(fail(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED"));
                 if (!Set.of("ACTIVE", "INVITED").contains(row.get("status")))
                   return Mono.error(fail(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED"));
-                return db.sql("UPDATE taska.users SET status='ACTIVE',updated_at=clock_timestamp() WHERE id=:user")
+                return db.sql("""
+                        UPDATE taska.users SET status='ACTIVE',updated_at=clock_timestamp(),
+                          free_verified_contact_version=CASE WHEN global_role='USER' AND status='INVITED'
+                            THEN contact_version ELSE free_verified_contact_version END
+                        WHERE id=:user
+                        """)
                     .bind("user", user).fetch().rowsUpdated()
                     .then(db.sql("""
                         UPDATE taska.tenant_invitation_registration_grants SET activated_at=clock_timestamp()

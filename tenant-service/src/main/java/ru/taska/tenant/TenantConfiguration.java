@@ -80,21 +80,32 @@ public class TenantConfiguration {
 
   @Bean
   @ConditionalOnMissingBean
-  FreeEligibilityDependencies.IdentityAuthority freeIdentityAuthority() {
+  FreeEligibilityDependencies.IdentityAuthority freeIdentityAuthority(
+       org.springframework.r2dbc.core.DatabaseClient db, ObjectProvider<ru.taska.capability.ManagedDomainReads> sources,
+       @org.springframework.beans.factory.annotation.Value("${taska.free.enabled:false}") boolean enabled) {
+    if(enabled) return actor -> NativeFreeProviders.confirmed(db, sources.getIfAvailable(), actor);
     return actor ->
         Mono.error(TenantRegistryService.fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
   }
 
   @Bean
   @ConditionalOnMissingBean
-  FreeEligibilityDependencies.PurposeAuthority freePurposeAuthority() {
+  FreeEligibilityDependencies.PurposeAuthority freePurposeAuthority(
+       @org.springframework.beans.factory.annotation.Value("${taska.free.enabled:false}") boolean enabled,
+       @org.springframework.beans.factory.annotation.Value("${taska.free.assessment-file:}") String file) {
+    if(enabled) return () -> NativeFreeProviders.assessment(file,Clock.systemUTC());
     return () ->
         Mono.error(TenantRegistryService.fail(DomainStatus.UNAVAILABLE, "POLICY_NOT_CONFIGURED"));
   }
 
   @Bean
   @ConditionalOnMissingBean
-  FreeEligibilityDependencies.HmacAuthority freeHmacAuthority() {
+  FreeEligibilityDependencies.HmacAuthority freeHmacAuthority(
+       @org.springframework.beans.factory.annotation.Value("${taska.free.enabled:false}") boolean enabled,
+       @org.springframework.beans.factory.annotation.Value("${taska.free.active-version:0}") int active,
+       @org.springframework.beans.factory.annotation.Value("${taska.free.matching-versions:}") String matching,
+       @org.springframework.beans.factory.annotation.Value("${taska.free.pin-file:}") String pin) {
+    if(enabled) return new FreeHsm(active, matching, pin);
     return new FreeEligibilityDependencies.HmacAuthority() {
       public Mono<FreeEligibilityDependencies.KeySet> keys() {
         return Mono.error(
@@ -117,7 +128,10 @@ public class TenantConfiguration {
 
   @Bean
   @ConditionalOnMissingBean
-  FreeEligibilityDependencies.CreationPlans freeCreationPlans() {
+  FreeEligibilityDependencies.CreationPlans freeCreationPlans(
+       ObjectProvider<ru.taska.capability.ManagedDomainReads> sources,
+       @org.springframework.beans.factory.annotation.Value("${taska.free.enabled:false}") boolean enabled) {
+    if(enabled) return () -> NativeFreeProviders.published(sources.getIfAvailable());
     return () ->
         Mono.error(TenantRegistryService.fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
   }

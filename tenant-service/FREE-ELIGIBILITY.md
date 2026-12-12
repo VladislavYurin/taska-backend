@@ -14,7 +14,7 @@ This is a durable admission intent for TAS-354, not a subscription mutation. Tha
 
 ## Identity, keys and purpose
 
-`IdentityAuthority` returns auth's current verified canonical email and exact user ID with canonicalization version AUTH_EMAIL_V1. Caller-supplied email, guessed aliases and device fingerprints are not accepted. The lower-case stripped email is validated and used only in memory. A purpose-separated message is signed through `HmacAuthority` using a dedicated versioned FREE HMAC-SHA256 key. Production has no key material or fallback hash. RPCs, events and errors exclude email, digest and key material.
+`IdentityAuthority` returns auth's current verified canonical email and exact user ID with canonicalization version AUTH_EMAIL_V1. Caller-supplied email, guessed aliases and device fingerprints are not accepted. The lower-case stripped email is validated and used only in memory. A purpose-separated message is signed through `HmacAuthority` using a dedicated versioned FREE HMAC-SHA256 key. Production retrieves only the PKCS#11 key handle. The sole private primary proof RPC carries the confirmed canonical address over mTLS. Public responses, events and errors exclude email, digest and key material.
 
 The active key writes new markers. All retained matching versions must remain available to KMS; admission/read checks every persisted ledger key version is covered. Missing historical keys fail closed with POLICY_NOT_CONFIGURED. Rotation does not reset eligibility or extend review. A verified email change can add a digest alias to the live binding with original usedAt and earliest reviewDueAt. A re-registered current owner can adopt its email-matched live binding; subsequent email changes cannot reset it.
 
@@ -32,7 +32,7 @@ ERASE removes exact markers under a lawful-erasure/purpose-ended decision. Match
 
 `GetTenantCreationOptions` accepts verified WEB_GLOBAL session + read and returns published plans plus AVAILABLE/USED. USED never identifies the former company/account. Tenant credentials and anonymous callers cannot use it. Intended frontend adapter: `GET /api/v1/account/tenant-creation-options`, pending gateway/session integration TAS-315/316. The current public REST OpenAPI does not advertise this unavailable endpoint.
 
-Primary ports have fail-closed defaults: identity/catalog/disposition unavailable → DEPENDENCY_UNAVAILABLE; missing purpose/KMS policy → POLICY_NOT_CONFIGURED. Configure real auth, published catalog, dedicated KMS, purpose/disposition and RpcContextSecurity providers before activation. This backend does not claim real KMS/auth integration, complete offboarding, public REST or stage E2E.
+Primary ports have fail-closed defaults: identity/catalog/disposition unavailable → DEPENDENCY_UNAVAILABLE; missing purpose/KMS policy → POLICY_NOT_CONFIGURED. TAS-561 wires an opt-in private auth RPC, published catalog, mounted purpose assessment and PKCS#11. The separate lawful-disposition authority is still required for operator cases. See [activation prerequisites and owned tests](../docs/b2b/native-rollout-readiness.md).
 
 ## Verification and rollout
 

@@ -174,6 +174,43 @@ class EmailChangeStoreIntegrationTest {
   }
 
   @Test
+  void currentAddressNeedsARealOneTimeCodeWithoutAContactChangeOrAdminEnrollment() {
+    var before = user();
+    var own = user + "@EXAMPLE.INVALID";
+    fails(
+        "VALIDATION_FAILED",
+        store.start(user, session, own, "wrong", "127.0.0.1", UUID.randomUUID()));
+    var challenge =
+        store.start(user, session, own, "Previous1!", "127.0.0.1", UUID.randomUUID()).block(WAIT);
+    var proof = prepared(challenge.getChallengeId(), PrivateDeliveryPurpose.CHANGE_EMAIL);
+    assertTrue(proof.getActive());
+    var wrong = "00000000".equals(proof.getSecret()) ? "11111111" : "00000000";
+    fails(
+        "VALIDATION_FAILED",
+        store.confirm(
+            user, session, UUID.fromString(challenge.getChallengeId()), wrong, UUID.randomUUID()));
+    assertNull(user().get("free_verified_contact_version"));
+    var key = UUID.randomUUID();
+    confirm(challenge, proof.getSecret(), key);
+    confirm(challenge, proof.getSecret(), key);
+    var after = user();
+    for (String column : List.of("email", "contact_version", "auth_version", "profile_version"))
+      assertEquals(before.get(column), after.get(column));
+    assertEquals(after.get("contact_version"), after.get("free_verified_contact_version"));
+    assertNull(after.get("email_verified_at"));
+    assertEquals(
+        0, count("SELECT count(*) FROM taska.outbox_events WHERE event_type='UserEmailChanged'"));
+    assertEquals(1, count("SELECT count(*) FROM taska.email_change_outbox"));
+    assertFalse(
+        prepared(challenge.getChallengeId(), PrivateDeliveryPurpose.CHANGE_EMAIL).getActive());
+    fails(
+        "EMAIL_IN_USE",
+        store.start(user, session, own, "Previous1!", "127.0.0.1", UUID.randomUUID()));
+    sql("UPDATE taska.users SET email='modified@example.invalid' WHERE id='" + user + "'");
+    assertNull(user().get("free_verified_contact_version"));
+  }
+
+  @Test
   void confirmedEmailPreservesIdentitySessionsAndProducesOpaqueEffects() {
     var before = user();
     var c = start();
@@ -187,6 +224,8 @@ class EmailChangeStoreIntegrationTest {
     confirm(c, p.getSecret(), key);
     var after = user();
     assertEquals("new@example.invalid", after.get("email"));
+    assertEquals(after.get("contact_version"), after.get("free_verified_contact_version"));
+    assertNull(after.get("email_verified_at"));
     assertEquals(before.get("auth_version"), after.get("auth_version"));
     assertEquals(before.get("profile_version"), after.get("profile_version"));
     assertEquals(2L, ((Number) after.get("contact_version")).longValue());
