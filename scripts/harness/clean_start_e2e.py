@@ -45,8 +45,8 @@ class Lab:
             except data.Unsafe:
                 time.sleep(0.5)
         self.sql('postgres', '\n'.join('CREATE DATABASE ' + n + ';' for n in ('auth', *data.DOMAINS)))
-        auth = data.ROOT / 'auth-service/src/main/resources/db/changelog/changes/0000-init.sql'
-        self.sql('auth', auth.read_text())
+        auth = data.ROOT / 'auth-service/src/main/resources/db/changelog/changes'
+        self.sql('auth', '\n'.join('BEGIN;\n' + f.read_text() + '\nCOMMIT;' for f in sorted(auth.glob('*.sql'))))
         self.sql('auth', """INSERT INTO taska.users(id,email,display_name,global_role,status)
                     VALUES(gen_random_uuid(),'kept@cutover.invalid','Kept','GLOBAL_ADMIN','ACTIVE');""")
         bootstrap = (data.ROOT / 'common-lib/src/main/resources/db/tenant/bootstrap.sql').read_text()

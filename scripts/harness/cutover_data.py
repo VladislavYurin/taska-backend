@@ -168,10 +168,10 @@ def seed_statements(namespace):
                  AND status='ACTIVE')""")
         add('tenant', f"""INSERT INTO taska.tenants(id,name,owner_id,lifecycle,creation_kind,plan_version_id,
                creation_actor_id,creation_request_hash,creation_operation_id)
-               VALUES('{tenant}','Owned {item["label"]}','{owner}','ACTIVE','{mode}','{plan}',
+               VALUES('{tenant}','Owned {item["label"]}','{owner}','ACTIVE','FREE','00000000-0000-8000-8000-000000000001',
                       '{owner}',decode('{digest(item)}','hex'),'{op}')""",
             f"""EXISTS(SELECT FROM taska.tenants WHERE id='{tenant}' AND owner_id='{owner}' AND creation_operation_id='{op}'
-                     AND creation_request_hash=decode('{digest(item)}','hex') AND plan_version_id='{plan}' AND lifecycle='ACTIVE')""")
+                     AND creation_request_hash=decode('{digest(item)}','hex') AND creation_kind='FREE' AND plan_version_id='00000000-0000-8000-8000-000000000001' AND lifecycle='ACTIVE')""")
         for user, role in item['members'].items():
             add('tenant', f"""INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status)
                               VALUES('{tenant}','{user}','{role}','ACTIVE')""",
