@@ -83,6 +83,11 @@ class TenantIsolationGate(unittest.TestCase):
                 return h.test_reports(root, selections, {})['status']
 
             self.assertEqual(result('otherCase'), 'FAIL')
+            # Display labels cannot certify the identity of a mandatory Java method.
+            self.assertEqual(result('Friendly test label'), 'FAIL')
+            self.assertEqual(result('protectedCase()'), 'PASS')
+            wrong = dict(selections, selectors=['*'])
+            self.assertEqual(h.test_reports(root, wrong, {})['status'], 'FAIL')
             for problem in ('skipped', 'failure', 'error'):
                 self.assertEqual(result('protectedCase', '<' + problem + '/>'), 'FAIL')
             self.assertEqual(result('protectedCase(String)[1]'), 'PASS')

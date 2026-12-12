@@ -255,9 +255,14 @@ class McpToolPolicyTest {
   }
 
   private Mono<McpSchema.CallToolResult> run(ToolExecutor executor, ToolRegistration registration) {
+    return run(executor, registration, context);
+  }
+
+  private Mono<McpSchema.CallToolResult> run(
+      ToolExecutor executor, ToolRegistration registration, McpRequestContext requestContext) {
     return executor.execute(
         registration,
-        McpTransportContext.create(Map.of(McpRequestContext.KEY, context)),
+        McpTransportContext.create(Map.of(McpRequestContext.KEY, requestContext)),
         new McpSchema.CallToolRequest(
             registration.definition().name(),
             Map.of("body", "private comment text", "issue_key", "TAS-1")));
@@ -304,10 +309,9 @@ class McpToolPolicyTest {
                   probe.definition().outputSchema()),
               probe.handler());
       var executor = executor(ToolLimits.defaults());
-      context = original;
-      assertThat(run(executor, registration).block().isError()).as(def.name()).isFalse();
+      assertThat(run(executor, registration, original).block().isError()).as(def.name()).isFalse();
       var afterSuccess = java.util.List.copyOf(dispatched);
-      context =
+      var denied =
           new McpRequestContext(
               original.requestId(),
               original.bearerToken(),
@@ -315,7 +319,7 @@ class McpToolPolicyTest {
                   .clearScopes()
                   .addScopes(def.readOnly() ? "write" : "read")
                   .build());
-      assertThat(code(run(executor, registration).block()))
+      assertThat(code(run(executor, registration, denied).block()))
           .as(def.name())
           .isEqualTo("insufficient_scope");
       assertThat(dispatched).as(def.name()).containsExactlyElementsOf(afterSuccess);

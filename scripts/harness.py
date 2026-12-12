@@ -237,6 +237,8 @@ def test_reports(root, reports, before):
     selectors = reports['selectors']
     found = {s: [] for s in selectors}
     required = reports.get('requiredCases', {})
+    if not set(required).issubset(selectors):
+        return {'status': 'FAIL', 'reason': 'Required case suite is missing from selectors'}
     pending = {(suite, case) for suite, cases in required.items() for case in cases}
     try:
         for p in directory.glob('TEST-*.xml'):
