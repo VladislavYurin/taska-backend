@@ -50,12 +50,7 @@ class PaymentSettlementIntegrationTest {
     prepare(Method.PSP);
   }
 
-  void prepare(Method method) {
-    prepare(method, false);
-  }
-
-  void prepare(Method method, boolean renewal) {
-    f.resetInvoices();
+  CreateInvoiceRequest payloadFor(Method method) {
     var payload = f.payload();
     if (method == Method.WIRE) {
       var q = f.quote.get();
@@ -78,6 +73,16 @@ class PaymentSettlementIntegrationTest {
               .setPaymentMethod(CreateInvoiceRequest.PaymentMethodValue.PAYMENT_METHOD_WIRE)
               .build();
     }
+    return payload;
+  }
+
+  void prepare(Method method) {
+    prepare(method, false);
+  }
+
+  void prepare(Method method, boolean renewal) {
+    f.resetInvoices();
+    var payload = payloadFor(method);
     if (renewal) {
       f.obligation.set(
           new InvoiceDependencies.Obligation(

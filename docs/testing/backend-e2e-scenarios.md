@@ -1035,6 +1035,33 @@ tenant-service и billing-service. Проверяет отказ обычном�
 `InvoiceIntegrationTest` с PostgreSQL, включая сохранность суммы, покупателя и налогов.
 Внешние платежи и общий стенд не используются.
 
+### TAS-361 — переходы доступа при оплате
+
+Из корня репозитория запустите две группы на управляемых часах.
+
+```sh
+./mvnw -B -ntp -pl billing-service,grpc-common-lib -am test \
+  -Dtest=ProviderInboxIntegrationTest,EntitlementIntegrationTest,PaymentSettlementIntegrationTest,SubscriptionIntegrationTest,AutopayIntegrationTest,VersionedCapabilitySourceIntegrationTest,CapabilityEvaluatorTest,RenewalCalendarIntegrationTest,PaymentReconciliationIntegrationTest,PlanTermsMigrationIntegrationTest \
+  -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+Проверьте свежие отчёты Surefire в grpc-common-lib и billing-service. В изолированной PostgreSQL
+`cancellationExpiryAndRecoveryAreIsolatedForOneMemberOfTwoCompanies` проверяет одного участника
+в A и B. За микросекунду до окончания периода отменённое продление сохраняет права.
+Ровно в момент окончания появляется PAYMENT_EXPIRED, нет перехода на FREE или нового счёта.
+Отзыв членства и отсутствие подтверждения платежа не дают лишних прав. Ответ в B не меняется.
+
+`newMonthAfterVerifiedPartialLossStartsAtTheNewPayment` проверяет D251 с реальным журналом,
+двумя вариантами оплаты и проверенным исходом. После списания части суммы отозван весь
+связанный период. Следующая оплата начинает новый месяц от фактического успеха PSP или
+подтверждения WIRE. Повтор и позднее событие не меняют дату, автосписание остаётся выключенным.
+
+Соседние сценарии проверяют сохранение независимого периода, переход на FREE, более дешёвый
+тариф только после полной оплаты и повторы после потери подтверждения. Проверки источников
+прав и их актуальности охватывают недоступность кэша, смену поколения и независимые причины
+запрета. Для фактического отказа в доменных API дополнительно нужны сценарии квот и
+ограничений компаний из TAS-491. Попытки реальных списаний и отправка писем не нужны.
+
 ### TAS-490 — подтверждение исхода платёжного спора
 
 `python3 scripts/harness/payment_disputes_e2e.py` повторяет TAS-356 на изолированном стеке.

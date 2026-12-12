@@ -136,6 +136,74 @@ class EntitlementIntegrationTest {
   }
 
   @Test
+  void cancellationExpiryAndRecoveryAreIsolatedForOneMemberOfTwoCompanies() {
+    var memberOfA = new AtomicBoolean(true);
+    var shared =
+        new EntitlementStore(
+            f.transactions,
+            actor ->
+                Mono.just(
+                    actor.actorId().equals(OTHER.toString())
+                        && (actor.tenantId().equals(B.toString())
+                            || (memberOfA.get() && actor.tenantId().equals(A.toString())))
+                        && "1"
+                            .equals(
+                                RpcContextBridge.details(actor)
+                                    .getContext()
+                                    .getMembershipGeneration())),
+            f.clock);
+    java.util.function.Function<UUID, Entitlement> read =
+        tenant ->
+            RegistryTestContext.withClaims(
+                    f.human(OTHER, tenant, "getEntitlement"),
+                    shared.get(
+                        GetEntitlementRpcRequest.newBuilder()
+                            .setTenantId(tenant.toString())
+                            .build()))
+                .block(WAIT);
+    f.paid();
+    var before = read.apply(A);
+    var end = Instant.parse(before.getPaidThrough());
+    f.init(B, PAID, "init").block(WAIT);
+    f.grant(B, f.proof(B, NOW, end.plusSeconds(86400)), "first").block(WAIT);
+    var other = read.apply(B);
+    var cancelled = f.renewal(true, "stop", f.get(OWNER_A, A).getVersion()).block(WAIT);
+    assertTrue(cancelled.getRenewalCancelled());
+    assertEquals(before.getPaidThrough(), cancelled.getPaidThrough());
+    f.time.set(end.minusNanos(1000));
+    assertTrue(read.apply(A).getRestrictionsList().isEmpty());
+    f.time.set(end);
+    var expired = read.apply(A);
+    assertEquals(
+        List.of(RestrictionCode.RESTRICTION_CODE_PAYMENT_EXPIRED), expired.getRestrictionsList());
+    assertEquals(PAID.toString(), expired.getPlanVersionId());
+    assertEquals(other, read.apply(B));
+    assertEquals(2, count("invoices"));
+    assertTrue(f.freeOwners.isEmpty());
+    assertEquals(cancelled.getPaidThrough(), f.get(OWNER_A, A).getPaidThrough());
+
+    memberOfA.set(false);
+    assertThrows(DomainException.class, () -> read.apply(A));
+    assertEquals(other, read.apply(B));
+    memberOfA.set(true);
+    f.time.set(end.plusSeconds(1));
+    var period = SubscriptionCalendar.initial(f.time.get());
+    var proof = f.proof(A, period.startsAt(), period.endsAt());
+    f.offline.set(true);
+    assertThrows(DomainException.class, () -> f.grant(A, proof, "resume").block(WAIT));
+    assertEquals(expired, read.apply(A));
+    assertEquals(other, read.apply(B));
+    f.offline.set(false);
+    var first = f.grant(A, proof, "resume").block(WAIT);
+    assertEquals(first, f.grant(A, proof, "resume").block(WAIT));
+    var restored = read.apply(A);
+    assertTrue(restored.getRestrictionsList().isEmpty());
+    assertEquals(period.endsAt().toString(), restored.getPaidThrough());
+    assertEquals(other, read.apply(B));
+    assertEquals(3, count("subscription_periods"));
+  }
+
+  @Test
   void exactExpiryCreatesOneNewVersionAcrossConcurrentReads() {
     f.init(A, PAID, "init").block(WAIT);
     Instant end = NOW.plusSeconds(86400);
