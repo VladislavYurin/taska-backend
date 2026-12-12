@@ -395,6 +395,7 @@ public class OAuthSecurityConfiguration {
                                             scopes.clear();
                                             scopes.addAll(
                                                 List.of("read", "write", "offline_access"));
+                                            if (tenants.enabled()) scopes.add("accounts:manage");
                                           })
                                       .codeChallengeMethods(
                                           methods -> {

@@ -36,7 +36,10 @@ final class RpcMessageClaims {
             || !c.getSessionId().equals(c.getCredentialId())))
       throw Status.PERMISSION_DENIED.asRuntimeException();
     if (route.scope().equals("TENANT_OWNER_OR_ADMIN")) {
-      if (hasAdministrativeClaims(c)) {
+      if (AdminIntegrationAccess.tenant(c)) {
+        if (!c.getScopesList().contains(route.mutation() ? "write" : "read"))
+          throw Status.PERMISSION_DENIED.asRuntimeException();
+      } else if (hasAdministrativeClaims(c)) {
         var scope = c.getAdministrativeScope();
         if ((c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
             && c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_TENANT)

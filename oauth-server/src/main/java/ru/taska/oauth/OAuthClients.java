@@ -24,6 +24,8 @@ public class OAuthClients implements RegisteredClientRepository {
   private final JdbcTemplate jdbc;
   private final TransactionTemplate transactions;
   private final OAuthServerProperties policy;
+  @org.springframework.beans.factory.annotation.Value("${taska.oauth.tenant-grants:false}")
+  private boolean boundGrants;
   private final CimdDocumentFetcher fetcher;
   private final JsonMapper mapper = JsonMapper.builder().build();
 
@@ -166,6 +168,7 @@ public class OAuthClients implements RegisteredClientRepository {
                     .build())
             .scope("read")
             .scope("write");
+    if (boundGrants) builder.scope("accounts:manage");
     grants.forEach(grant -> builder.authorizationGrantType(new AuthorizationGrantType(grant)));
     if (grants.contains("refresh_token")) builder.scope("offline_access");
     var client = builder.build();

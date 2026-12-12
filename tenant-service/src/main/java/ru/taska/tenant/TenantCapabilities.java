@@ -62,7 +62,7 @@ public final class TenantCapabilities {
 
   private Mono<Access> access(VerifiedTenantContext actor) {
     var c = RpcContextBridge.details(actor).getContext();
-    boolean administrative = AdministrativeAccess.selectedWeb(c);
+    boolean administrative = AdministrativeAccess.selectedTarget(c);
     if (actor.actorId() == null || actor.tenantId() == null || (!administrative && !c.hasMembershipGeneration()))
       return Mono.error(denied());
     return transactions
@@ -243,7 +243,7 @@ public final class TenantCapabilities {
                                                                   var claims =
                                                                       RpcContextBridge.details(
                                                                           context);
-                                                                  if (AdministrativeAccess.selectedWeb(claims.getContext())) {
+                                                                  if (AdministrativeAccess.selectedTarget(claims.getContext())) {
                                                                     integrity.put(Action.MEMBERSHIP_LEAVE, Set.of(ErrorCode.ERROR_CODE_SCOPE_DENIED));
                                                                     integrity.put(Action.PAT_CREATE, Set.of(ErrorCode.ERROR_CODE_SCOPE_DENIED));
                                                                   }
@@ -282,7 +282,7 @@ public final class TenantCapabilities {
                                                                       access
                                                                           .membership()
                                                                           .getIsOwner(),
-                                                                      null,
+                                                                      actor.hasAdministrativeGrant() ? actor.getAdministrativeGrant() : null,
                                                                       inputs
                                                                           .entitlement()
                                                                           .view()

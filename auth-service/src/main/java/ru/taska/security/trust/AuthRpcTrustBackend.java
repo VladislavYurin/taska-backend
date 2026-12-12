@@ -19,6 +19,8 @@ import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.RpcActorFacts;
 import ru.taska.security.session.WebSessionStore;
 import ru.taska.security.tenant.AdminQueryAccess;
+import ru.taska.security.tenant.AdminIntegrationAccess;
+import ru.taska.security.oauth.AdminGrantAuthority;
 import ru.taska.security.tenant.AdminAuditAccess;
 import ru.taska.security.tenant.ManagedRpcTrust;
 import ru.taska.security.tenant.RpcContextSecurity;
@@ -32,6 +34,8 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
   private final WebSessionStore.MembershipAuthority memberships;
   private final ManagedRpcTrust trust;
   private final Clock clock;
+  @org.springframework.beans.factory.annotation.Autowired(required=false)
+  private AdminGrantAuthority admins;
 
   public AuthRpcTrustBackend(
       DatabaseClient db,
@@ -74,6 +78,9 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
               if (c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_SERVICE)
                 return Mono.just(true);
               if (!c.hasActorUserId() || !c.hasCredentialId()) return Mono.just(false);
+              if (AdminIntegrationAccess.integration(c))
+                return admins != null && integrationAction(request,rpc,policy)
+                    ? admins.authorize(request,rpc) : Mono.just(false);
               UUID user = id(c.getActorUserId());
               long generation = Long.parseLong(c.getActorGeneration());
               UUID credential = id(c.getCredentialId());
@@ -223,6 +230,40 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
       RequestContext request, String rpc, RpcContextSecurity.Policy policy) {
     var c = request.getContext();
     if (!ru.taska.security.tenant.AdministrativeAccess.selectedWeb(c)) return false;
+    return validTenantTarget(request,rpc,policy);
+  }
+
+  static boolean integrationAction(RequestContext request, String rpc, RpcContextSecurity.Policy policy) {
+    var c=request.getContext();
+    if (!AdminIntegrationAccess.integration(c)) return false;
+    boolean modify=c.getAdministrativeLevel()==AdminGrant.LevelValue.LEVEL_MODIFY;
+    if ("gatewayRequest".equals(rpc))
+      return "gatewayRequest".equals(c.getAction()) && "api-gateway".equals(c.getAudienceService())
+          && "api-gateway".equals(c.getIssuerService())
+          && (policy.mutation() ? modify && c.getScopesList().contains("write") : c.getScopesList().contains("read"));
+    if (AdminAuditAccess.registered(rpc)) return AdminAuditAccess.permits(c,rpc,policy.mutation());
+    if (AdminQueryAccess.registered(rpc,c.getAction())) return !policy.mutation() && AdminQueryAccess.permits(c);
+    if (!c.hasTenantId()) {
+      if (!AdminIntegrationAccess.accounts(c) || !"api-gateway".equals(c.getIssuerService())
+          || !"auth-service".equals(c.getAudienceService()) || !c.getScopesList().equals(java.util.List.of("accounts:manage")))
+        return false;
+      return switch (rpc) {
+        case "ru.taska.b2b.v1.AdminUserManagementService/GetGlobalAccount" ->
+          "getGlobalAccount".equals(c.getAction()) && !policy.mutation();
+        case "ru.taska.b2b.v1.AdminUserManagementService/ChangeGlobalAccount" ->
+          "changeGlobalAccount".equals(c.getAction()) && policy.mutation();
+        case "ru.taska.b2b.v1.AdminUserManagementService/AdminDeleteAccount" ->
+          "adminDeleteAccount".equals(c.getAction()) && policy.mutation();
+        default -> false;
+      };
+    }
+    boolean write=policy.mutation() || ru.taska.security.tenant.AdministrativeAccess.nativeWrite(rpc);
+    return AdminIntegrationAccess.tenant(c) && (!write || modify)
+        && c.getScopesList().contains(write?"write":"read") && validTenantTarget(request,rpc,policy);
+  }
+
+  private static boolean validTenantTarget(RequestContext request,String rpc,RpcContextSecurity.Policy policy) {
+    var c=request.getContext();
     var target = id(c.getTenantId()).toString();
     var scope = c.getAdministrativeScope();
     if (scope.getKind() != AdminScope.KindValue.KIND_TENANT_SET
@@ -282,6 +323,8 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
               var c = request.getContext();
               if (!ok || c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_SERVICE)
                 return Mono.error(io.grpc.Status.UNAUTHENTICATED.asRuntimeException());
+              if (AdminIntegrationAccess.integration(c))
+                return admins.verify(c).switchIfEmpty(Mono.error(io.grpc.Status.UNAUTHENTICATED.asRuntimeException()));
               String sql;
               boolean pat = c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_USER_PAT;
               boolean tenant = c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_TENANT;

@@ -18,6 +18,11 @@ public final class AdministrativeAccess {
           "TENANT_STORAGE_ADMISSION",
           "TENANT");
 
+  /** For verified tenant operations only. Never substitutes for an MFA-required web session. */
+  public static boolean selectedTarget(TrustedTenantContext c) {
+    return selectedWeb(c) || AdminIntegrationAccess.tenant(c);
+  }
+
   public static boolean selectedWeb(TrustedTenantContext c) {
     var kind = c.getCredentialKind();
     if ((kind != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL

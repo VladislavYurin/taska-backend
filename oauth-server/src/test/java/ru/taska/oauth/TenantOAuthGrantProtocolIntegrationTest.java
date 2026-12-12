@@ -481,6 +481,41 @@ class TenantOAuthGrantProtocolIntegrationTest {
         .isTrue();
   }
 
+  @Test
+  void administrativeConsentExchangeRefreshAndLossOfAuthority() throws Exception {
+    var pending = pending("read write accounts:manage offline_access");
+    String grant = UUID.randomUUID().toString();
+    var live = binding(grant, "", "read","write","accounts:manage").toBuilder()
+        .setAdministrative(true).build();
+    when(identity.inspectTenantGrant(grant, ACTOR, CLIENT, pending.state)).thenReturn(live);
+    when(identity.claimTenantGrant(grant, ACTOR, CLIENT, pending.state)).thenReturn(live);
+    when(identity.validateTenantGrant(grant, ACTOR, CLIENT, 1)).thenReturn(live);
+    var issued = token(code(allow(pending,grant,"read","write","accounts:manage","offline_access")),200);
+    var refreshed=refresh(issued.path("refresh_token").asText(),200);
+    for (var response : List.of(issued,refreshed)) {
+      var access=introspect(response.path("access_token").asText());
+      if(response==refreshed){
+        assertThat(access.path("admin_grant").asBoolean()).isTrue();
+        assertThat(access.has("tenant_id")).isFalse();
+        assertThat(access.path("integration_grant_id").asText()).isEqualTo(grant);
+        assertThat(access.path("grant_version").asText()).isEqualTo("1");
+        assertThat(access.path("scope").asText()).contains("accounts:manage");
+      } else assertThat(access.path("active").asBoolean()).isFalse();
+    }
+    when(identity.validateTenantGrant(grant,ACTOR,CLIENT,1))
+        .thenReturn(live.toBuilder().clearScopes().addScopes("read").build());
+    refresh(refreshed.path("refresh_token").asText(),400);
+    assertThat(introspect(refreshed.path("access_token").asText()).path("active").asBoolean()).isFalse();
+  }
+
+  @Test void ordinaryApprovalCannotAuthorizeGlobalAccounts() throws Exception {
+    var pending = pending("read write accounts:manage offline_access");
+    String grant = approved(pending,A,"read","write");
+    assertThat(allow(pending,grant,"read","write","accounts:manage").getStatus()).isBetween(400,499);
+    verify(identity,never()).claimTenantGrant(anyString(),anyString(),anyString(),anyString());
+    assertNoCode();
+  }
+
   private void assertNoCode() {
     assertThat(
             jdbc.queryForObject(
