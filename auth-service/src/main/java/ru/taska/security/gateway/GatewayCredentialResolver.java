@@ -58,6 +58,8 @@ public final class GatewayCredentialResolver {
           "listInvoices",
           "createInvoice",
           "getInvoice",
+          "getCheckout",
+          "createCheckout",
           "getBillingProfile",
           "putBillingProfile",
           "listDisputes",
@@ -387,6 +389,12 @@ public final class GatewayCredentialResolver {
                                             .build(),
                                         null));
                       });
+            })
+        .map(
+            resolved -> {
+              if (AdministrativeAccess.rejectsCheckoutTarget(targetAction, resolved.getBinding()))
+                throw scopeDenied();
+              return resolved;
             })
         .onErrorMap(
             e -> e instanceof IllegalArgumentException || e instanceof io.jsonwebtoken.JwtException,

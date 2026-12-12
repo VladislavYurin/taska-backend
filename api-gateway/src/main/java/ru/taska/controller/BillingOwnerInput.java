@@ -4,6 +4,7 @@ import static ru.taska.controller.TenantRestInput.*;
 
 import ru.taska.api.b2b.v1.AutopayConsentRequest;
 import ru.taska.api.b2b.v1.ChangePlanRequest;
+import ru.taska.api.b2b.v1.CheckoutRequest;
 import ru.taska.api.b2b.v1.CreateInvoiceRequest;
 import tools.jackson.databind.JsonNode;
 
@@ -23,6 +24,15 @@ final class BillingOwnerInput {
     } catch (IllegalArgumentException unknown) {
       throw invalid(field);
     }
+  }
+
+  static CheckoutRequest checkout(JsonNode json) {
+    if (!confirmed(json)) throw invalid("confirmed");
+    return CheckoutRequest.newBuilder()
+        .setReturnTarget(
+            value(json, "returnTarget", "RETURN_TARGET_", CheckoutRequest.ReturnTargetValue.class))
+        .setConfirmed(true)
+        .build();
   }
 
   static ChangePlanRequest plan(JsonNode json) {

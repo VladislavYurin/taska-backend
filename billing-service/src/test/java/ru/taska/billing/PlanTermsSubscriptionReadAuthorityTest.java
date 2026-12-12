@@ -77,6 +77,8 @@ class PlanTermsSubscriptionReadAuthorityTest {
             "setAutopayConsent",
             "getBillingProfile",
             "putBillingProfile",
+            "createCheckout",
+            "getCheckout",
             "getInvoice",
             "listInvoices",
             "createInvoice")) {

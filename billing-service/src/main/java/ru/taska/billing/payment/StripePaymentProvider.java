@@ -111,6 +111,33 @@ public final class StripePaymentProvider implements PaymentProvider {
   }
 
   @Override
+  public String hostedDomain() { return "checkout.stripe.com"; }
+
+  @Override
+  public Mono<HostedSession> hostedSession(Merchant merchant, String providerPaymentId) {
+    requireTest(merchant);
+    PaymentProvider.require(providerPaymentId, "providerPaymentId");
+    return request(HttpMethod.GET, "/v1/checkout/sessions/" + encode(providerPaymentId), null, Map.of())
+        // Keep transport and parsing failures inside the provider boundary. Never expose a raw response.
+        .onErrorMap(error -> !(error instanceof ProviderException),
+            error -> new ProviderException(ProviderException.Reason.UNKNOWN_OUTCOME))
+        .filter(body -> "open".equals(body.path("status").asText()) && state(body) == State.PENDING)
+        .filter(body -> merchant.accountId().equals(body.path("metadata").path("merchant_account").asText()))
+        .filter(body -> body.path("amount_total").isIntegralNumber() && usableLink(body))
+        .map(body -> new HostedSession(payment(body, null), text(body, "url"),
+            Instant.ofEpochSecond(body.path("expires_at").longValue())));
+  }
+
+  private boolean usableLink(JsonNode body) {
+    var url = body.path("url");
+    var expires = body.path("expires_at");
+    return url.isString() && !url.asText().isBlank()
+        && expires.isIntegralNumber() && expires.canConvertToLong()
+        && expires.longValue() > clock.instant().getEpochSecond()
+        && expires.longValue() <= Instant.MAX.getEpochSecond();
+  }
+
+  @Override
   public Mono<Payment> fetchPayment(Merchant merchant, String providerPaymentId) {
     requireTest(merchant);
     PaymentProvider.require(providerPaymentId, "providerPaymentId");

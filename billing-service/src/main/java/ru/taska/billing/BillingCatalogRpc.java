@@ -20,6 +20,7 @@ import ru.taska.security.tenant.RpcContextBridge;
 @Service
 public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingServiceImplBase {
   private final BillingCatalog catalog;
+  private final HostedCheckouts hosted;
 
   private final SubscriptionStore subscriptions;
   private final InvoiceStore invoices;
@@ -57,7 +58,6 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
     this(catalog, subscriptions, invoices, changes, autopay, null, null, null);
   }
 
-  @org.springframework.beans.factory.annotation.Autowired
   public BillingCatalogRpc(
       BillingCatalog catalog,
       SubscriptionStore subscriptions,
@@ -66,6 +66,21 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
       AutopayStore autopay,
       BillingProfiles profiles,
       SubscriptionRefunds refunds, PaymentDisputes disputes) {
+    this(catalog, subscriptions, invoices, changes, autopay, profiles, refunds, disputes, null);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public BillingCatalogRpc(
+      BillingCatalog catalog,
+      SubscriptionStore subscriptions,
+      InvoiceStore invoices,
+      SubscriptionPlanChanges changes,
+      AutopayStore autopay,
+      BillingProfiles profiles,
+      SubscriptionRefunds refunds,
+      PaymentDisputes disputes,
+      HostedCheckouts hosted) {
+    this.hosted = hosted;
     this.disputes = disputes;
     this.refunds = refunds;
     this.profiles = profiles;
@@ -191,6 +206,18 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
   public Mono<ru.taska.api.b2b.v1.Invoice> createInvoice(
       Mono<ru.taska.api.b2b.v1.CreateInvoiceRpcRequest> request) {
     return inbound(request.flatMap(invoices::create));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.Checkout> createCheckout(
+      Mono<ru.taska.api.b2b.v1.CreateCheckoutRpcRequest> request) {
+    return inbound(request.flatMap(hosted::create));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.Checkout> getCheckout(
+      Mono<ru.taska.api.b2b.v1.GetCheckoutRpcRequest> request) {
+    return inbound(request.flatMap(hosted::get));
   }
 
   @Override

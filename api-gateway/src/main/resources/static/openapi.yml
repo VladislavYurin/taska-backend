@@ -9558,6 +9558,67 @@ paths:
         '429': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
 
+  /api/v1/tenants/{tenantId}/billing/invoices/{invoiceId}/checkout:
+    post:
+      operationId: createCheckout
+      summary: Создать попытку оплаты существующего счёта
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: session
+      description: >-
+        Только текущий владелец. URL перехода не подтверждает оплату. Состояние UNKNOWN требует сверки исходной попытки.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: invoiceId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CheckoutRequestDto'}
+      responses:
+        '201':
+          description: Результат операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CheckoutDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '413': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
+  /api/v1/tenants/{tenantId}/billing/checkout/{checkoutId}:
+    get:
+      operationId: getCheckout
+      summary: Состояние попытки оплаты
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: session
+      description: >-
+        Только текущий владелец. URL перехода не подтверждает оплату. Состояние UNKNOWN требует сверки исходной попытки.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: checkoutId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CheckoutDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
   "/api/v1/tenants/{tenantId}/billing/profile":
     get:
       operationId: getBillingProfile
@@ -12144,6 +12205,53 @@ components:
       - paymentMethodId
       - consentedAt
       - requestId
+    CheckoutRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        returnTarget:
+          type: string
+          enum:
+          - BILLING
+          - CREATION
+        confirmed:
+          type: boolean
+          enum:
+          - true
+      required:
+      - returnTarget
+      - confirmed
+    CheckoutDto:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoiceId:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum:
+          - CREATED
+          - PENDING
+          - UNKNOWN
+          - SUCCEEDED
+          - FAILED
+          - EXPIRED
+        redirectUrl:
+          type: string
+          format: uri
+          maxLength: 2048
+        expiresAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - invoiceId
+      - state
+      description: Ссылка оплаты секретна и доступна только владельцу. Оплаченный доступ определяется подтверждённым расчётом.
     BillingAddressDto:
       type: object
       additionalProperties: false

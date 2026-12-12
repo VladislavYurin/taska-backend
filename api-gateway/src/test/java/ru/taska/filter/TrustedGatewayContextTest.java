@@ -107,6 +107,54 @@ class TrustedGatewayContextTest {
   }
 
   @Test
+  void checkoutBindsTheExactTenantAndActionBeforeDispatch() {
+    String base = "/api/v1/tenants/" + tenant + "/billing/";
+    String get = base + "checkout/" + UUID.randomUUID();
+    String post = base + "invoices/" + UUID.randomUUID() + "/checkout";
+    var original = fixture.reply;
+    var read = original.getBinding().toBuilder().clearScopes().addScopes("read").build();
+    var writes = new ArrayList<String>();
+    var executor = new GatewayRequestExecutor(new RequestIdProvider(), factory);
+    java.util.function.BiFunction<String, String, Mono<String>> dispatch =
+        (method, path) -> executor.execute(
+            MockServerWebExchange.from(
+                MockServerHttpRequest.method(org.springframework.http.HttpMethod.valueOf(method), path)
+                    .header("Authorization", "Bearer credential-fixture")),
+            EndpointSecurity.PROTECTED,
+            c -> VerifiedTenantContext.current().map(bound -> {
+              assertEquals(actor, bound.actorId());
+              assertEquals(tenant, bound.tenantId());
+              writes.add(method);
+              return method;
+            }));
+    fixture.reply = original.toBuilder().setBinding(read).build();
+    for (String method : List.of("GET", "HEAD")) {
+      assertEquals(method, dispatch.apply(method, get).block());
+    }
+    assertRejectedBeforeDispatch(dispatch.apply("POST", post), "read only");
+    fixture.reply = original;
+    assertEquals("POST", dispatch.apply("POST", post).block());
+    var targets = org.mockito.ArgumentCaptor.forClass(ResolveGatewayCredentialRequest.class);
+    verify(stub, times(4)).resolveGatewayCredential(targets.capture());
+    assertEquals(List.of("getCheckout", "getCheckout", "createCheckout", "createCheckout"),
+        targets.getAllValues().stream().map(ResolveGatewayCredentialRequest::getTargetAction).toList());
+    targets.getAllValues().forEach(q -> assertEquals(tenant, q.getTargetTenantId()));
+    assertRejectedBeforeDispatch(dispatch.apply("GET", get.replace(tenant, UUID.randomUUID().toString())),
+        "foreign company");
+    var selected = original.getBinding().toBuilder().clearMembershipGeneration()
+        .setCredentialId(original.getBinding().getSessionId())
+        .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_TENANT_SET)
+            .addTenantIds(tenant))
+        .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY).build();
+    assertTrue(AdministrativeAccess.selectedWeb(selected));
+    fixture.reply = original.toBuilder().setBinding(selected).build();
+    fixture.role = GlobalRole.GLOBAL_ADMIN;
+    assertRejectedBeforeDispatch(dispatch.apply("GET", get), "administrative read");
+    assertRejectedBeforeDispatch(dispatch.apply("POST", post), "administrative write");
+    assertEquals(List.of("GET", "HEAD", "POST"), writes);
+  }
+
+  @Test
   void authenticatedBindingEntersReactiveRequestAndDoesNotLeak() {
     var id = UUID.randomUUID().toString();
     var ex = exchange("/api/v1/projects", tenant);

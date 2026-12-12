@@ -149,6 +149,16 @@ public final class FakePaymentProvider implements PaymentProvider {
     }
 
     @Override
+    public String hostedDomain() { return "fake.invalid"; }
+
+    @Override
+    public Mono<HostedSession> hostedSession(Merchant merchant, String providerPaymentId) {
+        return fetchPayment(merchant, providerPaymentId)
+                .filter(p -> p.state() == State.PENDING)
+                .map(p -> new HostedSession(p, "https://fake.invalid/checkout/" + p.providerPaymentId(), null));
+    }
+
+    @Override
     public Mono<Payment> fetchPayment(Merchant merchant, String providerPaymentId) {
         return Mono.fromSupplier(
                 () -> {

@@ -32,6 +32,28 @@ class AdministrativeAccessTest {
   }
 
   @Test
+  void checkoutReadAndWriteAreNeverAdministrativeResources() {
+    var member = TrustedTenantContext.newBuilder()
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+        .setSessionId(UUID.randomUUID().toString()).setMembershipGeneration("2").build();
+    for (var action : java.util.List.of("getCheckout", "createCheckout")) {
+      boolean write = "createCheckout".equals(action);
+      assertEquals(!write, AdministrativeAccess.readOnlyTarget(action));
+      assertFalse(AdministrativeAccess.nativeResource("ru.taska.b2b.v1.BillingService/"
+          + (write ? "CreateCheckout" : "GetCheckout"), action, write));
+      assertFalse(AdministrativeAccess.rejectsCheckoutTarget(action, member));
+      for (var kind : CredentialKind.values()) {
+        if (kind == CredentialKind.UNRECOGNIZED
+            || kind == CredentialKind.CREDENTIAL_KIND_WEB_TENANT) continue;
+        assertTrue(AdministrativeAccess.rejectsCheckoutTarget(
+            action, member.toBuilder().setCredentialKind(kind).build()), kind.name());
+      }
+      assertTrue(AdministrativeAccess.rejectsCheckoutTarget(action,
+          member.toBuilder().setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY).build()));
+    }
+  }
+
+  @Test
   void selectedScopeMustMatchTheOnlyTenantAndCannotMixMembershipOrGrant() {
     String tenant = UUID.randomUUID().toString(), session = UUID.randomUUID().toString();
     var claims = TrustedTenantContext.newBuilder().setActorUserId(UUID.randomUUID().toString())
