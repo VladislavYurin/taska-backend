@@ -29,9 +29,11 @@ class BillingProfileLocal(CapabilitiesLocal):
 
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
+        self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest',
+                  ['WEB_GLOBAL'], ['read', 'write'])
         for verb, scopes in (('Get', ['read']), ('Put', ['read', 'write'])):
             self.edge('api-gateway', 'billing-service', 'ru.taska.b2b.v1.BillingService/' + verb + 'BillingProfile',
-                      verb.lower() + 'BillingProfile', ['WEB_TENANT'], scopes)
+                      verb.lower() + 'BillingProfile', ['WEB_TENANT', 'WEB_GLOBAL'], scopes)
         self.edge('billing-service', 'tenant-service', 'ru.taska.b2b.v1.TenantMembershipService/BatchValidateMemberships',
                   'batchValidateMemberships', ['SERVICE'], ['memberships:read'], 'membership')
         self.edge('billing-service', 'tenant-service',
@@ -97,7 +99,16 @@ class BillingProfileLocal(CapabilitiesLocal):
         e.require(self.uncached(owner.expect('GET', path, 200)) == second and second['version'] == '2',
                   'Replay reverted buyer')
         admin.expect('GET', path, 403)
-        return {'billingProfileOwnerBoundary': 'PASS', 'billingProfileMerchantPolicy': 'PASS',
+        platform = self.user('profile-global@harness.invalid', 'GLOBAL_ADMIN')
+        self.web_client(platform).expect('GET', path, 403)
+        scoped = self.web_client(platform, assurance='ADMIN_EMAIL_MFA')
+        e.require(self.uncached(scoped.expect('GET', path, 200)) == second, 'Admin read mismatch')
+        third = self.uncached(scoped.expect('PUT', path, 200, payload, self.headers('2')))
+        e.require(third['version'] == '3' and self.uncached(owner.expect('GET', path, 200)) == third,
+                  'Admin update invisible to owner')
+        self.profile_fixture = tenant, owner, admin, scoped
+        return {'billingProfileScopedAdmin': 'PASS',
+                'billingProfileOwnerBoundary': 'PASS', 'billingProfileMerchantPolicy': 'PASS',
                 'billingProfileVersionAndReplay': 'PASS'}
 
 

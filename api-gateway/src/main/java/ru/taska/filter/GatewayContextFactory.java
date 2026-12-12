@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import ru.taska.security.tenant.AdministrativeAccess;
 import ru.taska.domain.EndpointSecurity;
 import ru.taska.domain.GatewayContext;
 import ru.taska.domain.GatewayTokenKind;
@@ -128,6 +129,14 @@ public class GatewayContextFactory {
   }
 
   private static TenantTarget tenantTarget(String path, String method) {
+    if ("GET".equals(method) || "HEAD".equals(method) || "PUT".equals(method)) {
+      var profile =
+          java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/billing/profile$").matcher(path);
+      if (profile.matches())
+        return new TenantTarget(
+            canonicalTenantId(profile.group(1)),
+            "PUT".equals(method) ? "putBillingProfile" : "getBillingProfile");
+    }
     if ("POST".equals(method)) {
       var resend =
           java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/invitations/[^/]+/resend$")
@@ -251,8 +260,7 @@ public class GatewayContextFactory {
                         && !binding
                             .getScopesList()
                             .contains(
-                                java.util.Set.of("getTenant", "getProjectDeletion")
-                                        .contains(target.action())
+                                AdministrativeAccess.readOnlyTarget(target.action())
                                     ? "read"
                                     : "write")) return Mono.error(denied("SCOPE_DENIED"));
                     var suppliedTenants =

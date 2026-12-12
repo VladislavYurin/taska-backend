@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
+import ru.taska.security.tenant.AdministrativeAccess;
 import ru.taska.api.b2b.v1.AdminGrant;
 import ru.taska.api.b2b.v1.AdminScope;
 import ru.taska.api.b2b.v1.CredentialKind;
@@ -40,6 +41,8 @@ public final class GatewayCredentialResolver {
   private static final Set<String> TENANT_TARGET_ACTIONS =
       Set.of(
           "getTenant",
+          "getBillingProfile",
+          "putBillingProfile",
           "renameTenant",
           "transferTenantOwnership",
           "deleteProject",
@@ -268,11 +271,11 @@ public final class GatewayCredentialResolver {
                                   .addTenantIds(target.toString())
                                   .build();
                           var level =
-                              !Set.of("getTenant", "getProjectDeletion").contains(targetAction)
+                              !AdministrativeAccess.readOnlyTarget(targetAction)
                                   ? AdminGrant.LevelValue.LEVEL_MODIFY
                                   : AdminGrant.LevelValue.LEVEL_READ;
                           var targetScopes =
-                              !Set.of("getTenant", "getProjectDeletion").contains(targetAction)
+                              !AdministrativeAccess.readOnlyTarget(targetAction)
                                   ? List.of("read", "write")
                                   : List.of("read");
                           return profile(
@@ -358,7 +361,7 @@ public final class GatewayCredentialResolver {
   }
 
   private static String requiredScope(String action) {
-    return Set.of("getTenant", "getProjectDeletion").contains(action) ? "read" : "write";
+    return AdministrativeAccess.readOnlyTarget(action) ? "read" : "write";
   }
 
   private record SessionFacts(Long membershipGeneration, String globalRole, String assurance, boolean administrative) {}
