@@ -8,8 +8,9 @@ import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import java.util.Set;
 import java.util.UUID;
+import mapper.GrpcErrorDetails;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
+import reactor.test.StepVerifier;
 import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.MutationOptions;
 import ru.taska.api.b2b.v1.RequestContext;
@@ -23,9 +24,12 @@ class RevokeWebSessionAuthorityTest {
   @Test
   void revokeRejectsTenantCredentialsAndMissingGlobalSessionBeforeOpeningAnyRpc() {
     var providers = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
-    ObjectProvider<RpcContextSecurity> security = spy(providers.getBeanProvider(RpcContextSecurity.class));
+    var security = mock(RpcContextSecurity.class);
+    var channels = mock(TrustedRpcChannels.class);
+    providers.registerSingleton("security", security);
+    providers.registerSingleton("channels", channels);
     var client = new TenantManagementClient(
-        security, providers.getBeanProvider(ManagedRpcTrust.class),
+        providers.getBeanProvider(RpcContextSecurity.class), providers.getBeanProvider(ManagedRpcTrust.class),
         providers.getBeanProvider(TrustedRpcChannels.class), mock(GrpcClientProperties.class),
         "tenant-service", 9099, "billing-service", 9100);
     var tenant = UUID.randomUUID().toString();
@@ -35,11 +39,14 @@ class RevokeWebSessionAuthorityTest {
         context(CREDENTIAL_KIND_WEB_TENANT, null, true),
         context(CREDENTIAL_KIND_WEB_GLOBAL, tenant, true),
         context(CREDENTIAL_KIND_WEB_GLOBAL, null, false))) {
-      var failure = assertThrows(StatusRuntimeException.class, () -> client.revokeWebSession(key, context).block());
-      assertEquals(Status.Code.PERMISSION_DENIED, failure.getStatus().getCode());
-      assertEquals("SESSION_REQUIRED", mapper.GrpcErrorDetails.decode(failure.getTrailers()).get("code"));
+      StepVerifier.create(client.revokeWebSession(key, context))
+          .expectErrorSatisfies(error -> {
+            var failure = assertInstanceOf(StatusRuntimeException.class, error);
+            assertEquals(Status.Code.PERMISSION_DENIED, failure.getStatus().getCode());
+            assertEquals("SESSION_REQUIRED", GrpcErrorDetails.decode(failure.getTrailers()).get("code"));
+          }).verify();
     }
-    verifyNoInteractions(security);
+    verifyNoInteractions(security, channels);
   }
 
   private static GatewayContext context(CredentialKind kind, String tenant, boolean session) {
