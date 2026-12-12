@@ -10,6 +10,8 @@ from tenant_deletion_e2e import TenantDeletionLocal
 class TenantCleanupLocal(TenantDeletionLocal):
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
+        # Keep the fixture's heap and CPU caps. Avoid peak JIT work across eight JVMs.
+        env['JAVA_TOOL_OPTIONS'] = env.get('JAVA_TOOL_OPTIONS', '') + ' -XX:TieredStopAtLevel=1'
         if name == 'project-service':
             props['taska.projects.deletion-interval'] = '2s'
 
