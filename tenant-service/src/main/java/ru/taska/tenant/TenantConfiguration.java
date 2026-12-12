@@ -308,7 +308,10 @@ public class TenantConfiguration {
               ru.taska.api.b2b.v1.ReactorPaymentSettlementServiceGrpc
                   .ReactorPaymentSettlementServiceStub>
           stubs,
-      ObjectProvider<RpcContextSecurity> security) {
+      ObjectProvider<RpcContextSecurity> security,
+      ObjectProvider<ru.taska.capability.ManagedDomainReads> sources) {
+    var managed = sources.getIfAvailable();
+    if (managed != null) return GrpcInitialPaymentDecisions.managed(managed);
     var stub = stubs.getIfAvailable();
     var trust = security.getIfAvailable();
     if (stub != null && trust != null)

@@ -466,7 +466,10 @@ public class BillingConfiguration {
               ru.taska.api.b2b.v1.ReactorTenantPaymentStateServiceGrpc
                   .ReactorTenantPaymentStateServiceStub>
           stubs,
-      ObjectProvider<RpcContextSecurity> security) {
+      ObjectProvider<RpcContextSecurity> security,
+      ObjectProvider<ru.taska.capability.ManagedDomainReads> sources) {
+    var managed = sources.getIfAvailable();
+    if (managed != null) return GrpcTenantPaymentState.managed(managed);
     var stub = stubs.getIfAvailable();
     var trust = security.getIfAvailable();
     if (stub != null && trust != null)
@@ -482,7 +485,10 @@ public class BillingConfiguration {
               ru.taska.api.b2b.v1.ReactorTenantCreationLifecycleServiceGrpc
                   .ReactorTenantCreationLifecycleServiceStub>
           stubs,
-      ObjectProvider<RpcContextSecurity> security) {
+      ObjectProvider<RpcContextSecurity> security,
+      ObjectProvider<ru.taska.capability.ManagedDomainReads> sources) {
+    var managed = sources.getIfAvailable();
+    if (managed != null) return GrpcInitialPaymentDelivery.managed(managed);
     var stub = stubs.getIfAvailable();
     var trust = security.getIfAvailable();
     if (stub != null && trust != null)
