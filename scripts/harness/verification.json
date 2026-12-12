@@ -452,6 +452,8 @@
           "*",
           "TrustedNotificationScopeIntegrationTest",
           "NativeDeliveryIntegrationTest",
+          "NativeNotificationEventsTest",
+          "NativeNotificationStorageIntegrationTest",
           "NotificationChannelsIntegrationTest"
         ],
         "noTestsReason": null

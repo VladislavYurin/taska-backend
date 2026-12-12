@@ -36,6 +36,8 @@ message SettlementCaseView {
  string method = 14;
  string time_precision = 15;
  optional SettlementReturnView refund = 16;
+ optional string reconciliation_target_at = 17;
+ bool reconciliation_overdue = 18;
 }
 message SettlementReturnView {
  string id = 1;

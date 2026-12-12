@@ -208,4 +208,78 @@ class WireReceiptControllerTest {
     }
     verifyNoInteractions(client);
   }
+
+  @Test
+  void unknownSourceAcceptsMissingPayerButNeedsDigestAndExplicitConsentToAssign() {
+    var path = "/api/v1/admin/billing/unmatched-wire-receipts";
+    var source = fact();
+    when(client.recordUnmatchedWireReceipt(any(), any(), any()))
+        .thenReturn(
+            Mono.just(
+                UnmatchedWireReceipt.newBuilder()
+                    .setId(source.getId())
+                    .setState(UnmatchedWireReceipt.StateValue.STATE_UNMATCHED)
+                    .setAmount(source.getAmount())
+                    .setOccurredPrecision(OccurrencePrecision.OCCURRENCE_PRECISION_EXACT)
+                    .setOccurredAt("2026-01-31T12:34:56Z")
+                    .setEvidenceReference("receipt")
+                    .setEvidenceDigest("f".repeat(64))
+                    .setBankReference("ref")
+                    .setProviderAccountId("seller")
+                    .setObservedAt("2026-02-01T10:00:00Z")
+                    .build()));
+    when(client.assignUnmatchedWireReceipt(any(), any(), any(), any()))
+        .thenReturn(Mono.just(source));
+    var body =
+        BODY.replace("\"payerRef\":\"opaque\"", "\"evidenceDigest\":\"" + "f".repeat(64) + "\"");
+    http.post()
+        .uri(path)
+        .header("Idempotency-Key", UUID.randomUUID().toString())
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(body)
+        .exchange()
+        .expectStatus()
+        .isCreated()
+        .expectHeader()
+        .valueMatches("Cache-Control", ".*no-store.*")
+        .expectBody()
+        .jsonPath("$.state")
+        .isEqualTo("UNMATCHED")
+        .jsonPath("$.payerRef")
+        .doesNotExist();
+    http.post()
+        .uri(path)
+        .header("Idempotency-Key", UUID.randomUUID().toString())
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(body.replace("f".repeat(64), "invalid"))
+        .exchange()
+        .expectStatus()
+        .isBadRequest();
+    var assign =
+        """
+        {"invoiceId":"%s","payerRef":"verified","evidenceReference":"bank","evidenceDigest":"%s","confirmed":true}
+        """
+            .formatted(UUID.randomUUID(), "a".repeat(64));
+    http.post()
+        .uri(path + "/" + source.getId() + "/assignment")
+        .header("Idempotency-Key", UUID.randomUUID().toString())
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(assign.replace("true", "false"))
+        .exchange()
+        .expectStatus()
+        .isBadRequest();
+    http.post()
+        .uri(path + "/" + source.getId() + "/assignment")
+        .header("Idempotency-Key", UUID.randomUUID().toString())
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(assign)
+        .exchange()
+        .expectStatus()
+        .isCreated()
+        .expectBody()
+        .jsonPath("$.id")
+        .isEqualTo(source.getId());
+    verify(client, times(1))
+        .assignUnmatchedWireReceipt(eq(UUID.fromString(source.getId())), any(), any(), any());
+  }
 }

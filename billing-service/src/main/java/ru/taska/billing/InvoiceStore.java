@@ -116,7 +116,7 @@ public final class InvoiceStore {
     return Base64.getEncoder().encodeToString(value.toByteArray());
   }
 
-  private static Invoice parsed(String value) {
+  static Invoice parsed(String value) {
     try {
       return Invoice.parseFrom(Base64.getDecoder().decode(value));
     } catch (com.google.protobuf.InvalidProtocolBufferException | IllegalArgumentException e) {
@@ -316,7 +316,7 @@ public final class InvoiceStore {
 
   // Merchant RPC, credential attestation and FX happen outside the write transaction.
   // Defer configuration errors to issuance: committed responses stay replayable without a seller.
-  private Mono<CommercialPolicy> prepare(UUID tenant, CreateInvoiceRequest request) {
+  Mono<CommercialPolicy> prepare(UUID tenant, CreateInvoiceRequest request) {
     return transactions
         .execute(db -> BillingProfiles.load(db, tenant))
         .map(profile -> BillingProfiles.bind(profile, request))
@@ -324,6 +324,71 @@ public final class InvoiceStore {
         .onErrorResume(
             ru.taska.exception.DomainException.class,
             error -> Mono.just((db, plan, payload, now) -> Mono.error(error)));
+  }
+
+  record Replacement(CreateInvoiceRequest payload, CommercialPolicy policy) {}
+
+  // Resolve the provisioned seller outside the settlement transaction. Rebind the current
+  // buyer under the subscription lock before issuing. An unversioned legacy invoice is
+  // the fallback only when the company has never saved a billing profile.
+  Mono<Replacement> prepareReplacement(UUID tenant, UUID invoice) {
+    return transactions
+        .execute(
+            db ->
+                db.sql(
+                        """
+                        SELECT snapshot FROM taska.invoices WHERE tenant_id=:tenant AND id=:id AND purpose='INITIAL'
+                        """)
+                    .bind("tenant", tenant)
+                    .bind("id", invoice)
+                    .map((r, m) -> parsed(r.get("snapshot", String.class)))
+                    .one()
+                    .flatMap(
+                        old ->
+                            BillingProfiles.load(db, tenant)
+                                .map(
+                                    profile -> {
+                                      var p =
+                                          CreateInvoiceRequest.newBuilder()
+                                              .setPurpose(
+                                                  CreateInvoiceRequest.PurposeValue.PURPOSE_INITIAL)
+                                              .setPaymentMethod(
+                                                  CreateInvoiceRequest.PaymentMethodValue
+                                                      .PAYMENT_METHOD_WIRE)
+                                              .setCurrency(
+                                                  CreateInvoiceRequest.CurrencyValue.CURRENCY_EUR)
+                                              .setPlanVersionId(old.getPlanVersionId());
+                                      if (!profile.hasBuyer() && "0".equals(profile.getVersion()))
+                                        p.setBuyer(old.getBuyer());
+                                      return BillingProfiles.bind(profile, p.build());
+                                    })))
+        .flatMap(
+            payload -> commercial.prepare(payload).map(policy -> new Replacement(payload, policy)));
+  }
+
+  Mono<Invoice> replaceWire(
+      DatabaseClient db,
+      UUID tenant,
+      UUID previous,
+      Instant deadline,
+      Instant now,
+      Replacement prepared) {
+    var p = prepared.payload();
+    var obligation =
+        new Obligation(
+            tenant,
+            UUID.randomUUID(),
+            uuid(p.getPlanVersionId()),
+            Invoice.PurposeValue.PURPOSE_INITIAL,
+            "wire-replacement:" + previous,
+            null,
+            null,
+            deadline,
+            previous);
+    return BillingProfiles.load(db, tenant)
+        .map(profile -> BillingProfiles.bind(profile, p))
+        .flatMap(
+            current -> issue(db, tenant, current, Mono.just(obligation), now, prepared.policy()));
   }
 
   private record Command(
@@ -395,6 +460,39 @@ public final class InvoiceStore {
             .flatMap(bound -> issue(db, tenant, bound, policy))
             .flatMap(invoice -> saveReceipt(db, command, invoice));
     return BillingProfiles.lock(db, tenant).then(replay(db, command)).switchIfEmpty(fresh);
+  }
+
+  Mono<Invoice> issueWire(
+      DatabaseClient db,
+      WireRenewals.Candidate candidate,
+      CommercialPolicy policy,
+      Instant now,
+      java.time.Duration validity) {
+    var tenant = candidate.tenant();
+    return BillingProfiles.load(db, tenant)
+        .map(profile -> BillingProfiles.bind(profile, candidate.payload()))
+        .flatMap(
+            payload -> {
+              validate(payload);
+              var assigned =
+                  new RenewalCalendar()
+                      .forPeriod(db, tenant, candidate.period(), payload, now, true);
+              CommercialPolicy issuer =
+                  (client, plan, p, time) ->
+                      policy
+                          .quote(client, plan, p, time)
+                          .map(
+                              q ->
+                                  new CommercialQuote(
+                                      q.profileVersion(),
+                                      q.seller(),
+                                      q.lines(),
+                                      q.fxQuote(),
+                                      q.wireInstructions(),
+                                      validity,
+                                      q.terms()));
+              return issue(db, tenant, payload, assigned, now, issuer);
+            });
   }
 
   /** Tenant-scoped scheduler step. It issues an invoice, never a charge or paid period. */
@@ -716,7 +814,10 @@ public final class InvoiceStore {
             .max(BigDecimal.ZERO)
             .longValueExact();
     return original.toBuilder()
-        .setState(matched>0 && "WIRE".equals(row.get("method")) && "OPEN".equals(row.get("state")) ? Invoice.StateValue.STATE_PARTIALLY_PAID : Invoice.StateValue.valueOf("STATE_" + row.get("state")))
+        .setState(
+            matched > 0 && "WIRE".equals(row.get("method")) && "OPEN".equals(row.get("state"))
+                ? Invoice.StateValue.STATE_PARTIALLY_PAID
+                : Invoice.StateValue.valueOf("STATE_" + row.get("state")))
         .setAllocated(original.getTotal().toBuilder().setAmountMinor(Long.toString(allocated)))
         .setMatchedUnallocated(
             original.getTotal().toBuilder().setAmountMinor(Long.toString(matched)))

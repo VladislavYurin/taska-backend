@@ -29,6 +29,11 @@ import ru.taska.api.b2b.v1.ListWireReceiptsRpcRequest;
 import ru.taska.api.b2b.v1.PaymentFact;
 import ru.taska.api.b2b.v1.PaymentFactPage;
 import ru.taska.api.b2b.v1.ReactorWireReceiptServiceGrpc;
+import ru.taska.api.b2b.v1.RecordUnmatchedWireReceiptRequest;
+import ru.taska.api.b2b.v1.RecordUnmatchedWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.AssignUnmatchedWireReceiptRequest;
+import ru.taska.api.b2b.v1.AssignUnmatchedWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.UnmatchedWireReceipt;
 import ru.taska.api.b2b.v1.RecordWireReceiptRequest;
 import ru.taska.api.b2b.v1.RecordWireReceiptRpcRequest;
 import ru.taska.api.b2b.v1.UnmatchedWireReceiptPage;
@@ -664,6 +669,30 @@ public class TenantManagementClient implements AutoCloseable {
           ctx -> ListUnmatchedWireReceiptsRpcRequest.newBuilder().setContext(ctx).setPage(pageRequest).build(),
           (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
              .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).listUnmatchedWireReceipts(q));
+    });
+  }
+
+  public Mono<UnmatchedWireReceipt> recordUnmatchedWireReceipt(RecordUnmatchedWireReceiptRequest payload, MutationOptions key, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "recordUnmatchedWireReceipt",
+          WireReceiptServiceGrpc.getRecordUnmatchedWireReceiptMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, true,
+          ctx -> RecordUnmatchedWireReceiptRpcRequest.newBuilder().setContext(ctx).setPayload(payload).setMutation(key).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).recordUnmatchedWireReceipt(q));
+    });
+  }
+
+  public Mono<PaymentFact> assignUnmatchedWireReceipt(UUID receipt, AssignUnmatchedWireReceiptRequest payload, MutationOptions key, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "assignUnmatchedWireReceipt",
+          WireReceiptServiceGrpc.getAssignUnmatchedWireReceiptMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, true,
+          ctx -> AssignUnmatchedWireReceiptRpcRequest.newBuilder().setContext(ctx).setReceiptId(receipt.toString()).setPayload(payload).setMutation(key).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).assignUnmatchedWireReceipt(q));
     });
   }
 

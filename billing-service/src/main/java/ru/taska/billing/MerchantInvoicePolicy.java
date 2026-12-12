@@ -18,12 +18,33 @@ import ru.taska.exception.DomainStatus;
 final class MerchantInvoicePolicy implements CommercialPolicy {
   private final CommercialReadiness commercial;
 
-  MerchantInvoicePolicy(CommercialReadiness commercial) {
+  private final WirePolicy wire;
+
+  MerchantInvoicePolicy(CommercialReadiness commercial, WirePolicy wire) {
+    this.wire = wire;
     this.commercial = commercial;
   }
 
   @Override
   public Mono<CommercialPolicy> prepare(CreateInvoiceRequest request) {
+    if (request.getPaymentMethod() != CreateInvoiceRequest.PaymentMethodValue.PAYMENT_METHOD_WIRE)
+      return prepareMerchant(request);
+    return wire.current()
+        .flatMap(
+            settings ->
+                prepareMerchant(request)
+                    .map(
+                        quoted ->
+                            (db, plan, payload, now) ->
+                                settings.live(now)
+                                    ? quoted.quote(db, plan, payload, now)
+                                    : Mono.error(
+                                        fail(
+                                            DomainStatus.FAILED_PRECONDITION,
+                                            "PAYMENT_METHOD_DISABLED"))));
+  }
+
+  private Mono<CommercialPolicy> prepareMerchant(CreateInvoiceRequest request) {
     var buyer = request.getBuyer();
     var selection =
         new CommercialReadiness.Selection(

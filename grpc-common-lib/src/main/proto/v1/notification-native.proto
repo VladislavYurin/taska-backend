@@ -45,7 +45,7 @@ message CreateOwnerNoticeRequest {
     PURPOSE_PAYMENT_STATUS = 3;
   }
   PurposeValue purpose = 4;
-  // Billing terms use a stable current-owner command. owner_user_id must be empty.
+  // Billing terms and bank renewals support a stable current-owner command. owner_user_id must be empty.
   bool resolve_current_owner = 5;
 }
 service NotificationIngressService {

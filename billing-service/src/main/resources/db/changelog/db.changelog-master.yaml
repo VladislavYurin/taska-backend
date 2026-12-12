@@ -709,6 +709,65 @@
     },
     {
       "changeSet": {
+        "id": "billing-unmatched-wire-0020",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0020-unmatched-wire.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','wire_replacements',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','wire_return_decisions',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.audit_service','billing',true),set_config('taska.audit_schema','taska',true),set_config('taska.audit_table','wire_replacements',true),set_config('taska.audit_column','tenant_id',true),set_config('taska.audit_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/audit.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.audit_service','billing',true),set_config('taska.audit_schema','taska',true),set_config('taska.audit_table','wire_return_decisions',true),set_config('taska.audit_column','tenant_id',true),set_config('taska.audit_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/audit.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
         "id": "billing-excess-returns-0021",
         "author": "taska",
         "changes": [
@@ -716,6 +775,65 @@
             "sqlFile": {
               "path": "0021-excess-return.sql",
               "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-wire-renewals-0023",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0023-wire-renewals.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','wire_renewal_notices',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','wire_renewal_receipts',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.audit_service','billing',true),set_config('taska.audit_schema','taska',true),set_config('taska.audit_table','wire_renewal_notices',true),set_config('taska.audit_column','tenant_id',true),set_config('taska.audit_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/audit.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.audit_service','billing',true),set_config('taska.audit_schema','taska',true),set_config('taska.audit_table','wire_renewal_receipts',true),set_config('taska.audit_column','tenant_id',true),set_config('taska.audit_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/audit.sql",
               "splitStatements": false
             }
           }

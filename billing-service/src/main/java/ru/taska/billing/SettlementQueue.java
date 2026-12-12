@@ -15,7 +15,9 @@ final class SettlementQueue {
 
   private static final String VIEW =
       """
-       SELECT c.*, CASE WHEN c.kind='PARTIAL' AND c.state='OPEN' AND i.payable_until<:now
+       SELECT c.*,target.target_at,
+         coalesce(target.target_at<:now AND c.state IN ('OPEN','WAITING_EVIDENCE') AND c.kind<>'PARTIAL',false) reconciliation_overdue,
+         CASE WHEN c.kind='PARTIAL' AND c.state='OPEN' AND i.payable_until<:now
           THEN 'RETURN_REQUIRED' ELSE c.state END AS effective_state,b.unallocated_remaining,p.currency,p.source_method,p.occurred_precision,
          r.id refund_id,r.state refund_state,(r.principal_minor-r.offset_minor) principal_minor,r.evidence_completed_at,r.decision_due_at,
          r.send_due_at,r.decision_at,r.submitted_at,r.confirmed_at,r.fee_bearer,r.sla_policy_version,
@@ -26,6 +28,7 @@ final class SettlementQueue {
        LEFT JOIN taska.invoices i ON i.id=c.invoice_id AND i.tenant_id=c.tenant_id
        JOIN taska.payment_facts p ON p.tenant_id=c.tenant_id AND p.id=c.payment_fact_id
        JOIN taska.financial_balances b ON b.tenant_id=c.tenant_id AND b.id=c.payment_fact_id
+       LEFT JOIN taska.wire_reconciliation_targets target ON target.id=c.payment_fact_id
        LEFT JOIN taska.refunds r ON r.tenant_id=c.tenant_id AND r.case_id=c.id
        WHERE c.tenant_id=:t
       """;
@@ -34,7 +37,10 @@ final class SettlementQueue {
       DatabaseClient db, UUID tenant, ListSettlementCasesRequest request, Instant now) {
     int limit = request.getLimit() == 0 ? 50 : request.getLimit();
     if (limit < 1 || limit > 100) throw invalid();
-    String criteria = request.getBreachesOnly() ? " WHERE breached" : " WHERE state<>'RESOLVED'";
+    String criteria =
+        request.getBreachesOnly()
+            ? " WHERE (breached OR reconciliation_overdue)"
+            : " WHERE state<>'RESOLVED'";
     boolean cursor = !request.getAfterCaseId().isEmpty();
     String paging = cursor ? " AND id>:after" : "";
     var q =
@@ -95,6 +101,10 @@ final class SettlementQueue {
             .setUnallocatedMinor(((Number) r.get("unallocated_remaining")).longValue())
             .setMethod(value(r, "source_method"))
             .setTimePrecision(value(r, "occurred_precision"));
+    if (r.get("target_at") != null)
+      result
+          .setReconciliationTargetAt(value(r, "target_at"))
+          .setReconciliationOverdue(Boolean.TRUE.equals(r.get("reconciliation_overdue")));
     if (r.get("refund_id") != null) {
       var refund =
           SettlementReturnView.newBuilder()

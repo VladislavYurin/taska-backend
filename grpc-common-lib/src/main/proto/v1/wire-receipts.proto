@@ -31,6 +31,7 @@ message PaymentFact {
   optional string payer_ref = 16;
   Money matched_unallocated = 17;
   string provider_account_id = 18;
+  optional string reconciliation_target_at = 19;
 }
 
 message PaymentFactPage {
@@ -117,6 +118,7 @@ message UnmatchedWireReceipt {
  OccurrencePrecision occurred_precision = 8; optional string occurred_at = 9;
  optional string occurred_not_before = 10; optional string occurred_before = 11;
  optional string payer_ref = 12; string observed_at = 13; optional string assigned_tenant_id = 14; optional string payment_fact_id = 15;
+ optional string reconciliation_target_at = 16;
 }
 message UnmatchedWireReceiptPage { repeated UnmatchedWireReceipt items = 1; optional string next_cursor = 2; }
 message ListUnmatchedWireReceiptsRpcRequest { RequestContext context = 1; PageRequest page = 2; }
@@ -130,7 +132,18 @@ message ReturnUnallocatedReceiptRpcRequest {
   UnallocatedReturnRequest payload = 2;
   MutationOptions mutation = 3;
 }
+message RecordUnmatchedWireReceiptRequest {
+ string bank_reference = 1; string provider_account_id = 2; Money amount = 3;
+ string evidence_reference = 4; string evidence_digest = 5; OccurrencePrecision occurred_precision = 6;
+ optional string occurred_at = 7; optional string occurred_not_before = 8; optional string occurred_before = 9;
+ optional string payer_ref = 10;
+}
+message AssignUnmatchedWireReceiptRequest { string invoice_id = 1; string payer_ref = 2; string evidence_reference = 3; string evidence_digest = 4; bool confirmed = 5; }
+message RecordUnmatchedWireReceiptRpcRequest { RequestContext context = 1; RecordUnmatchedWireReceiptRequest payload = 2; MutationOptions mutation = 3; }
+message AssignUnmatchedWireReceiptRpcRequest { RequestContext context = 1; string receipt_id = 2; AssignUnmatchedWireReceiptRequest payload = 3; MutationOptions mutation = 4; }
 service WireReceiptService {
+ rpc RecordUnmatchedWireReceipt(RecordUnmatchedWireReceiptRpcRequest) returns (UnmatchedWireReceipt);
+ rpc AssignUnmatchedWireReceipt(AssignUnmatchedWireReceiptRpcRequest) returns (PaymentFact);
   rpc ReturnUnallocatedReceipt(ReturnUnallocatedReceiptRpcRequest) returns (Refund);
  rpc ListWireReceipts(ListWireReceiptsRpcRequest) returns (PaymentFactPage);
  rpc RecordWireReceipt(RecordWireReceiptRpcRequest) returns (PaymentFact);

@@ -22,9 +22,15 @@ final class WireBook {
 
   static final String SELECT =
       """
-       SELECT e.*,encode(e.evidence_hash,'hex') digest,r.company_id,b.unallocated_minor,b.matched_minor,c.confirmed_by,c.confirmed_at
+       SELECT e.id,target.target_at,e.bank_reference,e.account_ref,e.environment,e.amount_minor,e.observed_at,
+              coalesce(e.invoice_id,a.invoice_id) invoice_id, coalesce(e.payer_ref,a.payer_ref) payer_ref,
+              e.occurred_precision,e.occurred_at,e.occurred_not_before,e.occurred_before,e.evidence_ref,
+              encode(e.evidence_hash,'hex') digest,encode(coalesce(e.statement_digest,e.evidence_hash),'hex') document_digest,
+              r.company_id,b.unallocated_minor,b.matched_minor,c.confirmed_by,c.confirmed_at
        FROM taska.wire_receipt_entries e JOIN taska.wire_balances b ON b.payment_id=e.id
-       LEFT JOIN taska.wire_invoice_routes r ON r.invoice_id=e.invoice_id
+       JOIN taska.wire_reconciliation_targets target ON target.id=e.id
+       LEFT JOIN taska.wire_assignments a ON a.payment_id=e.id
+       LEFT JOIN taska.wire_invoice_routes r ON r.invoice_id=coalesce(e.invoice_id,a.invoice_id)
        LEFT JOIN taska.wire_confirmations c ON c.payment_id=e.id
       """;
   static final HexFormat HEX = HexFormat.of();
@@ -105,11 +111,12 @@ final class WireBook {
             .setSource(PaymentFact.SourceValue.SOURCE_WIRE)
             .setSourceReference((String) row.get("bank_reference"))
             .setProviderAccountId((String) row.get("account_ref"))
-            .setPayerRef((String) row.get("payer_ref"))
             .setObservedAt(at(row, "observed_at").toString())
             .setAmount(money((Long) row.get("amount_minor")))
             .setUnallocated(money((Long) row.get("unallocated_minor")))
             .setMatchedUnallocated(money((Long) row.get("matched_minor")));
+    if (row.get("target_at") != null) b.setReconciliationTargetAt(at(row, "target_at").toString());
+    if (row.get("payer_ref") != null) b.setPayerRef((String) row.get("payer_ref"));
     if (row.get("invoice_id") != null) b.setInvoiceId(row.get("invoice_id").toString());
     if (row.get("occurred_at") != null)
       b.setOccurredPrecision(OCCURRENCE_PRECISION_EXACT)
@@ -139,11 +146,16 @@ final class WireBook {
             .setBankReference(v.getSourceReference())
             .setAmount(v.getAmount())
             .setProviderAccountId(v.getProviderAccountId())
-            .setPayerRef(v.getPayerRef())
             .setEvidenceReference((String) row.get("evidence_ref"))
-            .setEvidenceDigest((String) row.get("digest"))
+            .setEvidenceDigest((String) row.get("document_digest"))
             .setOccurredPrecision(v.getOccurredPrecision())
             .setObservedAt(v.getObservedAt());
+    if (v.hasReconciliationTargetAt()) b.setReconciliationTargetAt(v.getReconciliationTargetAt());
+    if (v.hasPayerRef()) b.setPayerRef(v.getPayerRef());
+    if (v.hasInvoiceId())
+      b.setState(UnmatchedWireReceipt.StateValue.STATE_ASSIGNED)
+          .setAssignedTenantId(row.get("company_id").toString())
+          .setPaymentFactId(v.getId());
     if (v.hasOccurredAt()) b.setOccurredAt(v.getOccurredAt());
     else b.setOccurredBefore(v.getOccurredBefore()).setOccurredNotBefore(v.getOccurredNotBefore());
     return b.build();
@@ -164,7 +176,7 @@ final class WireBook {
         db.sql(
                 SELECT
                     + " WHERE "
-                    + (unmatched ? "e.invoice_id IS NULL AND " : "")
+                    + (unmatched ? "e.invoice_id IS NULL AND a.payment_id IS NULL AND " : "")
                     + (page.hasCursor() ? "e.id>:cursor AND " : "")
                     + "true ORDER BY e.id LIMIT :n")
             .bind("n", limit + 1);
@@ -260,14 +272,32 @@ final class WireBook {
       UUID tenant,
       Environment environment,
       FinancialLedger ledger,
-      Instant now) {
+      Instant now,
+      int seconds) {
+    return record(db, q, actor, tenant, environment, ledger, now, null, seconds);
+  }
+
+  static Mono<PaymentFact> record(
+      DatabaseClient db,
+      RecordWireReceiptRequest q,
+      WireAccess.Actor actor,
+      UUID tenant,
+      Environment environment,
+      FinancialLedger ledger,
+      Instant now,
+      String documentDigest,
+      int seconds) {
     var occurrence = occurrence(q, now);
     var reference = opaque(q.getBankReference(), 200);
     var account = opaque(q.getProviderAccountId(), 200);
     var evidence = opaque(q.getEvidenceReference(), 300);
-    var payer = opaque(q.getPayerRef(), 200);
+    var payer =
+        documentDigest != null && q.getPayerRef().isEmpty() ? "" : opaque(q.getPayerRef(), 200);
     long amount = amount(q.getAmount());
-    String hash = hash(Base64.getEncoder().encodeToString(q.toByteArray()));
+    String hash =
+        hash(
+            Base64.getEncoder().encodeToString(q.toByteArray())
+                + (documentDigest == null ? "" : "|" + documentDigest));
     var previous =
         db.sql(
                 SELECT
@@ -316,9 +346,9 @@ final class WireBook {
                             db.sql(
                                     """
                                     INSERT INTO taska.wire_receipt_entries(id,bank_reference,account_ref,environment,amount_minor,payer_ref,invoice_id,
-                                     occurred_precision,occurred_at,occurred_not_before,occurred_before,evidence_ref,evidence_hash,actor_id,observed_at)
-                                    VALUES(:id,:ref,:account,:env,:amount,:payer,nullif(:invoice,'')::uuid,
-                                     :precision,nullif(:instant,'')::timestamptz,nullif(:start,'')::timestamptz,nullif(:end,'')::timestamptz,:proof,:hash,:actor,:now)
+                                     occurred_precision,occurred_at,occurred_not_before,occurred_before,evidence_ref,evidence_hash,actor_id,observed_at,statement_digest,reconciliation_seconds)
+                                    VALUES(:id,:ref,:account,:env,:amount,nullif(:payer,''),nullif(:invoice,'')::uuid,
+                                     :precision,nullif(:instant,'')::timestamptz,nullif(:start,'')::timestamptz,nullif(:end,'')::timestamptz,:proof,:hash,:actor,:now,decode(nullif(:statement,''),'hex'),:seconds)
                                     """)
                                 .bind("id", payment)
                                 .bind("ref", reference)
@@ -333,6 +363,8 @@ final class WireBook {
                                 .bind("end", q.getOccurredBefore())
                                 .bind("proof", evidence)
                                 .bind("hash", digest(hash))
+                                .bind("seconds", seconds)
+                                .bind("statement", documentDigest == null ? "" : documentDigest)
                                 .bind("actor", actor.id())
                                 .bind("now", offset(now));
                         return insert

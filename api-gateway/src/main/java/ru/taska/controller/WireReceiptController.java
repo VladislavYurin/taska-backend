@@ -76,6 +76,76 @@ public final class WireReceiptController {
     return response(e, 200, c -> client.listUnmatchedWireReceipts(page(cursor, limit), c));
   }
 
+  @PostMapping("/unmatched-wire-receipts")
+  public Mono<ResponseEntity<Object>> unknown(ServerWebExchange e) {
+    return response(
+        e,
+        201,
+        c -> {
+          var key = mutation(e, false);
+          return body(
+                  e,
+                  Set.of(
+                      "bankReference",
+                      "amount",
+                      "evidenceReference",
+                      "evidenceDigest",
+                      "occurredPrecision",
+                      "providerAccountId"),
+                  Set.of("payerRef", "occurredAt", "occurredNotBefore", "occurredBefore"))
+              .flatMap(
+                  b -> {
+                    var source = receipt(b);
+                    var q =
+                        RecordUnmatchedWireReceiptRequest.newBuilder()
+                            .setBankReference(source.getBankReference())
+                            .setAmount(source.getAmount())
+                            .setProviderAccountId(source.getProviderAccountId())
+                            .setEvidenceReference(source.getEvidenceReference())
+                            .setEvidenceDigest(digest(b))
+                            .setOccurredPrecision(source.getOccurredPrecision());
+                    if (b.has("payerRef")) q.setPayerRef(source.getPayerRef());
+                    if (source.hasOccurredAt()) q.setOccurredAt(source.getOccurredAt());
+                    else
+                      q.setOccurredBefore(source.getOccurredBefore())
+                          .setOccurredNotBefore(source.getOccurredNotBefore());
+                    return client.recordUnmatchedWireReceipt(q.build(), key, c);
+                  });
+        });
+  }
+
+  private static String digest(JsonNode b) {
+    String value = text(b, "evidenceDigest", 64);
+    if (!value.matches("[a-f0-9]{64}")) throw invalid("evidenceDigest");
+    return value;
+  }
+
+  @PostMapping("/unmatched-wire-receipts/{receiptId}/assignment")
+  public Mono<ResponseEntity<Object>> assign(@PathVariable UUID receiptId, ServerWebExchange e) {
+    return response(
+        e,
+        201,
+        c -> {
+          var key = mutation(e, false);
+          return body(
+                  e,
+                  Set.of(
+                      "invoiceId", "payerRef", "evidenceReference", "evidenceDigest", "confirmed"))
+              .flatMap(
+                  b -> {
+                    if (!confirmed(b)) throw invalid("confirmed");
+                    var q =
+                        AssignUnmatchedWireReceiptRequest.newBuilder()
+                            .setInvoiceId(uuid(text(b, "invoiceId", 36), "invoiceId").toString())
+                            .setPayerRef(text(b, "payerRef", 200))
+                            .setEvidenceReference(text(b, "evidenceReference", 200))
+                            .setEvidenceDigest(digest(b))
+                            .setConfirmed(true);
+                    return client.assignUnmatchedWireReceipt(receiptId, q.build(), key, c);
+                  });
+        });
+  }
+
   @PostMapping("/wire-receipts")
   public Mono<ResponseEntity<Object>> record(ServerWebExchange e) {
     return response(
@@ -116,7 +186,7 @@ public final class WireReceiptController {
                     .setCurrency(Money.CurrencyValue.CURRENCY_EUR)
                     .setExponent(2))
             .setEvidenceReference(text(b, "evidenceReference", 300))
-            .setPayerRef(text(b, "payerRef", 200))
+            .setPayerRef(b.has("payerRef") ? text(b, "payerRef", 200) : "")
             .setProviderAccountId(text(b, "providerAccountId", 200));
     if (b.has("invoiceId")) q.setInvoiceId(uuid(text(b, "invoiceId", 36), "invoiceId").toString());
     switch (text(b, "occurredPrecision", 8)) {

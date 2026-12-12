@@ -349,8 +349,8 @@ public class BillingConfiguration {
   @Bean
   @ConditionalOnMissingBean
   InvoiceDependencies.CommercialPolicy merchantInvoicePolicy(
-      ru.taska.billing.commercial.CommercialReadiness commercial) {
-    return new MerchantInvoicePolicy(commercial);
+      ru.taska.billing.commercial.CommercialReadiness commercial, WirePolicy wire) {
+    return new MerchantInvoicePolicy(commercial,wire);
   }
 
 
@@ -533,19 +533,27 @@ public class BillingConfiguration {
   }
 
   @Bean
-  WireReceipts wireReceipts(ExcessRefunds excess,
+  WirePolicy wirePolicy(ObjectProvider<ru.taska.capability.ManagedDomainReads> reads) {
+    return WirePolicy.managed(reads.getIfAvailable());
+  }
+
+  @Bean
+  WireReceipts wireReceipts(WirePolicy policy, ExcessRefunds excess,
       SubscriptionStore subscriptions, PaymentSettlement settlement, FinancialLedger ledger,
       PaymentSettlementDependencies.TenantAuthority tenants, ConnectionFactory factory,
       ObjectProvider<ru.taska.security.tenant.RpcControlClient> authority,
       ObjectProvider<RpcContextSecurity> guard,
       @Value("${BILLING_WIRE_ACCOUNT_REFERENCE:}") String account,
-      @Value("${BILLING_WIRE_ENVIRONMENT:}") String environment) {
+      @Value("${BILLING_WIRE_ENVIRONMENT:}") String environment,
+      InvoiceStore invoices,
+      @Value("${BILLING_WIRE_RETURN_CALENDAR:}") String calendar,
+      @Value("${BILLING_WIRE_RETURN_CALENDAR_SHA256:}") String digest) {
     return new WireReceipts(
         new WireAccess(authority.getIfAvailable(), guard.getIfAvailable()),
         ledger,subscriptions,settlement,tenants,DatabaseClient.create(factory),
         org.springframework.transaction.reactive.TransactionalOperator.create(
             new org.springframework.r2dbc.connection.R2dbcTransactionManager(factory)),
-        Clock.systemUTC(),account,environment,excess);
+        Clock.systemUTC(),account,environment,invoices,new WireReturnCalendar(calendar,digest),policy,excess);
   }
 
   @Bean
@@ -623,6 +631,14 @@ public class BillingConfiguration {
                   new RpcContextSecurity.Policy(false, true)),
               Map.entry(
                   ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getReturnUnallocatedReceiptMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getRecordUnmatchedWireReceiptMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getAssignUnmatchedWireReceiptMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(false, true)),
               Map.entry(

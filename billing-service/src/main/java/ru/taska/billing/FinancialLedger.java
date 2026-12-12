@@ -279,7 +279,23 @@ public final class FinancialLedger {
         .flatMap(row -> insertLocked(db, m));
   }
 
+  Mono<Fact> assignWire(DatabaseClient db, UUID tenant, Movement m, UUID receipt) {
+    validate(tenant, m);
+    if (m.kind() != Kind.PAYMENT || m.source().method() != Method.WIRE || receipt == null)
+      throw invalid();
+    return insertLocked(db, m, receipt)
+        .flatMap(
+            f ->
+                receipt.equals(f.id())
+                    ? Mono.just(f)
+                    : Mono.error(fail(DomainStatus.ALREADY_EXISTS, "FINANCIAL_FACT_CONFLICT")));
+  }
+
   private Mono<Fact> insertLocked(DatabaseClient db, Movement m) {
+    return insertLocked(db, m, UUID.randomUUID());
+  }
+
+  private Mono<Fact> insertLocked(DatabaseClient db, Movement m, UUID id) {
     byte[] hash = movementHash(m);
     var s = m.source();
     return db.sql("SELECT pg_advisory_xact_lock(hashtextextended(:lock,0))")
@@ -326,7 +342,6 @@ public final class FinancialLedger {
                   return previous.switchIfEmpty(
                       Mono.defer(
                           () -> {
-                            UUID id = UUID.randomUUID();
                             Mono<UUID> root =
                                 m.parentId() == null
                                     ? Mono.just(id)
