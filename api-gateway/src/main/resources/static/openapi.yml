@@ -1568,6 +1568,10 @@ paths:
     get:
       x-pat-scope: read
       summary: Получение inbox уведомлений текущего пользователя
+      description: >-
+        Недоступные записи проектов исключаются до подсчёта и пагинации.
+        При закрытом чтении содержимого остаются адресованные получателю служебные сообщения,
+        уведомления безопасности и финансовые извещения в пределах его прав.
       operationId: listNotifications
       tags:
         - notifications
@@ -6032,12 +6036,15 @@ paths:
       tags: [tenant-restrictions]
       x-pat-scope: write
       summary: pauseTenant
-      description: >
-        Versioned tenant command. Requires current owner or explicit administrative authority;
-        platform-block requires administrative authority. Independent reasons and paid coverage remain unchanged.
-        Strong quoted If-Match and canonical UUID Idempotency-Key are required. Missing version returns 428,
-        stale version 412, conflicting key 409. Authorized replay returns its saved response before new business gates.
-        Resume removes only owner pause and does not charge or extend the paid period.
+      description: >-
+        При PLATFORM_BLOCK или PAYMENT_DISPUTE новая команда владельца возвращает 403 READ_ONLY
+        с причиной ограничения. TENANT_ADMIN без владения не может управлять паузой.
+        Для административного обхода нужны проверенные полномочия на эту компанию.
+        После проверки прав повтор с исходным ключом и запросом возвращает сохранённый результат.
+        Требуются Idempotency-Key в формате UUID и сильный If-Match с версией в кавычках.
+        Без версии возвращается 428, при устаревшей версии 412, при конфликте ключа 409.
+        Команда не меняет оплаченный период и не запускает платёж.
+        Установка требует включённого флага OWNER_PAUSE и явного подтверждения.
       security:
         - bearerAuth: []
       parameters:
@@ -6074,12 +6081,15 @@ paths:
       tags: [tenant-restrictions]
       x-pat-scope: write
       summary: resumeTenant
-      description: >
-        Versioned tenant command. Requires current owner or explicit administrative authority;
-        platform-block requires administrative authority. Independent reasons and paid coverage remain unchanged.
-        Strong quoted If-Match and canonical UUID Idempotency-Key are required. Missing version returns 428,
-        stale version 412, conflicting key 409. Authorized replay returns its saved response before new business gates.
-        Resume removes only owner pause and does not charge or extend the paid period.
+      description: >-
+        При PLATFORM_BLOCK или PAYMENT_DISPUTE новая команда владельца возвращает 403 READ_ONLY
+        с причиной ограничения. TENANT_ADMIN без владения не может управлять паузой.
+        Для административного обхода нужны проверенные полномочия на эту компанию.
+        После проверки прав повтор с исходным ключом и запросом возвращает сохранённый результат.
+        Требуются Idempotency-Key в формате UUID и сильный If-Match с версией в кавычках.
+        Без версии возвращается 428, при устаревшей версии 412, при конфликте ключа 409.
+        Команда не меняет оплаченный период и не запускает платёж.
+        Снятие разрешено при выключенном флаге OWNER_PAUSE и убирает только паузу владельца.
       security:
         - bearerAuth: []
       parameters:
@@ -6320,7 +6330,9 @@ paths:
     get:
       operationId: listTenantMembers
       x-tas-536-ready-contract: >-
-        Текущее tenant membership и read: WEB_TENANT/USER_PAT/USER_OAUTH. Global admin без tenant credential этим REST не поддерживается.
+        Действующее членство с read или проверенная административная сессия выбранной компании.
+        При паузе или блокировке флаг чтения содержимого не закрывает справочник.
+        Ответ содержит данные членства и профиль без данных проектов.
       tags: [tenant-members]
       summary: Участники выбранной компании
       x-pat-scope: read

@@ -445,6 +445,32 @@ class CapabilityEvaluatorTest {
   }
 
   @Test
+  void directorySurvivesClosedContentButNotPendingPaymentOrForeignTenant() {
+    for (boolean read : List.of(false, true)) {
+      facts.flags.put(Flag.READ_WHILE_RESTRICTED, read);
+      facts.restrictions = Set.of(RESTRICTION_CODE_OWNER_PAUSE);
+      allowed(Action.TENANT_RESUME);
+      allowed(Action.MEMBERSHIP_READ);
+      for (var reason : List.of(RESTRICTION_CODE_PLATFORM_BLOCK, RESTRICTION_CODE_PAYMENT_DISPUTE)) {
+        facts.restrictions = Set.of(RESTRICTION_CODE_OWNER_PAUSE, reason);
+        allowed(Action.MEMBERSHIP_READ);
+        denied(Action.TENANT_RESUME, ERROR_CODE_READ_ONLY);
+        denied(Action.TENANT_PAUSE, ERROR_CODE_READ_ONLY);
+        if (read) allowed(NOTIFICATION_READ);
+        else denied(NOTIFICATION_READ, ERROR_CODE_READ_ONLY);
+      }
+    }
+    facts.restrictions = Set.of(RestrictionCode.RESTRICTION_CODE_PENDING_FIRST_PAYMENT);
+    denied(Action.MEMBERSHIP_READ, ERROR_CODE_READ_ONLY);
+    facts.restrictions = Set.of(RESTRICTION_CODE_OWNER_PAUSE);
+    facts.owner = false;
+    facts.tenantAdmin = false;
+    allowed(Action.MEMBERSHIP_READ);
+    target = new Target(UUID.randomUUID(), null, null, null);
+    denied(Action.MEMBERSHIP_READ, ERROR_CODE_TENANT_MISMATCH);
+  }
+
+  @Test
   void contentReadFlagDoesNotHideControlOrFinancialRecovery() {
     facts.restrictions = Set.of(RESTRICTION_CODE_OWNER_PAUSE, RESTRICTION_CODE_PLATFORM_BLOCK);
     allowed(ISSUE_READ);

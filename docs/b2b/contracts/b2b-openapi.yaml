@@ -299,6 +299,11 @@ paths:
     put:
       operationId: pauseTenant
       summary: pauseTenant
+      description: >-
+        При PLATFORM_BLOCK или PAYMENT_DISPUTE новая команда владельца возвращает 403 READ_ONLY
+        с причиной ограничения. TENANT_ADMIN без владения не может управлять паузой.
+        Для административного обхода нужны проверенные полномочия на эту компанию.
+        После проверки прав повтор с исходным ключом и запросом возвращает сохранённый результат.
       tags:
       - Tenant
       x-policy: OWNER_OR_ADMIN_WRITE
@@ -351,8 +356,13 @@ paths:
     delete:
       operationId: resumeTenant
       summary: resumeTenant
-      description: Remove only the owner's pause. This explicit command has no request body or additional confirmation code;
-        Idempotency-Key and If-Match are required. Platform blocks, disputes and missing paid coverage remain independent.
+      description: >-
+        При PLATFORM_BLOCK или PAYMENT_DISPUTE новая команда владельца возвращает 403 READ_ONLY
+        с причиной ограничения. TENANT_ADMIN без владения не может управлять паузой.
+        Для административного обхода нужны проверенные полномочия на эту компанию.
+        После проверки прав повтор с исходным ключом и запросом возвращает сохранённый результат.
+        DELETE без тела требует Idempotency-Key и If-Match. Снимает только OWNER_PAUSE, даже
+        при выключенной установке новых пауз. Не продлевает покрытие и не инициирует платёж.
       tags:
       - Tenant
       x-policy: OWNER_OR_ADMIN_WRITE
@@ -455,7 +465,9 @@ paths:
     get:
       operationId: listTenantMembers
       x-tas-536-ready-contract: >-
-        Текущее tenant membership и read: WEB_TENANT/USER_PAT/USER_OAUTH. Global admin без tenant credential этим REST не поддерживается.
+        Действующее членство с read или проверенная административная сессия выбранной компании.
+        При паузе или блокировке флаг чтения содержимого не закрывает справочник.
+        Ответ содержит данные членства и профиль без данных проектов.
       summary: listTenantMembers
       tags:
       - Tenant

@@ -163,22 +163,23 @@ public final class TenantRestrictionService {
         .flatMap(
             current -> {
               var reasons = TenantRestrictions.codes(current.get("independent_restrictions"));
-              // Approved OWNER_CONTROL policy; proposed relaxation is tracked separately in
-              // TAS-535.
-              for (var code :
+              var blocking =
                   List.of(
-                      RestrictionCode.RESTRICTION_CODE_PLATFORM_BLOCK,
-                      RestrictionCode.RESTRICTION_CODE_PAYMENT_DISPUTE))
-                if (reasons.contains(code))
-                  return Mono.error(
-                      new ru.taska.exception.DomainException(
-                          DomainStatus.PERMISSION_DENIED,
-                          "CAPABILITY_DISABLED",
-                          Map.of(
-                              "code",
-                              "CAPABILITY_DISABLED",
-                              "reason",
-                              code.name().replace("RESTRICTION_CODE_", ""))));
+                          RestrictionCode.RESTRICTION_CODE_PLATFORM_BLOCK,
+                          RestrictionCode.RESTRICTION_CODE_PAYMENT_DISPUTE)
+                      .stream()
+                      .filter(reasons::contains)
+                      .map(code -> code.name().replace("RESTRICTION_CODE_", ""))
+                      .toList();
+              if (!blocking.isEmpty())
+                return Mono.error(
+                    new ru.taska.exception.DomainException(
+                        DomainStatus.PERMISSION_DENIED,
+                        "READ_ONLY",
+                        Map.of(
+                            "code", "READ_ONLY",
+                            "reason", blocking.getFirst(),
+                            "reasons", String.join(",", blocking))));
               if (!enabled || !kind.equals("OWNER_PAUSE")) return Mono.empty();
               return db.sql(
                       "SELECT COALESCE((SELECT v.value::text FROM"
