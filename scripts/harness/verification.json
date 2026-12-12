@@ -1,5 +1,8 @@
 {
   "schemaVersion": 1,
+  "ciMavenBootstrap": {
+    "retryDelaysSeconds": [5, 15]
+  },
   "modules": [
     "common-lib",
     "grpc-common-lib",

@@ -311,7 +311,8 @@ def docs_errors(root, m):
             if wanted not in c['argv']:
                 errors.append('IT argv/report selectors differ: ' + c['id'])
     ci = (root / '.github/workflows/pr-check.yml').read_text()
-    for binding in ('python3 scripts/harness.py check --module ${{ matrix.mod.module }}',
+    for binding in ('python3 -B scripts/harness/prepare_maven.py',
+                    'python3 scripts/harness.py check --module ${{ matrix.mod.module }}',
                     'python3 scripts/harness.py check --group config',
                     'python3 scripts/harness.py check --group harness',
                     "['modules']"):
