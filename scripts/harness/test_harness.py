@@ -95,13 +95,18 @@ class HarnessTest(unittest.TestCase):
                         '<testcase name="ok"/></testsuite>')
         self.assertEqual(h.test_reports(self.root, reports, {})['status'], 'FAIL')
 
-    def test_every_it_in_audited_modules_is_in_the_build(self):
-        for module in ('admin-service', 'storage-lib', 'notification-service', 'tenant-service'):
+    def test_every_module_includes_its_concrete_integration_tests(self):
+        selected = {c['id']: c['reports']['selectors'] for c in self.manifest['checks']
+                    if c['id'].endswith('.it')}
+        for module in self.manifest['modules']:
             with self.subTest(module=module):
                 files = (h.ROOT / module / 'src/test/java').rglob('*IT.java')
-                actual = {f.stem for f in files if f.name != 'AbstractIT.java'}
-                check = next(c for c in self.manifest['checks'] if c['id'] == module + '.it')
-                self.assertCountEqual(check['reports']['selectors'], actual)
+                actual = [f.stem for f in files if f.name != 'AbstractIT.java']
+                if module == 'mcp-server':
+                    # This class needs the dedicated stack started by src/test/compose/run.py.
+                    self.assertIn('McpComposeE2EIT', actual)
+                    actual.remove('McpComposeE2EIT')
+                self.assertCountEqual(selected.get(module + '.it', []), actual)
 
     def test_report_requires_each_class_not_only_aggregate(self):
         self.report('OneIT')

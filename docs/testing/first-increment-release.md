@@ -28,20 +28,17 @@ python3 -B scripts/harness.py check --all
 python3 -B scripts/harness.py e2e --tier local --scenario E2E-01
 ```
 
-Каждую команду оценивать отдельно. У E2E-01 штатный результат частичный. Сопоставить опубликованный YAML с JSON, проверить Swagger UI и отдельные сценарии неизвестных значений перечислений. Значения кода завершения описаны в [E2E guide](../agents/e2e.md). Для классов `*IT` вне manifest выполнить явный запуск и проверить XML Surefire. Например, для повторов создания, изменения и учёта времени в задачах выполнить
+Каждую команду оценивать отдельно. У E2E-01 штатный результат частичный. Сопоставить опубликованный YAML с JSON, проверить Swagger UI и отдельные сценарии неизвестных значений перечислений. Значения кода завершения описаны в [E2E guide](../agents/e2e.md). Все самостоятельные классы `*IT` сервисов включены в матрицу. Для `McpComposeE2EIT` нужен отдельный запуск ниже. Чтобы повторить проверку создания, изменения и учёта времени в задачах, выполнить
 
 ```sh
 ./mvnw -B -ntp -pl issue-service -am test -Dtest=IdempotencyKeyIT,IssuePatchIT,WorklogIT -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-Положительную приёмку выполнять в собственных изолированных окружениях. Запуски используют временные базы, отдельные сети и тестовые учётные записи. Не совмещать сборки Maven в одной рабочей копии. Не публиковать файлы состояния запуска.
+Для положительной приёмки выполнить [17 изолированных сценариев](first-increment-suite.md) и отдельно проверить outbox проектов и MCP. Запуски используют временные базы, отдельные сети и тестовые учётные записи. Не совмещать сборки Maven в одной рабочей копии. Не публиковать файлы состояния запуска.
 
 ```sh
 python3 -B scripts/harness/project_outbox_e2e.py
-python3 -B scripts/harness/project_acl_e2e.py
-python3 -B scripts/harness/workflow_acl_e2e.py
-python3 -B scripts/harness/issue_subresources_e2e.py
-python3 -B scripts/harness/notification_delivery_e2e.py
+python3 -B scripts/harness/first_increment_suite.py
 python3 -B mcp-server/src/test/compose/run.py
 ```
 

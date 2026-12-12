@@ -43,6 +43,8 @@ python3 -B scripts/harness/first_increment_suite.py > "$REPORT_DIR/first-increme
 
 ## Отдельные проверки
 
+Полный перечень условий выпуска приведён в [плане приёмки](first-increment-release.md). Проверку транзакционного outbox проекта выполнить через `python3 -B scripts/harness/project_outbox_e2e.py`.
+
 - MCP запускайте через `python3 -B mcp-server/src/test/compose/run.py` согласно [MCP README](../../mcp-server/README.md). Внутренний модуль mcp_native_e2e.py сам сценарий не запускает.
 - [Общая матрица Java и IT](../agents/verification.md), [ручные и classic-сценарии](backend-e2e-scenarios.md), браузерные OAuth, внешние каналы и платежи проверяются отдельно. Legacy E2E-08 локально блокируется без подтверждённого контекста компании.
 - Сценарии выполняются только локально. PASS не подтверждает выкладку, работу внешних провайдеров или готовность по [критериям выпуска](../security/release-evidence.md).
