@@ -230,7 +230,7 @@ class McpComposeE2EIT {
           .path("history")
           .forEach(event -> assertThat(event.path("channel").asText()).isEqualTo("MCP"));
       assertThat(history.toString().toLowerCase(java.util.Locale.ROOT))
-          .doesNotContain("tokenid", "tokenname", "token_id", "token_name", "write fixture");
+          .doesNotContain("tokenid", "tokenname", "token_id", "token_name", "mcp write");
       step = "comment and worklog attribution";
       assertThat(comments.toString()).contains("MCP E2E comment");
       assertThat(comments.path("data").path("items").get(0).path("channel").asText())
