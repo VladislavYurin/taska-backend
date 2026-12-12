@@ -3,14 +3,25 @@ import json
 
 import e2e as e
 import trusted_rpc_e2e as t
+from capabilities_e2e import CapabilitiesLocal
 from tenant_rename_e2e import TenantRenameLocal
 
 
-class BillingProfileLocal(TenantRenameLocal):
+class BillingProfileLocal(CapabilitiesLocal):
+    user = TenantRenameLocal.user
+    web_client = TenantRenameLocal.web_client
+    headers = staticmethod(TenantRenameLocal.headers)
+    uncached = staticmethod(TenantRenameLocal.uncached)
     modules = TenantRenameLocal.modules + ('billing-service',)
     identities = t.IDENTITIES + ('billing-service',)
 
+    def edge(self, issuer, audience, rpc, action, kinds, scopes, purpose='USER', mode='BOUND'):
+        super().edge(issuer, audience, rpc, action, kinds, scopes, purpose, mode)
+        if 'SERVICE' in kinds:
+            self.snapshot['edges'][-1]['serviceIdentities'] = [issuer]
+
     def configure_service(self, name, env, props):
+        super().configure_service(name, env, props)
         for service in self.modules:
             props['taska.domain.' + service + '.port'] = '9090'
         if name == 'api-gateway':
