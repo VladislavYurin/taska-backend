@@ -65,10 +65,10 @@ final class TenantInvitations {
   private static final String ITEMS = "SELECT " + INVITATION_FIELDS + """
           , i.version, CASE WHEN i.state='PENDING' AND i.expires_at<=clock_timestamp() THEN 'EXPIRED'
                            WHEN i.state='PENDING' AND (taska.account_admission_closed(i.inviter_id)
-                             OR NOT EXISTS (
+                             OR (NOT i.administrative_inviter AND NOT EXISTS (
                                SELECT 1 FROM taska.tenant_memberships m WHERE m.tenant_id=i.tenant_id
                                  AND m.user_id=i.inviter_id AND m.status='ACTIVE' AND m.role='TENANT_ADMIN'
-                                 AND m.version=i.inviter_version)) THEN 'REVOKED'
+                                 AND m.version=i.inviter_version))) THEN 'REVOKED'
                            ELSE i.state END AS effective_state,
               (SELECT max(d.sent_at) FROM taska.invitation_private_dispatch d
                WHERE d.tenant_id=i.tenant_id AND d.invitation_id=i.id AND d.sent_at IS NOT NULL) AS last_sent_at,
@@ -83,9 +83,12 @@ final class TenantInvitations {
   private final InvitationTokens tokens;
   private final Validator validator;
   private final Clock clock;
+  private final AdministrativeInviters inviters;
 
   TenantInvitations(TenantTransactionExecutor tx, SeatQuotaStore seats, Sources sources,
-      MembershipCursor cursors, InvitationTokens tokens, Validator validator, Clock clock) {
+      MembershipCursor cursors, InvitationTokens tokens, Validator validator, Clock clock,
+      AdministrativeInviters inviters) {
+    this.inviters = inviters;
     this.tx = tx;
     this.seats = seats;
     this.sources = sources;
@@ -108,7 +111,7 @@ final class TenantInvitations {
                         .then(ensureNotMember(db, actor.tenant(), recipient))
                         .then(prepareAddress(db, actor.tenant(), draft.email()))
                         .then(PlatformFlags.lockAdmissionConfiguration(db))
-                        .then(invitationTtl(db))
+                        .then(invitationTtl(db, actor))
                         .flatMap(ttl -> insert(db, actor, key, draft, ttl, reserve));
                     return admin(db, actor, false).then(replay(db, actor, key, draft))
                         .switchIfEmpty(newInvitation);
@@ -132,13 +135,19 @@ final class TenantInvitations {
       var command = new Mutation(actor, invitation, action, key,
           TenantRegistryService.digest(action, invitation.toString(), String.valueOf(version),
               Boolean.toString(actor.administrative())), version);
-      return tx.execute(db -> seats.lock(db, actor.tenant())
+      Mono<Void> checkSender = RESEND.equals(action)
+          ? tx.execute(db -> admin(db, actor, false))
+              .then(inviters.current(actor.tenant(), invitation))
+              .flatMap(current -> current ? Mono.empty() : Mono.error(
+                  failure(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "INVITATION_REVOKED")))
+          : Mono.empty();
+      return checkSender.then(tx.execute(db -> seats.lock(db, actor.tenant())
           .then(admin(db, actor, false))
           .then(readMutation(db, command))
           .switchIfEmpty(Mono.defer(() -> current(db, command)
               .flatMap(current -> command.version() == null
                   ? rotate(db, command, current) : revoke(db, command, current.invitation()))
-              .flatMap(result -> saveMutation(db, command, result)))));
+              .flatMap(result -> saveMutation(db, command, result))))));
     });
   }
 
@@ -166,7 +175,7 @@ final class TenantInvitations {
   private Mono<Invitation> rotate(DatabaseClient db, Mutation command, Current current) {
     return admin(db, command.actor(), true)
         .then(PlatformFlags.lockAdmissionConfiguration(db))
-        .then(invitationTtl(db))
+        .then(invitationTtl(db, command.actor()))
         .then(Mono.defer(() -> {
           requirePending(current.invitation());
           Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
@@ -286,7 +295,13 @@ final class TenantInvitations {
       }
       UUID user = UUID.fromString(context.actorId());
       if (ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims)) {
-        return new Actor(tenant, user, 0, true);
+        try {
+          long generation = Long.parseLong(claims.getActorGeneration());
+          if (generation > 0) return new Actor(tenant, user, generation, true);
+        } catch (NumberFormatException ignored) {
+          // A malformed generation cannot establish invitation authority.
+        }
+        throw failure(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED", "INVITATION_ADMIN_REQUIRED");
       }
       if (!claims.hasMembershipGeneration()
           || !Set.of(CredentialKind.CREDENTIAL_KIND_WEB_TENANT, CredentialKind.CREDENTIAL_KIND_USER_PAT,
@@ -390,7 +405,7 @@ final class TenantInvitations {
                 "INVITATION_ALREADY_PENDING"))));
   }
 
-  private Mono<Long> invitationTtl(DatabaseClient db) {
+  private Mono<Long> invitationTtl(DatabaseClient db, Actor actor) {
     return db.sql("""
             SELECT d.key,coalesce(v.value,d.default_value)::text AS current
             FROM taska.platform_configuration_definitions d LEFT JOIN LATERAL (
@@ -399,9 +414,10 @@ final class TenantInvitations {
             ) v ON true WHERE d.key IN ('INVITATIONS','INVITATION_TTL_SECONDS')
             """).fetch().all().collectMap(row -> row.get("key").toString(), row -> row.get("current").toString())
         .map(row -> {
-          if ("false".equals(row.get("INVITATIONS")))
+          if ("false".equals(row.get("INVITATIONS")) && !actor.administrative())
             throw failure(DomainStatus.PERMISSION_DENIED, "CAPABILITY_DISABLED", "INVITATIONS");
-          if (!"true".equals(row.get("INVITATIONS")) || row.get("INVITATION_TTL_SECONDS") == null)
+          if (!("true".equals(row.get("INVITATIONS")) || "false".equals(row.get("INVITATIONS")))
+              || row.get("INVITATION_TTL_SECONDS") == null)
             throw failure(DomainStatus.UNAVAILABLE, "POLICY_NOT_CONFIGURED", "INVITATIONS");
           return Long.parseLong(row.get("INVITATION_TTL_SECONDS"));
         });
@@ -416,11 +432,13 @@ final class TenantInvitations {
     return reserve.reserve(invite, expires).flatMap(seat ->
         db.sql("""
                         INSERT INTO taska.tenant_invitations
-                          (id,tenant_id,email_canonical,inviter_id,inviter_version,member_role,token_hash,secret_ref,
+                          (id,tenant_id,email_canonical,inviter_id,inviter_version,administrative_inviter,
+                           member_role,token_hash,secret_ref,
                            operation_id,request_hash,reservation_id,state,issued_at,expires_at)
-                        VALUES (:id,:tenant,:email,:actor,:version,:role,:token,:ref,:key,:hash,:seat,'PENDING',:now,:expires)
+                        VALUES (:id,:tenant,:email,:actor,:version,:administrative,:role,:token,:ref,:key,:hash,:seat,'PENDING',:now,:expires)
                         """).bind("id", invite).bind("tenant", actor.tenant()).bind("email", draft.email())
-            .bind("actor", actor.user()).bind("version", actor.version()).bind("role", draft.role())
+            .bind("actor", actor.user()).bind("version", actor.version())
+            .bind("administrative", actor.administrative()).bind("role", draft.role())
             .bind("token", tokenHash).bind("ref", ref).bind("key", key).bind("hash", draft.requestHash())
             .bind("seat", seat.id()).bind("now", offset(now)).bind("expires", offset(expires)).fetch().rowsUpdated())
         .onErrorMap(DomainException.class, error ->
