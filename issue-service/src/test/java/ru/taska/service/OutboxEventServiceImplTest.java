@@ -15,6 +15,8 @@ import reactor.test.StepVerifier;
 import ru.taska.domain.entity.OutboxEvent;
 import ru.taska.event.AggregateType;
 import ru.taska.event.EventType;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
 import ru.taska.repository.OutboxEventRepository;
 import ru.taska.security.tenant.VerifiedTenantContext;
 import ru.taska.service.impl.OutboxEventServiceImpl;
@@ -36,9 +38,12 @@ class OutboxEventServiceImplTest {
     @Test
     void rejectsEventBeforeSaveWhenVerifiedTenantIsMissing() {
         StepVerifier.create(saveEvent())
-                .expectErrorSatisfies(error -> assertThat(error)
-                        .isInstanceOf(IllegalStateException.class)
-                        .hasMessage("Verified context required"))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(DomainException.class);
+                    var failure = (DomainException) error;
+                    assertThat(failure.getStatus()).isEqualTo(DomainStatus.FAILED_PRECONDITION);
+                    assertThat(failure.getDetails()).containsEntry("code", "TENANT_REQUIRED");
+                })
                 .verify();
 
         verifyNoInteractions(repository);

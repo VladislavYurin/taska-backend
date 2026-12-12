@@ -64,7 +64,7 @@ storage-lib `S3StorageClientIT` по-прежнему запускается я�
 
 ```sh
 ./mvnw -B -ntp -pl issue-service -am test \
-  -Dtest=ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT \
+  -Dtest=ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT,IdempotencyKeyIT,InitialIssueStatusIT,IssueDetailsServiceIT,IssueLinkServiceIT,IssuePatchIT,IssueTransitionVersionIT,LabelServiceIT,PaginationIssuesIT,PlanningFieldsIT,SearchIssuesIT,WorklogIT,WorklogSnapshotIT \
   -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
@@ -80,7 +80,7 @@ storage-lib `S3StorageClientIT` по-прежнему запускается я�
 | Project tenant storage | `project-service` | обязательный `TenantProjectStorageIntegrationTest`: app LOGIN/RLS/FK, A/B, archive/rollback, query plans и чистый профиль |
 | Workflow и привязки типов | `workflow-service`, `project-service`, `issue-service`, gateway при изменении REST | reservation/binding IT из списка ниже; версии, повторы, перенос/восстановление |
 | Workflow tenant storage/templates | `workflow-service`, common RLS templates | обязательный `TenantWorkflowStorageIntegrationTest` и `TenantWorkflowApiIntegrationTest`: app LOGIN/RLS/FK, current RPC/ACL, parallel provision/instantiate, immutable snapshots, rollback и profile health; `TenantRlsTemplatesIntegrationTest` проверяет v1/v2 |
-| Доска, issue migration | `issue-service` | `ListIssuesForBoardIT`, `IssueTypeMoveIT`, `WorkflowBindingMigrationIT` по изменённой логике |
+| Задачи и доска | `issue-service` | `issue-service.it` проверяет создание, повторы, версии, переходы, поиск, доску, связи, метки, учёт времени и миграции. `InitialIssueStatusIT` проверяет отказ gRPC без контекста компании и сохранность состояния. |
 | Блокировка приглашённого | `auth-service`, gateway при изменении REST | `InvitedUnblockIT`; online access и сохранность credentials |
 | Outbox retry/admin | `admin-service`, `kafka-lib` и затронутые владельцы | `OutboxRetryServiceIT`, `OutboxRetryRepositoryIT`; аудит и повторный вызов |
 | MCP | `mcp-server`, gateway и владелец изменённой операции | snapshot, `McpClientSecurityIT`, локальный Compose E2E для сквозного поведения |
@@ -102,7 +102,7 @@ storage-lib `S3StorageClientIT` по-прежнему запускается я�
 |---|---|
 | `mcp-server` | `McpClientSecurityIT` |
 | `admin-service` | `OutboxRetryServiceIT,OutboxRetryRepositoryIT` |
-| `issue-service` | `ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT` |
+| `issue-service` | `ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT,IdempotencyKeyIT,InitialIssueStatusIT,IssueDetailsServiceIT,IssueLinkServiceIT,IssuePatchIT,IssueTransitionVersionIT,LabelServiceIT,PaginationIssuesIT,PlanningFieldsIT,SearchIssuesIT,WorklogIT,WorklogSnapshotIT` |
 | `project-service` | `IssueTypeDeletionIT,IssueTypeCreationIT` |
 | `workflow-service` | `IssueTypeWorkflowReservationIT,WorkflowBindingChangeIT,WorkflowCreatedTypeBindingIT,WorkflowScopeCheckIT,WorkflowCreationIT,WorkflowEditIT,WorkflowServiceIT` |
 | `auth-service` | `InvitedUnblockIT,PersonalAccessTokenIT` |

@@ -1,5 +1,7 @@
 package ru.taska.integration;
 
+import static ru.taska.security.tenant.IssueStorageTestContext.as;
+
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -84,37 +86,37 @@ public class IssueLinkServiceIT extends AbstractIT {
         var sourceIssue = createIssue(1);
         var targetIssue = createIssue(2);
 
-        var createdLink = issueLinkService.createIssueLink(
+        var createdLink = as(companyId, ACTOR_USER_ID, "createIssueLink", issueLinkService.createIssueLink(
                 REQUEST_ID,
                 NODE_ID,
                 sourceIssue.getId(),
                 targetIssue.getId(),
                 IssueLinkType.BLOCKS,
                 ACTOR_USER_ID
-        ).block();
+        )).block();
 
         Assertions.assertThat(createdLink).isNotNull();
 
-        var deletedLink = issueLinkService.deleteIssueLink(
+        var deletedLink = as(companyId, ACTOR_USER_ID, "deleteIssueLink", issueLinkService.deleteIssueLink(
                         REQUEST_ID,
                         NODE_ID,
                         sourceIssue.getId(),
                         createdLink.getId(),
                         ACTOR_USER_ID
-                )
+                ))
                 .block();
 
         Assertions.assertThat(deletedLink).isNotNull();
         Assertions.assertThat(deletedLink.getDeletedAt()).isNotNull();
 
-        var recreatedLink = issueLinkService.createIssueLink(
+        var recreatedLink = as(companyId, ACTOR_USER_ID, "createIssueLink", issueLinkService.createIssueLink(
                         REQUEST_ID,
                         NODE_ID,
                         sourceIssue.getId(),
                         targetIssue.getId(),
                         IssueLinkType.BLOCKS,
                         ACTOR_USER_ID
-                )
+                ))
                 .block();
 
         Assertions.assertThat(recreatedLink).isNotNull();
@@ -129,14 +131,14 @@ public class IssueLinkServiceIT extends AbstractIT {
     void createIssueLink_shouldFailWhenSourceIssueNotFound() {
         var targetIssue = createIssue(2);
 
-        StepVerifier.create(issueLinkService.createIssueLink(
+        StepVerifier.create(as(companyId, ACTOR_USER_ID, "createIssueLink", issueLinkService.createIssueLink(
                         REQUEST_ID,
                         NODE_ID,
                         UUID.randomUUID(),
                         targetIssue.getId(),
                         IssueLinkType.BLOCKS,
                         ACTOR_USER_ID
-                ))
+                )))
                 .expectErrorSatisfies(error -> {
                     Assertions.assertThat(error).isInstanceOf(DomainException.class);
 
@@ -156,14 +158,14 @@ public class IssueLinkServiceIT extends AbstractIT {
     void createIssueLink_shouldFailWhenTargetIssueNotFound() {
         var sourceIssue = createIssue(1);
 
-        StepVerifier.create(issueLinkService.createIssueLink(
+        StepVerifier.create(as(companyId, ACTOR_USER_ID, "createIssueLink", issueLinkService.createIssueLink(
                         REQUEST_ID,
                         NODE_ID,
                         sourceIssue.getId(),
                         UUID.randomUUID(),
                         IssueLinkType.BLOCKS,
                         ACTOR_USER_ID
-                ))
+                )))
                 .expectErrorSatisfies(error -> {
                     Assertions.assertThat(error).isInstanceOf(DomainException.class);
 
@@ -185,14 +187,14 @@ public class IssueLinkServiceIT extends AbstractIT {
         var sourceIssue = createIssue(PROJECT_ID, 1);
         var targetIssue = createIssue(ANOTHER_PROJECT_ID, 2);
 
-        StepVerifier.create(issueLinkService.createIssueLink(
+        StepVerifier.create(as(companyId, ACTOR_USER_ID, "createIssueLink", issueLinkService.createIssueLink(
                         REQUEST_ID,
                         NODE_ID,
                         sourceIssue.getId(),
                         targetIssue.getId(),
                         IssueLinkType.BLOCKS,
                         ACTOR_USER_ID
-                ))
+                )))
                 .expectErrorSatisfies(error -> {
                     Assertions.assertThat(error)
                             .isInstanceOf(DomainException.class);
@@ -214,14 +216,14 @@ public class IssueLinkServiceIT extends AbstractIT {
         var sourceIssue = createIssue(1);
         var targetIssue = createIssue(2);
 
-        var createdLink = issueLinkService.createIssueLink(
+        var createdLink = as(companyId, ACTOR_USER_ID, "createIssueLink", issueLinkService.createIssueLink(
                         REQUEST_ID,
                         NODE_ID,
                         sourceIssue.getId(),
                         targetIssue.getId(),
                         IssueLinkType.RELATES_TO,
                         ACTOR_USER_ID
-                )
+                ))
                 .block();
 
         Assertions.assertThat(createdLink).isNotNull();
@@ -230,14 +232,14 @@ public class IssueLinkServiceIT extends AbstractIT {
         Assertions.assertThat(createdLink.getLinkType()).isEqualTo(IssueLinkType.RELATES_TO);
 
         StepVerifier.create(
-                        issueLinkService.createIssueLink(
+                        as(companyId, ACTOR_USER_ID, "createIssueLink", issueLinkService.createIssueLink(
                                 REQUEST_ID,
                                 NODE_ID,
                                 targetIssue.getId(),
                                 sourceIssue.getId(),
                                 IssueLinkType.RELATES_TO,
                                 ACTOR_USER_ID
-                        ))
+                        )))
                 .expectErrorSatisfies(error -> {
                     Assertions.assertThat(error).isInstanceOf(DomainException.class);
 
@@ -270,27 +272,27 @@ public class IssueLinkServiceIT extends AbstractIT {
         var sourceIssue = createIssue(1);
         var targetIssue = createIssue(2);
 
-        var createdLink = issueLinkService.createIssueLink(
+        var createdLink = as(companyId, ACTOR_USER_ID, "createIssueLink", issueLinkService.createIssueLink(
                         REQUEST_ID,
                         NODE_ID,
                         sourceIssue.getId(),
                         targetIssue.getId(),
                         IssueLinkType.BLOCKS,
                         ACTOR_USER_ID
-                )
+                ))
                 .block();
 
         Assertions.assertThat(createdLink).isNotNull();
 
         AtomicReference<IssueLink> deletedLinkRef = new AtomicReference<>();
 
-        StepVerifier.create(issueLinkService.deleteIssueLink(
+        StepVerifier.create(as(companyId, ACTOR_USER_ID, "deleteIssueLink", issueLinkService.deleteIssueLink(
                         REQUEST_ID,
                         NODE_ID,
                         sourceIssue.getId(),
                         createdLink.getId(),
                         ACTOR_USER_ID
-                ))
+                )))
                 .assertNext(deletedLink -> {
                     Assertions.assertThat(deletedLink).isNotNull();
                     Assertions.assertThat(deletedLink.getId()).isEqualTo(createdLink.getId());

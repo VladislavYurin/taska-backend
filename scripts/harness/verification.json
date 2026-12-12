@@ -923,7 +923,7 @@
         "issue-service",
         "-am",
         "test",
-        "-Dtest=ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT",
+        "-Dtest=ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT,IdempotencyKeyIT,InitialIssueStatusIT,IssueDetailsServiceIT,IssueLinkServiceIT,IssuePatchIT,IssueTransitionVersionIT,LabelServiceIT,PaginationIssuesIT,PlanningFieldsIT,SearchIssuesIT,WorklogIT,WorklogSnapshotIT",
         "-Dsurefire.failIfNoSpecifiedTests=false"
       ],
       "workdir": ".",
@@ -938,8 +938,34 @@
         "selectors": [
           "ListIssuesForBoardIT",
           "IssueTypeMoveIT",
-          "WorkflowBindingMigrationIT"
-        ]
+          "WorkflowBindingMigrationIT",
+          "IdempotencyKeyIT",
+          "InitialIssueStatusIT",
+          "IssueDetailsServiceIT",
+          "IssueLinkServiceIT",
+          "IssuePatchIT",
+          "IssueTransitionVersionIT",
+          "LabelServiceIT",
+          "PaginationIssuesIT",
+          "PlanningFieldsIT",
+          "SearchIssuesIT",
+          "WorklogIT",
+          "WorklogSnapshotIT"
+        ],
+        "requiredCases": {
+          "InitialIssueStatusIT": [
+            "classicRpcWithOnlyActionHeadersRejectsBeforeAclAndWrites",
+            "classicRpcRejectsOtherEventWritesWithoutChangingTheIssue",
+            "globalSessionWithoutACompanyCannotCreateIssues",
+            "customTypeUsesItsWorkflowAndPersistsActualStatusWithMcpAttribution"
+          ],
+          "IdempotencyKeyIT": [
+            "shouldCreateOnlyOneIssueWhenConcurrentRequestsWithSameKey"
+          ],
+          "IssuePatchIT": [
+            "concurrentPatchesWithSameVersion_onlyOneApplied"
+          ]
+        }
       },
       "requires": [
         "issue-service.verify"
