@@ -38,7 +38,12 @@ public class GatewayErrorHandler {
     Map<String, String> details = Map.of();
 
     // grpc ошибка пришедшая из другого сервиса
-    if (error instanceof StatusRuntimeException grpcEx) {
+    if (error instanceof ru.taska.filter.AdmissionRejected refusal) {
+      httpStatus = HttpStatus.TOO_MANY_REQUESTS;
+      code = "RATE_LIMITED";
+      message = refusal.getMessage();
+      details = Map.of("code", code, "retryAfterSeconds", Integer.toString(refusal.retryAfter()));
+    } else if (error instanceof StatusRuntimeException grpcEx) {
       Status grpcStatus = grpcEx.getStatus();
       details = GrpcErrorDetails.decode(grpcEx.getTrailers());
       transportCode = grpcStatus.getCode();
