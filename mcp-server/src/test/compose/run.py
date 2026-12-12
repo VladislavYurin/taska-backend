@@ -13,9 +13,9 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--keep', action='store_true', help='Keep the successful project for external client checks')
 parser.add_argument('--skip-package', action='store_true', help='Use already packaged jars from this checkout')
 parser.add_argument('--jre-image', help='Optional existing Java 21 JRE image')
-parser.add_argument('--cleanup', type=Path, help='Remove only the isolated project recorded in this credentials.json')
+parser.add_argument('--cleanup', type=Path, help='Remove the isolated project recorded in state.json or old credentials.json')
 args = parser.parse_args()
-if args.cleanup:
+if args.cleanup and args.cleanup.name == 'credentials.json':
     fixture = args.cleanup.resolve()
     expected_root = root / 'mcp-server/target/mcp-e2e'
     if not fixture.is_relative_to(expected_root) or fixture.name != 'credentials.json':
@@ -35,14 +35,8 @@ if args.cleanup:
     if jars.exists():
         shutil.rmtree(jars)
 else:
-    env = dict(os.environ, JAVA_TOOL_OPTIONS='-Xms128m -Xmx768m')
-    if not args.skip_package:
-        subprocess.run(['./mvnw', '-B', '-ntp', '-pl',
-                        'auth-service,project-service,workflow-service,issue-service,notification-service,api-gateway,mcp-server',
-                        '-am', 'package', '-DskipTests'], cwd=root, env=env, check=True)
-    command = ['./mvnw', '-B', '-ntp', '-pl', 'mcp-server', '-am', 'test',
-               '-Dtest=McpComposeE2EIT', '-Dsurefire.failIfNoSpecifiedTests=false', '-Dtaska.mcp.compose=true',
-               '-Dtaska.mcp.compose.keep=' + str(args.keep).lower()]
-    if args.jre_image:
-        command += ['-Dtaska.mcp.compose.jreImage=' + args.jre_image]
-    subprocess.run(command, cwd=root, env=env, check=True)
+    import sys
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(root / 'scripts/harness'))
+    import mcp_native_e2e
+    mcp_native_e2e.run(args)

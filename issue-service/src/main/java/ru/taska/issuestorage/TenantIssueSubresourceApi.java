@@ -154,6 +154,7 @@ public final class TenantIssueSubresourceApi {
             .setCreatedAt(TenantIssueApi.timestamp(e.created()))
             .setUpdatedAt(TenantIssueApi.timestamp(e.updated()))
             .setVersion(e.version());
+    if (e.channel() != null) b.setChannel(e.channel());
     if (profiles.containsKey(e.author())) b.setAuthor(profiles.get(e.author()));
     return b.build();
   }
