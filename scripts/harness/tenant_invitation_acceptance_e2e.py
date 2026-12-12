@@ -181,6 +181,10 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
         self.restriction(tenant, actor, 'OWNER_PAUSE', False)
         signed.expect('POST', accept, 403, body, self.headers())
         self.restriction(tenant, actor, 'PLATFORM_BLOCK', False)
+        self.restriction(tenant, actor, 'FINANCIAL_DISPUTE')
+        denied = signed.expect('POST', accept, 403, body, self.headers()).json()
+        e.require(denied.get('reasons') == ['PAYMENT_DISPUTE'], 'Dispute did not block acceptance')
+        self.restriction(tenant, actor, 'FINANCIAL_DISPUTE', False)
         self.restriction(tenant, actor, 'NONPAYMENT')
         self.sql('project_db', "UPDATE taska.projects SET archived_at=now() WHERE id='%s';" % archived)
         self.sql('project_db', """

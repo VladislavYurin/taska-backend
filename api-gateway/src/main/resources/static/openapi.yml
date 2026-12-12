@@ -6409,8 +6409,8 @@ paths:
         означает, что нужно войти в этот аккаунт и повторить приём приглашения.
         При активном членстве возвращается оно и освобождается лишний резерв.
         При SUSPENDED сервер отвечает 409 INVALID_STATE с причиной MEMBERSHIP_SUSPENDED, сохраняя приглашение и резерв.
-        При OWNER_PAUSE, PLATFORM_BLOCK или TENANT_INACTIVE ответ 403 READ_ONLY перечисляет препятствия в reasons.
-        Финансовые ограничения сами по себе не мешают принять уже выпущенное приглашение.
+        При OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE или TENANT_INACTIVE ответ 403 READ_ONLY перечисляет препятствия в reasons.
+        Истечение оплаты и превышение квоты не мешают принять уже выпущенное приглашение.
         Повтор тем же получателем допустим с новым ключом. После 503 повторите исходный запрос.
       x-implementation-tas:
       - TAS-336
@@ -6661,13 +6661,14 @@ paths:
       summary: Отозвать приглашение в компанию
       description: >-
         Для ожидающего приглашения освобождается резерв. Нужна актуальная версия в If-Match.
-        Активные ограничения и флаг INVITATIONS не мешают отзыву. Для действующего TENANT_ADMIN
-        нет дополнительного условия ACTIVE на компанию. Административная сессия требует активной компании.
+        Пауза владельца, блокировка платформой и платёжный спор запрещают отзыв обычному администратору.
+        Истечение оплаты, превышение квоты и выключение INVITATIONS не мешают отзыву.
+        Проверенная административная сессия требует активной компании.
         Возможные причины перечислены в x-error-reasons. Для общих ошибок reasons может быть пустым.
       x-error-reasons:
         '400': [INVITATION_INPUT]
         '401': []
-        '403': [INVITATION_ADMIN_REQUIRED]
+        '403': [INVITATION_ADMIN_REQUIRED, OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE]
         '404': [INVITATION_NOT_FOUND, TENANT_NOT_FOUND]
         '409': [INVITATION_ACCEPTED, IDEMPOTENCY_CONFLICT, TENANT_INACTIVE]
         '412': [VERSION_CONFLICT]
@@ -8156,7 +8157,7 @@ components:
           description: Только причины, препятствующие приёму. Пустой список при acceptanceOpen=true.
           items:
             type: string
-            enum: [OWNER_PAUSE, PLATFORM_BLOCK, TENANT_INACTIVE]
+            enum: [OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE, TENANT_INACTIVE]
       required:
       - acceptanceBlockedReasons
       - acceptanceOpen

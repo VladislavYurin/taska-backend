@@ -125,7 +125,12 @@ final class TenantInvitations {
   }
 
   private Mono<Invitation> mutate(MutateTenantInvitationRpcRequest request, String action) {
-    return actor(request.getTenantId(), action, "write").flatMap(actor -> {
+    return actor(request.getTenantId(), action, "write")
+        .flatMap(actor -> seats.commandGuard()
+            .snapshot(actor.tenant(), actor.administrative() || REVOKE.equals(action))
+            .map(snapshot -> reactor.util.function.Tuples.of(actor, snapshot)))
+        .flatMap(input -> {
+      var actor = input.getT1();
       UUID invitation = TenantRegistryService.uuid(request.getInvitationId());
       String key = TenantRegistryService.uuid(request.getMutation().getIdempotencyKey()).toString();
       Long version = REVOKE.equals(action) ? expectedVersion(request) : null;
@@ -135,7 +140,12 @@ final class TenantInvitations {
       return tx.execute(db -> seats.lock(db, actor.tenant())
           .then(admin(db, actor, false))
           .then(readMutation(db, command))
-          .switchIfEmpty(Mono.defer(() -> current(db, command)
+          .switchIfEmpty(Mono.defer(() -> seats.commandGuard()
+              .check(db, actor.tenant(), REVOKE.equals(action)
+                      ? ru.taska.capability.Action.INVITATION_REVOKE
+                      : ru.taska.capability.Action.INVITATION_RESEND,
+                  actor.administrative(), REVOKE.equals(action) ? null : input.getT2())
+              .then(current(db, command))
               .flatMap(current -> command.version() == null
                   ? rotate(db, command, current) : revoke(db, command, current.invitation()))
               .flatMap(result -> saveMutation(db, command, result)))));
@@ -327,11 +337,8 @@ final class TenantInvitations {
             throw failure(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED", "INVITATION_ADMIN_REQUIRED");
           if (writing && !"ACTIVE".equals(row.get("lifecycle")))
             throw failure(DomainStatus.ABORTED, "INVALID_STATE", "TENANT_INACTIVE");
-          if (writing) {
-            var reasons = TenantRestrictions.codes(row.get("independent_restrictions")).stream()
-                .map(code -> code.name().substring("RESTRICTION_CODE_".length())).toList();
-            if (!reasons.isEmpty()) throw restricted(reasons);
-          }
+          if (writing) TenantCommandGuard.require(ru.taska.capability.Action.INVITATION_CREATE,
+              TenantRestrictions.codes(row.get("independent_restrictions")));
         }).then();
   }
 

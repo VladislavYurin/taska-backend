@@ -43,6 +43,7 @@ public final class TenantRegistryService {
   private final Clock clock;
   private final Function<DatabaseClient, Mono<Duration>> creationWindows;
   private final TenantListService tenantLists;
+  private final TenantCommandGuard commandGuard;
 
   public TenantRegistryService(
       TenantTransactionExecutor transactions,
@@ -61,7 +62,7 @@ public final class TenantRegistryService {
       FreeAdmission free,
       Clock clock,
       Function<DatabaseClient, Mono<Duration>> creationWindows) {
-    this(transactions, plans, free, clock, creationWindows, null);
+    this(transactions, plans, free, clock, creationWindows, null, (tenant, minimum) -> Mono.empty());
   }
 
   public TenantRegistryService(
@@ -70,7 +71,9 @@ public final class TenantRegistryService {
       FreeAdmission free,
       Clock clock,
       Function<DatabaseClient, Mono<Duration>> creationWindows,
-      TenantListService tenantLists) {
+      TenantListService tenantLists,
+      ru.taska.entitlement.EntitlementProjection.Source billing) {
+    this.commandGuard = new TenantCommandGuard(billing, clock);
     this.transactions = transactions;
     this.creations = new TenantCreationTransaction(transactions);
     this.plans = plans;
@@ -135,7 +138,7 @@ public final class TenantRegistryService {
   }
 
   public Mono<Tenant> rename(ru.taska.api.b2b.v1.RenameTenantRpcRequest request) {
-    return new TenantRenameService(transactions, clock).rename(request);
+    return new TenantRenameService(transactions, clock, commandGuard).rename(request);
   }
 
   public Mono<ru.taska.api.b2b.v1.TenantPage> listTenants(

@@ -300,10 +300,8 @@ class TenantInvitationAcceptanceService {
                     AND m.user_id=i.inviter_id AND m.status='ACTIVE' AND m.role='TENANT_ADMIN'
                     AND m.version=i.inviter_version)
                     AND NOT taska.account_admission_closed(i.inviter_id) AS inviter_active,
-                ARRAY(SELECT q.kind FROM taska.tenant_restrictions q
-                    WHERE q.tenant_id=t.id AND q.active AND q.kind IN ('OWNER_PAUSE','PLATFORM_BLOCK')
-                    UNION SELECT 'TENANT_INACTIVE' WHERE t.lifecycle<>'ACTIVE'
-                    ORDER BY 1) AS blocked_reasons
+                t.lifecycle, ARRAY(SELECT q.kind FROM taska.tenant_restrictions q
+                    WHERE q.tenant_id=t.id AND q.active) AS independent_restrictions
             FROM taska.tenant_invitations i JOIN taska.tenants t ON t.id=i.tenant_id
             JOIN taska.quota_reservations r ON r.tenant_id=i.tenant_id AND r.id=i.reservation_id
             WHERE i.tenant_id=:tenant AND i.id=:invite AND i.token_hash=:hash AND t.lifecycle<>'DELETED'
@@ -315,9 +313,17 @@ class TenantInvitationAcceptanceService {
             r.get("fence", Long.class), r.get("email_canonical", String.class), r.get("name", String.class),
             r.get("member_role", String.class), r.get("expires_at", OffsetDateTime.class).toInstant(),
             r.get("state", String.class), Boolean.TRUE.equals(r.get("inviter_active", Boolean.class)),
-            List.of(r.get("blocked_reasons", String[].class)), r.get("accepted_by", UUID.class),
+            blockedReasons(r.get("lifecycle", String.class), r.get("independent_restrictions", String[].class)),
+            r.get("accepted_by", UUID.class),
             r.get("acceptance_registration_id", UUID.class), r.get("accepted_membership_version", Long.class)))
         .one().switchIfEmpty(Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));
+  }
+
+  private static List<String> blockedReasons(String lifecycle, String[] raw) {
+    if (!"ACTIVE".equals(lifecycle)) return List.of("TENANT_INACTIVE");
+    return ru.taska.capability.CapabilityEvaluator.tenantCommandRestrictions(
+            ru.taska.capability.Action.INVITATION_ACCEPT, TenantRestrictions.codes(raw))
+        .stream().map(code -> code.name().substring("RESTRICTION_CODE_".length())).sorted().toList();
   }
 
   private static void requirePending(Admission invite) {

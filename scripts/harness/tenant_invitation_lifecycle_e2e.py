@@ -172,7 +172,17 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
         admin.expect('DELETE', resource, 428, headers=self.headers())
         admin.expect('DELETE', resource, 412, headers=dict(self.headers(), **{'If-Match': '"1"'}))
         revoke = dict(self.headers(), **{'If-Match': '"2"'})
+        before = self.quota(rotated)
+        self.restriction(tenant, actor, 'PLATFORM_BLOCK')
+        for method, url, headers in (('DELETE', resource, revoke), ('POST', resend, self.headers())):
+            denied = admin.expect(method, url, 403, headers=headers).json()
+            e.require(denied['code'] == 'READ_ONLY' and denied['reasons'] == ['PLATFORM_BLOCK'],
+                      'Blocked invitation command returned another reason')
+        e.require(self.quota(rotated) == before, 'Blocked command changed a reserved seat')
+        self.restriction(tenant, actor, 'PLATFORM_BLOCK', False)
+        self.restriction(tenant, actor, 'NONPAYMENT')
         admin.expect('DELETE', resource, 204, headers=revoke)
+        self.restriction(tenant, actor, 'NONPAYMENT', False)
         self.compose('restart', 'tenant-service', timeout=60)
         self.wait_ready('http://' + self.compose('port', 'tenant-service', '8080').strip())
         t.wait_protected_read(admin, base[:-1], 200)

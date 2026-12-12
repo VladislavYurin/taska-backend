@@ -160,14 +160,15 @@ public class TenantConfiguration {
       TenantTransactionExecutor transactions,
       PublishedPlans plans,
       FreeAdmission admission,
-      TenantListService tenantLists) {
+      TenantListService tenantLists,
+      ru.taska.entitlement.EntitlementProjection.Source billing) {
     return new TenantRegistryService(
         transactions,
         plans,
         admission,
         Clock.systemUTC(),
         db -> PlatformFlags.duration(db, "UNPAID_CREATION_WINDOW_SECONDS"),
-        tenantLists);
+        tenantLists, billing);
   }
 
   @Bean
