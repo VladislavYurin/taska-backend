@@ -6407,7 +6407,7 @@ paths:
       summary: Запросить ZIP рабочих данных доступных проектов
       x-pat-scope: write
       tags:
-      - tenant
+      - tenant-exports
       responses:
         '202':
           description: Success
@@ -6456,7 +6456,7 @@ paths:
       summary: Проверить состояние экспорта и срок выдачи
       x-pat-scope: read
       tags:
-      - tenant
+      - tenant-exports
       responses:
         '200':
           description: Success
@@ -6497,7 +6497,7 @@ paths:
       summary: Скачать архив после проверки актуальных прав
       x-pat-scope: read
       tags:
-      - tenant
+      - tenant-exports
       responses:
         '200':
           description: Success
