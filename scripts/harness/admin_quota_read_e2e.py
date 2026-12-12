@@ -38,8 +38,14 @@ class AdminQuotaLocal(TenantManagementLocal):
         """).strip()
 
     def scenarios(self):
-        _, clients = self.seed()
+        creator, clients = self.seed()
         (first, owner), (second, other) = clients
+        project = str(uuid.uuid4())
+        self.sql('project_db', """
+            INSERT INTO taska.projects(tenant_id,id,name,project_key,created_by) VALUES
+              ('%s','%s','owned A','QAA','%s'), ('%s',gen_random_uuid(),'owned B1','QBA','%s'),
+              ('%s',gen_random_uuid(),'owned B2','QBB','%s');
+        """ % (first, project, creator, second, creator, second, creator))
         for company, _ in clients:
             self.sql('billing_db', """
                 INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode)
@@ -62,7 +68,8 @@ class AdminQuotaLocal(TenantManagementLocal):
         aggregate = client.expect('GET', a, 200).json()
         e.require(aggregate['tenantId'] == first
                   and {q['kind'] for q in aggregate['quotas']} == {'SEAT', 'PROJECT', 'STORAGE_BYTES'}
-                  and all('projectId' not in q for q in aggregate['quotas']),
+                  and [str(q['used']) for q in aggregate['quotas'] if q['kind'] == 'PROJECT'] == ['1']
+                  and all('projectId' not in q for q in aggregate['quotas']) and project not in str(aggregate),
                   'Wrong administrative quota projection')
         e.require(self.sql('tenant_db', "SELECT count(*) FROM taska.tenant_memberships WHERE user_id='%s';"
                            % actor).strip() == '0', 'Administrative read created membership')
@@ -72,11 +79,13 @@ class AdminQuotaLocal(TenantManagementLocal):
         before = self.quota_state()
         client.expect('GET', b, 403)
         client.expect('GET', a, 403, headers={'X-Tenant-Id': second})
-        client.expect('GET', '/api/v1/tenants/%s/projects/%s/task-quota' % (first, uuid.uuid4()), 403)
+        client.expect('GET', '/api/v1/tenants/%s/projects/%s/task-quota' % (first, project), 403)
         web.expect('DELETE', grants + '/' + issued['grant']['id'], 204, headers=self.headers(1))
         e.require(client.request('GET', a).status in (401, 403), 'Revoked PAT admitted')
         e.require(self.quota_state() == before, 'Rejected quota request changed state')
-        other.expect('GET', b, 200)
+        check = other.expect('GET', b, 200).json()
+        e.require([str(q['used']) for q in check['quotas'] if q['kind'] == 'PROJECT'] == ['2'],
+                  'Second company quota changed')
         return {'adminPatQuota': 'PASS', 'foreignAndHeader': 'PASS', 'revoked': 'PASS',
                 'noProjectData': 'PASS', 'noMembership': 'PASS', 'unchangedAfterDenial': 'PASS',
                 'scope': 'Isolated services with a seeded completed MFA session. OAuth tested separately.'}
