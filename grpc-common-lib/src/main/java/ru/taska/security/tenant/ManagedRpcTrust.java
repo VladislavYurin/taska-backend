@@ -107,6 +107,7 @@ public final class ManagedRpcTrust implements RpcContextSecurity.Keys {
           "NOTIFICATION_INGEST",
           "STORAGE_CLEANUP",
           "TENANT_CLEANUP",
+          "EXPORT_BUILD",
           "PROJECT_CLEANUP");
   private final Path snapshotFile, privateKeyFile;
   private final String service, environment;

@@ -160,14 +160,15 @@ public class TenantConfiguration {
       TenantTransactionExecutor transactions,
       PublishedPlans plans,
       FreeAdmission admission,
-      TenantListService tenantLists) {
+      TenantListService tenantLists,
+      ru.taska.entitlement.EntitlementProjection.Source billing) {
     return new TenantRegistryService(
         transactions,
         plans,
         admission,
         Clock.systemUTC(),
         db -> PlatformFlags.duration(db, "UNPAID_CREATION_WINDOW_SECONDS"),
-        tenantLists);
+        tenantLists, billing);
   }
 
   @Bean
@@ -587,6 +588,9 @@ public class TenantConfiguration {
       return new TenantServerInterceptor(
           security,
           Map.ofEntries(
+              Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getGetTenantExportMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,false)),
+              Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getCreateTenantExportMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true)),
+              Map.entry(ru.taska.api.b2b.v1.TenantServiceGrpc.getDownloadTenantExportMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,false)),
               Map.entry(
                   ru.taska.api.b2b.v1.PlanTermsOwnerServiceGrpc.getGetOwnerMethod()
                       .getFullMethodName(),

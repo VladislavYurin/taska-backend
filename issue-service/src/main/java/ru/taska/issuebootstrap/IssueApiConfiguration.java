@@ -24,6 +24,7 @@ import ru.taska.security.tenant.RpcTrustBackend;
 @ConditionalOnExpression(
     "${taska.rpc.context.enabled:false} && '${taska.rpc.trust.snapshot:}' != ''")
 @Import({
+  ru.taska.issuestorage.IssueExportGrpc.class,
   TenantIssueGrpc.class,
   ru.taska.issuestorage.TenantAttachmentGrpc.class,
   ru.taska.issuestorage.AttachmentAdmissionGrpc.class,
@@ -191,26 +192,31 @@ public class IssueApiConfiguration {
   }
 
   @Bean
-  ru.taska.issuestorage.TenantIssueQueries tenantIssueQueries(TenantIssueStore store, TenantIssueAccess access) {
+  ru.taska.issuestorage.TenantIssueQueries tenantIssueQueries(
+      TenantIssueStore store, TenantIssueAccess access) {
     return new ru.taska.issuestorage.TenantIssueQueries(store, access);
   }
 
   @Bean
   ru.taska.issuestorage.TenantIssueQueryApi tenantIssueQueryApi(
-      ru.taska.issuestorage.TenantIssueQueries queries, TenantIssueAccess access,
-      ru.taska.issuestorage.TenantIssueMetadataApi metadata, ru.taska.config.props.IssueProperties properties) {
+      ru.taska.issuestorage.TenantIssueQueries queries,
+      TenantIssueAccess access,
+      ru.taska.issuestorage.TenantIssueMetadataApi metadata,
+      ru.taska.config.props.IssueProperties properties) {
     return new ru.taska.issuestorage.TenantIssueQueryApi(queries, access, metadata, properties);
   }
 
   @Bean
-  TenantIssueApi tenantIssueApi(TenantIssueStore store, TenantIssueAccess access) {
-    return new TenantIssueApi(store, access);
+  TenantIssueApi tenantIssueApi(
+      TenantIssueStore store, TenantIssueAccess access, ManagedDomainReads reads) {
+    return new TenantIssueApi(store, access, new ru.taska.issuestorage.IssueAuthorClient(reads));
   }
 
   @Bean
   ru.taska.issuestorage.TenantIssueLinkStore tenantIssueLinkStore(
       ConnectionFactory factory, tools.jackson.databind.ObjectMapper json) {
-    return new ru.taska.issuestorage.TenantIssueLinkStore(new TenantTransactionExecutor(factory), json, Clock.systemUTC());
+    return new ru.taska.issuestorage.TenantIssueLinkStore(
+        new TenantTransactionExecutor(factory), json, Clock.systemUTC());
   }
 
   @Bean

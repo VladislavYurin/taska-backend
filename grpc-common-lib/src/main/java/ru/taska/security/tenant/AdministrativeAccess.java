@@ -78,6 +78,9 @@ public final class AdministrativeAccess {
             java.util.Map.entry(
                 "ProjectQuotaReadService/GetProjectTaskQuota", "getProjectTaskQuota"),
             java.util.Map.entry("TenantService/ListTenantMembers", "listTenantMembers"),
+            java.util.Map.entry("TenantService/CreateTenantExport", "createTenantExport"),
+            java.util.Map.entry("TenantService/GetTenantExport", "getTenantExport"),
+            java.util.Map.entry("TenantService/DownloadTenantExport", "downloadTenantExport"),
             java.util.Map.entry("TenantService/CreateTenantInvitation", "createTenantInvitation"),
             java.util.Map.entry("TenantService/ListTenantInvitations", "listTenantInvitations"),
             java.util.Map.entry("TenantService/SetTenantMemberRole", "setTenantMemberRole"),
@@ -118,6 +121,7 @@ public final class AdministrativeAccess {
             "ReleaseQuota",
             "ReleaseStorageUsage",
             "CancelTenantCreation",
+            "CreateTenantExport",
             "CreateTenantInvitation",
             "SetTenantMemberRole",
             "SetTenantMemberState",

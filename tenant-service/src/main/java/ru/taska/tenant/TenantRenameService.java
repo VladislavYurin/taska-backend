@@ -28,7 +28,10 @@ public final class TenantRenameService {
   private final TenantTransactionExecutor transactions;
   private final Clock clock;
 
-  public TenantRenameService(TenantTransactionExecutor transactions, Clock clock) {
+  private final TenantCommandGuard guard;
+
+  TenantRenameService(TenantTransactionExecutor transactions, Clock clock, TenantCommandGuard guard) {
+    this.guard = guard;
     this.transactions = transactions;
     this.clock = clock;
   }
@@ -81,7 +84,7 @@ public final class TenantRenameService {
                             tenant.toString(),
                             request.getPayload().getName(),
                             Long.toString(expected));
-                    return transactions.execute(
+                    return guard.snapshot(tenant, admin).flatMap(snapshot -> transactions.execute(
                         db ->
                             TenantCreationLifecycle.lock(db, tenant)
                                 .flatMap(
@@ -91,9 +94,12 @@ public final class TenantRenameService {
                                             .switchIfEmpty(
                                                 Mono.defer(
                                                     () ->
-                                                        change(
-                                                            db, request, row, actor, operation,
-                                                            hash, expected, admin)))));
+                                                        guard.check(db, tenant,
+                                                                ru.taska.capability.Action.TENANT_UPDATE,
+                                                                admin, snapshot)
+                                                            .then(Mono.defer(() -> change(
+                                                                db, request, row, actor, operation,
+                                                                hash, expected, admin))))))));
                   });
         });
   }

@@ -188,6 +188,7 @@ message Invitation {
   string version = 9;
   string issued_at = 10;
   optional string last_sent_at = 11;
+  optional string resend_available_at = 12;
 }
 
 message InvitationPage {
@@ -199,6 +200,7 @@ message ListTenantInvitationsRpcRequest {
   RequestContext context = 1;
   string tenant_id = 2;
   PageRequest page = 3;
+  optional Invitation.StateValue state = 4;
 }
 
 message CreateTenantInvitationRpcRequest {
@@ -253,6 +255,7 @@ message TenantInvitationPreview {
   string expires_at = 3;
   bool requires_account = 4;
   bool acceptance_open = 5;
+  repeated string acceptance_blocked_reasons = 6;
 }
 message InvitationRegistrationGrant { string grant_id = 1; }
 message ExistingInvitationSession {
@@ -475,9 +478,49 @@ message DeleteTenantRpcRequest {
   MutationOptions mutation = 4;
 }
 
+message ExportRequest {
+  enum FormatValue { FORMAT_UNSPECIFIED = 0; FORMAT_JSON_ZIP = 1; }
+  bool include_attachments = 1;
+  FormatValue format = 2;
+}
+
+message Export {
+  enum StateValue { STATE_UNSPECIFIED = 0; STATE_QUEUED = 1; STATE_RUNNING = 2; STATE_READY = 3; STATE_FAILED = 4; STATE_EXPIRED = 5; }
+  string id = 1;
+  string tenant_id = 2;
+  StateValue state = 3;
+  string created_at = 4;
+  optional string expires_at = 5;
+  optional string size_bytes = 6;
+  optional string download_path = 7;
+}
+
+message CreateTenantExportRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  ExportRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+
+message GetTenantExportRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string export_id = 3;
+}
+
+message DownloadTenantExportRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string export_id = 3;
+}
+
+message ExportDownloadChunk { bytes data = 1; string content_type = 2; optional int64 total_bytes = 3; }
 service TenantService {
   rpc CreateTenantDeletionChallenge(CreateTenantDeletionChallengeRpcRequest) returns (ConfirmationChallenge);
   rpc DeleteTenant(DeleteTenantRpcRequest) returns (Operation);
+  rpc CreateTenantExport(CreateTenantExportRpcRequest) returns (Export);
+  rpc GetTenantExport(GetTenantExportRpcRequest) returns (Export);
+  rpc DownloadTenantExport(DownloadTenantExportRpcRequest) returns (stream ExportDownloadChunk);
   rpc ListTenantInvitations(ListTenantInvitationsRpcRequest) returns (InvitationPage);
   rpc CreateTenantInvitation(CreateTenantInvitationRpcRequest) returns (Invitation);
   rpc ResendTenantInvitation(MutateTenantInvitationRpcRequest) returns (Invitation);

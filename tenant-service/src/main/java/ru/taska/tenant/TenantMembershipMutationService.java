@@ -21,6 +21,7 @@ import ru.taska.api.b2b.v1.Operation;
 import ru.taska.api.b2b.v1.RemoveTenantMemberRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberRoleRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberStateRpcRequest;
+import ru.taska.capability.Action;
 import ru.taska.exception.DomainStatus;
 import ru.taska.r2dbc.TenantTransactionExecutor;
 import ru.taska.security.tenant.RpcContextBridge;
@@ -63,7 +64,7 @@ public final class TenantMembershipMutationService {
             request.getPayload().getRole().name(),
             null,
             false)
-        .flatMap(c -> transactions.execute(db -> execute(db, c).map(Result::membership)));
+        .flatMap(c -> execute(c).map(Result::membership));
   }
 
   public Mono<Membership> setState(SetTenantMemberStateRpcRequest request) {
@@ -75,7 +76,7 @@ public final class TenantMembershipMutationService {
             null,
             request.getPayload().getState().name(),
             false)
-        .flatMap(c -> transactions.execute(db -> execute(db, c).map(Result::membership)));
+        .flatMap(c -> execute(c).map(Result::membership));
   }
 
   public Mono<Operation> remove(RemoveTenantMemberRpcRequest request) {
@@ -89,20 +90,18 @@ public final class TenantMembershipMutationService {
             false)
         .flatMap(
             c ->
-                transactions.execute(
-                    db ->
-                        execute(db, c)
-                            .map(
-                                r ->
-                                    Operation.newBuilder()
-                                        .setId(r.operation().toString())
-                                        .setType("removeTenantMember")
-                                        .setState(Operation.StateValue.STATE_SUCCEEDED)
-                                        .setTenantId(c.tenant().toString())
-                                        .setResourceId(c.target().toString())
-                                        .setCreatedAt(r.created().toString())
-                                        .setUpdatedAt(r.created().toString())
-                                        .build())));
+                execute(c)
+                    .map(
+                        r ->
+                            Operation.newBuilder()
+                                .setId(r.operation().toString())
+                                .setType("removeTenantMember")
+                                .setState(Operation.StateValue.STATE_SUCCEEDED)
+                                .setTenantId(c.tenant().toString())
+                                .setResourceId(c.target().toString())
+                                .setCreatedAt(r.created().toString())
+                                .setUpdatedAt(r.created().toString())
+                                .build()));
   }
 
   public Mono<Operation> leave(LeaveTenantRpcRequest request) {
@@ -119,20 +118,18 @@ public final class TenantMembershipMutationService {
             true)
         .flatMap(
             c ->
-                transactions.execute(
-                    db ->
-                        execute(db, c)
-                            .map(
-                                r ->
-                                    Operation.newBuilder()
-                                        .setId(r.operation().toString())
-                                        .setType("leaveTenant")
-                                        .setState(Operation.StateValue.STATE_SUCCEEDED)
-                                        .setTenantId(c.tenant().toString())
-                                        .setResourceId(c.target().toString())
-                                        .setCreatedAt(r.created().toString())
-                                        .setUpdatedAt(r.created().toString())
-                                        .build())));
+                execute(c)
+                    .map(
+                        r ->
+                            Operation.newBuilder()
+                                .setId(r.operation().toString())
+                                .setType("leaveTenant")
+                                .setState(Operation.StateValue.STATE_SUCCEEDED)
+                                .setTenantId(c.tenant().toString())
+                                .setResourceId(c.target().toString())
+                                .setCreatedAt(r.created().toString())
+                                .setUpdatedAt(r.created().toString())
+                                .build()));
   }
 
   private Mono<Command> command(
@@ -244,7 +241,23 @@ public final class TenantMembershipMutationService {
 
   private record Result(Membership membership, UUID operation, Instant created) {}
 
-  private Mono<Result> execute(DatabaseClient db, Command c) {
+  private Mono<Result> execute(Command c) {
+    Action action = switch (c.action()) {
+      case "setTenantMemberRole" -> Action.MEMBERSHIP_ROLE_UPDATE;
+      case "setTenantMemberState" -> "STATE_ACTIVE".equals(c.state())
+          ? Action.MEMBERSHIP_REACTIVATE : Action.MEMBERSHIP_SUSPEND;
+      case "leaveTenant" -> Action.MEMBERSHIP_LEAVE;
+      case "removeTenantMember" -> Action.MEMBERSHIP_REMOVE;
+      default -> throw TenantRegistryService.fail(DomainStatus.INVALID_ARGUMENT, "VALIDATION_FAILED");
+    };
+    if (c.leave() || action == Action.MEMBERSHIP_REMOVE)
+      return transactions.execute(db -> execute(db, c, action, null));
+    return seats.commandGuard().snapshot(c.tenant(), c.administrative())
+        .flatMap(snapshot -> transactions.execute(db -> execute(db, c, action, snapshot)));
+  }
+
+  private Mono<Result> execute(
+      DatabaseClient db, Command c, Action action, TenantCommandGuard.Snapshot snapshot) {
     return AccountAdmission.lock(db, c.actor(), c.target())
         .then(AccountAdmission.open(db, c.actor()))
         .then(db.sql("SELECT owner_id,lifecycle FROM taska.tenants WHERE id=:tenant FOR UPDATE")
@@ -291,7 +304,9 @@ public final class TenantMembershipMutationService {
                                         Mono.error(
                                             TenantRegistryService.fail(
                                                 DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")))
-                                    .flatMap(target -> change(db, c, target, owner)));
+                                    .flatMap(target -> seats.commandGuard()
+                                        .check(db, c.tenant(), action, c.administrative(), snapshot)
+                                        .then(Mono.defer(() -> change(db, c, target, owner)))));
                           }));
               // A successful self-leave revokes the actor's membership generation. The same signed
               // request can only retrieve its own saved receipt; it cannot perform another

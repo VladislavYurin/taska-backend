@@ -484,6 +484,8 @@ class NativeDeliveryIntegrationTest {
                 ? "tki_" + Base64.getUrlEncoder().withoutPadding().encodeToString(new byte[64])
                 : "OWNED_PRIVATE_TOKEN_" + j.tenant());
     if (j.tenant() != null) b.setTenantId(j.tenant().toString());
+    if ("TENANT_INVITATION".equals(j.purpose()))
+      b.setTenantName(j.tenant().equals(A) ? "Company A" : "Company B");
     return b.build();
   }
 
@@ -513,8 +515,13 @@ class NativeDeliveryIntegrationTest {
     run(B, worker.attempt(jb));
     var messages = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
     verify(transport, times(2)).send(messages.capture());
-    assertTrue(messages.getAllValues().get(0).body().contains(A.toString()));
-    assertTrue(messages.getAllValues().get(1).body().contains(B.toString()));
+    assertTrue(messages.getAllValues().get(0).body().contains("Company A"));
+    assertTrue(messages.getAllValues().get(1).body().contains("Company B"));
+    for (var message : messages.getAllValues()) {
+      assertEquals("Your invitation to Taska", message.title());
+      assertTrue(message.body().contains("Expires at:"));
+      assertFalse(message.body().contains(message.tenant().toString()));
+    }
     assertFalse(messages.getAllValues().get(0).toString().contains("TOKEN"));
     assertEquals(0, count("notifications"));
     assertEquals(2, count("email_delivery_attempts"));

@@ -161,13 +161,31 @@ class IssueSubresourcesLocal(IssueAclLocal):
         owner.expect('DELETE', path + '/worklogs/' + own_work['id'], 204, headers=manager_delete)
         e.require(self.subresource_state(tenant, issue) == after_manager_delete, 'Manager delete replay changed effects')
         e.require(authored['author']['displayName'] == 'Старое приватное имя', 'Current author profile missing')
+        self.sql('issue_db', "INSERT INTO taska.issue_history(tenant_id,issue_id,event_type,actor_user_id,occurred_at,payload) "
+                 "VALUES('%s','%s','UPDATED','%s',now(),jsonb_build_object('authorUserId','%s',"
+                 "'actorSnapshot',jsonb_build_object('displayName','Private snapshot','email','private@example.invalid')));"
+                 % (tenant, issue, member, member))
         before_deletion = self.subresource_state(tenant, issue)
-        self.sql('auth_db', "DELETE FROM taska.tenant_sessions WHERE user_id='%s';DELETE FROM taska.web_sessions WHERE user_id='%s';DELETE FROM taska.users WHERE id='%s';" % (member, member, member))
+        self.sql('auth_db', "UPDATE taska.users SET status='BLOCKED',account_deleted_at=now(),auth_version=auth_version+1, "
+                 "email='retired@harness.invalid' WHERE id='%s';" % member)
+        self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='REMOVED',version=version+1,removed_at=now() "
+                 "WHERE tenant_id='%s' AND user_id='%s';" % (tenant, member))
+        self.sql('auth_db', "INSERT INTO taska.users(id,email,display_name,status) VALUES "
+                 "('%s','subresources-member@harness.invalid','New registration','ACTIVE');" % uuid.uuid4())
         e.require(self.subresource_state(tenant, issue) == before_deletion, 'Account deletion removed issue history/content')
         listed = owner.expect('GET', path + '/comments', 200).json()
         hidden = next(row for row in listed['items'] if row['id'] == authored['id'])
-        e.require(hidden['author']['displayName'] == 'Удалённый пользователь' and hidden['body'] == comment_body['body'], 'Deleted author privacy/body contract broken')
-        e.require('Старое приватное имя' not in str(listed) and 'subresources-member@harness.invalid' not in str(listed), 'Deleted author profile leaked')
+        expected = {'id': member, 'displayName': 'Удалённый пользователь'}
+        e.require(hidden['author']['displayName'] == expected['displayName'] and hidden['authorUserId'] == member
+                  and hidden['body'] == comment_body['body'], 'Deleted author privacy/body contract broken')
+        details = owner.expect('GET', '/api/v1/issues/' + issue, 200).json()
+        historical = [row for row in details['history'] if row.get('actorUserId') == member]
+        e.require(historical and all(row.get('actor', {}).get('displayName') == expected['displayName']
+                                     for row in historical), 'Deleted history actor unresolved')
+        for stale in ('Старое приватное имя', 'subresources-member@harness.invalid', 'Private snapshot',
+                      'private@example.invalid', 'New registration'):
+            e.require(stale not in str([listed, details]), 'Deleted author profile leaked')
+        e.require(self.subresource_state(tenant, issue) == before_deletion, 'Public rendering rewrote issue history')
         # Архив, soft-delete задачи и отзыв членства запрещают записи без побочных эффектов.
         delete_comment = {'If-Match': '2', 'Idempotency-Key': str(uuid.uuid4())}
         owner.expect('DELETE', comment_path, 204, headers=delete_comment)

@@ -304,7 +304,7 @@ public class NativeDeliveryWorker {
                 return Mono.error(NativeNotificationPolicy.unavailable());
               String title =
                   switch (p.getPurpose()) {
-                    case TENANT_INVITATION -> "Приглашение в компанию Taska";
+                    case TENANT_INVITATION -> "Your invitation to Taska";
                     case OWNER_CONFIRMATION -> "Подтверждение действия владельца Taska";
                     case ACCOUNT_RECOVERY -> "Восстановление аккаунта Taska";
                     case ACCOUNT_CONFIRMATION -> "Подтверждение аккаунта Taska";
@@ -360,10 +360,9 @@ public class NativeDeliveryWorker {
                       p.getEmail(),
                       null,
                       title,
-                      privateBody(p)
-                          + "\nСрок действия: "
-                          + expiry
-                          + (j.tenant() == null ? "" : "\nКомпания: " + j.tenant()),
+                      privateBody(p) + (p.getPurpose() == PrivateDeliveryPurpose.TENANT_INVITATION
+                          ? "\nExpires at: " + expiry
+                          : "\nСрок действия: " + expiry + (j.tenant() == null ? "" : "\nКомпания: " + j.tenant())),
                       deadline));
             });
   }
@@ -378,7 +377,10 @@ public class NativeDeliveryWorker {
       } catch (IllegalArgumentException error) {
         throw NativeNotificationPolicy.unavailable();
       }
-      return "Чтобы вступить в компанию в Taska, откройте ссылку: "
+      String company = delivery.getTenantName().replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " ").strip();
+      String introduction = company.isEmpty() ? "You have been invited to join a company on Taska."
+          : "You have been invited to join “" + company + "” on Taska.";
+      return introduction + "\nOpen this link to accept your invitation:\n"
           + invitationJoinUrl + "?token=" + delivery.getSecret();
     }
     if (!delivery.getActionUrl().isBlank()) {

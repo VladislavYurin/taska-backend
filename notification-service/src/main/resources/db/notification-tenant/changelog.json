@@ -157,6 +157,25 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "notification-tenant-work-0090",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_notification_migrator; SELECT set_config('taska.work_service','notification',true),set_config('taska.work_native','true',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/0090-tenant-work.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

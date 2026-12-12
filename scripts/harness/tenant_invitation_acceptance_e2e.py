@@ -155,7 +155,8 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
         e.require(description['requiresAccount'] is True and description['acceptanceOpen'] is True
                   and description['invitedEmailMasked'] != address
                   and set(description) == {'tenantName', 'invitedEmailMasked', 'expiresAt',
-                                          'requiresAccount', 'acceptanceOpen'},
+                                          'requiresAccount', 'acceptanceOpen', 'acceptanceBlockedReasons'}
+                  and description['acceptanceBlockedReasons'] == [],
                   'Предпросмотр раскрыл адрес или потерял клиентские поля')
         e.require('no-store' in next(v for k, v in response.headers.items() if k.lower() == 'cache-control'),
                   'Предпросмотр разрешил сохранять результат')
@@ -169,10 +170,21 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
                   'Предпросмотр не объясняет паузу')
         e.require(signed.expect('POST', accept, 403, body, self.headers()).json()['code'] == 'READ_ONLY',
                   'Пауза не закрыла приём')
-        self.restriction(tenant, actor, 'OWNER_PAUSE', False)
         self.restriction(tenant, actor, 'PLATFORM_BLOCK')
+        reasons = ['OWNER_PAUSE', 'PLATFORM_BLOCK']
+        e.require(public.expect('POST', preview, 200, body, self.headers()).json()['acceptanceBlockedReasons']
+                  == reasons == signed.expect('POST', accept, 403, body, self.headers()).json()['reasons'],
+                  'Предпросмотр и отказ должны называть обе причины')
+        restricted = admin.expect('POST', '/api/v1/tenants/' + tenant + '/invitations', 403,
+                                  self.invitation('blocked@harness.invalid'), self.headers()).json()
+        e.require(sorted(restricted['reasons']) == reasons, 'Ограничения выпуска не перечислены')
+        self.restriction(tenant, actor, 'OWNER_PAUSE', False)
         signed.expect('POST', accept, 403, body, self.headers())
         self.restriction(tenant, actor, 'PLATFORM_BLOCK', False)
+        self.restriction(tenant, actor, 'FINANCIAL_DISPUTE')
+        denied = signed.expect('POST', accept, 403, body, self.headers()).json()
+        e.require(denied.get('reasons') == ['PAYMENT_DISPUTE'], 'Dispute did not block acceptance')
+        self.restriction(tenant, actor, 'FINANCIAL_DISPUTE', False)
         self.restriction(tenant, actor, 'NONPAYMENT')
         self.sql('project_db', "UPDATE taska.projects SET archived_at=now() WHERE id='%s';" % archived)
         self.sql('project_db', """
@@ -228,6 +240,12 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
                   'Новый адрес ошибочно требует аккаунт')
         details = dict(fresh, displayName='Новый участник', password='Aa!9' + secrets.token_hex(18), termsAccepted=True)
         public.expect('POST', accept, 400, dict(details, termsAccepted=False), self.headers())
+        weak = public.expect('POST', accept, 400, dict(details, password='a1!' + secrets.token_hex(12)),
+                             self.headers()).json()
+        e.require(weak['details']['reason'] == 'PASSWORD_UPPER_REQUIRED'
+                  and weak['violations'][0]['field'] == 'password'
+                  and self.sql('auth_db', "SELECT count(*) FROM taska.users WHERE email='new@harness.invalid';")
+                  .strip() == '0', 'Отказ политики пароля изменил аккаунт или потерял причину')
         self.sql('tenant_db', """
             CREATE FUNCTION taska.reject_owned_invitation_acceptance() RETURNS trigger LANGUAGE plpgsql
             AS $$ BEGIN RETURN NULL; END $$;
@@ -309,7 +327,17 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
         concurrent_user, concurrent_client = self.create_account('concurrent@harness.invalid')
         concurrent, concurrent_token = self.issue(external, foreign, 'concurrent@harness.invalid')
         self.sql('tenant_db', """INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status)
-                VALUES('%s','%s','MEMBER','ACTIVE');""" % (foreign, concurrent_user))
+                VALUES('%s','%s','MEMBER','SUSPENDED');""" % (foreign, concurrent_user))
+        suspended = concurrent_client.expect('POST', accept, 409,
+            {'token': concurrent_token}, self.headers()).json()
+        e.require(suspended['code'] == 'INVALID_STATE' and suspended['reasons'] == ['MEMBERSHIP_SUSPENDED']
+                  and self.sql('tenant_db', """SELECT i.state,r.state,m.status FROM taska.tenant_invitations i
+                      JOIN taska.quota_reservations r ON r.id=i.reservation_id
+                      JOIN taska.tenant_memberships m ON m.tenant_id=i.tenant_id AND m.user_id='%s'
+                      WHERE i.id='%s';""" % (concurrent_user, concurrent)).strip() == 'PENDING|ACTIVE|SUSPENDED',
+                  'Приостановленное членство изменилось или израсходовало приглашение')
+        self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='ACTIVE' "
+                 "WHERE tenant_id='%s' AND user_id='%s';" % (foreign, concurrent_user))
         existing_member = concurrent_client.expect('POST', accept, 200,
             {'token': concurrent_token}, self.headers()).json()
         e.require(existing_member['membership']['userId'] == concurrent_user
