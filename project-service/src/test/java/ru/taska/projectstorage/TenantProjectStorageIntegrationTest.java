@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static ru.taska.security.tenant.ProjectTestContext.as;
+import static ru.taska.security.tenant.ProjectTestContext.cleanup;
 
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
@@ -37,6 +38,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Signal;
 import ru.taska.ProjectServiceApplication;
+import ru.taska.api.b2b.v1.TenantCleanupProof;
 import ru.taska.domain.ActionMetadata;
 import ru.taska.domain.IssueTypeCreation;
 import ru.taska.domain.IssueTypeDeletion;
@@ -786,6 +788,71 @@ class TenantProjectStorageIntegrationTest {
     assertEquals(List.of(A), directory.page(null).block(WAIT));
     sql("UPDATE taska.project_deletion_operations SET state='SUCCEEDED' WHERE tenant_id='" + A + "'");
     assertEquals(List.of(), directory.page(null).block(WAIT));
+  }
+
+  @Test
+  void tenantDeletionNeedsFreshParentProofAfterEnqueueAndBeforeProjectRemoval() {
+    var project = create(A, "HOLD").getId();
+    var other = create(B, "HOLD").getId();
+    UUID parent = UUID.randomUUID();
+    var clients = new org.springframework.beans.factory.support.DefaultListableBeanFactory()
+        .getBeanProvider(ru.taska.capability.ManagedDomainReads.class);
+    var enqueue = new ProjectTenantCleanup(clients, pool);
+    assertFalse(cleanup(A, enqueue.clean(A, parent, ACTOR)).block(WAIT));
+    var owners = org.mockito.Mockito.mock(ProjectDeletions.Owners.class);
+    var deletion = new ProjectDeletions(store, lifecycleApi(true, true), owners);
+    var id = cleanup(A, deletion.pending()).block(WAIT).getFirst();
+    assertTrue(cleanup(B, deletion.pending()).block(WAIT).isEmpty());
+    var proof = TenantCleanupProof.newBuilder()
+        .setOwner("project-service")
+        .setTenantId(A.toString())
+        .setOperationId(parent.toString())
+        .setInitiatorId(ACTOR.toString())
+        .build();
+    var current = new java.util.concurrent.atomic.AtomicReference<TenantCleanupProof>();
+    org.mockito.Mockito.when(owners.tenantCleanup(A, parent))
+        .thenReturn(Mono.defer(() -> Mono.justOrEmpty(current.get())));
+    assertEquals(DomainStatus.PERMISSION_DENIED, assertThrows(DomainException.class,
+        () -> cleanup(A, deletion.recover(id)).block(WAIT)).getStatus());
+    assertThrows(DomainException.class,
+        () -> cleanup(A, deletion.inspect(project, id)).block(WAIT));
+    for (var mismatch : List.of(
+        proof.toBuilder().setOwner("issue-service").build(),
+        proof.toBuilder().setTenantId(B.toString()).build(),
+        proof.toBuilder().setOperationId(id.toString()).build(),
+        proof.toBuilder().setInitiatorId(UUID.randomUUID().toString()).build())) {
+      current.set(mismatch);
+      assertThrows(DomainException.class,
+          () -> cleanup(A, deletion.inspect(project, id)).block(WAIT));
+    }
+    org.mockito.Mockito.verify(owners, org.mockito.Mockito.never()).issues(A, project, id);
+    org.mockito.Mockito.verify(owners, org.mockito.Mockito.never()).workflows(A, project, id);
+
+    current.set(proof);
+    assertTrue(cleanup(A, deletion.inspect(project, id)).block(WAIT).getAccepted());
+    org.mockito.Mockito.when(owners.issues(A, project, id)).thenReturn(Mono.just(true));
+    org.mockito.Mockito.when(owners.workflows(A, project, id))
+        .thenReturn(Mono.just(true).doOnNext(done -> current.set(null)));
+    assertEquals(DomainStatus.PERMISSION_DENIED, assertThrows(DomainException.class,
+        () -> cleanup(A, deletion.recover(id)).block(WAIT)).getStatus());
+    org.mockito.Mockito.verify(owners, org.mockito.Mockito.never()).removeProject(A, project, id);
+    org.mockito.Mockito.verify(owners, org.mockito.Mockito.never()).releaseQuota(A, project, id);
+    assertEquals(List.of(id), cleanup(A, deletion.pending()).block(WAIT));
+    assertNotNull(as(A, ACTOR, store.execute(s -> s.find(project))).block(WAIT));
+    assertNotNull(as(B, ACTOR, store.execute(s -> s.find(other))).block(WAIT));
+
+    current.set(proof);
+    org.mockito.Mockito.when(owners.removeProject(A, project, id)).thenReturn(Mono.empty());
+    org.mockito.Mockito.when(owners.releaseQuota(A, project, id)).thenReturn(Mono.empty());
+    var resumed = cleanup(A, deletion.recover(id)).block(WAIT);
+    assertEquals(id.toString(), resumed.getId());
+    assertEquals("STATE_SUCCEEDED", resumed.getState().name());
+    current.set(null);
+    assertEquals(resumed, cleanup(A, deletion.recover(id)).block(WAIT));
+    org.mockito.Mockito.verify(owners).issues(A, project, id);
+    org.mockito.Mockito.verify(owners).workflows(A, project, id);
+    org.mockito.Mockito.verify(owners).removeProject(A, project, id);
+    org.mockito.Mockito.verify(owners).releaseQuota(A, project, id);
   }
 
   @Test

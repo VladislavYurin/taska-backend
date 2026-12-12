@@ -25,9 +25,15 @@ final class TenantCleanupCoordinator {
 
   private final TenantTransactionExecutor tx;
   private final Owners owners;
+  private final FreeEligibilityLedger free;
   private final SeatQuotaStore seats;
 
-  TenantCleanupCoordinator(TenantTransactionExecutor tx, SeatQuotaStore seats, Owners owners) {
+  TenantCleanupCoordinator(
+      TenantTransactionExecutor tx,
+      SeatQuotaStore seats,
+      FreeEligibilityLedger free,
+      Owners owners) {
+    this.free = free;
     this.tx = tx;
     this.seats = seats;
     this.owners = owners;
@@ -66,24 +72,40 @@ final class TenantCleanupCoordinator {
   private record Step(UUID actor, String domain) {}
 
   private Mono<Step> next(DatabaseClient db, UUID t, UUID id) {
-    return db.sql(
-            """
-            SELECT d.actor_id, (SELECT count(*) FROM taska.tenant_deletion_steps s
-              WHERE s.tenant_id=d.tenant_id AND s.operation_id=d.id) AS completed
-            FROM taska.tenant_deletions d JOIN taska.tenants t ON t.id=d.tenant_id
-            WHERE d.tenant_id=:t AND d.id=:id AND t.lifecycle='DELETING' AND d.state='RUNNING' AND d.billing_stopped
-              AND NOT d.pending_finance
-              AND NOT EXISTS (SELECT 1 FROM taska.retention_holds h WHERE h.subject_kind='TENANT'
-                   AND h.subject_id=d.tenant_id AND h.state='ACTIVE')
-            """)
-        .bind("t", t)
-        .bind("id", id)
-        .map(
-            (r, m) ->
-                new Step(
-                    r.get("actor_id", UUID.class),
-                    DOMAINS.get(Math.toIntExact(r.get("completed", Long.class)))))
-        .one();
+    // Serialize the decision and the receipt with guard_retention_hold in the same DB.
+    return db.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))")
+        .bind("key", t.toString())
+        .fetch()
+        .all()
+        .then()
+        .then(
+            db.sql(
+                    """
+                    SELECT d.actor_id, (SELECT count(*) FROM taska.tenant_deletion_steps s
+                      WHERE s.tenant_id=d.tenant_id AND s.operation_id=d.id) AS completed
+                    FROM taska.tenant_deletions d JOIN taska.tenants t ON t.id=d.tenant_id
+                    WHERE d.tenant_id=:t AND d.id=:id AND t.lifecycle='DELETING' AND d.state IN ('ACCEPTED','RUNNING')
+                      AND (NOT EXISTS (SELECT FROM taska.tenant_deletion_steps s WHERE s.tenant_id=d.tenant_id
+                             AND s.operation_id=d.id AND s.domain='auth-service')
+                        OR (d.billing_stopped AND NOT d.pending_finance AND d.state='RUNNING'
+                          AND NOT EXISTS (SELECT FROM taska.retention_holds h WHERE h.subject_kind='TENANT'
+                               AND h.subject_id=d.tenant_id AND h.state='ACTIVE')))
+                    """)
+                .bind("t", t)
+                .bind("id", id)
+                .map(
+                    (r, m) ->
+                        new Step(
+                            r.get("actor_id", UUID.class),
+                            DOMAINS.get(Math.toIntExact(r.get("completed", Long.class)))))
+                .one());
+  }
+
+  Mono<Void> revokeAccess(UUID t, UUID id) {
+    return tx.execute(db -> next(db, t, id))
+        .filter(step -> "auth-service".equals(step.domain))
+        .flatMap(step -> perform(t, id, step))
+        .then();
   }
 
   Mono<UUID> proof(UUID t, UUID id, String owner) {
@@ -98,44 +120,47 @@ final class TenantCleanupCoordinator {
         .concatMap(
             i ->
                 tx.execute(db -> next(db, t, id))
-                    .flatMap(
-                        step ->
-                            ("tenant-service".equals(step.domain)
-                                    ? Mono.just(true)
-                                    : owners.clean(step.domain, t, id))
-                                .filter(Boolean::booleanValue)
-                                .flatMap(
-                                    done ->
-                                        tx.execute(
-                                            db ->
-                                                TenantCreationLifecycle.lock(db, t)
-                                                    .then(next(db, t, id))
-                                                    .filter(step::equals)
-                                                    .flatMap(
-                                                        verified ->
-                                                            db.sql(
-                                                                    """
-                                                                    INSERT INTO taska.tenant_deletion_steps(tenant_id,operation_id,domain)
-                                                                    VALUES(:tenant,:operation,:domain) ON CONFLICT DO NOTHING
-                                                                    """)
-                                                                .bind("tenant", t)
-                                                                .bind("operation", id)
-                                                                .bind("domain", verified.domain)
-                                                                .fetch()
-                                                                .rowsUpdated()
-                                                                .filter(n -> n == 1)
-                                                                .flatMap(
-                                                                    n ->
-                                                                        "tenant-service"
-                                                                                .equals(
-                                                                                    verified.domain)
-                                                                            ? finish(db, t, id)
-                                                                                .thenReturn(false)
-                                                                            : Mono.just(true))))))
+                    .flatMap(step -> perform(t, id, step))
                     .defaultIfEmpty(false),
             1)
         .takeUntil(more -> !more)
         .then();
+  }
+
+  private Mono<Boolean> perform(UUID t, UUID id, Step step) {
+    boolean last = "tenant-service".equals(step.domain);
+    Mono<FreeEligibilityLedger.TenantMinimization> action =
+        last
+            ? free.prepareTenantMinimization(t, id)
+            : owners
+                .clean(step.domain, t, id)
+                .filter(Boolean::booleanValue)
+                .map(done -> db -> Mono.empty());
+    return action.flatMap(
+        minimize ->
+            tx.execute(
+                db ->
+                    TenantCreationLifecycle.lock(db, t)
+                        .then(next(db, t, id))
+                        .filter(step::equals)
+                        .flatMap(
+                            verified ->
+                                db.sql(
+                                        """
+                                        INSERT INTO taska.tenant_deletion_steps(tenant_id,operation_id,domain)
+                                        VALUES(:tenant,:operation,:domain) ON CONFLICT DO NOTHING
+                                        """)
+                                    .bind("tenant", t)
+                                    .bind("operation", id)
+                                    .bind("domain", verified.domain)
+                                    .fetch()
+                                    .rowsUpdated()
+                                    .filter(n -> n == 1))
+                        .flatMap(
+                            n ->
+                                last
+                                    ? minimize.apply(db).then(finish(db, t, id)).thenReturn(false)
+                                    : Mono.just(true))));
   }
 
   private Mono<Void> finish(DatabaseClient db, UUID t, UUID id) {
@@ -183,7 +208,7 @@ final class TenantCleanupCoordinator {
                       AND NOT EXISTS (SELECT FROM taska.retention_holds WHERE subject_kind='TENANT' AND subject_id=:t AND state='ACTIVE')
                       AND (SELECT count(*) FROM taska.tenant_deletion_steps s WHERE s.tenant_id=:t AND s.operation_id=:op)=6
                     """)
-                .bind("op",id)
+                .bind("op", id)
                 .bind("t", t)
                 .fetch()
                 .rowsUpdated()

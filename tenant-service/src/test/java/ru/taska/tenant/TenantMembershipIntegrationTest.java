@@ -513,7 +513,9 @@ class TenantMembershipIntegrationTest {
         () -> role(admin, SHARED, "ROLE_MEMBER", "4", UUID.randomUUID().toString()).block(WAIT));
     assertEquals("PAYMENT_EXPIRED", failure.getDetails().get("reason"));
     offline = true;
-    rejects(DomainStatus.UNAVAILABLE, role(admin, SHARED, "ROLE_MEMBER", "4", UUID.randomUUID().toString()));
+    rejects(
+        DomainStatus.UNAVAILABLE,
+        role(admin, SHARED, "ROLE_MEMBER", "4", UUID.randomUUID().toString()));
     restrict("PLATFORM_BLOCK");
     assertEquals(changed, role(admin, SHARED, "ROLE_TENANT_ADMIN", "3", key).block(WAIT));
     assertEquals(1L, count("SELECT count(*) n FROM taska.membership_audit"));
@@ -1350,19 +1352,26 @@ class TenantMembershipIntegrationTest {
 
   /** Paid tenant created after the seed; FK owner→membership is checked at commit. */
   void paidTenant(UUID tenant, UUID owner, String lifecycle, String closure, int minutes) {
+    seedTenant(tenant, owner, lifecycle, closure, minutes, "PAID");
+  }
+
+  void seedTenant(
+      UUID tenant, UUID owner, String lifecycle, String closure, int minutes, String kind) {
     var insert =
         operator
             .sql(
                 "INSERT INTO"
                     + " taska.tenants(id,name,owner_id,lifecycle,creation_kind,creation_deadline_at,created_at,plan_version_id,creation_actor_id,creation_request_hash,creation_operation_id,creation_closure_reason,creation_closed_at)"
-                    + " VALUES (:id,'paid',:owner,:lifecycle,'PAID',now()+interval '30"
-                    + " days',now()+make_interval(mins=>:minutes),:plan,:owner,decode(repeat('00',32),'hex'),:operation,:closure,CASE"
+                    + " VALUES (:id,'fixture-company',:owner,:lifecycle,:kind,CASE WHEN"
+                    + " :kind='PAID' THEN now()+interval '30 days'"
+                    + " END,now()+make_interval(mins=>:minutes),:plan,:owner,decode(repeat('00',32),'hex'),:operation,:closure,CASE"
                     + " WHEN :closure::text IS NULL THEN NULL ELSE now() END)")
             .bind("id", tenant)
             .bind("owner", owner)
             .bind("lifecycle", lifecycle)
+            .bind("kind", kind)
             .bind("minutes", minutes)
-            .bind("plan", id(501))
+            .bind("plan", id("FREE".equals(kind) ? 500 : 501))
             .bind("operation", UUID.randomUUID());
     insert =
         closure == null
@@ -1836,12 +1845,8 @@ class TenantMembershipIntegrationTest {
     assertEquals(0L, count("SELECT count(*) n FROM taska.outbox_events"));
     assertEquals(0L, count("SELECT count(*) n FROM taska.idempotency_records"));
 
-    operator
-        .sql("UPDATE taska.tenants SET lifecycle='ACTIVE' WHERE id=:tenant")
-        .bind("tenant", A)
-        .then()
-        .block(WAIT);
-    assertEquals("Admin web", rename(claims, "Admin web", "1", key).block(WAIT).getName());
+    var active = claims.toBuilder().setTenantId(B.toString()).build();
+    assertEquals("Admin web", rename(active, "Admin web", "1", key).block(WAIT).getName());
     assertEquals(
         1L, count("SELECT count(*) n FROM taska.tenant_rename_audit WHERE administrative"));
   }
@@ -2926,8 +2931,9 @@ class TenantMembershipIntegrationTest {
             "DELETING",
             "OWNER_CANCELLED",
             "DELETED")) {
-      offboardingSql("UPDATE taska.tenants SET lifecycle='" + lifecycle + "' WHERE id='" + A + "'");
-      var p = deletionPrerequisites(OWNER, null).block(WAIT);
+      UUID subject = UUID.randomUUID();
+      seedTenant(UUID.randomUUID(), subject, lifecycle, null, 3, "FREE");
+      var p = deletionPrerequisites(subject, null).block(WAIT);
       boolean terminal = Set.of("OWNER_CANCELLED", "DELETED").contains(lifecycle);
       assertEquals(terminal, p.path("allowed").asBoolean());
       assertEquals(terminal ? "0" : "1", p.path("ownedTenantCount").asString());
@@ -3198,5 +3204,28 @@ class TenantMembershipIntegrationTest {
     assertFalse(repeated.path("allowed").asBoolean());
     assertEquals("OWNER_MEMBERSHIP_PROTECTED", repeated.path("reason").asString());
     assertFalse(repeated.has("offboardingFence"));
+  }
+
+  @Test
+  void closingTenantRefusesSessionIssuanceButAllowsExistingOwnerCommandReplay() {
+    var request =
+        GetMembershipRpcRequest.newBuilder()
+            .setTenantId(A.toString())
+            .setUserId(OWNER.toString())
+            .setForSessionIssuance(true)
+            .build();
+    assertEquals(
+        "1", as(backend(A, "getMembership"), service.get(request)).block(WAIT).getVersion());
+    operator
+        .sql("UPDATE taska.tenants SET lifecycle='DELETING' WHERE id=:t")
+        .bind("t", A)
+        .then()
+        .block(WAIT);
+    var error =
+        assertThrows(
+            DomainException.class,
+            () -> as(backend(A, "getMembership"), service.get(request)).block(WAIT));
+    assertEquals(DomainStatus.NOT_FOUND, error.getStatus());
+    assertEquals("1", get(A, OWNER).block(WAIT).getVersion());
   }
 }

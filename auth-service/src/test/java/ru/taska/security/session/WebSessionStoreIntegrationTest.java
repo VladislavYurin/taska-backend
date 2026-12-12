@@ -73,7 +73,7 @@ class WebSessionStoreIntegrationTest {
   void seed() {
     db.sql(
             "TRUNCATE"
-                + " taska.session_issuance_receipts,taska.refresh_rotation_receipts,taska.refresh_tokens,taska.tenant_sessions,taska.web_sessions,taska.users"
+                + " taska.tenant_closures,taska.session_issuance_receipts,taska.refresh_rotation_receipts,taska.refresh_tokens,taska.tenant_sessions,taska.web_sessions,taska.users"
                 + " CASCADE")
         .fetch()
         .rowsUpdated()
@@ -590,5 +590,40 @@ public Mono<Void> administrativeTarget(UUID tenant, UUID user) {
             .map((row, meta) -> row.get(0, Long.class))
             .one()
             .block(WAIT));
+  }
+
+  @Test
+  void staleMembershipCannotIssueAgainAfterTenantClosure() {
+    var global = store.openGlobal(USER, "PASSWORD").block(WAIT);
+    var key = UUID.randomUUID();
+    var issued = store.openTenant(USER, global.webSessionId(), A, key).block(WAIT);
+    var op = UUID.randomUUID();
+    class Cleanup extends ru.taska.security.account.AuthTenantCleanup {
+      Cleanup() {
+        super(
+            new org.springframework.beans.factory.support.StaticListableBeanFactory()
+                .getBeanProvider(ru.taska.capability.ManagedDomainReads.class),
+            WebSessionStoreIntegrationTest.db,
+            WebSessionStoreIntegrationTest.tx);
+      }
+
+      Mono<Boolean> close(UUID id) {
+        return clean(A, id, USER);
+      }
+    }
+    var worker = new Cleanup();
+    assertEquals(true, worker.close(op).block(WAIT));
+    assertEquals(true, worker.close(op).block(WAIT));
+    StepVerifier.create(worker.close(UUID.randomUUID())).expectError().verify(WAIT);
+    rejected(store.openTenant(USER, global.webSessionId(), A, key));
+    rejected(store.openTenant(USER, global.webSessionId(), A, UUID.randomUUID()));
+    rejected(store.rotate(issued.refreshToken(), UUID.randomUUID()));
+    assertNotNull(store.openTenant(USER, global.webSessionId(), B, UUID.randomUUID()).block(WAIT));
+    StepVerifier.create(
+            db.sql("UPDATE taska.tenant_sessions SET revoked_at=NULL WHERE tenant_id=:t")
+                .bind("t", A)
+                .then())
+        .expectError(org.springframework.dao.DataIntegrityViolationException.class)
+        .verify(WAIT);
   }
 }

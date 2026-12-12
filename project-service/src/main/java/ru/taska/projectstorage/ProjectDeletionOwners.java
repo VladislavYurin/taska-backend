@@ -1,6 +1,7 @@
 package ru.taska.projectstorage;
 
 import java.time.Clock;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import reactor.core.publisher.Mono;
@@ -12,6 +13,10 @@ import ru.taska.api.b2b.v1.QuotaAuthorityServiceGrpc;
 import ru.taska.api.b2b.v1.QuotaReservation;
 import ru.taska.api.b2b.v1.ReactorProjectResourceCleanupServiceGrpc;
 import ru.taska.api.b2b.v1.ReactorQuotaAuthorityServiceGrpc;
+import ru.taska.api.b2b.v1.ReactorTenantCleanupAuthorityGrpc;
+import ru.taska.api.b2b.v1.TenantCleanupAuthorityGrpc;
+import ru.taska.api.b2b.v1.TenantCleanupProof;
+import ru.taska.api.b2b.v1.TenantCleanupRequest;
 import ru.taska.capability.ManagedDomainReads;
 import ru.taska.exception.DomainStatus;
 import ru.taska.quota.ProjectQuotaProtocol;
@@ -37,6 +42,28 @@ public final class ProjectDeletionOwners implements ProjectDeletions.Owners {
     this.owner = owner;
     this.reads = reads;
     this.security = security;
+  }
+
+  @Override
+  public Mono<TenantCleanupProof> tenantCleanup(UUID tenant, UUID operation) {
+    return reads.service(
+        "TENANT_CLEANUP",
+        "tenant-service",
+        TenantCleanupAuthorityGrpc.getInspectMethod().getFullMethodName(),
+        "inspectTenantDeletion",
+        tenant,
+        Set.of("tenant:close"),
+        c ->
+            TenantCleanupRequest.newBuilder()
+                .setContext(c)
+                .setOwner("project-service")
+                .setOperationId(operation.toString())
+                .build(),
+        (q, auth) ->
+            ReactorTenantCleanupAuthorityGrpc.newReactorStub(reads.channel("tenant-service"))
+                .withDeadlineAfter(5, TimeUnit.SECONDS)
+                .withInterceptors(auth)
+                .inspect(q));
   }
 
   @Override
