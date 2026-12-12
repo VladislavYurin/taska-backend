@@ -1,0 +1,17 @@
+\set ON_ERROR_STOP on
+-- Use psql -X -qAt -v service=tenant (or billing) against a dedicated service DB.
+BEGIN READ ONLY;
+WITH observed AS (
+  SELECT x.role, r.rolname, r.rolcanlogin, r.rolsuper, r.rolbypassrls, r.rolcreaterole,
+         r.rolcreatedb, r.rolreplication, r.rolinherit,
+         ARRAY(SELECT owner.rolname FROM pg_auth_members m
+               JOIN pg_roles owner ON owner.oid = m.roleid WHERE m.member=r.oid ORDER BY owner.rolname) AS parents
+  FROM (VALUES ('app'),('deployer'),('migrator')) AS x(role)
+  JOIN pg_roles r ON r.rolname = 'taska_' || :'service' || '_' || x.role
+  WHERE :'service' IN ('billing','tenant') AND current_database() = :'service' || '_db'
+)
+SELECT jsonb_object_agg(role, jsonb_build_object(
+   'name',rolname,'login',rolcanlogin,'superuser',rolsuper,'bypassRls',rolbypassrls,
+   'canCreateRole',rolcreaterole,'canCreateDb',rolcreatedb,'replication',rolreplication,
+   'inherit',rolinherit,'memberships',parents)) FROM observed;
+COMMIT;
