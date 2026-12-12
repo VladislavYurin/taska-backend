@@ -32,6 +32,7 @@ class ApiContractIntegrationTest {
         Map<String, Object> source = new Yaml(new SafeConstructor(new LoaderOptions())).load(yaml);
         var mapper = JsonMapper.builder().build();
         JsonNode contract = mapper.readTree(json);
+        TenantManagementContract.verify(contract);
         assertThat(contract).isEqualTo(mapper.valueToTree(source));
         var schemas = contract.get("components").get("schemas");
         assertThat(schemas.get("IssueResponseDto").get("required").toString()).contains("priority");

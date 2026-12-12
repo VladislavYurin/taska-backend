@@ -345,6 +345,8 @@ class TenantManagementHttpTest {
         .isOk()
         .expectBody()
         .jsonPath("$.role")
-        .isEqualTo("TENANT_ADMIN");
+        .isEqualTo("TENANT_ADMIN")
+        .jsonPath("$.email").isEqualTo("")
+        .jsonPath("$.displayName").isEqualTo("");
   }
 }
