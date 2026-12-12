@@ -14,16 +14,26 @@ import ru.taska.exception.DomainStatus;
 public class AutopayConfiguration {
   @Bean
   @ConditionalOnMissingBean
-  AutopayDependencies.Policy autopayPolicy() {
-    return new ClosedPolicy();
+  AutopayDependencies.Policy autopayPolicy(ObjectProvider<PaymentSettlementDependencies.TenantAuthority> roots) {
+    return new ClosedPolicy(roots.getIfAvailable());
   }
 
+  /** No consent or charge without an approved policy. Existing consent can still be withdrawn. */
   static final class ClosedPolicy implements AutopayDependencies.Policy {
+    private final CurrentSubscriptionPolicy current;
+
+    ClosedPolicy(PaymentSettlementDependencies.TenantAuthority root) {
+      this.current = root == null ? null : new CurrentSubscriptionPolicy(root);
+    }
+
     @Override
     public Mono<AutopayDependencies.Grant> require(
         ru.taska.security.tenant.VerifiedTenantContext context,
         AutopayDependencies.Use use,
         java.util.UUID method) {
+      if (current != null && (use == AutopayDependencies.Use.REVOKE || use == AutopayDependencies.Use.REPLAY)) {
+        return current.revocation(context);
+      }
       return Mono.error(
           CatalogErrors.fail(DomainStatus.UNAVAILABLE, "AUTOPAY_POLICY_NOT_CONFIGURED"));
     }

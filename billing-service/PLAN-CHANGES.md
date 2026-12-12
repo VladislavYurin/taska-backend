@@ -68,9 +68,20 @@ an admission or fabricate proof for another owner/version.
 
 ## Integration and verification
 
-Configure a current `PlanChangeDependencies.Policy` (owner/admin grant plus lifecycle/action rules),
-financial read authority, Root identity/KMS/purpose/admin authority and signed mTLS client before
-activation. Defaults deny/unavailable. TAS-355 must apply cancellation, lifecycle, current consent and
+TAS-576 binds the default `PlanChangeDependencies.Policy` to a current GetTenantPaymentState
+from tenant-service. Install the Root addition before Billing. The financial owner check still
+requires current actor/membership or an exact selected web administrator with MODIFY.
+A tenant mismatch, absent owner/version/transfer proof, pending transfer or inactive company
+prevents an owner change command. Within a plan change, renewal command or consent request,
+Billing compares the initial owner ID and version with each subsequent Root result, including
+the check before returning an existing receipt. A transfer back to the same owner changes the
+version and stops that request with INVALID_STATE. A fresh request obtains its own proof and
+can read a completed result if currently authorized. The finance recovery profile keeps payment expiry and quota
+restrictions from preventing renewal management. The active period and FREE admission rules
+remain owned by Billing and Root respectively. Set up the signed mTLS billing purpose with
+GetTenantPaymentState and financial read authority before activation. A disabled autopay
+policy lets the verified owner withdraw existing consent and replay a receipt. It never issues
+new consent or dispatches a payment. TAS-355 must apply cancellation, lifecycle, current consent and
 selection fences before accepting each new autopay attempt; reconcile already accepted attempts once.
 TAS-473 consumes entitlement versions. TAS-495 composes Root quota causes with pause/block/dispute
 and enforces the same capabilities for UI and domain writes. Avoid billing → aggregate quota →

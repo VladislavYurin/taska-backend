@@ -1974,6 +1974,94 @@ class SubscriptionIntegrationTest {
     assertEquals(1, count("subscription_plan_changes"));
   }
 
+  // The final Root snapshot remains current for any later request.
+  void ownerReads(Grant... snapshots) {
+    var read = new java.util.concurrent.atomic.AtomicInteger();
+    var policy = new CurrentSubscriptionPolicy(tenant -> Mono.fromSupplier(() -> {
+      var grant = snapshots[Math.min(read.getAndIncrement(), snapshots.length - 1)];
+      return ru.taska.api.b2b.v1.TenantPaymentState.newBuilder()
+          .setTenantId(tenant.toString())
+          .setLifecycle(ru.taska.api.b2b.v1.Tenant.LifecycleValue.LIFECYCLE_ACTIVE)
+          .setRestrictionVersion("1")
+          .setOwnershipTransferPending(false)
+          .setOwnerId(grant.owner().toString())
+          .setOwnerVersion(Long.toString(grant.ownerVersion()))
+          .build();
+    }));
+    changes = new SubscriptionPlanChanges(store, policy, org.mockito.Mockito.mock(FreeAuthority.class), clock);
+  }
+
+  @Test
+  void ownerTransferBackBetweenPlanChecksRejectsBothMutationAndStaleReplay() {
+    paid();
+    var before = get(OWNER_A, A);
+    var request = selection(plan(1000), "move", before.getVersion());
+    long events = count("outbox_events");
+    var original = new Grant(OWNER_A, 1);
+    var restored = new Grant(OWNER_A, 3);
+    ownerReads(original, restored);
+    rejects(DomainStatus.FAILED_PRECONDITION, "INVALID_STATE", change(request));
+    assertEquals(before, get(OWNER_A, A));
+    assertEquals(0, count("subscription_plan_changes"));
+    assertEquals(events, count("outbox_events"));
+    var accepted = change(request).block(WAIT);
+    assertEquals(1, count("subscription_plan_changes WHERE owner_version=3"));
+    long after = count("outbox_events");
+    ownerReads(restored, restored, new Grant(OWNER_A, 5));
+    rejects(DomainStatus.FAILED_PRECONDITION, "INVALID_STATE", change(request));
+    assertEquals(accepted, change(request).block(WAIT));
+    assertEquals(1, count("subscription_plan_changes"));
+    assertEquals(after, count("outbox_events"));
+  }
+
+  @Test
+  void selectedAdministratorCannotCarryAPlanChoiceAcrossOwners() {
+    paid();
+    var before = get(OWNER_A, A);
+    var request = selection(plan(1000), "admin-move", before.getVersion());
+    var actor = human(ADMIN, A, "changeSubscriptionPlan");
+    var admin = actor.toBuilder().setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL)
+        .setCredentialId(actor.getSessionId()).clearMembershipGeneration().addScopes("write")
+        .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_TENANT_SET)
+            .addTenantIds(A.toString()))
+        .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY).build();
+    long events = count("outbox_events");
+    ownerReads(new Grant(OWNER_A, 1), new Grant(OTHER, 2));
+    rejects(DomainStatus.FAILED_PRECONDITION, "INVALID_STATE",
+        RegistryTestContext.withClaims(admin, changes.change(request)));
+    assertEquals(before, get(OWNER_A, A));
+    assertEquals(0, count("subscription_plan_changes"));
+    assertEquals(events, count("outbox_events"));
+    RegistryTestContext.withClaims(admin, changes.change(request)).block(WAIT);
+    assertEquals(1, count("subscription_plan_changes WHERE owner_version=2 AND owner_id='" + OTHER + "'"));
+  }
+
+  @Test
+  void renewalRechecksOwnerGenerationBeforeWritingAndBeforeReturningAReceipt() {
+    paid();
+    for (boolean cancel : List.of(true, false)) {
+      var before = get(OWNER_A, A);
+      String key = cancel ? "stop" : "restart";
+      long receipts = count("subscription_command_receipts");
+      long events = count("outbox_events");
+      ownerReads(new Grant(OWNER_A, 1), new Grant(OWNER_A, 3));
+      rejects(DomainStatus.FAILED_PRECONDITION, "INVALID_STATE", renewal(cancel, key, before.getVersion()));
+      assertEquals(before, get(OWNER_A, A));
+      assertEquals(receipts, count("subscription_command_receipts"));
+      assertEquals(events, count("outbox_events"));
+      var accepted = renewal(cancel, key, before.getVersion()).block(WAIT);
+      assertEquals(cancel, accepted.getRenewalCancelled());
+      ownerReads(new Grant(OWNER_A, 3), new Grant(OWNER_A, 5));
+      rejects(DomainStatus.FAILED_PRECONDITION, "INVALID_STATE", renewal(cancel, key, before.getVersion()));
+      assertEquals(accepted, renewal(cancel, key, before.getVersion()).block(WAIT));
+      assertEquals(receipts + 1, count("subscription_command_receipts"));
+      String event = cancel ? "SubscriptionRenewalCancelled" : "SubscriptionRenewalResumed";
+      assertEquals(1, count("outbox_events WHERE event_type='" + event + "'"));
+      // The subscription transition also publishes its entitlement snapshot.
+      assertEquals(events + 2, count("outbox_events"));
+    }
+  }
+
   @Test
   void historicalChoiceReceiptStillRequiresCurrentOwnerAndExactPayload() {
     paid();

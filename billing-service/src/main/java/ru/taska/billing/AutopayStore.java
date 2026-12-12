@@ -96,7 +96,7 @@ public final class AutopayStore {
             c ->
                 current(c, Use.REPLAY, method)
                     .doOnNext(g -> actor(c, g))
-                    .then(transactions.execute(db -> lockedConsent(db, c, command))));
+                    .flatMap(initial -> transactions.execute(db -> lockedConsent(db, c, command, initial))));
   }
 
   private record ConsentCommand(
@@ -108,7 +108,7 @@ public final class AutopayStore {
       byte[] hash) {}
 
   private Mono<AutopayMandate> lockedConsent(
-      DatabaseClient db, VerifiedTenantContext c, ConsentCommand q) {
+      DatabaseClient db, VerifiedTenantContext c, ConsentCommand q, Grant initial) {
     return subscriptions
         .lock(db, q.tenant())
         .onErrorMap(
@@ -123,11 +123,12 @@ public final class AutopayStore {
                     .flatMap(
                         grant -> {
                           actor(c, grant);
+                          requireSameOwner(initial, grant);
                           return receipt(db, q.tenant(), c, q.key(), q.hash())
                               .flatMap(
                                   result -> audit(db, c, grant, result, true).thenReturn(result))
                               .switchIfEmpty(
-                                  Mono.defer(() -> changeConsent(db, c, q, subscription)));
+                                  Mono.defer(() -> changeConsent(db, c, q, subscription, grant)));
                         }));
   }
 
@@ -135,7 +136,8 @@ public final class AutopayStore {
       DatabaseClient db,
       VerifiedTenantContext c,
       ConsentCommand q,
-      Map<String, Object> subscription) {
+      Map<String, Object> subscription,
+      Grant locked) {
     if (!Long.valueOf(q.expected()).equals(subscription.get("version")))
       return Mono.error(fail(DomainStatus.ABORTED, "VERSION_CONFLICT"));
     long next;
@@ -149,6 +151,7 @@ public final class AutopayStore {
         .flatMap(
             grant -> {
               actor(c, grant);
+              requireSameOwner(locked, grant);
               Mono<AutopayMandate> change =
                   payload.getConsent()
                       ? enable(
@@ -232,6 +235,12 @@ public final class AutopayStore {
         .then(Mono.defer(() -> policy.require(c, use, method)))
         .timeout(Duration.ofSeconds(5))
         .switchIfEmpty(Mono.error(fail(DomainStatus.UNAVAILABLE, "AUTOPAY_POLICY_UNAVAILABLE")));
+  }
+
+  private static void requireSameOwner(Grant expected, Grant current) {
+    // Replay and consent policies may return different method/terms, but never a different owner.
+    if (!expected.owner().equals(current.owner()) || expected.ownerVersion() != current.ownerVersion())
+      throw fail(DomainStatus.FAILED_PRECONDITION, "INVALID_STATE");
   }
 
   static void actor(VerifiedTenantContext c, Grant g) {

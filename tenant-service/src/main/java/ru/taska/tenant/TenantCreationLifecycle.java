@@ -62,6 +62,9 @@ public final class TenantCreationLifecycle {
                     db.sql(
                             "SELECT"
                                 + " t.id,t.lifecycle,t.creation_operation_id,t.plan_version_id,t.creation_deadline_at,t.version,t.restriction_version,"
+                                + " t.owner_id,t.owner_version,"
+                                + " EXISTS(SELECT 1 FROM taska.tenant_ownership_transfers x"
+                                + " WHERE x.tenant_id=t.id AND x.state='PENDING') AS transferring,"
                                 + TenantRestrictions.SELECT
                                 + " FROM taska.tenants t WHERE t.id=:t")
                         .bind("t", tenant)
@@ -80,6 +83,9 @@ public final class TenantCreationLifecycle {
                                           row.get("creation_operation_id").toString())
                                       .setPlanVersionId(row.get("plan_version_id").toString())
                                       .setVersion(row.get("version").toString())
+                                      .setOwnerId(row.get("owner_id").toString())
+                                      .setOwnerVersion(row.get("owner_version").toString())
+                                      .setOwnershipTransferPending(Boolean.TRUE.equals(row.get("transferring")))
                                       .setRestrictionVersion(
                                           row.get("restriction_version").toString())
                                       .addAllIndependentRestrictions(
