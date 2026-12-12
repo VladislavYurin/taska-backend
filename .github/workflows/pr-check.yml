@@ -20,6 +20,12 @@ env:
   REGISTRY: ghcr.io
   REPO: ${{ github.repository }}
   PR_TAG: pr-${{ github.event.pull_request.number }}
+  # Maven Resolver 1.9.x retries the transfer, never the lifecycle. Times are milliseconds.
+  MAVEN_TRANSFER_ARGS: >-
+    -Daether.connector.http.retryHandler.serviceUnavailable=429
+    -Daether.connector.http.retryHandler.count=3
+    -Daether.connector.http.retryHandler.interval=10000
+    -Daether.connector.http.retryHandler.intervalMax=60000
 
 jobs:
   observability-config:
@@ -60,6 +66,12 @@ jobs:
         run: python3 -B scripts/harness/prepare_maven.py
         env:
           MAVEN_USER_HOME: ${{ runner.temp }}/wrapper-home
+      - name: Check Maven transfer policy on loopback
+        timeout-minutes: 2
+        env:
+          MAVEN_USER_HOME: ${{ runner.temp }}/wrapper-home
+          MAVEN_ARGS: ${{ env.MAVEN_TRANSFER_ARGS }}
+        run: python3 -B scripts/harness/check_maven_transfer.py
       - name: Share only the Maven binaries within this run
         uses: actions/upload-artifact@v4
         with:
@@ -114,6 +126,8 @@ jobs:
           ./mvnw --version
 
       - name: Maven verify and required integration tests
+        env:
+          MAVEN_ARGS: ${{ env.MAVEN_TRANSFER_ARGS }}
         run: python3 scripts/harness.py check --module ${{ matrix.mod.module }}
 
       - name: Upload surefire reports
