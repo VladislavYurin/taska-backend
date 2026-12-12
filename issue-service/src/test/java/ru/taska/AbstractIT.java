@@ -1,6 +1,7 @@
 package ru.taska;
 
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -9,6 +10,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 public abstract class AbstractIT {
 
     private static final String POSTGRES_CONTAINER_VERSION = "postgres:16";
@@ -31,6 +33,7 @@ public abstract class AbstractIT {
         registry.add("spring.r2dbc.username", postgres::getUsername);
         registry.add("spring.r2dbc.password", postgres::getPassword);
 
-        registry.add("spring.grpc.server.port", () -> "9090");
+        // Use an ephemeral IPv4 loopback endpoint even on runners without IPv6.
+        registry.add("spring.grpc.server.address", () -> "127.0.0.1:0");
     }
 }
