@@ -93,6 +93,10 @@ class IssueMetadataLocal(IssueAclLocal):
             self.sql('issue_db', "INSERT INTO taska.project_counters(tenant_id,project_id,next_issue_number,lifetime_created) VALUES('%s','%s',3,2);" % (tenant, project))
             for number, item in ((1, issue), (2, warm)):
                 self.sql('issue_db', "INSERT INTO taska.issues(tenant_id,id,project_id,issue_number,issue_key,issue_type,summary,status_key,priority,reporter_id) VALUES('%s','%s','%s',%s,'META-%s','TASK','Owned metadata fixture','TODO','MEDIUM','%s');" % (tenant, item, project, number, number, actor))
+            # Equal timestamps force the deterministic secondary sort. Only the first issue is assigned.
+            self.sql('issue_db', "UPDATE taska.issues SET created_at='2025-01-02T03:04:05Z',"
+                     "assignee_id=CASE WHEN id='%s' THEN '%s'::uuid END "
+                     "WHERE tenant_id='%s' AND project_id='%s';" % (issue, actor, tenant, project))
             self.sql('issue_db', "INSERT INTO taska.issue_watchers(tenant_id,project_id,issue_id,user_id,created_by) VALUES('%s','%s','%s','%s','%s');" % (tenant, project, warm, actor, actor))
             self.ready(client, '/api/v1/projects/' + project)
             # Отдельная read-only fixture прогревает новый primary путь до первой измеряемой записи.
@@ -145,6 +149,30 @@ class IssueMetadataLocal(IssueAclLocal):
         panel = self.ready(member, '/api/v1/issues/' + issue)['issue']
         e.require([row['id'] for row in panel['labels']] == [label], 'Panel lost scoped labels')
 
+        listing = path + '/issues'
+        expected = sorted([issue, warm], reverse=True)
+        for number, item in enumerate(expected):
+            page = viewer.expect('GET', listing + '?pageSize=1&page=' + str(number), 200).json()
+            e.require(page['totalCount'] == 2 and [row['id'] for row in page['items']] == [item],
+                      'Pages overlapped or had an unstable tie break')
+        query = listing + '?status=TODO&assigneeId=' + actor + '&labelId=' + label
+        filtered = member.expect('GET', query, 200).json()
+        e.require(filtered['totalCount'] == 1 and len(filtered['items']) == 1,
+                  'List filters did not intersect')
+        row = filtered['items'][0]
+        e.require(row['id'] == issue and row['assigneeId'] == actor and row['status'] == 'TODO'
+                  and [x['id'] for x in row['labels']] == [label],
+                  'Filtered issue or label details changed')
+        empty = member.expect('GET', query + '&page=2147483647&pageSize=100', 200).json()
+        e.require(empty['totalCount'] == 1 and not empty['items'], 'Empty page lost the filtered total')
+        for change in (query.replace('TODO', 'DONE'), query.replace(actor, viewer_id),
+                       query.replace(label, foreign_label)):
+            none = member.expect('GET', change, 200).json()
+            e.require(none['totalCount'] == 0 and not none['items'], 'List ignored a filter or scoped label')
+        member.expect('GET', listing + '?pageSize=101', 400)
+        member.expect('GET', listing + '?page=-1', 400)
+        outside.expect('GET', listing, 404)
+
         viewer.expect('PUT', watchers_path + '/me', 403)
         member.expect('POST', watchers_path, 403, {'userId': viewer_id})
         owner.expect('POST', watchers_path, 400, {'userId': outside_id})
@@ -161,6 +189,7 @@ class IssueMetadataLocal(IssueAclLocal):
         self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='SUSPENDED',version=version+1 WHERE tenant_id='%s' AND user_id='%s';" % (tenant, member_id))
         owner.expect('POST', watchers_path, 400, {'userId': member_id})
         e.require(member.request('PUT', watchers_path + '/me').status in (401, 403), 'Old membership grant remained usable')
+        e.require(member.request('GET', listing).status in (401, 403), 'Revoked session retained list access')
         current = owner.expect('GET', watchers_path, 200).json()
         e.require(current['totalCount'] == 2 and {row['userId'] for row in current['watchers']} == {actor, viewer_id}, 'Removed target leaked into watchers count/list')
         # Старый project grant не оживает после восстановления membership с новой generation.

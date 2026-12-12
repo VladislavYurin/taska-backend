@@ -58,14 +58,14 @@ python3 -B mcp-server/src/test/compose/run.py
 | AUTH-02 | Ротация, повтор, истечение refresh и блокировка пользователя | E2E-02, `RefreshTokenServiceIntegrationConcurrentTest` |
 | INV-01 | Новое приглашение, дубль, запрет частого resend, единственный победитель активации | E2E-03, `InvitationDirectoryIntegrationTest`, `InvitationEmailQueueIntegrationTest` |
 | ACL-01 | VIEWER и посторонний не меняют данные, версии, историю, события и файлы | `project_acl_e2e.py`, `issue_acl_e2e.py`, `attachment_lifecycle_e2e.py` |
-| PRJ-01 | Запрет удаления и понижения последнего ADMIN, включая конкуренцию | E2E-08, `project_acl_e2e.py` |
+| PRJ-01 | Запрет удаления и понижения последнего ADMIN, включая конкуренцию | E2E-08, `project_acl_e2e.py`, `TenantProjectStorageIntegrationTest` |
 | ISS-01 | Один результат при повторе создания, конфликт при несовпадении содержимого | `IdempotencyKeyIT`, `issue_acl_e2e.py` |
 | ISS-02 | Конфликт устаревшей версии, различие пропуска и null, проверка дат | `IssuePatchIT`, `PlanningFieldsIT` |
-| WF-01 | Запрет чужого графа и недопустимого перехода без изменения задачи | `workflow_acl_e2e.py`, `IssueTransitionVersionIT` |
-| BRD-01 | Категория завершения и неизвестный статус без потери карточки | `BoardWorkflowStatusIntegrationTest`, `issue_queries_e2e.py` |
+| WF-01 | Запрет чужого графа и недопустимого перехода без изменения задачи | `workflow_acl_e2e.py`, `IssueTransitionVersionIT`, `TenantIssueStorageIntegrationTest` |
+| BRD-01 | Категория завершения и неизвестный статус без потери карточки | `BoardWorkflowStatusIntegrationTest`, `issue_queries_e2e.py`, E2E-17 и `issue_metadata_e2e.py` |
 | COL-01 | Права автора комментария, удаление, отсутствие приватного текста в производных данных | E2E-19, `issue_subresources_e2e.py`, `notification_delivery_e2e.py` |
 | LNK-01 | Доступ к обеим задачам и отсутствие обратного дубликата | `IssueLinkServiceIT`, `issue_links_e2e.py` |
-| WRK-01 | Принадлежность worklog, валидация времени, конкуренция и итог минут | `WorklogIT`, `WorklogSnapshotIT`, E2E-39 |
+| WRK-01 | Принадлежность worklog, валидация времени, конкуренция и итог минут | `WorklogIT`, `WorklogSnapshotIT`, `TenantIssueSubresourceIntegrationTest`, E2E-39 |
 | STO-01 | Срок загрузки, размер, MIME, принадлежность объекта и ACL при скачивании | `attachment_upload_e2e.py`, `attachment_lifecycle_e2e.py` |
 | NTF-01 | Дубликат Kafka, откат записи, DLT и сбой SMTP без потери события | `NotificationHandlerIT`, `notification_inbox_e2e.py`, `notification_delivery_e2e.py` |
 | ADM-01 | Отказы обычному пользователю, допустимые имена объектов, параметры запроса, журналирование | `AdminReadOnlyServiceIT`, `admin_read_scope_e2e.py`, `admin_audit_e2e.py` |
