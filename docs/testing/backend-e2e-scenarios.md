@@ -1033,7 +1033,7 @@ Owned local: `python3 scripts/harness/password_recovery_e2e.py` (парамет�
 and notification regressions. The final group uses a historical receipt fixture; it
 does not simulate thirty elapsed wall-clock days. See [runtime scope](../../billing-service/PLAN-TERMS.md).
 
-### TAS-461 — удаление глобального аккаунта
+### TAS-461 и TAS-494 — удаление глобального аккаунта
 
 `python3 scripts/harness/account_deletion_e2e.py` проверяет собственные REST,
 signed mTLS, PostgreSQL и private SMTP: prerequisites/channels, отказ Telegram
@@ -1044,6 +1044,10 @@ email, восстановления доступа, уведомлений и п
 Команда `python3 scripts/harness/account_deletion_e2e.py --focused` выполняет полный
 сценарий удаления на собственной фикстуре. Она проверяет список готовых каналов,
 доставку кода, отзыв доступа и восстановление после неоднозначного ответа.
+Для собственного участника дождаться одной квитанции tenant-service в COMPLETED
+и шага ANONYMIZING в auth. Должны сохраниться компания и строка REMOVED
+с единственным увеличением версии. Проверить подтверждение очистки назначений
+и минимизации FREE. Повтор не меняет счётчики или историю повторно.
 Очистка проверяется для каждого прогона отдельно.
 Telegram provider и физическая очистка не эмулируются как выполненные.
 [Контракт, восстановление и границы](../../auth-service/ACCOUNT-DELETION.md).

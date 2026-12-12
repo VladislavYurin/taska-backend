@@ -388,6 +388,9 @@ SELECT current_user='taska_issue_app' AND NOT
         ru.taska.api.b2b.v1.IssueRecipientServiceGrpc.getResolveMethod().getFullMethodName(),
         new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
     policies.put(
+        ru.taska.api.b2b.v1.AssignmentCleanupServiceGrpc.getClearAssignmentsMethod().getFullMethodName(),
+        new ru.taska.security.tenant.RpcContextSecurity.Policy(true, true));
+    policies.put(
         ru.taska.api.b2b.v1.ProjectResourceCleanupServiceGrpc.getCleanupProjectMethod()
             .getFullMethodName(),
         new ru.taska.security.tenant.RpcContextSecurity.Policy(true, true));

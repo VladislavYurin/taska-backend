@@ -1094,6 +1094,33 @@ public final class FreeEligibilityLedger implements FreeAdmission {
         .then();
   }
 
+  /** Only the fenced account cleanup may issue this disposition. Never erase a digest. */
+  Mono<Void> minimizeClosedAccount(UUID user, UUID operation) {
+    var d = new Disposition(operation, "ES_V1", DispositionAction.MINIMIZE_ACCOUNT, user,
+        List.of(), List.of(), null, null);
+    return db.sql("SELECT EXISTS(SELECT 1 FROM taska.free_eligibility_ledger WHERE first_user_id=:u) AS needed")
+        .bind("u",user).map((row,meta) -> row.get("needed",Boolean.class)).one()
+        .flatMap(needed -> needed ? identity(user).map(proof -> Map.of(user,proof))
+            : Mono.just(Map.<UUID,Identity>of()))
+        .flatMap(proofs -> tx.transactional(db.sql("SELECT taska.lock_account_admission(ARRAY[:u]::uuid[],false)")
+            .bind("u",user).then()
+            .then(db.sql("""
+                SELECT set_config('taska.free_disposition','MINIMIZE_ACCOUNT',true),
+                       set_config('taska.free_disposition_subject',:subject,true)
+                WHERE taska.account_admission_closed(:u)
+                """).bind("u",user).bind("subject",user.toString()).fetch().one()
+              .switchIfEmpty(Mono.error(policy())))
+            .then(db.sql("""
+                INSERT INTO taska.free_eligibility_dispositions(case_id,decision_version,action)
+                VALUES(:id,'ES_V1','MINIMIZE_ACCOUNT') ON CONFLICT DO NOTHING
+                """).bind("id",operation).fetch().rowsUpdated())
+            .flatMap(n -> n == 1 ? apply(db,d,proofs)
+                : db.sql("""
+                    SELECT 1 FROM taska.free_eligibility_dispositions
+                    WHERE case_id=:id AND decision_version='ES_V1' AND action='MINIMIZE_ACCOUNT'
+                    """).bind("id",operation).fetch().one().switchIfEmpty(Mono.error(policy())).then())));
+  }
+
   public Mono<FreeDispositionResult> disposition(String caseId) {
     return VerifiedTenantContext.current()
         .onErrorMap(

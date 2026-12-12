@@ -278,10 +278,7 @@ class AccountDeletionStoreIntegrationTest {
   @Test
   void prerequisitesReturnOnlyBoundChannelsReadyForDelivery() {
     var telegram =
-        AccountDeletionChannel.newBuilder()
-            .setChannel("TELEGRAM")
-            .setBindingVersion("1")
-            .build();
+        AccountDeletionChannel.newBuilder().setChannel("TELEGRAM").setBindingVersion("1").build();
     var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
     for (boolean emailReady : List.of(true, false)) {
       var available =
@@ -295,7 +292,9 @@ class AccountDeletionStoreIntegrationTest {
       assertTrue(result.path("allowed").asBoolean());
       assertTrue(result.path("policyReady").asBoolean());
       assertEquals(1, result.path("channels").size());
-      assertEquals(emailReady ? "EMAIL" : "TELEGRAM", result.path("channels").get(0).path("channel").asText());
+      assertEquals(
+          emailReady ? "EMAIL" : "TELEGRAM",
+          result.path("channels").get(0).path("channel").asText());
     }
     assertEquals(0, count("SELECT count(*) FROM taska.account_deletion_challenges"));
   }
@@ -718,5 +717,56 @@ class AccountDeletionStoreIntegrationTest {
     }
     assertNotNull(confirm(challenge, proof, key));
     assertEquals(1, count("SELECT count(*) FROM taska.account_deletion_operations"));
+  }
+
+  @Test
+  void assignmentTimeoutLeavesFenceAndManifestPendingUntilDurableRetry() {
+    UUID grant = UUID.randomUUID();
+    sql(
+        "INSERT INTO"
+            + " taska.integration_grants(id,user_id,kind,scope_type,access_level,permissions,version,created_at)"
+            + " VALUES('"
+            + grant
+            + "','"
+            + user
+            + "','ADMIN','PLATFORM','MODIFY',ARRAY['ACCOUNT_ADMIN'],1,now())");
+    var c = start();
+    var result = confirm(c, code(c), UUID.randomUUID());
+    UUID id = UUID.fromString(result.getId()), tenant = UUID.randomUUID();
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.integration_grants WHERE id='"
+                + grant
+                + "' AND revoked_at IS NOT NULL AND version=2"));
+    when(remote.advance(user, id, null))
+        .thenReturn(
+            Mono.just(
+                AccountCleanupResult.newBuilder().setPendingTenantId(tenant.toString()).build()));
+    when(remote.clearAssignments(user, id, tenant))
+        .thenReturn(Mono.error(new IllegalStateException()), Mono.empty());
+    when(remote.advance(user, id, tenant))
+        .thenReturn(Mono.just(AccountCleanupResult.newBuilder().setCompleted(true).build()));
+    assertEquals(0, store.cleanupAccounts().block(WAIT));
+    verify(remote, never()).advance(user, id, tenant);
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.account_deletion_operations WHERE"
+                + " state='REMOVING_MEMBERSHIPS'"));
+    sql("UPDATE taska.account_deletion_operations SET steps=steps-'retryAfter'");
+    assertEquals(1, store.cleanupAccounts().block(WAIT));
+    assertEquals(0, store.cleanupAccounts().block(WAIT));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.account_deletion_operations WHERE state='ANONYMIZING' AND"
+                + " steps->>'assignments'='CLEARED' AND steps->>'free'='MINIMIZED'"));
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM taska.integration_grants WHERE id='"
+                + grant
+                + "' AND version=2"));
   }
 }

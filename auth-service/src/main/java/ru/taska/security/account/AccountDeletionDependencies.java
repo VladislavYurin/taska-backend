@@ -12,5 +12,13 @@ public interface AccountDeletionDependencies {
 
   Mono<Void> release(UUID user, UUID operation);
 
+  default Mono<AccountCleanupResult> advance(UUID user, UUID operation, UUID acknowledged) {
+    return Mono.error(EmailChangeStore.error("DEPENDENCY_UNAVAILABLE"));
+  }
+
+  default Mono<Void> clearAssignments(UUID user, UUID operation, UUID tenant) {
+    return Mono.error(EmailChangeStore.error("DEPENDENCY_UNAVAILABLE"));
+  }
+
   Mono<AccountDeletionChannels> channels(UUID user);
 }
