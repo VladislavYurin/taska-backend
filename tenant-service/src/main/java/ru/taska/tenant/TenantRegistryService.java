@@ -468,7 +468,7 @@ public final class TenantRegistryService {
         && positiveGeneration(claims.getMembershipGeneration());
   }
 
-  private static boolean administrativeRead(TrustedTenantContext claims, UUID tenant) {
+  static boolean administrativeRead(TrustedTenantContext claims, UUID tenant) {
     boolean credential =
         switch (claims.getCredentialKind()) {
           case CREDENTIAL_KIND_WEB_GLOBAL , CREDENTIAL_KIND_WEB_TENANT ->

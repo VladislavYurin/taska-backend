@@ -736,6 +736,22 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "tenant-exports-0033",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0033-tenant-exports.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

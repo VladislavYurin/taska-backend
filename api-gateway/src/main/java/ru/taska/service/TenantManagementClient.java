@@ -1,5 +1,11 @@
 package ru.taska.service;
 
+import ru.taska.api.b2b.v1.Export;
+import ru.taska.api.b2b.v1.ExportRequest;
+import ru.taska.api.b2b.v1.CreateTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.GetTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.DownloadTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.ExportDownloadChunk;
 import com.google.protobuf.Message;
 import io.grpc.Channel;
 import io.grpc.ClientInterceptor;
@@ -802,5 +808,40 @@ public class TenantManagementClient implements AutoCloseable {
                       .withInterceptors(auth)
                       .resend(q));
         });
+  }
+
+  public Mono<Export> createExport(UUID tenantId, ExportRequest payload, MutationOptions mutation, GatewayContext c) {
+    tenant(c,tenantId,false);
+    return call(c,"tenant-service","createTenantExport",
+        TenantServiceGrpc.getCreateTenantExportMethod().getFullMethodName(),scopes(c,true,""),true,true,
+        ctx -> CreateTenantExportRpcRequest.newBuilder().setContext(ctx).setTenantId(tenantId.toString())
+           .setPayload(payload).setMutation(mutation).build(), (q,auth) -> tenants(auth).createTenantExport(q));
+  }
+
+  public Mono<Export> getExport(UUID tenantId, UUID id, GatewayContext c) {
+    tenant(c,tenantId,false);
+    return call(c,"tenant-service","getTenantExport",
+        TenantServiceGrpc.getGetTenantExportMethod().getFullMethodName(),scopes(c,false,""),true,false,
+        ctx -> GetTenantExportRpcRequest.newBuilder().setContext(ctx).setTenantId(tenantId.toString())
+           .setExportId(id.toString()).build(), (q,auth) -> tenants(auth).getTenantExport(q));
+  }
+
+  public reactor.core.publisher.Flux<ExportDownloadChunk> downloadExport(UUID tenantId, UUID id, GatewayContext c) {
+    return reactor.core.publisher.Flux.defer(() -> {
+      tenant(c,tenantId,false);
+      var g=guard();
+      var p=parent(c);
+      if(!p.scopes().contains("read")) throw denied("SCOPE_DENIED");
+      var q=DownloadTenantExportRpcRequest.newBuilder()
+          .setContext(g.delegate(p,"tenant-service","downloadTenantExport",Set.of("read")))
+          .setTenantId(tenantId.toString()).setExportId(id.toString()).build();
+      return g.sign(p,q,TenantServiceGrpc.getDownloadTenantExportMethod().getFullMethodName(),
+          new RpcContextSecurity.Policy(true,false)).flatMapMany(assertion -> {
+            var headers=new Metadata();
+            headers.put(Metadata.Key.of("x-taska-context",Metadata.ASCII_STRING_MARSHALLER),assertion);
+            return tenants(MetadataUtils.newAttachHeadersInterceptor(headers))
+                .withDeadlineAfter(90,TimeUnit.SECONDS).downloadTenantExport(q);
+          });
+    }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
   }
 }

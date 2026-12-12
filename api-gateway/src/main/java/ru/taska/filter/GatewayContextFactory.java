@@ -128,6 +128,14 @@ public class GatewayContextFactory {
   }
 
   private static TenantTarget tenantTarget(String path, String method) {
+    var exports = java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/exports(?:/([^/]+)(/content)?)?$").matcher(path);
+    if (exports.matches()) {
+      if ("POST".equals(method) && exports.group(2)==null)
+        return new TenantTarget(canonicalTenantId(exports.group(1)), "createTenantExport");
+      if (("GET".equals(method)||"HEAD".equals(method)) && exports.group(2)!=null)
+        return new TenantTarget(canonicalTenantId(exports.group(1)),
+            exports.group(3)==null ? "getTenantExport" : "downloadTenantExport");
+    }
     if ("POST".equals(method)) {
       var resend =
           java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/invitations/[^/]+/resend$")

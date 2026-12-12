@@ -25,6 +25,13 @@ import io.r2dbc.pool.ConnectionPoolConfiguration;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactory;
 import io.r2dbc.spi.ConnectionFactoryOptions;
+import ru.taska.api.b2b.v1.Export;
+import ru.taska.api.b2b.v1.ExportProject;
+import ru.taska.api.b2b.v1.ExportPage;
+import ru.taska.api.b2b.v1.ExportRequest;
+import ru.taska.api.b2b.v1.CreateTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.GetTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.DownloadTenantExportRpcRequest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -173,7 +180,7 @@ class TenantRegistryIntegrationTest {
     operator
         .sql(
             "TRUNCATE"
-                + " taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
+                + " taska.tenant_exports,taska.tenant_export_dispatch,taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
                 + " taska.account_offboarding,taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.idempotency_records,taska.outbox_events,taska.global_outbox_events,taska.processed_events")
         .fetch()
         .rowsUpdated()
@@ -1481,5 +1488,63 @@ class TenantRegistryIntegrationTest {
             .map((r, m) -> r.get("n", Long.class))
             .one()
             .block(WAIT));
+  }
+
+  @Test
+  void exportScopeLeaseRevocationAndExpiry(){
+    UUID t=UUID.fromString(workingRestrictionTenant("export").getId());
+    var source=org.mockito.Mockito.mock(WorkspaceSources.class);
+    var authority=org.mockito.Mockito.mock(ru.taska.security.tenant.RpcTrustBackend.class);
+    var project=ExportProject.newBuilder().setProjectId(UUID.randomUUID().toString()).setName("one").setProjectKey("T").build();
+    var other=project.toBuilder().setProjectId(UUID.randomUUID().toString()).build();
+    var scope=new AtomicReference<>(List.of(project));
+    org.mockito.Mockito.when(source.projects(t,OWNER,1,true)).thenAnswer(call -> Mono.just(scope.get()));
+    org.mockito.Mockito.when(source.page(t,project.getProjectId(),null,false)).thenReturn(Mono.just(ExportPage.getDefaultInstance()));
+    org.mockito.Mockito.when(authority.allowed(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyString(),
+      org.mockito.ArgumentMatchers.any())).thenReturn(Mono.just(true));
+    var exports=new TenantExports(transactions,source,authority);
+    var worker=new TenantExportWorker(raw,transactions,null,exports,source,Duration.ofHours(24),100000);
+    var q=CreateTenantExportRpcRequest.newBuilder().setTenantId(t.toString())
+       .setPayload(ExportRequest.newBuilder().setFormat(ExportRequest.FormatValue.FORMAT_JSON_ZIP))
+       .setMutation(MutationOptions.newBuilder().setIdempotencyKey(UUID.randomUUID().toString())).build();
+    var creator=restrictionClaims(OWNER,t,"createTenantExport",false);
+    var queued=RegistryTestContext.withClaims(creator,exports.create(q)).block(WAIT);
+    assertEquals(Export.StateValue.STATE_QUEUED,queued.getState());
+    assertEquals(queued,RegistryTestContext.withClaims(creator,exports.create(q)).block(WAIT));
+    rejects(DomainStatus.ALREADY_EXISTS,RegistryTestContext.withClaims(creator,exports.create(
+       q.toBuilder().setPayload(q.getPayload().toBuilder().setIncludeAttachments(true)).build())));
+    assertEquals(1,count("tenant_exports"));
+    var id=UUID.fromString(queued.getId());
+    var get=GetTenantExportRpcRequest.newBuilder().setTenantId(t.toString()).setExportId(id.toString()).build();
+    var reader=restrictionClaims(OWNER,t,"getTenantExport",false);
+    var dl=DownloadTenantExportRpcRequest.newBuilder().setTenantId(t.toString()).setExportId(id.toString()).build();
+    var download=restrictionClaims(OWNER,t,"downloadTenantExport",false);
+    rejects(DomainStatus.NOT_FOUND,RegistryTestContext.withClaims(download,exports.download(dl)));
+    scope.set(List.of(project,other));
+    RegistryTestContext.withClaims(creator,worker.run(t,id)).block(WAIT);
+    var ready=RegistryTestContext.withClaims(reader,exports.get(get)).block(WAIT);
+    assertEquals(Export.StateValue.STATE_READY,ready.getState());
+    assertTrue(ready.hasDownloadPath());
+    assertEquals(ready,RegistryTestContext.withClaims(creator,exports.create(q)).block(WAIT));
+    byte[] data=RegistryTestContext.withClaims(download,exports.download(dl)).block(WAIT);
+    assertEquals(data.length,Long.parseLong(ready.getSizeBytes()));
+    org.mockito.Mockito.verify(source,org.mockito.Mockito.never()).page(t,other.getProjectId(),null,false);
+    RegistryTestContext.withClaims(creator,worker.publish(t,id,UUID.randomUUID(),new byte[]{9})).block(WAIT);
+    assertEquals(ready,RegistryTestContext.withClaims(reader,exports.get(get)).block(WAIT));
+    scope.set(List.of(other));
+    rejects(DomainStatus.PERMISSION_DENIED,RegistryTestContext.withClaims(download,exports.download(dl)));
+    scope.set(List.of(project));
+    operator.sql("UPDATE taska.tenant_exports SET ready_at=now()-interval '25 hours',expires_at=now()-interval '1 hour' "+
+      "WHERE id=:id").bind("id",id).then().block(WAIT);
+    var expired=RegistryTestContext.withClaims(reader,exports.get(get)).block(WAIT);
+    assertEquals(Export.StateValue.STATE_EXPIRED,expired.getState());
+    assertFalse(expired.hasDownloadPath());
+    rejects(DomainStatus.NOT_FOUND,RegistryTestContext.withClaims(download,exports.download(dl)));
+    operator.sql("UPDATE taska.tenant_export_dispatch SET due_at=now() WHERE id=:id").bind("id",id).then().block(WAIT);
+    RegistryTestContext.withClaims(creator,worker.run(t,id)).block(WAIT);
+    assertEquals(0,count("tenant_export_dispatch"));
+    assertTrue(operator.sql("SELECT archive IS NULL AS gone FROM taska.tenant_exports WHERE id=:id")
+      .bind("id",id).map((r,m)->r.get("gone",Boolean.class)).one().block(WAIT));
+    assertEquals(1,count("tenants"));
   }
 }

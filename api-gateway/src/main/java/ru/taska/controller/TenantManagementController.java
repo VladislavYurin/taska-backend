@@ -1,5 +1,6 @@
 package ru.taska.controller;
 
+import ru.taska.api.b2b.v1.ExportRequest;
 import com.google.protobuf.Message;
 import java.util.ArrayList;
 import java.util.Set;
@@ -321,5 +322,41 @@ public class TenantManagementController {
       @RequestParam(required = false, defaultValue = "50") int limit,
       ServerWebExchange e) {
     return response(e, 200, EndpointSecurity.PUBLIC, c -> client.plans(cursor, limit));
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/exports")
+  public Mono<ResponseEntity<Object>> createTenantExport(@PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(e, 202, EndpointSecurity.PROTECTED, c -> {
+      var mutation = TenantRestInput.mutation(e, false);
+      return TenantRestInput.body(e, Set.of("format","includeAttachments")).flatMap(b -> {
+        if (!"JSON_ZIP".equals(TenantRestInput.text(b,"format",16))) throw TenantRestInput.invalid("format");
+        if (!b.path("includeAttachments").isBoolean()) throw TenantRestInput.invalid("includeAttachments");
+        var payload=ExportRequest.newBuilder().setFormat(ExportRequest.FormatValue.FORMAT_JSON_ZIP)
+            .setIncludeAttachments(b.get("includeAttachments").asBoolean()).build();
+        return client.createExport(tenantId, payload, mutation, c);
+      });
+    });
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/exports/{exportId}")
+  public Mono<ResponseEntity<Object>> getTenantExport(@PathVariable UUID tenantId,
+      @PathVariable UUID exportId, ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,c -> client.getExport(tenantId,exportId,c));
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/exports/{exportId}/content")
+  public Mono<Void> downloadTenantExport(@PathVariable UUID tenantId,
+      @PathVariable UUID exportId, ServerWebExchange e) {
+    var response=e.getResponse();
+    response.getHeaders().setCacheControl("private, no-store");
+    return executor.execute(e, EndpointSecurity.PROTECTED, c -> response.writeWith(
+        client.downloadExport(tenantId,exportId,c).doOnNext(chunk -> {
+          if(chunk.hasTotalBytes()) {
+            var headers=response.getHeaders();
+            headers.setContentType(org.springframework.http.MediaType.parseMediaType("application/zip"));
+            headers.setContentLength(chunk.getTotalBytes());
+            headers.set("Content-Disposition","attachment; filename=\"export-"+exportId+".zip\"");
+          }
+        }).map(chunk -> response.bufferFactory().wrap(chunk.getData().asReadOnlyByteBuffer()))));
   }
 }

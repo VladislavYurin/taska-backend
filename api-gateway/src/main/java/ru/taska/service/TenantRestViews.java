@@ -29,6 +29,7 @@ public final class TenantRestViews {
               "id tenant_id user_id role state is_owner display_name email avatar_path version"),
           Map.entry("Invitation", "id tenant_id email role state expires_at created_by project_grants"
               + " version issued_at last_sent_at resend_available_at"),
+          Map.entry("Export", "id tenant_id state created_at expires_at size_bytes download_path"),
           Map.entry("InvitationPage", "items next_cursor"),
           Map.entry("ProjectGrant", "project_id role"),
           Map.entry("TenantInvitationPreview",
