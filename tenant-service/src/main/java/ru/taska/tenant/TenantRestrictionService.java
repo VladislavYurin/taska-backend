@@ -330,6 +330,11 @@ public final class TenantRestrictionService {
                                     .bind("op", id)
                                     .bind("now", now)
                                     .then()
+                                    .then(changed ? ActivityWriter.append(db,tenant,actor,admin,
+                                        kind.equals("PLATFORM_BLOCK")
+                                            ? (enabled ? "TENANT_BLOCKED":"TENANT_UNBLOCKED")
+                                            : (enabled ? "TENANT_PAUSED":"TENANT_RESUMED"),
+                                        tenant) : Mono.empty())
                                     .then(
                                         db.sql(
                                                 "INSERT INTO taska.idempotency_records"

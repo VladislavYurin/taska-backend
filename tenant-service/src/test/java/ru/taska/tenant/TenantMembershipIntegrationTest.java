@@ -62,6 +62,8 @@ import ru.taska.api.b2b.v1.Entitlement;
 import ru.taska.api.b2b.v1.GetMembershipRpcRequest;
 import ru.taska.api.b2b.v1.GetTenantQuotasRpcRequest;
 import ru.taska.api.b2b.v1.LeaveTenantRpcRequest;
+import ru.taska.api.b2b.v1.ListTenantActivityRpcRequest;
+import ru.taska.api.b2b.v1.TenantActivityPage;
 import ru.taska.api.b2b.v1.ListTenantMembersRpcRequest;
 import ru.taska.api.b2b.v1.ListTenantsRpcRequest;
 import ru.taska.api.b2b.v1.Membership;
@@ -180,7 +182,7 @@ class TenantMembershipIntegrationTest {
     operator
         .sql(
             "TRUNCATE"
-                + " taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
+                + " taska.tenant_activity,taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
                 + " taska.account_offboarding,taska.tenant_rename_audit,taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.outbox_events,taska.idempotency_records,taska.membership_audit")
         .fetch()
         .rowsUpdated()
@@ -539,6 +541,78 @@ class TenantMembershipIntegrationTest {
     assertEquals("4", get(A, SHARED).block(WAIT).getVersion());
     assertEquals(1L, count("SELECT count(*) n FROM taska.membership_audit"));
     assertEquals(1L, count("SELECT count(*) n FROM taska.outbox_events"));
+  }
+
+
+  Mono<TenantActivityPage> activity(TrustedTenantContext identity, ListTenantActivityRpcRequest.Builder request) {
+    var claims = identity.toBuilder().setAction("listTenantActivity").setCredentialId(identity.getSessionId()).build();
+    return as(claims, new TenantActivityReader(transactions,cursor).list(request.build()));
+  }
+
+  @Test
+  void activityRechecksTenantAndCurrentRoleEvenWithNoMatches() {
+    var request = ListTenantActivityRpcRequest.newBuilder().setTenantId(A.toString()).setActorUserId(OWNER_B.toString());
+    var admin=human(ADMIN,A,"11","admin-session");
+    assertTrue(activity(admin,request).block(WAIT).getItemsList().isEmpty());
+    rejects(DomainStatus.PERMISSION_DENIED,activity(human(OWNER_B,B,"2","b"),request));
+    rejects(DomainStatus.PERMISSION_DENIED,activity(human(SHARED,A,"3","member"),request));
+    rejects(DomainStatus.PERMISSION_DENIED,activity(human(SUSPENDED,A,"5","old-session"),request));
+    rejects(DomainStatus.PERMISSION_DENIED,activity(human(ADMIN,A,"10","stale"),request));
+    rejects(DomainStatus.PERMISSION_DENIED,activity(admin.toBuilder().setCredentialKind(CREDENTIAL_KIND_USER_PAT).build(),request));
+    rejects(DomainStatus.INVALID_ARGUMENT,activity(owner,request.addKinds("UNKNOWN")));
+    request.clearKinds();
+    assertEquals(OWNER.toString(),activity(admin,request.clearActorUserId()).block(WAIT).getItems(0).getActorUserId());
+    role(writer(OWNER,A,"1","setTenantMemberRole"),ADMIN,"ROLE_MEMBER","11",UUID.randomUUID().toString()).block(WAIT);
+    rejects(DomainStatus.PERMISSION_DENIED,activity(admin,request));
+    rejects(DomainStatus.PERMISSION_DENIED,activity(human(ADMIN,A,"12","new"),request));
+  }
+
+  @Test
+  void activityKeysetIsBoundToActorSessionFiltersAndPolicy() {
+    var admin = writer(OWNER,A,"1","setTenantMemberRole");
+    var key=UUID.randomUUID().toString();
+    role(admin,SHARED,"ROLE_MEMBER","3",UUID.randomUUID().toString()).block(WAIT);
+    role(admin,SHARED,"ROLE_TENANT_ADMIN","3",key).block(WAIT);
+    role(admin,SHARED,"ROLE_TENANT_ADMIN","3",key).block(WAIT);
+    var request = ListTenantActivityRpcRequest.newBuilder().setTenantId(A.toString())
+        .setPage(PageRequest.newBuilder().setLimit(1));
+    var first=activity(owner,request).block(WAIT);
+    assertTrue(first.hasNextCursor());
+    assertEquals("ROLE_CHANGED",first.getItems(0).getKind());
+    assertEquals(SHARED.toString(),first.getItems(0).getTargetId());
+    assertEquals(Set.of(SHARED.toString(),OWNER.toString()),Set.copyOf(first.getActiveUserIdsList()));
+    request.getPageBuilder().setCursor(first.getNextCursor());
+    var second=activity(owner,request).block(WAIT);
+    assertEquals("TENANT_CREATED",second.getItems(0).getKind());
+    assertFalse(second.hasNextCursor());
+    rejects(DomainStatus.INVALID_ARGUMENT,activity(human(OWNER,A,"1","other"),request));
+    rejects(DomainStatus.INVALID_ARGUMENT,activity(owner,request.clone().addKinds("ROLE_CHANGED")));
+    rejects(DomainStatus.INVALID_ARGUMENT,activity(owner,request.clone().setActorUserId(OWNER.toString())));
+    var filtered=request.clone().clearPage().addKinds("ROLE_CHANGED").setActorUserId(OWNER.toString());
+    assertEquals(first.getItemsList(),activity(owner,filtered).block(WAIT).getItemsList());
+    time.set(NOW.plusSeconds(901));
+    rejects(DomainStatus.INVALID_ARGUMENT,activity(owner,request));
+  }
+
+  @Test
+  void activityHonorsRetentionAndRejectsRuntimeChangesToHistory() {
+    operator.sql("""
+        INSERT INTO taska.tenant_activity(tenant_id,actor_id,administrative,kind,target_id,created_at)
+        VALUES(:tenant,:actor,true,'MEMBER_REMOVED',:target,clock_timestamp()-interval '2 years'),
+              (:tenant,:actor,true,'MEMBER_SUSPENDED',:target,clock_timestamp())
+        """).bind("tenant",A).bind("actor",FOREIGN).bind("target",REMOVED).then().block(WAIT);
+    var request=ListTenantActivityRpcRequest.newBuilder().setTenantId(A.toString()).setActorUserId(FOREIGN.toString());
+    var page=activity(owner,request).block(WAIT);
+    assertEquals(1,page.getItemsCount());
+    assertTrue(page.getActiveUserIdsList().isEmpty());
+    assertTrue(page.getItems(0).getPlatformAdmin());
+    assertEquals("MEMBER_SUSPENDED",page.getItems(0).getKind());
+    for (String command : List.of("DELETE FROM taska.tenant_activity","UPDATE taska.tenant_activity SET administrative=false")) {
+      StepVerifier.create(as(owner,transactions.execute(db->db.sql(command).fetch().rowsUpdated())))
+          .expectErrorMatches(e->e.getCause() instanceof io.r2dbc.spi.R2dbcException sql && "42501".equals(sql.getSqlState()))
+          .verify(WAIT);
+    }
+    assertEquals(page,activity(owner,request).block(WAIT));
   }
 
   @Test
@@ -1059,6 +1133,9 @@ class TenantMembershipIntegrationTest {
             "ROLE_MEMBER",
             changed.getVersion(),
             UUID.randomUUID().toString()));
+    var log=activity(owner,ListTenantActivityRpcRequest.newBuilder().setTenantId(A.toString()).addKinds("ROLE_CHANGED")).block(WAIT);
+    assertTrue(log.getItems(0).getPlatformAdmin());
+    assertFalse(log.getActiveUserIdsList().contains(FOREIGN.toString()));
     var listed =
         as(
                 selected.toBuilder().setAction("listTenantMembers").build(),

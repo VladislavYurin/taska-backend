@@ -6456,6 +6456,65 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AcceptInvitationRequest'
+  /api/v1/tenants/{tenantId}/activity:
+    get:
+      operationId: listTenantActivity
+      tags: [tenant-activity]
+      summary: Журнал завершённых действий компании
+      description: >
+        Активная web-сессия администратора выбранной компании. Сначала новые записи,
+        затем id по убыванию. Курсор на 15 минут привязан к пользователю, сессии, компании,
+        фильтрам и размеру страницы. Контакты доступны только для активных участников.
+      x-pat-scope: session
+      x-policy: TENANT_ADMIN_READ
+      x-implementation-tas: [TAS-523]
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: actorUserId
+        in: query
+        schema: {type: string, format: uuid}
+      - name: kind
+        in: query
+        style: form
+        explode: true
+        schema:
+          type: array
+          uniqueItems: true
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/TenantActivityKindDto'
+      - name: cursor
+        in: query
+        schema: {type: string, minLength: 1, maxLength: 1024}
+      - name: limit
+        in: query
+        schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Журнал компании
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantActivityPageDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
   /api/v1/tenants/{tenantId}/invitations:
     get:
       operationId: listTenantInvitations
@@ -8265,6 +8324,68 @@ components:
       - createdBy
       - projectGrants
       - version
+    TenantActivityKindDto:
+      type: string
+      enum:
+      - TENANT_CREATED
+      - TENANT_RENAMED
+      - TENANT_PAUSED
+      - TENANT_RESUMED
+      - TENANT_BLOCKED
+      - TENANT_UNBLOCKED
+      - OWNERSHIP_TRANSFERRED
+      - INVITATION_CREATED
+      - INVITATION_RESENT
+      - INVITATION_REVOKED
+      - INVITATION_ACCEPTED
+      - ROLE_CHANGED
+      - MEMBER_SUSPENDED
+      - MEMBER_REACTIVATED
+      - MEMBER_REMOVED
+      - MEMBER_LEFT
+    TenantActivityActorDto:
+      type: object
+      additionalProperties: false
+      required: [userId, platformAdmin]
+      properties:
+        userId: {type: string, format: uuid}
+        platformAdmin: {type: boolean}
+        displayName: {type: string}
+        email: {type: string, format: email}
+    TenantActivityTargetDto:
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type: {type: string, enum: [TENANT, MEMBER, INVITATION]}
+        id: {type: string, format: uuid}
+        displayName: {type: string}
+        email: {type: string, format: email}
+    TenantActivityDto:
+      type: object
+      additionalProperties: false
+      required: [id, tenantId, createdAt, actor, kind, target, outcome]
+      properties:
+        id: {type: string, format: uuid}
+        tenantId: {type: string, format: uuid}
+        createdAt: {type: string, format: date-time}
+        actor:
+          $ref: '#/components/schemas/TenantActivityActorDto'
+        target:
+          $ref: '#/components/schemas/TenantActivityTargetDto'
+        kind:
+          $ref: '#/components/schemas/TenantActivityKindDto'
+        outcome: {type: string, enum: [SUCCEEDED]}
+    TenantActivityPageDto:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantActivityDto'
+        nextCursor: {type: string}
     TenantInvitationPageDto:
       type: object
       additionalProperties: false

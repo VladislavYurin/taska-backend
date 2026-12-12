@@ -746,6 +746,9 @@ public class TenantConfiguration {
                   ru.taska.api.b2b.v1.TenantInvitationAccessServiceGrpc.getAcceptMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
               java.util.Map.entry(
+                  TenantServiceGrpc.getListTenantActivityMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              java.util.Map.entry(
                   TenantServiceGrpc.getListTenantInvitationsMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),
               java.util.Map.entry(
