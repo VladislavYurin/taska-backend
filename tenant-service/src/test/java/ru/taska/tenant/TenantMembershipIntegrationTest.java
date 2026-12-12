@@ -2989,6 +2989,20 @@ class TenantMembershipIntegrationTest {
   }
 
   @Test
+  void deletingOwnerMustWaitBeforeClosingAdmission() {
+    offboardingSql("UPDATE taska.tenants SET lifecycle='DELETING' WHERE id='" + A + "'");
+    var operation = UUID.randomUUID();
+    var refusal = deletionPrerequisites(OWNER, operation).block(WAIT);
+    assertFalse(refusal.path("allowed").asBoolean());
+    assertEquals("OWNER_MEMBERSHIP_PROTECTED", refusal.path("reason").asString());
+    assertEquals("WAIT_FOR_DELETION",
+        refusal.path("ownedTenants").get(0).path("resolutions").get(0).asString());
+    assertFalse(refusal.has("offboardingFence"));
+    assertEquals(0L, operator.sql("SELECT count(*) AS n FROM taska.account_offboarding WHERE operation_id=:op")
+        .bind("op", operation).map((r, m) -> r.get("n", Long.class)).one().block(WAIT));
+  }
+
+  @Test
   void accountDeletionLifecycleOwnerPrecedenceAndEmptyUniverse() {
     for (String lifecycle :
         List.of(
