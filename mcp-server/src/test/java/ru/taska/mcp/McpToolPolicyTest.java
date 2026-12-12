@@ -255,9 +255,14 @@ class McpToolPolicyTest {
   }
 
   private Mono<McpSchema.CallToolResult> run(ToolExecutor executor, ToolRegistration registration) {
+    return run(executor, registration, context);
+  }
+
+  private Mono<McpSchema.CallToolResult> run(
+      ToolExecutor executor, ToolRegistration registration, McpRequestContext requestContext) {
     return executor.execute(
         registration,
-        McpTransportContext.create(Map.of(McpRequestContext.KEY, context)),
+        McpTransportContext.create(Map.of(McpRequestContext.KEY, requestContext)),
         new McpSchema.CallToolRequest(
             registration.definition().name(),
             Map.of("body", "private comment text", "issue_key", "TAS-1")));
@@ -269,5 +274,59 @@ class McpToolPolicyTest {
 
   private static Mono<ToolData> success() {
     return Mono.just(new ToolData(JSON.createObjectNode().put("ok", true), "done"));
+  }
+
+  @Test
+  void everyCatalogToolChecksCurrentScopeBeforeDispatch() {
+    var beans = new DefaultListableBeanFactory();
+    var schemas = new ToolSchemas(JSON);
+    beans.registerSingleton("read", new ReadTools(gateway, schemas, JSON));
+    beans.registerSingleton(
+        "write", new WriteTools(gateway, mock(WriteToolSupport.class), schemas, JSON));
+    var registry = new ToolRegistry(beans.getBeanProvider(ToolContributor.class));
+    var original = context;
+    var dispatched = new java.util.ArrayList<String>();
+    for (var entry : registry.tools()) {
+      var def = entry.definition();
+      // Keep the registered policy and tool name. Use the same probe schema and
+      // recording handler for every tool, without sending domain mutations.
+      var probe =
+          registration(
+              !def.readOnly(),
+              call -> {
+                dispatched.add(call.definition().name());
+                return success();
+              });
+      var registration =
+          new ToolRegistration(
+              new ToolDefinition(
+                  def.name(),
+                  def.description(),
+                  def.scope(),
+                  def.readOnly(),
+                  def.idempotent(),
+                  probe.definition().inputSchema(),
+                  probe.definition().outputSchema()),
+              probe.handler());
+      var executor = executor(ToolLimits.defaults());
+      assertThat(run(executor, registration, original).block().isError()).as(def.name()).isFalse();
+      var afterSuccess = java.util.List.copyOf(dispatched);
+      var denied =
+          new McpRequestContext(
+              original.requestId(),
+              original.bearerToken(),
+              original.user().toBuilder()
+                  .clearScopes()
+                  .addScopes(def.readOnly() ? "write" : "read")
+                  .build());
+      assertThat(code(run(executor, registration, denied).block()))
+          .as(def.name())
+          .isEqualTo("insufficient_scope");
+      assertThat(dispatched).as(def.name()).containsExactlyElementsOf(afterSuccess);
+    }
+    assertThat(dispatched)
+        .hasSize(registry.tools().size())
+        .doesNotHaveDuplicates()
+        .contains("get_project", "update_issue");
   }
 }

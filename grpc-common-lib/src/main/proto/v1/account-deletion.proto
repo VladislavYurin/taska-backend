@@ -42,7 +42,22 @@ message AccountOffboardingRequest {
  string user_id = 1;
  string operation_id = 2;
 }
+// One confirmed tombstone, one tenant checkpoint per call. No bearer or profile data.
+message AccountCleanupRequest {
+ RequestContext context = 100;
+ string operation_id = 1;
+ string user_id = 2;
+ optional string acknowledged_tenant_id = 3;
+}
+message AccountCleanupResult {
+ optional string pending_tenant_id = 1;
+ bool completed = 2;
+}
+service AssignmentCleanupService {
+ rpc ClearAssignments(AccountCleanupRequest) returns (google.protobuf.Empty);
+}
 service AccountOffboardingService {
+ rpc AdvanceCleanup(AccountCleanupRequest) returns (AccountCleanupResult);
  rpc Prerequisites(AccountOffboardingRequest) returns (AccountDeletionPrerequisites);
  rpc CloseAdmission(AccountOffboardingRequest) returns (AccountDeletionPrerequisites);
  rpc ReleaseAdmission(AccountOffboardingRequest) returns (google.protobuf.Empty);

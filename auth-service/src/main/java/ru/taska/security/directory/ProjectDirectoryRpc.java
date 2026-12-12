@@ -74,46 +74,10 @@ public class ProjectDirectoryRpc
                                   .memberships(UUID.fromString(c.tenantId()), ids)
                                   .flatMap(
                                       batch -> {
-                                        var active =
-                                            batch.getItemsList().stream()
-                                                .filter(
-                                                    m ->
-                                                        m.getFound()
-                                                            && m.hasMembership()
-                                                            && m.getMembership().getState()
-                                                                == Membership.StateValue
-                                                                    .STATE_ACTIVE)
-                                                .map(m -> id(m.getUserId()))
-                                                .toList();
-                                        if (active.isEmpty())
-                                          return Mono.just(
-                                              ProjectProfileFacets.getDefaultInstance());
-                                        return db.sql(
-                                                "SELECT id,display_name,email FROM taska.users"
-                                                    + " WHERE id IN (:ids) AND status='ACTIVE'"
-                                                    + " ORDER BY id")
-                                            .bind("ids", active)
-                                            .map(
-                                                (r, m) ->
-                                                    ProjectMemberDetailsResponse.newBuilder()
-                                                        .setUserId(
-                                                            r.get("id", UUID.class).toString())
-                                                        .setDisplayName(
-                                                            r.get("display_name", String.class))
-                                                        .setEmail(
-                                                            claim
-                                                                    .getServiceIdentity()
-                                                                    .equals("project-service")
-                                                                ? r.get("email", String.class)
-                                                                : "")
-                                                        .build())
-                                            .all()
-                                            .collectList()
-                                            .map(
-                                                all ->
-                                                    ProjectProfileFacets.newBuilder()
-                                                        .addAllItems(all)
-                                                        .build());
+                                        return resolve(
+                                            batch,
+                                            Set.copyOf(ids),
+                                            claim.getServiceIdentity().equals("project-service"));
                                       });
                             })))
         .onErrorMap(
@@ -129,5 +93,44 @@ public class ProjectDirectoryRpc
     } catch (RuntimeException e) {
       throw new DomainException(DomainStatus.INVALID_ARGUMENT, "Canonical UUID required");
     }
+  }
+
+  Mono<ProjectProfileFacets> resolve(
+      ru.taska.api.b2b.v1.MembershipValidationBatch batch,
+      Set<UUID> requested,
+      boolean includeEmail) {
+    var found = new java.util.HashSet<UUID>();
+    var active = new java.util.HashSet<UUID>();
+    for (var entry : batch.getItemsList()) {
+      UUID user = id(entry.getUserId());
+      if (!requested.contains(user) || !entry.getFound() || !entry.hasMembership()) continue;
+      found.add(user);
+      if (entry.getMembership().getState() == Membership.StateValue.STATE_ACTIVE) active.add(user);
+    }
+    if (found.isEmpty()) return Mono.just(ProjectProfileFacets.getDefaultInstance());
+    return db.sql(
+            """
+            SELECT id,account_deleted_at IS NOT NULL AS deleted,
+              CASE WHEN account_deleted_at IS NULL THEN display_name END AS display_name,
+              CASE WHEN account_deleted_at IS NULL AND :mail THEN email END AS email
+            FROM taska.users WHERE id IN (:ids) AND (status='ACTIVE' OR account_deleted_at IS NOT NULL)
+            ORDER BY id
+            """)
+        .bind("ids", found)
+        .bind("mail", includeEmail)
+        .map(
+            (row, metadata) -> {
+              UUID user = row.get("id", UUID.class);
+              boolean deleted = Boolean.TRUE.equals(row.get("deleted", Boolean.class));
+              var profile = ProjectMemberDetailsResponse.newBuilder().setUserId(user.toString());
+              if (deleted) return profile.setDisplayName("Удалённый пользователь").build();
+              if (!active.contains(user)) return ProjectMemberDetailsResponse.getDefaultInstance();
+              if (includeEmail) profile.setEmail(row.get("email", String.class));
+              return profile.setDisplayName(row.get("display_name", String.class)).build();
+            })
+        .all()
+        .filter(profile -> !profile.getUserId().isEmpty())
+        .collectList()
+        .map(all -> ProjectProfileFacets.newBuilder().addAllItems(all).build());
   }
 }

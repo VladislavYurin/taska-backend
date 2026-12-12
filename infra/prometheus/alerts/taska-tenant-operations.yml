@@ -1,0 +1,74 @@
+groups:
+  - name: taska-tenant-operations
+    rules:
+      - alert: TaskaTenantJobFailure
+        expr: |
+          taska_work_failure_reference > 0
+            and (time() - taska_work_failure_timestamp_seconds < 300)
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Tenant work failed in {{ $labels.purpose }}'
+          correlation_id: '{{ printf "%.0f" $value }}'
+          description: 'Find the reference in the private operations log. Check scope, receipt and current permissions before retry.'
+      - alert: TaskaTenantWorkStalled
+        expr: taska_work_oldest_seconds > 300 or taska_work_expired_leases > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Tenant queue or expired lease requires investigation
+      - alert: TaskaTenantWorkQuarantined
+        expr: taska_work_quarantine > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Tenant operations are quarantined
+      - alert: TaskaTenantWorkSlow
+        expr: |
+          sum by (job, purpose) (rate(taska_work_duration_seconds_sum[5m]))
+            / sum by (job, purpose) (rate(taska_work_duration_seconds_count[5m])) > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Tenant work average latency is above 30 seconds
+      - alert: TaskaTenantObservationStale
+        expr: |
+          time() - taska_work_sample_timestamp_seconds > 360
+            or time() - taska_quota_sample_timestamp_seconds > 180
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Tenant observation is stale
+      - alert: TaskaTenantPolicyUnavailable
+        expr: taska_policy_ready == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: An effective platform policy or its read path is unavailable
+      - alert: TaskaTenantQuotaDrift
+        expr: taska_quota_drift > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Reserved quota and active reservations disagree
+      - alert: TaskaTenantReservationOld
+        expr: taska_quota_reservation_oldest_seconds > 86400
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: A reservation is older than 24 hours and requires verification
+      - alert: TaskaTenantReconciliationBacklog
+        expr: taska_billing_reconciliation_pending > 0 and taska_billing_reconciliation_oldest_seconds > 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Payment reconciliation is delayed
+          description: Check authoritative provider facts. Never resubmit the original charge.

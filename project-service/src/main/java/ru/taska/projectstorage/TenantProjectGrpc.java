@@ -164,7 +164,12 @@ public class TenantProjectGrpc extends ReactorProjectServiceGrpc.ProjectServiceI
 
   @Override
   public Mono<ListMyProjectsResponse> listMyProjects(Mono<ListMyProjectsRequest> q) {
-    return call(q.flatMap(v -> api.list(v.getBody().getUserId(), v.getBody().getIncludeArchived())));
+    return call(
+        q.flatMap(
+            v -> api.list(
+                v.getBody().getUserId(),
+                v.getBody().getIncludeArchived(),
+                v.getBody().getIncludeDeletions())));
   }
 
   @Override

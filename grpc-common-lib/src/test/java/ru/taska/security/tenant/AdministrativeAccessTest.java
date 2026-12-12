@@ -22,6 +22,16 @@ class AdministrativeAccessTest {
   }
 
   @Test
+  void exportAndQuotaReadsRemainReadOnlyAlongsideBillingHistory() {
+    for (String action : java.util.List.of("getTenantQuotas", "getTenantExport", "downloadTenantExport",
+        "listSubscriptionPeriods", "listInvoices", "getInvoice", "downloadInvoiceDocument")) {
+      assertTrue(AdministrativeAccess.readOnlyTarget(action), action);
+    }
+    assertFalse(AdministrativeAccess.readOnlyTarget("createTenantExport"));
+    assertFalse(AdministrativeAccess.readOnlyTarget("createInvoice"));
+  }
+
+  @Test
   void selectedScopeMustMatchTheOnlyTenantAndCannotMixMembershipOrGrant() {
     String tenant = UUID.randomUUID().toString(), session = UUID.randomUUID().toString();
     var claims = TrustedTenantContext.newBuilder().setActorUserId(UUID.randomUUID().toString())

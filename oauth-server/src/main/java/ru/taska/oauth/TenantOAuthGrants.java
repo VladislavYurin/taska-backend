@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 public class TenantOAuthGrants {
   static final String GRANT = "taska.integration_grant",
       TENANT = "taska.tenant",
+      ADMIN = "taska.admin_grant",
       VERSION = "taska.grant_version",
       SCOPES = "taska.grant_scopes";
 
@@ -47,10 +48,12 @@ public class TenantOAuthGrants {
     String grant = authorization.getAttribute(GRANT),
         tenant = authorization.getAttribute(TENANT),
         version = authorization.getAttribute(VERSION);
-    if (grant == null && tenant == null && version == null) return null;
+    String admin = authorization.getAttribute(ADMIN);
+    if (grant == null && tenant == null && version == null && admin == null) return null;
     try {
       long parsed = Long.parseLong(version);
-      if (parsed < 1) throw new IllegalArgumentException();
+      if (parsed < 1 || admin != null && (!"true".equals(admin) || tenant != null)) throw new IllegalArgumentException();
+      if (admin != null) return new Binding(UUID.fromString(grant), null, parsed);
       return new Binding(UUID.fromString(grant), UUID.fromString(tenant), parsed);
     } catch (RuntimeException invalid) {
       throw new IllegalStateException("Invalid tenant grant binding");
@@ -73,7 +76,13 @@ public class TenantOAuthGrants {
               authorization.getPrincipalName(),
               client.getClientId(),
               binding.version());
-      return binding.tenant().toString().equals(current.getTenantId())
+      var scopes = new java.util.HashSet<>(authorization.getAuthorizedScopes());
+      scopes.remove("offline_access");
+      return (binding.tenant() == null
+                ? current.getAdministrative() && current.getTenantId().isEmpty()
+                    && current.getScopesList().containsAll(scopes)
+                    && current.getGrantId().equals(binding.grant().toString())
+                : !current.getAdministrative() && binding.tenant().toString().equals(current.getTenantId()))
           && Long.toString(binding.version()).equals(current.getGrantGeneration());
     } catch (TaskaIdentityClient.TenantGrantRejectedException rejected) {
       return false;

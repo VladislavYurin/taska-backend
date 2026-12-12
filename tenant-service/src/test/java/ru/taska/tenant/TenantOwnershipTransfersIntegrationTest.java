@@ -159,6 +159,7 @@ class TenantOwnershipTransfersIntegrationTest {
     assertEquals("2", result.getVersion());
     assertEquals(result, run(q));
     assertEquals(1, count("tenant_ownership_audit"));
+    assertEquals(1L, fixture.count("SELECT count(*) n FROM taska.tenant_activity WHERE kind='OWNERSHIP_TRANSFERRED' AND target_id='" + SHARED + "'"));
     assertEquals(
         2L,
         TenantMembershipIntegrationTest.operator
@@ -298,6 +299,7 @@ class TenantOwnershipTransfersIntegrationTest {
               .one()
               .block(WAIT));
       assertEquals(0, count("tenant_ownership_audit"));
+      assertEquals(0L, fixture.count("SELECT count(*) n FROM taska.tenant_activity WHERE kind='OWNERSHIP_TRANSFERRED'"));
       assertEquals(
           "MEMBER",
           TenantMembershipIntegrationTest.operator

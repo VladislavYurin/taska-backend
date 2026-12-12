@@ -1,5 +1,8 @@
 package ru.taska.tenant;
 
+import ru.taska.jobs.TenantWorkMetrics;
+import ru.taska.jobs.TenantWorkMetrics.Lane;
+import ru.taska.jobs.TenantWorkMetrics.Failure;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
@@ -62,7 +65,7 @@ public final class TenantCapabilities {
 
   private Mono<Access> access(VerifiedTenantContext actor) {
     var c = RpcContextBridge.details(actor).getContext();
-    boolean administrative = AdministrativeAccess.selectedWeb(c);
+    boolean administrative = AdministrativeAccess.selectedTarget(c);
     if (actor.actorId() == null || actor.tenantId() == null || (!administrative && !c.hasMembershipGeneration()))
       return Mono.error(denied());
     return transactions
@@ -243,7 +246,7 @@ public final class TenantCapabilities {
                                                                   var claims =
                                                                       RpcContextBridge.details(
                                                                           context);
-                                                                  if (AdministrativeAccess.selectedWeb(claims.getContext())) {
+                                                                  if (AdministrativeAccess.selectedTarget(claims.getContext())) {
                                                                     integrity.put(Action.MEMBERSHIP_LEAVE, Set.of(ErrorCode.ERROR_CODE_SCOPE_DENIED));
                                                                     integrity.put(Action.PAT_CREATE, Set.of(ErrorCode.ERROR_CODE_SCOPE_DENIED));
                                                                   }
@@ -282,7 +285,7 @@ public final class TenantCapabilities {
                                                                       access
                                                                           .membership()
                                                                           .getIsOwner(),
-                                                                      null,
+                                                                      actor.hasAdministrativeGrant() ? actor.getAdministrativeGrant() : null,
                                                                       inputs
                                                                           .entitlement()
                                                                           .view()
@@ -366,7 +369,11 @@ public final class TenantCapabilities {
                 case PERMISSION_DENIED -> denied();
                 default -> unavailable();
               };
-            });
+            })
+        .doOnError(DomainException.class, error -> {
+           if (error.getStatus()==DomainStatus.UNAVAILABLE)
+             TenantWorkMetrics.current().failed(Lane.PERMISSION,Failure.FAIL_CLOSED,UUID.fromString(tenant),null);
+        });
   }
 
   public static Set<Action> companyActions() {

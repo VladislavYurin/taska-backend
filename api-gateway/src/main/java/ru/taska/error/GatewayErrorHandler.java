@@ -38,7 +38,12 @@ public class GatewayErrorHandler {
     Map<String, String> details = Map.of();
 
     // grpc ошибка пришедшая из другого сервиса
-    if (error instanceof StatusRuntimeException grpcEx) {
+    if (error instanceof ru.taska.filter.AdmissionRejected refusal) {
+      httpStatus = HttpStatus.TOO_MANY_REQUESTS;
+      code = "RATE_LIMITED";
+      message = refusal.getMessage();
+      details = Map.of("code", code, "retryAfterSeconds", Integer.toString(refusal.retryAfter()));
+    } else if (error instanceof StatusRuntimeException grpcEx) {
       Status grpcStatus = grpcEx.getStatus();
       details = GrpcErrorDetails.decode(grpcEx.getTrailers());
       transportCode = grpcStatus.getCode();
@@ -117,8 +122,15 @@ public class GatewayErrorHandler {
     String restriction = details.get("reason");
     if ("RESEND_LIMIT".equals(restriction)) restriction = null;
     if (restriction != null && !restriction.matches("[A-Z][A-Z0-9_]{1,79}")) restriction = null;
-    errorResponse.setReasons(
-        restriction == null ? java.util.List.of() : java.util.List.of(restriction));
+    var reasons = restriction == null ? java.util.List.<String>of() : java.util.List.of(restriction);
+    if (problem && "READ_ONLY".equals(code) && details.containsKey("reasons")) {
+      var codes = details.get("reasons").split(",", -1);
+      if (codes.length <= 10 && java.util.Arrays.stream(codes)
+          .allMatch(value -> value.matches("[A-Z][A-Z0-9_]{1,79}"))) {
+        reasons = java.util.Arrays.stream(codes).distinct().toList();
+      }
+    }
+    errorResponse.setReasons(reasons);
     if (problem) {
       errorResponse.setStatus(httpStatus.value());
       errorResponse.setTitle(httpStatus.getReasonPhrase());

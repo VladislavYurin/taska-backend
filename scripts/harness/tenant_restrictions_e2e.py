@@ -16,6 +16,12 @@ class TenantRestrictionsLocal(IssueAclLocal):
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
         TenantRenameLocal.prepare_extra_databases(self)
+        self.edge('api-gateway', 'tenant-service',
+                  'ru.taska.b2b.v1.TenantService/ListTenantMembers', 'listTenantMembers',
+                  ['WEB_TENANT'], ['read', 'write'])
+        self.edge('api-gateway', 'auth-service',
+                  'ru.taska.profile.v1.ProfileService/GetUserDetailsByIds', 'getUserDetailsByIds',
+                  ['WEB_TENANT'], ['read', 'write'])
         for service, method, action in (('TenantService', 'PauseTenant', 'pauseTenant'),
                 ('TenantService', 'ResumeTenant', 'resumeTenant'),
                 ('PlatformService', 'SetPlatformBlock', 'setPlatformBlock')):
@@ -79,7 +85,11 @@ class TenantRestrictionsLocal(IssueAclLocal):
             denied = owner.expect('GET', content_path, 403).json()
             e.require('OWNER_PAUSE' in json.dumps(denied), 'Closed content read lost root reason')
         owner.expect('GET', path, 200)
-        # Membership has an existing internal RPC; its public REST adapter is a separate task.
+        for reader in (owner, ordinary):
+            members = reader.expect('GET', path + '/members', 200).json()['items']
+            e.require({row['userId'] for row in members} == {actor, member}
+                      and all(row['displayName'] and row['email'] for row in members),
+                      'Closed content hid directory or returned foreign profiles')
         financial = self.action(self.capabilities(owner, tenant), 'billing.read')
         e.require(financial['allowed'], 'Read flag hid permitted financial recovery capability')
         payload = {'enabled': True, 'reason': 'Private owned operator evidence', 'confirmed': True}
@@ -87,7 +97,14 @@ class TenantRestrictionsLocal(IssueAclLocal):
         owner.expect('PUT', block_path, 403, payload, self.headers(paused['version']))
         blocked = admin.expect('PUT', block_path, 200, payload, self.headers(paused['version'])).json()
         e.require(set(blocked['restrictions']) == {'OWNER_PAUSE', 'PLATFORM_BLOCK'}, 'Platform block replaced owner pause')
-        owner.expect('DELETE', pause_path, 403, headers=self.headers(blocked['version']))  # Approved OWNER_CONTROL; TAS-535 tracks proposal.
+        denied = owner.expect('DELETE', pause_path, 403, headers=self.headers(blocked['version'])).json()
+        e.require(denied['code'] == 'READ_ONLY' and denied['reasons'] == ['PLATFORM_BLOCK'],
+                  'Wrong denial for new resume under platform block')
+        e.require(owner.expect('PUT', pause_path, 200, {'confirmed': True}, original).json() == paused,
+                  'Block hid the saved receipt')
+        e.require(owner.expect('GET', path, 200).json()['version'] == blocked['version'],
+                  'Denied resume or replay mutated the blocked company')
+        owner.expect('GET', path + '/members', 200)
         unblocked = admin.expect('PUT', block_path, 200, dict(payload, enabled=False), self.headers(blocked['version'])).json()
         e.require(unblocked['restrictions'] == ['OWNER_PAUSE'], 'Clearing platform block removed another reason')
         owner.expect('DELETE', pause_path, 412, headers=self.headers(initial['version']))

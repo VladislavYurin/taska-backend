@@ -1,5 +1,8 @@
 package ru.taska.tenant;
 
+import ru.taska.jobs.TenantWorkMetrics;
+import ru.taska.jobs.TenantWorkMetrics.Lane;
+import ru.taska.jobs.TenantWorkMetrics.Failure;
 import static ru.taska.tenant.TenantRegistryService.fail;
 import static ru.taska.tenant.TenantRegistryService.uuid;
 
@@ -28,7 +31,10 @@ public final class TenantRenameService {
   private final TenantTransactionExecutor transactions;
   private final Clock clock;
 
-  public TenantRenameService(TenantTransactionExecutor transactions, Clock clock) {
+  private final TenantCommandGuard guard;
+
+  TenantRenameService(TenantTransactionExecutor transactions, Clock clock, TenantCommandGuard guard) {
+    this.guard = guard;
     this.transactions = transactions;
     this.clock = clock;
   }
@@ -81,7 +87,7 @@ public final class TenantRenameService {
                             tenant.toString(),
                             request.getPayload().getName(),
                             Long.toString(expected));
-                    return transactions.execute(
+                    return guard.snapshot(tenant, admin).flatMap(snapshot -> transactions.execute(
                         db ->
                             TenantCreationLifecycle.lock(db, tenant)
                                 .flatMap(
@@ -91,9 +97,12 @@ public final class TenantRenameService {
                                             .switchIfEmpty(
                                                 Mono.defer(
                                                     () ->
-                                                        change(
-                                                            db, request, row, actor, operation,
-                                                            hash, expected, admin)))));
+                                                        guard.check(db, tenant,
+                                                                ru.taska.capability.Action.TENANT_UPDATE,
+                                                                admin, snapshot)
+                                                            .then(Mono.defer(() -> change(
+                                                                db, request, row, actor, operation,
+                                                                hash, expected, admin))))))));
                   });
         });
   }
@@ -188,7 +197,7 @@ public final class TenantRenameService {
       String operation,
       byte[] hash) {
     return db.sql(
-            "SELECT request_hash,response->>'tenant' AS result FROM taska.idempotency_records"
+            "SELECT request_hash,operation_id,response->>'tenant' AS result FROM taska.idempotency_records"
                 + " WHERE tenant_id=:tenant AND actor_id=:actor AND operation_code=:operation"
                 + " AND key=:key")
         .bind("tenant", uuid(request.getTenantId()))
@@ -200,8 +209,11 @@ public final class TenantRenameService {
         .map(
             row -> {
               if (!MessageDigest.isEqual(
-                  hash, TenantRegistryService.binary(row.get("request_hash"))))
+                  hash, TenantRegistryService.binary(row.get("request_hash")))) {
+                TenantWorkMetrics.current().failed(Lane.COMMAND, Failure.DUPLICATE,
+                    uuid(request.getTenantId()), (UUID) row.get("operation_id"));
                 throw fail(DomainStatus.ABORTED, "IDEMPOTENCY_CONFLICT");
+              }
               try {
                 return Tenant.parseFrom(Base64.getDecoder().decode(row.get("result").toString()));
               } catch (com.google.protobuf.InvalidProtocolBufferException error) {

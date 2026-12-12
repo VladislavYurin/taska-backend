@@ -94,10 +94,13 @@ public final class ManagedRpcTrust implements RpcContextSecurity.Keys {
           "outbox",
           "billing",
           "BILLING_PLAN_TERMS",
+          "FREE_ELIGIBILITY",
+          "FREE_MINIMIZATION",
           "admin",
           "membership",
           "ACCOUNT_RECOVERY",
           "ACCOUNT_SECURITY",
+          "RETENTION",
           "ADMIN_EMAIL_RECOVERY",
           "INVITATION_ACCEPTANCE",
           "INVITATION_LIFECYCLE",
@@ -105,6 +108,8 @@ public final class ManagedRpcTrust implements RpcContextSecurity.Keys {
           "NOTIFICATION_CONTACT",
           "NOTIFICATION_INGEST",
           "STORAGE_CLEANUP",
+          "TENANT_CLEANUP",
+          "EXPORT_BUILD",
           "PROJECT_CLEANUP");
   private final Path snapshotFile, privateKeyFile;
   private final String service, environment;

@@ -552,6 +552,83 @@ class SettlementCasesIntegrationTest {
   }
 
   @Test
+  void severalDebitsRequireOrderedSingleFactReconciliationEvenForEqualAmounts() {
+    var payment = movement(p.movement(1200, "unmatched", Method.WIRE, NOW, NOW));
+    var approved = run(cmd(run(reserve(claim())), APPROVE_RETURN));
+    var firstDebit = outgoing(payment.id(), null, Kind.CHARGEBACK, 400, "first", Method.WIRE);
+    var second = outgoing(payment.id(), null, Kind.CHARGEBACK, 400, "second", Method.WIRE);
+    assertThrows(DomainException.class,
+        () -> run(cmd(approved, RECONCILE).setOutgoingFactId(second.id().toString())));
+    assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+        () -> sql("UPDATE taska.refunds SET offset_minor=800,adjustment_fact_id='"
+            + firstDebit.id() + "' WHERE tenant_id='" + A + "'"));
+    var reconcile = cmd(approved, RECONCILE).setOutgoingFactId(firstDebit.id().toString());
+    var adjusted = run(reconcile);
+    assertEquals(800, adjusted.getRefund().getPrincipalMinor());
+    assertEquals(400, adjusted.getUnallocatedMinor());
+    assertThrows(DomainException.class,
+        () -> run(cmd(adjusted, RECORD_SUBMISSION).setSubmissionReferenceSha256(hash("early"))));
+    assertThrows(DomainException.class,
+        () -> run(cmd(adjusted, RECONCILE).setOutgoingFactId(firstDebit.id().toString())));
+    var next = run(cmd(adjusted, RECONCILE).setOutgoingFactId(second.id().toString()));
+    assertEquals(400, next.getRefund().getPrincipalMinor());
+    assertEquals(adjusted, run(reconcile));
+    var third = outgoing(payment.id(), null, Kind.CHARGEBACK, 400, "third", Method.WIRE);
+    assertThrows(DomainException.class,
+        () -> run(cmd(next, RECONCILE).setOutgoingFactId(firstDebit.id().toString())));
+    var closed = run(cmd(next, RECONCILE).setOutgoingFactId(third.id().toString()));
+    assertEquals("EXTERNAL_DEBIT", closed.getOutcome());
+    assertEquals(0, closed.getRefund().getPrincipalMinor());
+    assertEquals(4, p.count("payment_facts"));
+  }
+
+  @Test
+  void debitSmallerThanFreeBalanceOnlyOffsetsItsOwnAmount() {
+    var payment = movement(p.movement(1200, "unmatched", Method.WIRE, NOW, NOW));
+    var reserved = run(reserve(claim()));
+    var debit = outgoing(payment.id(), null, Kind.CHARGEBACK, 300, "partial", Method.WIRE);
+    var next = outgoing(payment.id(), null, Kind.CHARGEBACK, 150, "next", Method.WIRE);
+    var after = run(cmd(reserved, RECONCILE).setOutgoingFactId(debit.id().toString()));
+    assertEquals(750, after.getUnallocatedMinor());
+    assertEquals(900, after.getRefund().getPrincipalMinor());
+    assertEquals("300", p.column("refunds", "offset_minor"));
+    var complete = run(cmd(after, RECONCILE).setOutgoingFactId(next.id().toString()));
+    assertEquals(750, complete.getRefund().getPrincipalMinor());
+    assertEquals("450", p.column("refunds", "offset_minor"));
+  }
+
+  @Test
+  void maximumPrincipalAndStaleDebitDoNotOverflowBalanceCheck() {
+    var payment = movement(p.movement(Long.MAX_VALUE, "largest", Method.WIRE, NOW, NOW));
+    var reserved = run(reserve(claim()));
+    var debit = outgoing(payment.id(), null, Kind.CHARGEBACK, Long.MAX_VALUE - 1, "almost", Method.WIRE);
+    var next = run(cmd(reserved, RECONCILE).setOutgoingFactId(debit.id().toString()));
+    assertEquals(1, next.getRefund().getPrincipalMinor());
+    var error = assertThrows(DomainException.class,
+        () -> run(cmd(next, RECONCILE).setOutgoingFactId(debit.id().toString())));
+    assertEquals("SETTLEMENT_CASE_CONFLICT", error.getMessage());
+    assertEquals(next.getVersion(), first().getVersion());
+    var last = outgoing(payment.id(), null, Kind.CHARGEBACK, 1, "final", Method.WIRE);
+    var closed = run(cmd(next, RECONCILE).setOutgoingFactId(last.id().toString()));
+    assertEquals("EXTERNAL_DEBIT", closed.getOutcome());
+    assertEquals(Long.toString(Long.MAX_VALUE), p.column("refunds", "offset_minor"));
+  }
+
+  @Test
+  void reversedDebitCannotStandInForNewDebitAtSamePosition() {
+    var payment = movement(p.movement(1200, "unmatched", Method.WIRE, NOW, NOW));
+    var reserved = run(reserve(claim()));
+    var debit = outgoing(payment.id(), null, Kind.CHARGEBACK, 300, "reversed", Method.WIRE);
+    outgoing(debit.id(), null, Kind.CHARGEBACK_REVERSAL, 300, "restore", Method.WIRE);
+    var replacement = outgoing(payment.id(), null, Kind.CHARGEBACK, 300, "actual", Method.WIRE);
+    assertThrows(DomainException.class,
+        () -> run(cmd(reserved, RECONCILE).setOutgoingFactId(debit.id().toString())));
+    assertEquals(reserved.getVersion(), first().getVersion());
+    var result = run(cmd(reserved, RECONCILE).setOutgoingFactId(replacement.id().toString()));
+    assertEquals(900, result.getRefund().getPrincipalMinor());
+  }
+
+  @Test
   void externalDebitAgainstApprovedIntentRequiresReconciliationBeforeSubmission() {
     var fact = movement(p.movement(1200, "unmatched", Method.WIRE, NOW, NOW));
     var r = run(reserve(claim()));

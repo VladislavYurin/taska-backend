@@ -5,3 +5,5 @@ databaseChangeLog:
       file: db/changelog/0002-tenant-oauth-grants.sql
   - include:
       file: db/changelog/0003-consent-state-digest.sql
+  - include:
+      file: db/changelog/0004-admin-grant.sql

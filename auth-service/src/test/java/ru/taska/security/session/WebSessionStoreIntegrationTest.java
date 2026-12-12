@@ -3,6 +3,8 @@ package ru.taska.security.session;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactoryOptions;
@@ -11,6 +13,7 @@ import java.sql.DriverManager;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -70,7 +73,7 @@ class WebSessionStoreIntegrationTest {
   void seed() {
     db.sql(
             "TRUNCATE"
-                + " taska.session_issuance_receipts,taska.refresh_rotation_receipts,taska.refresh_tokens,taska.tenant_sessions,taska.web_sessions,taska.users"
+                + " taska.tenant_closures,taska.session_issuance_receipts,taska.refresh_rotation_receipts,taska.refresh_tokens,taska.tenant_sessions,taska.web_sessions,taska.users"
                 + " CASCADE")
         .fetch()
         .rowsUpdated()
@@ -105,6 +108,136 @@ class WebSessionStoreIntegrationTest {
 
   private static void rejected(Mono<?> operation) {
     StepVerifier.create(operation).expectError(DomainException.class).verify(WAIT);
+  }
+
+  private AdminMfaStore adminMfa() {
+    db.sql("UPDATE taska.users SET global_role='GLOBAL_ADMIN',email_verified_at=now() WHERE id=:id")
+        .bind("id", USER).fetch().rowsUpdated().block(WAIT);
+    return new AdminMfaStore(db, tx, store, Clock.systemUTC(), receiptKey);
+  }
+
+  private static Map<String, String> failure(Mono<?> command, DomainStatus status, String code) {
+    var error = assertThrows(DomainException.class, () -> command.block(WAIT));
+    assertEquals(status, error.getStatus());
+    assertEquals(code, error.getDetails().get("code"));
+    return error.getDetails();
+  }
+
+  private static Map<String, String> invalidChallenge(Mono<?> command, String reason) {
+    var details = failure(command, DomainStatus.UNAUTHENTICATED, "INVALID_MFA_CHALLENGE");
+    assertEquals(reason, details.get("reason"));
+    assertEquals("CODE_MISMATCH".equals(reason), details.containsKey("attemptsRemaining"));
+    return details;
+  }
+
+  private static String activeCode(AdminMfaStore mfa) {
+    var delivery = mfa.claimDelivery().single().block(WAIT);
+    return mfa.prepare(delivery.id(), delivery.event(), delivery.secretRef()).block(WAIT).code();
+  }
+
+  @Test
+  void staleLoginDoesNotDiscloseTheNewEmailVerificationState() {
+    var mfa = adminMfa();
+    db.sql("UPDATE taska.users SET auth_version=2,email_verified_at=NULL WHERE id=:id")
+        .bind("id", USER).fetch().rowsUpdated().block(WAIT);
+
+    failure(mfa.start(USER, 1, UUID.randomUUID()), DomainStatus.UNAUTHENTICATED, "AUTHENTICATION_REQUIRED");
+    failure(mfa.start(USER, 2, UUID.randomUUID()), DomainStatus.PERMISSION_DENIED, "MFA_DESTINATION_UNVERIFIED");
+    assertEquals(0L, db.sql("SELECT count(*) FROM taska.confirmation_challenges")
+        .mapValue(Long.class).one().block(WAIT));
+    assertEquals(0L, db.sql("SELECT count(*) FROM taska.web_sessions")
+        .mapValue(Long.class).one().block(WAIT));
+  }
+
+  @Test
+  void adminMfaAttemptsAreDurableAndDoNotResetWithNewLoginKeys() {
+    var mfa = adminMfa();
+    UUID startKey = UUID.randomUUID();
+    var challenge = mfa.start(USER, 1, startKey).block(WAIT);
+    UUID id = UUID.fromString(challenge.getChallengeId());
+    String wrong = "00000000".equals(activeCode(mfa)) ? "11111111" : "00000000";
+    for (int i = 4; i > 0; i--) {
+      UUID key = UUID.randomUUID();
+      for (int repeat = 0; repeat < 2; repeat++) {
+        var details = invalidChallenge(mfa.verify(id, key, wrong), "CODE_MISMATCH");
+        assertEquals(Integer.toString(i), details.get("attemptsRemaining"));
+      }
+    }
+    invalidChallenge(mfa.verify(id, UUID.randomUUID(), wrong), "ATTEMPTS_EXHAUSTED");
+    invalidChallenge(mfa.resend(id, UUID.randomUUID()), "ATTEMPTS_EXHAUSTED");
+    for (var key : Set.of(startKey, UUID.randomUUID())) {
+      var details = failure(mfa.start(USER, 1, key), DomainStatus.RESOURCE_EXHAUSTED, "MFA_RETRY_LATER");
+      long wait = Long.parseLong(details.get("retryAfterSeconds"));
+      assertTrue(wait > 60 && wait <= 600);
+    }
+    assertEquals(0L, db.sql("SELECT count(*) FROM taska.web_sessions").mapValue(Long.class).one().block(WAIT));
+  }
+
+  @Test
+  void adminMfaResendsPreserveExpiryAndReportTheActualBudget() {
+    var mfa = adminMfa();
+    var initial = mfa.start(USER, 1, UUID.randomUUID()).block(WAIT);
+    assertEquals(3, initial.getResendsRemaining());
+    UUID id = UUID.fromString(initial.getChallengeId());
+    var early = failure(mfa.resend(id, UUID.randomUUID()), DomainStatus.RESOURCE_EXHAUSTED, "MFA_RETRY_LATER");
+    long seconds = Long.parseLong(early.get("retryAfterSeconds"));
+    assertTrue(seconds > 0 && seconds <= 60);
+    for (int i = 2; i >= 0; i--) {
+      db.sql("UPDATE taska.confirmation_challenges SET last_sent_at=now()-interval '61 seconds' WHERE id=:id")
+          .bind("id", id).fetch().rowsUpdated().block(WAIT);
+      UUID key = UUID.randomUUID();
+      for (int repeat = 0; repeat < 2; repeat++) {
+        var resend = mfa.resend(id, key).block(WAIT);
+        assertEquals(i, resend.getResendsRemaining());
+        assertEquals(initial.getExpiresAt(), resend.getExpiresAt());
+      }
+    }
+    var limit = failure(mfa.resend(id, UUID.randomUUID()), DomainStatus.RESOURCE_EXHAUSTED, "MFA_RETRY_LATER");
+    assertEquals(Map.of("code", "MFA_RETRY_LATER", "reason", "RESEND_LIMIT"), limit);
+    assertEquals(0, mfa.start(USER, 1, UUID.randomUUID()).block(WAIT).getResendsRemaining());
+  }
+
+  @Test
+  void concurrentAdminVerifyIssuesOneSessionAndRecognizesTheWinningKeyAfterRestart() {
+    var mfa = adminMfa();
+    UUID id = UUID.fromString(mfa.start(USER, 1, UUID.randomUUID()).block(WAIT).getChallengeId());
+    String code = activeCode(mfa);
+    UUID key = UUID.randomUUID();
+    var results = reactor.core.publisher.Flux.merge(
+            mfa.verify(id, key, code).materialize(),
+            mfa.verify(id, key, code).materialize())
+        .collectList().block(WAIT);
+    assertEquals(1, results.stream().filter(reactor.core.publisher.Signal::isOnNext).count());
+    var error = results.stream().filter(reactor.core.publisher.Signal::isOnError).findFirst().orElseThrow();
+    assertEquals("MFA_ALREADY_VERIFIED", ((DomainException) error.getThrowable()).getDetails().get("code"));
+    var restarted = new AdminMfaStore(db, tx, createStore(), Clock.systemUTC(), receiptKey);
+    assertEquals(Map.of("code", "MFA_ALREADY_VERIFIED"),
+        failure(restarted.verify(id, key, code), DomainStatus.ALREADY_EXISTS, "MFA_ALREADY_VERIFIED"));
+    invalidChallenge(restarted.verify(id, UUID.randomUUID(), code), "CONSUMED");
+    var early = failure(restarted.start(USER, 1, UUID.randomUUID()),
+        DomainStatus.RESOURCE_EXHAUSTED, "MFA_RETRY_LATER");
+    long seconds = Long.parseLong(early.get("retryAfterSeconds"));
+    assertTrue(seconds > 0 && seconds <= 60);
+    assertEquals(1L, db.sql("SELECT count(*) FROM taska.web_sessions").mapValue(Long.class).one().block(WAIT));
+  }
+
+  @Test
+  void unknownExpiredAndStaleChallengesNeverIssueSessions() {
+    var mfa = adminMfa();
+    UUID id = UUID.fromString(mfa.start(USER, 1, UUID.randomUUID()).block(WAIT).getChallengeId());
+    String code = activeCode(mfa);
+    invalidChallenge(mfa.verify(UUID.randomUUID(), UUID.randomUUID(), code), "STALE");
+    db.sql("UPDATE taska.confirmation_challenges SET issued_at=now()-interval '11 minutes',"
+            + "expires_at=now()-interval '1 minute',last_sent_at=now()-interval '2 minutes'")
+        .fetch().rowsUpdated().block(WAIT);
+    invalidChallenge(mfa.verify(id, UUID.randomUUID(), code), "EXPIRED");
+    UUID other = UUID.fromString(mfa.start(USER, 1, UUID.randomUUID()).block(WAIT).getChallengeId());
+    String replacement = activeCode(mfa);
+    db.sql("UPDATE taska.users SET email='another@example.invalid' WHERE id=:id")
+        .bind("id", USER).fetch().rowsUpdated().block(WAIT);
+    invalidChallenge(mfa.verify(other, UUID.randomUUID(), replacement), "STALE");
+    failure(mfa.start(USER, 1, UUID.randomUUID()), DomainStatus.PERMISSION_DENIED, "MFA_DESTINATION_UNVERIFIED");
+    assertEquals(0L, db.sql("SELECT count(*) FROM taska.web_sessions").mapValue(Long.class).one().block(WAIT));
   }
 
   @Test
@@ -471,5 +604,40 @@ public Mono<Void> administrativeTarget(UUID tenant, UUID user) {
             .map((row, meta) -> row.get(0, Long.class))
             .one()
             .block(WAIT));
+  }
+
+  @Test
+  void staleMembershipCannotIssueAgainAfterTenantClosure() {
+    var global = store.openGlobal(USER, "PASSWORD").block(WAIT);
+    var key = UUID.randomUUID();
+    var issued = store.openTenant(USER, global.webSessionId(), A, key).block(WAIT);
+    var op = UUID.randomUUID();
+    class Cleanup extends ru.taska.security.account.AuthTenantCleanup {
+      Cleanup() {
+        super(
+            new org.springframework.beans.factory.support.StaticListableBeanFactory()
+                .getBeanProvider(ru.taska.capability.ManagedDomainReads.class),
+            WebSessionStoreIntegrationTest.db,
+            WebSessionStoreIntegrationTest.tx);
+      }
+
+      Mono<Boolean> close(UUID id) {
+        return clean(A, id, USER);
+      }
+    }
+    var worker = new Cleanup();
+    assertEquals(true, worker.close(op).block(WAIT));
+    assertEquals(true, worker.close(op).block(WAIT));
+    StepVerifier.create(worker.close(UUID.randomUUID())).expectError().verify(WAIT);
+    rejected(store.openTenant(USER, global.webSessionId(), A, key));
+    rejected(store.openTenant(USER, global.webSessionId(), A, UUID.randomUUID()));
+    rejected(store.rotate(issued.refreshToken(), UUID.randomUUID()));
+    assertNotNull(store.openTenant(USER, global.webSessionId(), B, UUID.randomUUID()).block(WAIT));
+    StepVerifier.create(
+            db.sql("UPDATE taska.tenant_sessions SET revoked_at=NULL WHERE tenant_id=:t")
+                .bind("t", A)
+                .then())
+        .expectError(org.springframework.dao.DataIntegrityViolationException.class)
+        .verify(WAIT);
   }
 }

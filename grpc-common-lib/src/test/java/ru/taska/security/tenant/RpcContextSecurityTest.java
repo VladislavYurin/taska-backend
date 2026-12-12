@@ -344,4 +344,65 @@ class RpcContextSecurityTest extends RpcContextFixture {
             });
     rejects(broken.authorize(context(), RPC, POLICY), Status.Code.UNAVAILABLE);
   }
+
+  @Test
+  void everyRegisteredTenantRouteRequiresCurrentAuthorityAndCompanyBeforeDispatch() {
+    var clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    var routes = RpcRoutePolicies.all();
+    var invoked = new HashSet<String>();
+    for (var entry : routes.entrySet()) {
+      var route = entry.getValue();
+      if (!route.tenantRequired()) continue;
+      String rpc = entry.getKey();
+      var request = context();
+      var binding =
+          request.getContext().toBuilder()
+              .setAudienceService(route.audience())
+              .setAction(route.action())
+              .clearScopes()
+              .addScopes(route.mutation() ? "write" : "read")
+              .build();
+      var receiver =
+          new RpcContextSecurity(
+              route.audience(),
+              clock,
+              keys,
+              (issuer, jti, expiry) -> Mono.just(true),
+              (query, method, policy) ->
+                  Mono.just(
+                      method.equals(rpc)
+                          && policy.equals(route.policy())
+                          && query.getContext().equals(binding)));
+      var accepted = new ArrayList<String>();
+      java.util.function.Function<TrustedTenantContext, Mono<String>> dispatch =
+          claims ->
+              receiver
+                  .authorize(request.toBuilder().setContext(claims).build(), rpc, route.policy())
+                  .map(
+                      verified -> {
+                        assertEquals(TENANT, verified.tenantId(), rpc);
+                        assertEquals(route.action(), verified.action(), rpc);
+                        accepted.add(verified.actorId());
+                        return verified.tenantId();
+                      });
+      assertEquals(TENANT, dispatch.apply(binding).block(), rpc);
+      rejects(
+          dispatch.apply(binding.toBuilder().clearTenantId().build()), Status.Code.UNAUTHENTICATED);
+      rejects(
+          dispatch.apply(binding.toBuilder().setTenantId(UUID.randomUUID().toString()).build()),
+          Status.Code.PERMISSION_DENIED);
+      rejects(
+          dispatch.apply(binding.toBuilder().setMembershipGeneration("1").build()),
+          Status.Code.PERMISSION_DENIED);
+      assertEquals(List.of(ACTOR), accepted, rpc);
+      invoked.add(rpc);
+    }
+    var expected =
+        routes.entrySet().stream()
+            .filter(entry -> entry.getValue().tenantRequired())
+            .map(Map.Entry::getKey)
+            .collect(java.util.stream.Collectors.toSet());
+    assertTrue(expected.contains("ru.taska.directory.v1.UserDirectoryService/SearchUsers"));
+    assertEquals(expected, invoked, "Every tenant RPC must exercise the authority checks");
+  }
 }

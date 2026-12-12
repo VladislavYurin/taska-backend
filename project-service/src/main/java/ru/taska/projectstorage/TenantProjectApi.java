@@ -301,6 +301,10 @@ public final class TenantProjectApi {
   }
 
   public Mono<ListMyProjectsResponse> list(String actor, boolean includeArchived) {
+    return list(actor, includeArchived, true);
+  }
+
+  Mono<ListMyProjectsResponse> list(String actor, boolean includeArchived, boolean includeDeletions) {
     return frame("read")
         .flatMap(
             f -> {
@@ -323,12 +327,22 @@ public final class TenantProjectApi {
                                       .onErrorResume(
                                           DomainException.class, TenantProjectApi::skipMissing))
                           .collectList()
-                          .map(
-                              all ->
-                                  ListMyProjectsResponse.newBuilder()
-                                      .setIncludesArchived(includeArchived)
-                                      .addAllProjectResponse(all)
-                                      .build()));
+                          .flatMap(all -> {
+                            var response = ListMyProjectsResponse.newBuilder()
+                                .setIncludesArchived(includeArchived);
+                            if (!includeDeletions)
+                              return Mono.just(response.addAllProjectResponse(all).build());
+                            return ProjectDeletions.list(s.database(), tenant(f), user(f), f.implicitAdmin())
+                                .map(deletions -> {
+                                  // Удаление могло закоммититься после первого SELECT.
+                                  var deleting = deletions.stream()
+                                      .map(d -> d.getProjectId())
+                                      .collect(java.util.stream.Collectors.toSet());
+                                  all.stream().filter(p -> !deleting.contains(p.getId()))
+                                      .forEach(response::addProjectResponse);
+                                  return response.addAllDeletions(deletions).build();
+                                });
+                          }));
             });
   }
 

@@ -18,7 +18,7 @@ import ru.taska.security.tenant.ManagedServiceContexts;
 import ru.taska.security.tenant.RpcContextBridge;
 import ru.taska.security.tenant.RpcContextSecurity;
 
-/** Ограниченная операторская worklist; каждая попытка получает свежую SERVICE authority. */
+/** Автопоиск с приоритетом явно указанных компаний, каждая попытка получает свежую SERVICE authority. */
 @Component
 @Profile("tenant-storage")
 @ConditionalOnExpression(
@@ -29,14 +29,18 @@ public final class ProjectDeletionRecovery {
   private final ProjectDeletions deletions;
   private final ManagedServiceContexts contexts;
   private final List<UUID> tenants;
+  private final ProjectDeletionDirectory directory;
+  private volatile UUID cursor;
   private final AtomicBoolean running = new AtomicBoolean();
 
   public ProjectDeletionRecovery(
       ProjectDeletions deletions,
       ManagedServiceContexts contexts,
+      ProjectDeletionDirectory directory,
       @Value("${taska.projects.deletion-tenants:}") String configured) {
     this.deletions = deletions;
     this.contexts = contexts;
+    this.directory = directory;
     tenants =
         configured.isBlank()
             ? List.of()
@@ -64,8 +68,15 @@ public final class ProjectDeletionRecovery {
 
   @Scheduled(fixedDelayString = "${taska.projects.deletion-interval:30s}")
   public void tick() {
-    if (tenants.isEmpty() || !running.compareAndSet(false, true)) return;
+    if (!running.compareAndSet(false, true)) return;
+    var discovered =
+        Mono.defer(() -> directory.page(cursor))
+            .doOnNext(page -> cursor = page.size() < 100 ? null : page.getLast())
+            .flatMapIterable(page -> page)
+            .onErrorResume(error -> failed(null, null, error).thenMany(Flux.empty()));
     Flux.fromIterable(tenants)
+        .concatWith(discovered)
+        .distinct()
         .concatMap(
             t ->
                 authorized(t, deletions::pending)
@@ -94,5 +105,5 @@ public final class ProjectDeletionRecovery {
         operation,
         code);
     return Mono.empty();
-}
+  }
 }

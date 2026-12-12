@@ -158,6 +158,7 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
         with ThreadPoolExecutor(max_workers=2) as pool:
             sent, replayed = list(pool.map(resend_once, range(2)))
         e.require(sent == replayed and sent['version'] == '2'
+                  and sent['resendAvailableAt'] != original['resendAvailableAt']
                   and sent['expiresAt'] == original['expiresAt'] and sent['issuedAt'] == original['issuedAt']
                   and self.quota(rotated) == 'PENDING|ACTIVE|1|2',
                   'Ротация изменила срок, версию повтора или резерв')
@@ -171,7 +172,17 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
         admin.expect('DELETE', resource, 428, headers=self.headers())
         admin.expect('DELETE', resource, 412, headers=dict(self.headers(), **{'If-Match': '"1"'}))
         revoke = dict(self.headers(), **{'If-Match': '"2"'})
+        before = self.quota(rotated)
+        self.restriction(tenant, actor, 'PLATFORM_BLOCK')
+        for method, url, headers in (('DELETE', resource, revoke), ('POST', resend, self.headers())):
+            denied = admin.expect(method, url, 403, headers=headers).json()
+            e.require(denied['code'] == 'READ_ONLY' and denied['reasons'] == ['PLATFORM_BLOCK'],
+                      'Blocked invitation command returned another reason')
+        e.require(self.quota(rotated) == before, 'Blocked command changed a reserved seat')
+        self.restriction(tenant, actor, 'PLATFORM_BLOCK', False)
+        self.restriction(tenant, actor, 'NONPAYMENT')
         admin.expect('DELETE', resource, 204, headers=revoke)
+        self.restriction(tenant, actor, 'NONPAYMENT', False)
         self.compose('restart', 'tenant-service', timeout=60)
         self.wait_ready('http://' + self.compose('port', 'tenant-service', '8080').strip())
         t.wait_protected_read(admin, base[:-1], 200)
@@ -196,7 +207,9 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
                       WHERE identity_id='%s' AND status='CANCELLED';""" % late).strip() == '1',
                   'Обработчик отправил письмо по устаревшей версии')
         admin.expect('DELETE', base + late, 204, headers=dict(self.headers(), **{'If-Match': '"2"'}))
-        e.require(admin.expect('POST', base[:-1], 201, offer, original_key).json() == deferred
+        current = admin.expect('POST', base[:-1], 201, offer, original_key).json()
+        e.require(current['id'] == deferred['id'] and current['version'] == '3'
+                  and current['state'] == 'REVOKED' and 'resendAvailableAt' not in current
                   and self.quota(late) == 'REVOKED|RELEASED|2|3',
                   'Повтор выпуска изменил исходную квитанцию или оживил отозванное приглашение')
 
@@ -214,6 +227,10 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
             time.sleep(1)
         self.restriction(tenant, actor, 'OWNER_PAUSE', False)
         public.expect('POST', preview, 422, {'token': expiry_token}, self.headers())
+        expired_page = admin.expect('GET', base[:-1] + '?state=EXPIRED&limit=1', 200).json()
+        e.require([row['id'] for row in expired_page['items']] == [expired]
+                  and admin.expect('GET', base[:-1] + '?state=PENDING', 200).json()['items'] == [],
+                  'Просроченная строка потерялась при фильтрации до пагинации')
 
         inviter, _ = self.create_account('delegated@harness.invalid')
         self.sql('tenant_db', """INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status)

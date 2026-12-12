@@ -18,6 +18,7 @@ public class NotificationIngressInterceptor implements ServerInterceptor {
   private final ServerInterceptor guarded;
   private final Map<String, RpcContextSecurity.Policy> policies =
       Map.of(
+          ru.taska.api.b2b.v1.TenantCleanupGrpc.getCleanMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true),
           NotificationIngressServiceGrpc.getPublishTenantEventMethod().getFullMethodName(),
               new RpcContextSecurity.Policy(true, false),
           NotificationIngressServiceGrpc.getPublishAccountEventMethod().getFullMethodName(),

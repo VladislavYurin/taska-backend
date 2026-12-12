@@ -1,0 +1,55 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+
+// Restricted to tenant-service. No access tokens, object locators or pre-signed URLs.
+message ExportScopeQuery {
+  RequestContext context = 1;
+  string actor_id = 2;
+  int64 membership_version = 3;
+  bool tenant_admin = 4;
+}
+message ExportProject {
+  string project_id = 1;
+  string project_key = 2;
+  string name = 3;
+  optional string description = 4;
+  bool archived = 5;
+}
+message ExportProjects { repeated ExportProject projects = 1; }
+service ProjectExportService {
+  rpc Scope(ExportScopeQuery) returns (ExportProjects);
+}
+message ExportPageQuery {
+  RequestContext context = 1;
+  string project_id = 2;
+  optional string after_id = 3;
+  bool attachments = 4;
+}
+message ExportFile {
+  string id = 1;
+  string file_name = 2;
+  int64 size = 3;
+  string checksum = 4;
+}
+message ExportIssue {
+  string issue_id = 1;
+  bytes json = 2;
+  repeated ExportFile files = 3;
+}
+message ExportPage { repeated ExportIssue issues = 1; }
+message ExportContentQuery {
+  RequestContext context = 1;
+  string project_id = 2;
+  string issue_id = 3;
+  string attachment_id = 4;
+  int64 offset = 5;
+  string checksum = 6;
+}
+message ExportContent { bytes data = 1; }
+service IssueExportService {
+  rpc Page(ExportPageQuery) returns (ExportPage);
+  rpc Content(ExportContentQuery) returns (ExportContent);
+}

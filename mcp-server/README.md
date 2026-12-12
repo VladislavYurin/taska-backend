@@ -211,6 +211,21 @@ docker run --rm --entrypoint /bin/promtool \
 Проверка histogram API: [Micrometer](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html),
 правил и unit scenarios: [Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/).
 
+## Управление аккаунтами платформы (TAS-485)
+
+Операции `get_global_account` и `change_global_account` требуют отдельного
+`accounts:manage`. Стандартных `read` и `write` недостаточно. Для подключения
+нужен также базовый `read`. Gateway и auth повторно проверяют актуальную роль,
+принадлежность grant, всю платформу, уровень MODIFY и право ACCOUNT_ADMIN.
+Выдача и распознавание таких административных учётных данных зависят от TAS-499.
+
+Первый инструмент по `user_id` возвращает только userId, роль, состояние и
+версию строкой. Второй принимает тот же ID, версию, `action`, `reason`,
+`confirmed=true` и UUID `idempotency_key`. Для этого инструмента установлен
+`destructiveHint=true`. MCP передаёт версию в сильном If-Match, без потери точности
+bigint. Нельзя брать actor из аргументов или повторять команду с новым ключом
+после тайм-аута.
+
 ## Инструменты записи (TAS-405)
 
 Все 12 инструментов требуют PAT `read,write`; handler повторно проверяет `write`, а gateway
@@ -322,7 +337,7 @@ JAVA_TOOL_OPTIONS='-Xms128m -Xmx768m' ./mvnw -pl mcp-server -am test \
 ## Автоматические проверки MCP контракта и безопасности (TAS-408)
 
 `McpCatalogSnapshotTest` запускается обычным `test`/`verify`. Reviewed контракт находится в
-`src/test/resources/contracts/catalog-v1.json`: 22 tools с именами, описаниями, полными
+`src/test/resources/contracts/catalog-v1.json`: 24 tools с именами, описаниями, полными
 input/output schema и annotations; templates ресурсов, определения prompts и их полные тексты.
 Каталог prompts нормализуется по имени, как SDK listing. Сравнение структурное, порядок вложенных
 массивов (required, enum, arguments) тоже сохраняется. Обычный тест ничего не перезаписывает.
@@ -345,62 +360,46 @@ JAVA_TOOL_OPTIONS='-Xms128m -Xmx768m' ./mvnw -B -ntp -pl mcp-server -am test \
   -Dtest=McpClientSecurityIT -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-`McpComposeE2EIT` поднимает настоящий стек из собранных jar: auth, project, workflow, issue,
-notification, gateway и MCP; PostgreSQL 16 с отдельными БД, Kafka и RustFS. Dedicated Compose
-`src/test/compose/compose.yml` не наследует пользовательский Compose или `.env`: нет общих
-container_name, внешних сетей, persistent volumes или фиксированных host ports. Уникальное имя
-проекта `taska-mcp-it-<random>`; порты только `127.0.0.1` и выделяются Docker. Приложения используют
-Java 21, heap 256 MiB, Kafka 256 MiB. Отправка email/Telegram выключена; storage blobs и admin-service
-не входят в сценарий. Session-only admin guards проверяются в реальном gateway до вызова admin gRPC.
-
-Runner сначала одним Maven собирает нужные modules, затем явно запускает opt-in IT. Нужны Java 21,
-Docker Compose и работающий daemon. При Docker Desktop на macOS можно явно задать DOCKER_HOST:
+Для `McpComposeE2EIT` локальный runner собирает восемь приложений из текущего checkout.
+В Docker Compose работают auth, tenant, project, workflow, issue, billing, gateway и MCP,
+PostgreSQL с отдельными БД, Kafka и RustFS. Harness выдаёт сервисам временные сертификаты,
+обновляет снимок доверия и открывает случайные порты на loopback. Нужны Java 21,
+Python 3.10+, OpenSSL и Docker Compose с запущенным daemon.
 
 ```sh
-DOCKER_HOST=unix://$HOME/.docker/run/docker.sock \
-  python3 mcp-server/src/test/compose/run.py
+python3 -B mcp-server/src/test/compose/run.py
 ```
 
-Параметр `--skip-package` использует уже собранные jar этого checkout. По умолчанию runtime image —
-`eclipse-temurin:21-jre`; `--jre-image` позволяет использовать существующий доверенный Java 21 JRE image.
-В данной среде `taska/mcp-server:tas403` пригоден как JRE: ENTRYPOINT и app.jar заменяются fixture
-Compose, приложения берутся из текущего checkout. Сборка сервисов не делегируется этому образу. Перед запуском jar копируются в отдельный ignored
-`target/mcp-e2e/<project>/jars`: повторная сборка checkout не меняет файлы оставленного стека.
-Default teardown и явный cleanup удаляют эти копии после остановки собственного project.
+Команда явно запускает IT с Java SDK. Параметр `--skip-package` допустим, только если jar
+уже собраны из текущего кода. Для замены `eclipse-temurin:21-jre` укажите `--jre-image`
+с доверенным образом Java 21. Для каждого прогона создаётся отдельный каталог
+`target/harness-e2e/<run>/` с копиями jar, подписанным `state.json` и отчётом
+`trusted-rpc-report.json`. Каталог исключён из Git.
 
-Seed ограничен тремя фикстурными email в новой auth_db. JWT и PAT выдаются настоящими REST API;
-для просроченного PAT fixture сдвигает issued/expires timestamps в собственной БД. Read/write PAT,
-revoked/expired, отсутствие токена, session-only admin/token-management, чужой проект, одинаковый
-not_found для недоступной/отсутствующей задачи и неизменность БД после чтения prompt-injection
-текста проверяются автоматически. Цепочка: fixture issue → найти → прочитать → создать → перевести
-→ комментарий → worklog → история с `channel=MCP`, без имени/id токена; resources/list разделён по
-двум владельцам PAT. Перед сценарием выполняется безопасный GET warmup project/context до готовности
-холодных gRPC агрегатов; production deadlines не увеличиваются, записи автоматически не повторяются.
+Пользователь входит в две компании. В каждой создаётся свой проект. PAT выдаются через REST
+и действуют в пределах соответствующей компании. Для проверки истечения срока меняются даты
+только в тестовой БД. Клиент проверяет каталог, отказ без токена и с недействительными PAT,
+запрет записи с правом чтения и отказ при вызове операций, требующих сессии. В сценарий входят
+поиск, чтение недоверенного текста, создание и переход задачи, комментарий, учёт времени,
+история с каналом MCP и одинаковый ответ для чужой и отсутствующей задачи. Runner сверяет
+число записей в БД для обеих компаний и проверяет, не попали ли тестовые токены в логи.
 
-По умолчанию `finally` удаляет только собственный Compose project и его anonymous volumes, включая
-ошибки теста. Для настоящих внешних клиентов можно оставить успешно проверенный стек:
+Чтобы подключить внешний клиент, запустите команду с `--keep`. После успешной проверки
+процесс остаётся в терминале и продолжает обновлять доверенные ключи. Файл
+`material/credentials.json` с правами 0600 содержит локальные адреса, ID компании A и её
+тестовые PAT read/write. Не копируйте его в отчёты или Git. Для завершения нажмите Enter.
+При штатном завершении и ошибке runner удаляет собственные контейнеры, их анонимные тома,
+сеть и временные ключи. Если процесс был принудительно остановлен, используйте путь из
+поля `runState`, выведенного при запуске.
 
 ```sh
-DOCKER_HOST=unix://$HOME/.docker/run/docker.sock \
-  python3 mcp-server/src/test/compose/run.py --keep
+python3 -B mcp-server/src/test/compose/run.py --cleanup "target/harness-e2e/<run>/state.json"
 ```
 
-После успеха runner выводит только project, URL и путь `target/mcp-e2e/<project>/credentials.json`.
-Файл создаётся с mode 0600 и содержит фикстурные PAT read/write, URL gateway/MCP и ключи/ID actor,
-project, issue. Он находится в ignored target, не коммитится и не печатается. Используйте его локально
-для Codex CLI / Inspector; не переносите фикстурные секреты в отчёт или клиентский конфиг Git.
-Санитизированный Compose log сохраняется рядом. `--keep` никогда не сохраняет неуспешный прогон.
-После клиентских проверок удалите только этот project:
-
-```sh
-DOCKER_HOST=unix://$HOME/.docker/run/docker.sock \
-  python3 mcp-server/src/test/compose/run.py --cleanup \
-  mcp-server/target/mcp-e2e/<project>/credentials.json
-```
-
-Cleanup принимает только credentials.json текущего checkout, проверяет случайное имя проекта и
-точный Compose path; пользовательские containers/volumes не перечисляет и не удаляет. Ручные проверки
-Claude Code/Cursor/Codex CLI/Inspector и stage deployment не считаются пройденными этим автотестом.
+Перед очисткой harness проверяет подпись состояния, Docker daemon и метки владельца.
+Для стеков старого runner сохраняется очистка по прежнему файлу
+`mcp-server/target/mcp-e2e/<project>/credentials.json`. Прогон с SDK не подтверждает
+ручную проверку внешних клиентов или готовность стенда.
 
 ### Фактическая проверка внешних клиентов 26.10.2026
 

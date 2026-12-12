@@ -33,6 +33,28 @@ class PasswordValidatorTest {
         Mockito.when(props.requireSpecial()).thenReturn(false);
     }
 
+    @Test
+    void invitationReportsSpecificRulesWithoutChangingOtherFlows() {
+        Mockito.when(props.requireUpper()).thenReturn(true);
+        Mockito.when(props.requireDigit()).thenReturn(true);
+        Mockito.when(props.requireSpecial()).thenReturn(true);
+        var cases = java.util.Map.of(
+                "short", "PASSWORD_LENGTH",
+                "Ж".repeat(37), "PASSWORD_UTF8_LIMIT",
+                "lowercase123!", "PASSWORD_UPPER_REQUIRED",
+                "WithoutDigit!", "PASSWORD_DIGIT_REQUIRED",
+                "WithoutSpecial1", "PASSWORD_SPECIAL_REQUIRED");
+        cases.forEach((value, reason) -> {
+            var refusal = Assertions.assertThrows(DomainException.class,
+                    () -> validator.validateForInvitation(value));
+            Assertions.assertEquals(java.util.Map.of("code", "VALIDATION_FAILED",
+                    "field", "password", "reason", reason, "violation", "FORMAT"), refusal.getDetails());
+            Assertions.assertTrue(Assertions.assertThrows(DomainException.class,
+                    () -> validator.validate(value)).getDetails().isEmpty());
+        });
+        Assertions.assertDoesNotThrow(() -> validator.validateForInvitation("ValidExample123!"));
+    }
+
     @Nested
     @DisplayName("Blank validation tests")
     class BlankValidationTests {

@@ -196,6 +196,25 @@ public class ProjectMapperTest {
         Assertions.assertThat(result.getItems()).isEmpty();
     }
 
+    @Test
+    void deletionSummaryUsesOperationCodesAndOmitsPurgedName() {
+        var op = UUID.randomUUID();
+        var summary = ru.taska.api.project.v1.ProjectDeletionSummary.newBuilder()
+                .setProjectId(PROJECT_ID).setOperationId(op.toString()).setProjectKey("WEB")
+                .setState(ru.taska.api.b2b.v1.Operation.StateValue.STATE_MANUAL_REVIEW)
+                .setFailureCode(ru.taska.api.b2b.v1.ErrorCode.ERROR_CODE_INVALID_STATE);
+        var result = mapper.toRestListMyProjectsResponse(
+                ListMyProjectsResponse.newBuilder().addDeletions(summary).build());
+        Assertions.assertThat(result.getItems()).isEmpty();
+        var item = result.getDeletions().getFirst();
+        Assertions.assertThat(item.getName()).isNull();
+        Assertions.assertThat(item.getProjectId().toString()).isEqualTo(PROJECT_ID);
+        Assertions.assertThat(item.getProjectKey()).isEqualTo("WEB");
+        Assertions.assertThat(item.getOperationId()).isEqualTo(op);
+        Assertions.assertThat(item.getState().getValue()).isEqualTo("MANUAL_REVIEW");
+        Assertions.assertThat(item.getFailureCode().getValue()).isEqualTo("INVALID_STATE");
+    }
+
     // ========== AddProjectMemberResponse → ProjectMemberResponseDto ==========
 
     @Test

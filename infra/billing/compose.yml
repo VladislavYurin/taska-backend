@@ -9,7 +9,7 @@ services:
       BILLING_APP_PASSWORD: ${BILLING_APP_PASSWORD:?Set BILLING_APP_PASSWORD}
       BILLING_DEPLOY_PASSWORD: ${BILLING_DEPLOY_PASSWORD:?Set BILLING_DEPLOY_PASSWORD}
     volumes:
-      - ../../common-lib/src/main/resources/db/billing:/opt/taska/templates:ro
+      - ../../common-lib/src/main/resources/db/tenant:/opt/taska/templates:ro
       - ./init.sql:/docker-entrypoint-initdb.d/10-billing.sql:ro
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U billing_operator -d billing_db']

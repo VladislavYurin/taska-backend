@@ -1,0 +1,61 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+import "v1/tenant-registry.proto";
+import "google/protobuf/empty.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+
+// TAS-499. AdminGrant and AdminScope already belong to tenant-context.proto.
+message AdminGrantRequest {
+  enum KindValue { KIND_UNSPECIFIED = 0; KIND_PAT = 1; KIND_OAUTH = 2; }
+  enum LevelValue { LEVEL_UNSPECIFIED = 0; LEVEL_READ = 1; LEVEL_MODIFY = 2; }
+  KindValue kind = 1;
+  string name = 2;
+  AdminScope scope = 3;
+  LevelValue level = 4;
+  bool manage_global_accounts = 5;
+  int64 expires_in_days = 6;
+  optional string oauth_client_id = 7;
+}
+
+message AdminGrantPage {
+  repeated AdminGrant items = 1;
+  optional string next_cursor = 2;
+}
+
+message AdminGrantCreated {
+  AdminGrant grant = 1;
+  optional string secret = 2;
+}
+
+message ListAdminIntegrationGrantsRpcRequest {
+  RequestContext context = 1;
+  PageRequest page = 2;
+}
+
+message CreateAdminIntegrationGrantRpcRequest {
+  RequestContext context = 1;
+  AdminGrantRequest payload = 2;
+  MutationOptions mutation = 3;
+}
+
+message ReplaceAdminIntegrationGrantRpcRequest {
+  RequestContext context = 1;
+  string grant_id = 2;
+  AdminGrantRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+
+message RevokeAdminIntegrationGrantRpcRequest {
+  RequestContext context = 1;
+  string grant_id = 2;
+  MutationOptions mutation = 3;
+}
+
+service AdminIntegrationGrantService {
+  rpc ListAdminIntegrationGrants(ListAdminIntegrationGrantsRpcRequest) returns (AdminGrantPage);
+  rpc CreateAdminIntegrationGrant(CreateAdminIntegrationGrantRpcRequest) returns (AdminGrantCreated);
+  rpc ReplaceAdminIntegrationGrant(ReplaceAdminIntegrationGrantRpcRequest) returns (AdminGrant);
+  rpc RevokeAdminIntegrationGrant(RevokeAdminIntegrationGrantRpcRequest) returns (google.protobuf.Empty);
+}

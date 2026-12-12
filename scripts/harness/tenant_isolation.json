@@ -338,7 +338,8 @@
     "suites": [
       "McpAuthenticationFilterTest",
       "McpServerIntegrationTest",
-      "TenantPersonalTokenStoreIntegrationTest"
+      "TenantPersonalTokenStoreIntegrationTest",
+      "McpToolPolicyTest"
     ],
     "operations": [
       "HTTP_PROTOCOL POST /mcp",
@@ -494,7 +495,8 @@
       "CapabilityEvaluatorTest",
       "VersionedCapabilitySourceIntegrationTest",
       "AdministrativeAccessTest",
-      "TrustedGatewayContextTest"
+      "TrustedGatewayContextTest",
+      "RpcContextSecurityTest"
     ],
     "operations": [],
     "actions": [

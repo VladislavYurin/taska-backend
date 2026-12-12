@@ -19,7 +19,7 @@ public final class TenantRestViews {
               "AccessSession",
               "session_id user_id tenant_id access_token refresh_token token_type expires_in"
                   + " mfa_verified administrative"),
-          Map.entry("MfaChallenge", "challenge_id purpose expires_at delivery masked_destination retry_after_seconds"),
+          Map.entry("MfaChallenge", "challenge_id purpose expires_at delivery masked_destination retry_after_seconds resends_remaining"),
           Map.entry("CreateTenantResponse", "tenant operation"),
           Map.entry(
               "Operation",
@@ -28,11 +28,13 @@ public final class TenantRestViews {
               "Membership",
               "id tenant_id user_id role state is_owner display_name email avatar_path version"),
           Map.entry("Invitation", "id tenant_id email role state expires_at created_by project_grants"
-              + " version issued_at last_sent_at"),
+              + " version issued_at last_sent_at resend_available_at"),
+          Map.entry("Export", "id tenant_id state created_at expires_at size_bytes download_path"),
+          Map.entry("ConfirmationChallenge", "challenge_id purpose expires_at delivery masked_destination"),
           Map.entry("InvitationPage", "items next_cursor"),
           Map.entry("ProjectGrant", "project_id role"),
           Map.entry("TenantInvitationPreview",
-              "tenant_name invited_email_masked expires_at requires_account acceptance_open"),
+              "tenant_name invited_email_masked expires_at requires_account acceptance_open acceptance_blocked_reasons"),
           Map.entry("TenantInvitationAcceptance", "membership granted_projects skipped_projects"),
           Map.entry("GrantedInvitationProject", "project_id project_name role"),
           Map.entry("SkippedProjectGrant", "project_id reason"),

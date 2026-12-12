@@ -20,7 +20,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 @Profile("tenant-storage")
-@org.springframework.context.annotation.Import(ru.taska.projectstorage.InvitationProjectRpc.class)
+@org.springframework.context.annotation.Import({ru.taska.projectstorage.InvitationProjectRpc.class,ru.taska.jobs.NativeTenantOutbox.class})
 public class TenantStorageConfiguration {
   @Bean
   public liquibase.integration.spring.SpringLiquibase projectTenantLiquibase(
@@ -169,6 +169,9 @@ public class TenantStorageConfiguration {
     var security = provider.getIfAvailable();
     var policies =
         new java.util.HashMap<String, ru.taska.security.tenant.RpcContextSecurity.Policy>();
+    policies.put(ru.taska.api.b2b.v1.TenantCleanupGrpc.getCleanMethod().getFullMethodName(),new ru.taska.security.tenant.RpcContextSecurity.Policy(true,true));
+    policies.put(ru.taska.api.b2b.v1.ProjectExportServiceGrpc.getScopeMethod().getFullMethodName(),
+        new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));
     policies.put(
         ru.taska.api.b2b.v1.ProjectQuotaOwnerServiceGrpc.getInspectMethod().getFullMethodName(),
         new ru.taska.security.tenant.RpcContextSecurity.Policy(true, false));

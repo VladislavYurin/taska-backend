@@ -1,5 +1,8 @@
 package ru.taska.notificationstorage;
 
+import ru.taska.jobs.TenantWorkMetrics;
+import ru.taska.jobs.TenantWorkMetrics.Lane;
+import ru.taska.jobs.TenantWorkMetrics.Failure;
 import java.time.*;
 import java.util.*;
 import java.util.function.Function;
@@ -10,6 +13,7 @@ import ru.taska.api.b2b.v1.EnqueuePrivateDeliveryRequest;
 import ru.taska.api.b2b.v1.PrivateDeliveryReceipt;
 import ru.taska.api.b2b.v1.TenantInvitationDeliveryState;
 import ru.taska.exception.*;
+import ru.taska.jobs.TenantWorkScheduler;
 import ru.taska.r2dbc.TenantTransactionExecutor;
 import ru.taska.security.tenant.VerifiedTenantContext;
 
@@ -27,6 +31,16 @@ public final class NativeDeliveryStore {
       this.table = table;
       this.tenant = tenant;
       this.privateSource = privateSource;
+    }
+
+    int attemptLimit() {
+      return tenant ? TenantWorkScheduler.MAX_FAILURES : 8;
+    }
+
+    String backoff() {
+      return tenant
+          ? "(random()*LEAST(300,POWER(2,LEAST(attempts-1,9))))*interval '1 second'"
+          : "make_interval(secs=>LEAST(3600,30*POWER(2,LEAST(attempts-1,7)))::integer)";
     }
   }
 
@@ -79,7 +93,21 @@ public final class NativeDeliveryStore {
                       Mono.defer(
                           () -> {
                             RpcExpiry.check(expiry);
-                            return body.apply(db).doOnNext(value -> RpcExpiry.check(expiry));
+                            return Mono.deferContextual(
+                                current -> {
+                                  var lease =
+                                      current.<TenantWorkScheduler.Lease>getOrEmpty(
+                                          TenantWorkScheduler.Lease.class);
+                                  if (lease.isPresent()
+                                      && (!lease.get().tenantId().equals(tenant)
+                                          || !"EMAIL".equals(lease.get().purpose())))
+                                    return Mono.error(denied());
+                                  Mono<Void> fence =
+                                      lease.isPresent() ? lease.get().fence(db) : Mono.empty();
+                                  return fence
+                                      .then(Mono.defer(() -> body.apply(db)))
+                                      .doOnNext(value -> RpcExpiry.check(expiry));
+                                });
                           });
               return q.tenant
                   ? tenants.execute(guarded)
@@ -92,18 +120,28 @@ public final class NativeDeliveryStore {
         q,
         tenant,
         db -> {
-          String scope = q.tenant ? " AND tenant_id=:tenant" : "";
+          String scope =
+              q.tenant
+                  ? " AND tenant_id=:tenant AND (sending_at IS NULL"
+                      + (q.privateSource ? " OR expires_at<=clock_timestamp()" : "")
+                      + ")"
+                  : "";
           String expiry = q.privateSource ? " AND expires_at>clock_timestamp()" : "";
           String table = "taska." + q.table;
           var cleanup =
               db.sql(
                   "UPDATE "
                       + table
-                      + " SET status=CASE WHEN attempts>=8 THEN 'FAILED' ELSE 'CANCELLED'"
-                      + " END,last_error=CASE WHEN attempts>=8 THEN 'ATTEMPTS_EXHAUSTED' ELSE"
+                      + " SET status=CASE WHEN attempts>="
+                      + q.attemptLimit()
+                      + " THEN 'FAILED' ELSE 'CANCELLED'"
+                      + " END,last_error=CASE WHEN attempts>="
+                      + q.attemptLimit()
+                      + " THEN 'ATTEMPTS_EXHAUSTED' ELSE"
                       + " 'EXPIRED' END,lease_until=NULL,updated_at=clock_timestamp() WHERE status"
                       + " IN ('PENDING','ACCEPTED') AND (lease_until IS NULL OR"
-                      + " lease_until<clock_timestamp()) AND (attempts>=8"
+                      + " lease_until<clock_timestamp()) AND (attempts>="
+                      + q.attemptLimit()
                       + (q.privateSource ? " OR expires_at<=clock_timestamp()" : "")
                       + ")"
                       + scope);
@@ -112,7 +150,9 @@ public final class NativeDeliveryStore {
               db.sql(
                   "WITH due AS (SELECT id FROM "
                       + table
-                      + " WHERE status IN ('PENDING','ACCEPTED') AND attempts<8 AND"
+                      + " WHERE status IN ('PENDING','ACCEPTED') AND attempts<"
+                      + q.attemptLimit()
+                      + " AND"
                       + " next_attempt_at<=clock_timestamp() AND (lease_until IS NULL OR"
                       + " lease_until<clock_timestamp())"
                       + scope
@@ -191,6 +231,57 @@ public final class NativeDeliveryStore {
         });
   }
 
+  // SMTP has no idempotency key. A persisted marker preceding the call prevents an
+  // ambiguous timeout or process crash from automatically sending the message twice.
+  Mono<Boolean> beginSend(Job j) {
+    if (j.tenant() == null || !"EMAIL".equals(j.channel())) return Mono.just(true);
+    return execute(
+        j.queue,
+        j.tenant,
+        db ->
+            db.sql(
+                    "UPDATE taska."
+                        + j.queue.table
+                        + " SET sending_at=clock_timestamp() WHERE tenant_id=:tenant AND id=:id AND"
+                        + " lease_epoch=:epoch AND lease_until>clock_timestamp() AND"
+                        + " status='ACCEPTED' AND sending_at IS NULL")
+                .bind("tenant", j.tenant())
+                .bind("id", j.id())
+                .bind("epoch", j.epoch())
+                .fetch()
+                .rowsUpdated()
+                .map(n -> n == 1L));
+  }
+
+  Mono<Void> nextWake(TenantWorkScheduler.Lease lease) {
+    return execute(
+        Queue.TENANT,
+        lease.tenantId(),
+        db ->
+            db.sql(
+                    """
+                    SELECT min(due) AS wake FROM (
+                      SELECT greatest(next_attempt_at,lease_until) AS due
+                        FROM taska.notification_delivery_requests WHERE tenant_id=:tenant
+                        AND status IN ('PENDING','ACCEPTED') AND sending_at IS NULL
+                      UNION ALL
+                      SELECT CASE WHEN sending_at IS NOT NULL THEN greatest(expires_at,lease_until)
+                                  ELSE greatest(next_attempt_at,lease_until) END
+                        FROM taska.invitation_email_deliveries WHERE tenant_id=:tenant
+                        AND status IN ('PENDING','ACCEPTED')
+                    ) queues
+                    """)
+                .bind("tenant", lease.tenantId())
+                .fetch()
+                .one()
+                .doOnNext(
+                    row -> {
+                      if (row.get("wake") instanceof OffsetDateTime wake)
+                        lease.next(wake.toInstant());
+                    })
+                .then());
+  }
+
   /** RETRY is an attempt outcome, not a delivered job. No payload/exception strings enter SQL. */
   public Mono<Boolean> finish(Job j, String outcome, String error) {
     if (!Set.of("DELIVERED", "RETRY", "FAILED", "CANCELLED").contains(outcome)
@@ -214,11 +305,19 @@ public final class NativeDeliveryStore {
               db.sql(
                       "UPDATE taska."
                           + j.queue.table
-                          + " SET status=CASE WHEN :outcome='RETRY' THEN CASE WHEN attempts>=8 THEN"
+                          + " SET status=CASE WHEN :outcome='RETRY' THEN CASE WHEN attempts>="
+                          + j.queue.attemptLimit()
+                          + " THEN"
                           + " 'FAILED' WHEN accepted_at IS NULL THEN 'PENDING' ELSE 'ACCEPTED' END"
-                          + " ELSE :outcome END,last_error=CASE WHEN :outcome='RETRY' AND"
-                          + " attempts>=8 THEN 'ATTEMPTS_EXHAUSTED' ELSE :error"
-                          + " END,lease_until=NULL,next_attempt_at=clock_timestamp()+make_interval(secs=>LEAST(3600,30*POWER(2,LEAST(attempts-1,7)))::integer),updated_at=clock_timestamp()"
+                          + " ELSE :outcome END,"
+                          + (j.queue.tenant ? "sending_at=NULL," : "")
+                          + " last_error=CASE WHEN :outcome='RETRY' AND"
+                          + " attempts>="
+                          + j.queue.attemptLimit()
+                          + " THEN 'ATTEMPTS_EXHAUSTED' ELSE :error"
+                          + " END,lease_until=NULL,next_attempt_at=clock_timestamp()+"
+                          + j.queue.backoff()
+                          + ",updated_at=clock_timestamp()"
                           + " WHERE id=:id AND lease_epoch=:epoch AND lease_until>clock_timestamp()"
                           + " AND status IN ('PENDING','ACCEPTED')"
                           + (j.queue.tenant ? " AND tenant_id=:tenant" : "")
@@ -262,17 +361,27 @@ public final class NativeDeliveryStore {
                             .bind("epoch", j.epoch)
                             .bind(
                                 "status",
-                                outcome.equals("RETRY") && j.attempts >= 8 ? "FAILED" : outcome);
+                                outcome.equals("RETRY") && j.attempts >= j.queue.attemptLimit()
+                                    ? "FAILED"
+                                    : outcome);
                     a =
                         error == null
                             ? a.bindNull("error", String.class)
                             : a.bind(
                                 "error",
-                                outcome.equals("RETRY") && j.attempts >= 8
+                                outcome.equals("RETRY") && j.attempts >= j.queue.attemptLimit()
                                     ? "ATTEMPTS_EXHAUSTED"
                                     : error);
                     return a.fetch().rowsUpdated().thenReturn(true);
                   });
+        }).doOnNext(updated->{
+           if (!updated || j.tenant()==null) return;
+           Failure failure=switch (outcome) {
+             case "FAILED" -> Failure.PERMANENT;
+             case "RETRY" -> j.attempts()>=j.queue().attemptLimit() ? Failure.QUARANTINED : Failure.RETRY;
+             default -> null;
+           };
+           if(failure!=null) TenantWorkMetrics.current().failed(Lane.EMAIL,failure,j.tenant(),j.id());
         });
   }
 
@@ -432,22 +541,41 @@ public final class NativeDeliveryStore {
 
   Mono<TenantInvitationDeliveryState> invitationDeliveryState(
       UUID tenant, UUID event, UUID invitation, UUID secretRef) {
-    return tenants.execute(db -> db.sql("""
-            SELECT status,updated_at FROM taska.invitation_email_deliveries
-            WHERE tenant_id=:tenant AND producer_service='tenant-service' AND purpose='TENANT_INVITATION'
-              AND source_event_id=:event AND identity_id=:invitation AND secret_ref=:ref
-            """)
-        .bind("tenant", tenant).bind("event", event).bind("invitation", invitation).bind("ref", secretRef)
-        .map((row, metadata) -> {
-          var result = TenantInvitationDeliveryState.newBuilder();
-          return switch (row.get("status", String.class)) {
-            case "DELIVERED" -> result.setState(TenantInvitationDeliveryState.State.DELIVERED)
-                .setSentAt(row.get("updated_at", java.time.OffsetDateTime.class).toInstant().toString()).build();
-            case "FAILED", "CANCELLED" -> result.setState(TenantInvitationDeliveryState.State.TERMINATED).build();
-            default -> result.setState(TenantInvitationDeliveryState.State.PENDING).build();
-          };
-        }).one().switchIfEmpty(Mono.error(
-            new DomainException(DomainStatus.NOT_FOUND, "Квитанция доставки не найдена"))));
+    return tenants.execute(
+        db ->
+            db.sql(
+                    """
+                    SELECT status,updated_at FROM taska.invitation_email_deliveries
+                    WHERE tenant_id=:tenant AND producer_service='tenant-service' AND purpose='TENANT_INVITATION'
+                      AND source_event_id=:event AND identity_id=:invitation AND secret_ref=:ref
+                    """)
+                .bind("tenant", tenant)
+                .bind("event", event)
+                .bind("invitation", invitation)
+                .bind("ref", secretRef)
+                .map(
+                    (row, metadata) -> {
+                      var result = TenantInvitationDeliveryState.newBuilder();
+                      return switch (row.get("status", String.class)) {
+                        case "DELIVERED" ->
+                            result
+                                .setState(TenantInvitationDeliveryState.State.DELIVERED)
+                                .setSentAt(
+                                    row.get("updated_at", java.time.OffsetDateTime.class)
+                                        .toInstant()
+                                        .toString())
+                                .build();
+                        case "FAILED", "CANCELLED" ->
+                            result.setState(TenantInvitationDeliveryState.State.TERMINATED).build();
+                        default ->
+                            result.setState(TenantInvitationDeliveryState.State.PENDING).build();
+                      };
+                    })
+                .one()
+                .switchIfEmpty(
+                    Mono.error(
+                        new DomainException(
+                            DomainStatus.NOT_FOUND, "Квитанция доставки не найдена"))));
   }
 
   private Job job(Queue q, UUID tenant, io.r2dbc.spi.Row r) {

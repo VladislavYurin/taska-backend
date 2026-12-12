@@ -19,7 +19,7 @@ public final class AdministrativeRequestAudit {
     return VerifiedTenantContext.current()
         .flatMap(
             c -> {
-              if (!AdministrativeAccess.selectedWeb(RpcContextBridge.details(c).getContext()))
+              if (!AdministrativeAccess.selectedTarget(RpcContextBridge.details(c).getContext()))
                 return work;
               return work.materialize()
                   .flatMap(

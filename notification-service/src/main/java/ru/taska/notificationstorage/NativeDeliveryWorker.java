@@ -1,5 +1,8 @@
 package ru.taska.notificationstorage;
 
+import ru.taska.jobs.TenantWorkMetrics;
+import ru.taska.jobs.TenantWorkMetrics.Lane;
+import ru.taska.jobs.TenantWorkMetrics.Failure;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import java.net.URI;
@@ -52,6 +55,12 @@ public class NativeDeliveryWorker {
     this.privateSource = privateSource;
     this.telegram = telegram;
     this.invitationJoinUrl = joinUrl(invitationJoinUrl);
+  }
+
+  Mono<Integer> run(ru.taska.jobs.TenantWorkScheduler.Lease lease) {
+    return run(true)
+        .flatMap(n -> store.nextWake(lease).thenReturn(n))
+        .contextWrite(context -> context.put(ru.taska.jobs.TenantWorkScheduler.Lease.class, lease));
   }
 
   public Mono<Integer> run(boolean tenant) {
@@ -117,15 +126,33 @@ public class NativeDeliveryWorker {
                               return slot.flatMap(
                                   ready -> {
                                     if (!ready) return store.postponeTelegram(j);
-                                    return Mono.defer(
-                                            () -> {
+                                    return store
+                                        .beginSend(j)
+                                        .flatMap(
+                                            started -> {
+                                              if (!started) return Mono.empty();
                                               if (!Instant.now().isBefore(m.until()))
-                                                return Mono.error(
-                                                    NativeNotificationPolicy.unavailable());
-                                              return transport.send(m);
-                                            })
-                                        .then(store.finish(j, "DELIVERED", null))
-                                        .then();
+                                                return store.finish(j, "RETRY", "TEMPORARY").then();
+                                              return Mono.defer(() -> transport.send(m))
+                                                  .timeout(java.time.Duration.ofSeconds(18))
+                                                  .then(store.finish(j, "DELIVERED", null))
+                                                  .then()
+                                                  .onErrorResume(
+                                                      error -> {
+                                                        if (j.tenant() != null
+                                                            && "EMAIL".equals(j.channel())
+                                                            && !(error
+                                                                instanceof DeliveryFailure)) {
+                                                          // Keep sending_at for reconciliation;
+                                                          // never blindly retry an unknown SMTP
+                                                          // result.
+                                                          TenantWorkMetrics.current().failed(
+                                                              Lane.EMAIL, Failure.AMBIGUOUS, j.tenant(), j.id());
+                                                          return Mono.empty();
+                                                        }
+                                                        return Mono.error(error);
+                                                      });
+                                            });
                                   });
                             });
                   })
@@ -289,7 +316,7 @@ public class NativeDeliveryWorker {
               String channel = p.getChannel().isEmpty() ? "EMAIL" : p.getChannel();
               boolean telegramPrivate = channel.equals("TELEGRAM");
               if (!channel.equals(j.channel())
-                  || telegramPrivate && p.getPurpose() != PrivateDeliveryPurpose.DELETE_ACCOUNT
+                  || telegramPrivate && p.getPurpose() != PrivateDeliveryPurpose.DELETE_ACCOUNT && p.getPurpose()!=PrivateDeliveryPurpose.DELETE_TENANT
                   || !Instant.now().isBefore(deadline)
                   || lease.isAfter(Instant.now().plusSeconds(5))
                   || !telegramPrivate && p.getEmail().isBlank()
@@ -304,7 +331,7 @@ public class NativeDeliveryWorker {
                 return Mono.error(NativeNotificationPolicy.unavailable());
               String title =
                   switch (p.getPurpose()) {
-                    case TENANT_INVITATION -> "Приглашение в компанию Taska";
+                    case TENANT_INVITATION -> "Your invitation to Taska";
                     case OWNER_CONFIRMATION -> "Подтверждение действия владельца Taska";
                     case ACCOUNT_RECOVERY -> "Восстановление аккаунта Taska";
                     case ACCOUNT_CONFIRMATION -> "Подтверждение аккаунта Taska";
@@ -312,6 +339,7 @@ public class NativeDeliveryWorker {
                     case EMAIL_CHANGE_SECURITY -> "Email аккаунта Taska изменён";
                     case ADMIN_EMAIL_ENROLLMENT -> "Подтверждение почты администратора Taska";
                     case ADMIN_LOGIN -> "Подтверждение входа Taska";
+                    case DELETE_TENANT -> "Подтверждение удаления компании Taska";
                     case DELETE_ACCOUNT -> "Подтверждение удаления аккаунта Taska";
                     default -> throw NativeNotificationPolicy.unavailable();
                   };
@@ -344,7 +372,7 @@ public class NativeDeliveryWorker {
                                   null,
                                   d.chat(),
                                   title,
-                                  "Код подтверждения удаления аккаунта: "
+                                  (p.getPurpose()==PrivateDeliveryPurpose.DELETE_TENANT ? "Код подтверждения удаления компании — " : "Код подтверждения удаления аккаунта: ")
                                       + p.getSecret()
                                       + "\nСрок действия: "
                                       + expiry,
@@ -359,10 +387,9 @@ public class NativeDeliveryWorker {
                       p.getEmail(),
                       null,
                       title,
-                      privateBody(p)
-                          + "\nСрок действия: "
-                          + expiry
-                          + (j.tenant() == null ? "" : "\nКомпания: " + j.tenant()),
+                      privateBody(p) + (p.getPurpose() == PrivateDeliveryPurpose.TENANT_INVITATION
+                          ? "\nExpires at: " + expiry
+                          : "\nСрок действия: " + expiry + (j.tenant() == null ? "" : "\nКомпания: " + j.tenant())),
                       deadline));
             });
   }
@@ -377,7 +404,10 @@ public class NativeDeliveryWorker {
       } catch (IllegalArgumentException error) {
         throw NativeNotificationPolicy.unavailable();
       }
-      return "Чтобы вступить в компанию в Taska, откройте ссылку: "
+      String company = delivery.getTenantName().replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " ").strip();
+      String introduction = company.isEmpty() ? "You have been invited to join a company on Taska."
+          : "You have been invited to join “" + company + "” on Taska.";
+      return introduction + "\nOpen this link to accept your invitation:\n"
           + invitationJoinUrl + "?token=" + delivery.getSecret();
     }
     if (!delivery.getActionUrl().isBlank()) {

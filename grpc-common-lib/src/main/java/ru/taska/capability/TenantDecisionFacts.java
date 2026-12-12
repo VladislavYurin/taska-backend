@@ -33,6 +33,7 @@ import ru.taska.entitlement.EntitlementProjection;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.r2dbc.TenantTransactionExecutor;
+import ru.taska.security.tenant.AdminIntegrationAccess;
 import ru.taska.security.tenant.RpcContextBridge;
 import ru.taska.security.tenant.RpcContextSecurity;
 import ru.taska.security.tenant.RpcRoutePolicies;
@@ -82,7 +83,7 @@ public final class TenantDecisionFacts {
     }
 
     public boolean implicitAdmin() {
-      return companyAdmin() || webAdmin();
+      return companyAdmin() || webAdmin() || grantAdministrative(actor, context);
     }
 
     public CapabilityFacts facts(
@@ -128,7 +129,7 @@ public final class TenantDecisionFacts {
           lifecycle,
           true,
           membership.getIsOwner(),
-          null,
+          actor.hasAdministrativeGrant() ? actor.getAdministrativeGrant() : null,
           entitlement,
           plan,
           Set.copyOf(membership.getIndependentRestrictionsList()),
@@ -183,7 +184,7 @@ public final class TenantDecisionFacts {
                 actor(c)
                     .flatMap(
                         a ->
-                            webAdministrative(a, c)
+                            selectedAdministrative(a, c)
                                 ? reads
                                     .memberships(
                                         UUID.fromString(c.tenantId()),
@@ -237,10 +238,32 @@ public final class TenantDecisionFacts {
 
   public Mono<Void> access(VerifiedTenantContext c) {
     return actor(c).flatMap(a ->
-                webAdministrative(a, c)
+                selectedAdministrative(a, c)
                     ? reads.memberships(
                         UUID.fromString(c.tenantId()), List.of(UUID.fromString(c.actorId())))
                     : reads.actorMembership(c)).then();
+  }
+
+  /** Both internal PROJECT reads require current administrative facts without a membership fallback. */
+  public Mono<Void> quotaGrant(VerifiedTenantContext c) {
+    var claims = RpcContextBridge.details(c).getContext();
+    if (!AdminIntegrationAccess.quotaRead(claims) && !AdminIntegrationAccess.quotaInventory(claims))
+      return Mono.error(denied("ADMIN_GRANT_REQUIRED"));
+    return actor(c)
+        .filter(a -> grantAdministrative(a, c))
+        .filter(a -> {
+          var grant = a.getAdministrativeGrant();
+          return grant.getId().equals(claims.getGrantId())
+              && grant.getVersion().equals(claims.getGrantGeneration())
+              && grant.getActorUserId().equals(c.actorId())
+              && grant.getScope().equals(claims.getAdministrativeScope())
+              && grant.getLevel() == claims.getAdministrativeLevel()
+              && !grant.getRevoked();
+        })
+        .flatMap(a -> reads.memberships(
+            UUID.fromString(c.tenantId()), List.of(UUID.fromString(c.actorId()))))
+        .switchIfEmpty(Mono.error(denied("ADMIN_GRANT_REQUIRED")))
+        .then();
   }
 
   public Mono<Frame> current() {
@@ -261,8 +284,13 @@ public final class TenantDecisionFacts {
     return current(scope, true, rpc);
   }
 
-  private static boolean webAdministrative(RpcActorFacts actor, VerifiedTenantContext c) {
-    return actor.getGlobalAdmin()
+  private static boolean grantAdministrative(RpcActorFacts actor, VerifiedTenantContext c) {
+    return actor.getGlobalAdmin() && actor.hasAdministrativeGrant()
+        && AdminIntegrationAccess.tenant(RpcContextBridge.details(c).getContext());
+  }
+
+  private static boolean selectedAdministrative(RpcActorFacts actor, VerifiedTenantContext c) {
+    return grantAdministrative(actor,c) || actor.getGlobalAdmin()
         && actor.getWebMfa()
         && ru.taska.security.tenant.AdministrativeAccess.selectedWeb(
             RpcContextBridge.details(c).getContext())
@@ -292,7 +320,7 @@ public final class TenantDecisionFacts {
                       : actor(c, new Binding(rpc, registered.policy())))
                   .flatMap(
                       actor ->
-                          (administrative && webAdministrative(actor, c)
+                          (administrative && selectedAdministrative(actor, c)
                                   ? reads.memberships(
                                       UUID.fromString(c.tenantId()),
                                       List.of(UUID.fromString(c.actorId())))
@@ -302,7 +330,7 @@ public final class TenantDecisionFacts {
                                       Mono.zip(
                                               flags.resolve(
                                                   PlatformConfigurationSnapshotCache.Use.ADMISSION),
-                                              (administrative && webAdministrative(actor, c)
+                                              (administrative && selectedAdministrative(actor, c)
                                                       ? administrativeCommercial
                                                       : commercial)
                                                   .resolveLease(
