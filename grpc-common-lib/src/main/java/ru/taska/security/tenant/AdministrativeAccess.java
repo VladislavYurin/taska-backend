@@ -18,6 +18,10 @@ public final class AdministrativeAccess {
           "TENANT_STORAGE_ADMISSION",
           "TENANT");
 
+  public static boolean readOnlyTarget(String action) {
+    return Set.of("getTenant", "getProjectDeletion", "getBillingProfile").contains(action);
+  }
+
   public static boolean selectedWeb(TrustedTenantContext c) {
     var kind = c.getCredentialKind();
     if ((kind != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL

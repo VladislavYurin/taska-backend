@@ -10,7 +10,7 @@ separate tasks. [TAS-476](LEDGER.md) adds the immutable ledger storage primitive
 
 Apply [0016](src/main/resources/db/changelog/0016-billing-profiles.sql) before enabling the
 new billing binary. The existing tenant guard protects both the current profile and PUT receipts.
-Leave the tables intact on application rollback. Upgrade billing before enabling the new Gateway
+Leave the tables intact on application rollback. Upgrade auth and billing before enabling the new Gateway
 routes and configure the managed RPC edges from [the local scenario](../scripts/harness/billing_profile_e2e.py).
 The billing identity requires the membership read and a tenantless `commercial:resolve` service
 read. Deployments without an approved profile or configured trust edges fail closed.
