@@ -60,6 +60,22 @@ import ru.taska.api.b2b.v1.GetGlobalAccountRpcRequest;
 import ru.taska.api.b2b.v1.ReactorAdminUserManagementServiceGrpc;
 import ru.taska.api.b2b.v1.AuthSessionServiceGrpc;
 import ru.taska.api.b2b.v1.BillingProfile;
+import ru.taska.api.b2b.v1.AutopayConsentRequest;
+import ru.taska.api.b2b.v1.AutopayMandate;
+import ru.taska.api.b2b.v1.CancelSubscriptionRenewalRpcRequest;
+import ru.taska.api.b2b.v1.ChangePlanRequest;
+import ru.taska.api.b2b.v1.ChangeSubscriptionPlanRpcRequest;
+import ru.taska.api.b2b.v1.CreateInvoiceRequest;
+import ru.taska.api.b2b.v1.CreateInvoiceRpcRequest;
+import ru.taska.api.b2b.v1.GetInvoiceRpcRequest;
+import ru.taska.api.b2b.v1.Invoice;
+import ru.taska.api.b2b.v1.InvoicePage;
+import ru.taska.api.b2b.v1.ListInvoicesRpcRequest;
+import ru.taska.api.b2b.v1.ListSubscriptionPeriodsRpcRequest;
+import ru.taska.api.b2b.v1.PlanChange;
+import ru.taska.api.b2b.v1.ResumeSubscriptionRenewalRpcRequest;
+import ru.taska.api.b2b.v1.SetAutopayConsentRpcRequest;
+import ru.taska.api.b2b.v1.SubscriptionPeriodPage;
 import ru.taska.api.b2b.v1.BillingServiceGrpc;
 import ru.taska.api.b2b.v1.BuyerDetails;
 import ru.taska.api.b2b.v1.GetBillingProfileRpcRequest;
@@ -912,6 +928,224 @@ public class TenantManagementClient implements AutoCloseable {
               .downloadInvoiceDocument(q).reduce(new InvoiceStream(), InvoiceStream::append)
               .map(InvoiceStream::finish));
     });
+  }
+
+  public Mono<SubscriptionPeriodPage> listSubscriptionPeriods(
+      UUID id, PageRequest page, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "listSubscriptionPeriods",
+              BillingServiceGrpc.getListSubscriptionPeriodsMethod().getFullMethodName(),
+              Set.of("read"),
+              true,
+              false,
+              ctx ->
+                  ListSubscriptionPeriodsRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setPage(page)
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(15, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .listSubscriptionPeriods(q));
+        });
+  }
+
+  public Mono<PlanChange> changeSubscriptionPlan(
+      UUID id, ChangePlanRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "changeSubscriptionPlan",
+              BillingServiceGrpc.getChangeSubscriptionPlanMethod().getFullMethodName(),
+              scopes(c, true, ""),
+              true,
+              true,
+              ctx ->
+                  ChangeSubscriptionPlanRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setPayload(payload)
+                      .setMutation(mutation)
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(15, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .changeSubscriptionPlan(q));
+        });
+  }
+
+  public Mono<Subscription> cancelSubscriptionRenewal(
+      UUID id, ConfirmedAction payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "cancelSubscriptionRenewal",
+              BillingServiceGrpc.getCancelSubscriptionRenewalMethod().getFullMethodName(),
+              scopes(c, true, ""),
+              true,
+              true,
+              ctx ->
+                  CancelSubscriptionRenewalRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setPayload(payload)
+                      .setMutation(mutation)
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(15, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .cancelSubscriptionRenewal(q));
+        });
+  }
+
+  public Mono<Subscription> resumeSubscriptionRenewal(
+      UUID id, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "resumeSubscriptionRenewal",
+              BillingServiceGrpc.getResumeSubscriptionRenewalMethod().getFullMethodName(),
+              scopes(c, true, ""),
+              true,
+              true,
+              ctx ->
+                  ResumeSubscriptionRenewalRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setMutation(mutation)
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(15, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .resumeSubscriptionRenewal(q));
+        });
+  }
+
+  public Mono<AutopayMandate> setAutopayConsent(
+      UUID id, AutopayConsentRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "setAutopayConsent",
+              BillingServiceGrpc.getSetAutopayConsentMethod().getFullMethodName(),
+              scopes(c, true, ""),
+              true,
+              true,
+              ctx ->
+                  SetAutopayConsentRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setPayload(payload)
+                      .setMutation(mutation)
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(15, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .setAutopayConsent(q));
+        });
+  }
+
+  public Mono<InvoicePage> listInvoices(UUID id, PageRequest page, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "listInvoices",
+              BillingServiceGrpc.getListInvoicesMethod().getFullMethodName(),
+              Set.of("read"),
+              true,
+              false,
+              ctx ->
+                  ListInvoicesRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setPage(page)
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(15, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .listInvoices(q));
+        });
+  }
+
+  public Mono<Invoice> createInvoice(
+      UUID id, CreateInvoiceRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "createInvoice",
+              BillingServiceGrpc.getCreateInvoiceMethod().getFullMethodName(),
+              scopes(c, true, ""),
+              true,
+              true,
+              ctx ->
+                  CreateInvoiceRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setPayload(payload)
+                      .setMutation(mutation)
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(15, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .createInvoice(q));
+        });
+  }
+
+  public Mono<Invoice> getInvoice(UUID id, UUID invoiceId, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "getInvoice",
+              BillingServiceGrpc.getGetInvoiceMethod().getFullMethodName(),
+              Set.of("read"),
+              true,
+              false,
+              ctx ->
+                  GetInvoiceRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setInvoiceId(invoiceId.toString())
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(15, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .getInvoice(q));
+        });
   }
 
   public Mono<BillingProfile> billingProfile(UUID id, GatewayContext c) {

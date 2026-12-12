@@ -403,6 +403,121 @@ public class TenantManagementController {
             .contentLength(pdf.length).body(pdf));
   }
 
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/periods")
+  public Mono<ResponseEntity<Object>> listSubscriptionPeriods(
+      @PathVariable UUID tenantId,
+      @RequestParam(required = false) String cursor,
+      @RequestParam(defaultValue = "50") int limit,
+      ServerWebExchange e) {
+    return response(
+        e,
+        200,
+        EndpointSecurity.PROTECTED,
+        c -> client.listSubscriptionPeriods(tenantId, TenantRestInput.page(cursor, limit), c));
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/billing/plan-changes")
+  public Mono<ResponseEntity<Object>> changeSubscriptionPlan(
+      @PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(
+        e,
+        200,
+        EndpointSecurity.PROTECTED,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, true);
+          return TenantRestInput.body(
+                  e, Set.of("planVersionId", "confirmed"), Set.of("currency", "paymentMethod"))
+              .map(BillingOwnerInput::plan)
+              .flatMap(payload -> client.changeSubscriptionPlan(tenantId, payload, mutation, c));
+        });
+  }
+
+  @PutMapping("/api/v1/tenants/{tenantId}/billing/renewal-cancellation")
+  public Mono<ResponseEntity<Object>> cancelSubscriptionRenewal(
+      @PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(
+        e,
+        200,
+        EndpointSecurity.PROTECTED,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, true);
+          return TenantRestInput.body(e, Set.of("confirmed"))
+              .map(
+                  b ->
+                      ru.taska.api.b2b.v1.ConfirmedAction.newBuilder()
+                          .setConfirmed(TenantRestInput.confirmed(b))
+                          .build())
+              .flatMap(payload -> client.cancelSubscriptionRenewal(tenantId, payload, mutation, c));
+        });
+  }
+
+  @DeleteMapping("/api/v1/tenants/{tenantId}/billing/renewal-cancellation")
+  public Mono<ResponseEntity<Object>> resumeSubscriptionRenewal(
+      @PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(
+        e,
+        200,
+        EndpointSecurity.PROTECTED,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, true);
+          return client.resumeSubscriptionRenewal(tenantId, mutation, c);
+        });
+  }
+
+  @PutMapping("/api/v1/tenants/{tenantId}/billing/autopay")
+  public Mono<ResponseEntity<Object>> setAutopayConsent(
+      @PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(
+        e,
+        200,
+        EndpointSecurity.PROTECTED,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, true);
+          return TenantRestInput.body(
+                  e, Set.of("consent", "confirmed"), Set.of("paymentMethodId", "termsVersion"))
+              .map(BillingOwnerInput::consent)
+              .flatMap(payload -> client.setAutopayConsent(tenantId, payload, mutation, c));
+        });
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/invoices")
+  public Mono<ResponseEntity<Object>> listInvoices(
+      @PathVariable UUID tenantId,
+      @RequestParam(required = false) String cursor,
+      @RequestParam(defaultValue = "50") int limit,
+      ServerWebExchange e) {
+    return response(
+        e,
+        200,
+        EndpointSecurity.PROTECTED,
+        c -> client.listInvoices(tenantId, TenantRestInput.page(cursor, limit), c));
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/billing/invoices")
+  public Mono<ResponseEntity<Object>> createInvoice(
+      @PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(
+        e,
+        201,
+        EndpointSecurity.PROTECTED,
+        c -> {
+          var mutation = TenantRestInput.mutation(e, false);
+          return TenantRestInput.body(
+                  e,
+                  Set.of("purpose", "planVersionId", "currency", "paymentMethod"),
+                  Set.of("buyer", "billingProfileVersion"))
+              .map(BillingOwnerInput::invoice)
+              .flatMap(payload -> client.createInvoice(tenantId, payload, mutation, c));
+        });
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/invoices/{invoiceId}")
+  public Mono<ResponseEntity<Object>> getInvoice(
+      @PathVariable UUID tenantId, @PathVariable UUID invoiceId, ServerWebExchange e) {
+    return response(
+        e, 200, EndpointSecurity.PROTECTED, c -> client.getInvoice(tenantId, invoiceId, c));
+  }
+
   @GetMapping("/api/v1/tenants/{tenantId}/billing/profile")
   public Mono<ResponseEntity<Object>> billingProfile(@PathVariable UUID tenantId, ServerWebExchange e) {
     return response(e, 200, EndpointSecurity.PROTECTED, c -> client.billingProfile(tenantId, c));

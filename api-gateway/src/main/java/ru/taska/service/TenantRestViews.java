@@ -57,6 +57,32 @@ public final class TenantRestViews {
           Map.entry("RefundPage","items next_cursor"),
           Map.entry("Refund","id tenant_id invoice_id payment_id payment_ids kind state amount version source_method requested_at requested_by reason_code reason decided_at submitted_at confirmed_at evidence_completed_at business_calendar_id calendar_version sla_policy_version sla_snapshot decision_due_at send_due_at fee_bearer awaiting_evidence overdue"),
           Map.entry("RefundSlaSnapshot","business_days fee_bearer counting_rule timezone calendar_digest exclude_evidence_date dst_gap_rule dst_overlap_rule"),
+          Map.entry("SubscriptionPeriodPage", "items next_cursor"),
+          Map.entry(
+              "SubscriptionPeriod",
+              "id tenant_id invoice_id plan_version_id starts_at ends_at anchor_day state"
+                  + " confirmed_at payment_source"),
+          Map.entry("PlanChange", "subscription effect invoice_id effective_at operation_id"),
+          Map.entry("InvoicePage", "items next_cursor"),
+          Map.entry(
+              "Invoice",
+              "id tenant_id number purpose state plan_version_id buyer seller lines total allocated"
+                  + " remaining issued_at due_at fx_quote payment_method wire_instructions version"
+                  + " replaces_invoice_id matched_unallocated period_starts_at period_ends_at"
+                  + " billing_profile_version"),
+          Map.entry("SellerSnapshot", "legal_name registration_id tax_id address"),
+          Map.entry("InvoiceLine", "description quantity net taxes total"),
+          Map.entry("TaxLine", "label rate amount"),
+          Map.entry("WireInstructions", "beneficiary_name iban bic bank_name reference"),
+          Map.entry("FxQuote", "base_currency quote_currency rate source observed_at expires_at"),
+          Map.entry(
+              "AutopayMandate",
+              "id owner_id state consented_at version owner_version consent_channel"
+                  + " consent_snapshot consent_terms_version"),
+          Map.entry(
+              "ConsentSnapshot",
+              "owner_id owner_version actor_user_id consent_terms_version consent_terms_sha256"
+                  + " consent_channel credential_kind payment_method_id consented_at request_id"),
           Map.entry("BillingProfile", "tenant_id version buyer configured_options policy_unavailable"),
           Map.entry("BillingOption", "currency payment_method"),
           Map.entry("BuyerDetails", "kind name email address tax_id"),

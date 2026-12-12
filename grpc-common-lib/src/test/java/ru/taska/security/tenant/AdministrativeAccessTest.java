@@ -7,6 +7,31 @@ import ru.taska.api.b2b.v1.*;
 
 class AdministrativeAccessTest {
   @Test
+  void billingActionsResolveToTheExactReadOrMutation() {
+    for (String action : java.util.List.of("listSubscriptionPeriods", "changeSubscriptionPlan",
+        "cancelSubscriptionRenewal", "resumeSubscriptionRenewal", "setAutopayConsent",
+        "getInvoice", "listInvoices", "createInvoice")) {
+      boolean write = !(action.startsWith("get") || action.startsWith("list"));
+      String rpc = "ru.taska.b2b.v1.BillingService/" + Character.toUpperCase(action.charAt(0))
+          + action.substring(1);
+      assertTrue(AdministrativeAccess.nativeResource(rpc, action, write));
+      assertEquals(write, AdministrativeAccess.nativeWrite(rpc));
+      assertEquals(!write, AdministrativeAccess.readOnlyTarget(action));
+      assertFalse(AdministrativeAccess.nativeResource(rpc, "otherAction", write));
+    }
+  }
+
+  @Test
+  void exportAndQuotaReadsRemainReadOnlyAlongsideBillingHistory() {
+    for (String action : java.util.List.of("getTenantQuotas", "getTenantExport", "downloadTenantExport",
+        "listSubscriptionPeriods", "listInvoices", "getInvoice", "downloadInvoiceDocument")) {
+      assertTrue(AdministrativeAccess.readOnlyTarget(action), action);
+    }
+    assertFalse(AdministrativeAccess.readOnlyTarget("createTenantExport"));
+    assertFalse(AdministrativeAccess.readOnlyTarget("createInvoice"));
+  }
+
+  @Test
   void selectedScopeMustMatchTheOnlyTenantAndCannotMixMembershipOrGrant() {
     String tenant = UUID.randomUUID().toString(), session = UUID.randomUUID().toString();
     var claims = TrustedTenantContext.newBuilder().setActorUserId(UUID.randomUUID().toString())

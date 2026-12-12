@@ -19,7 +19,9 @@ public final class AdministrativeAccess {
           "TENANT");
 
   public static boolean readOnlyTarget(String action) {
-    return Set.of("getTenant", "getTenantQuotas", "getProjectDeletion", "getBillingProfile", "getRefund", "listRefunds", "listDisputes", "downloadInvoiceDocument", "getTenantExport", "downloadTenantExport")
+    return Set.of("getTenant", "getTenantQuotas", "getProjectDeletion", "listSubscriptionPeriods", "listInvoices",
+            "getInvoice", "getBillingProfile", "getRefund", "listRefunds", "listDisputes",
+            "downloadInvoiceDocument", "getTenantExport", "downloadTenantExport")
         .contains(action);
   }
 
@@ -76,6 +78,11 @@ public final class AdministrativeAccess {
             java.util.Map.entry("BillingService/DecideRefund", "decideRefund"),
             java.util.Map.entry("BillingService/SubmitRefund", "submitRefund"),
             java.util.Map.entry("BillingService/ConfirmRefund", "confirmRefund"),
+            java.util.Map.entry("BillingService/ListSubscriptionPeriods", "listSubscriptionPeriods"),
+            java.util.Map.entry("BillingService/ChangeSubscriptionPlan", "changeSubscriptionPlan"),
+            java.util.Map.entry("BillingService/CancelSubscriptionRenewal", "cancelSubscriptionRenewal"),
+            java.util.Map.entry("BillingService/ResumeSubscriptionRenewal", "resumeSubscriptionRenewal"),
+            java.util.Map.entry("BillingService/SetAutopayConsent", "setAutopayConsent"),
             java.util.Map.entry("BillingService/GetBillingProfile", "getBillingProfile"),
             java.util.Map.entry("BillingService/PutBillingProfile", "putBillingProfile"),
             java.util.Map.entry("BillingService/GetInvoice", "getInvoice"),
@@ -133,6 +140,7 @@ public final class AdministrativeAccess {
             "AssignUnmatchedWireReceipt", "RecordWireReceipt", "ConfirmWireReceipt", "ReturnUnallocatedReceipt", "AppendWireEvidenceRefinement",
             "RecordDisputeOutcome", "ManageSettlementCase",
             "RequestFullSubscriptionRefund","DecideRefund","SubmitRefund","ConfirmRefund",
+            "ChangeSubscriptionPlan", "CancelSubscriptionRenewal", "ResumeSubscriptionRenewal", "SetAutopayConsent",
             "PutBillingProfile", "CreateInvoice", "ReserveQuota",
             "Cancel", "Open", "Ensure", "Activate",
             "CommitQuota",

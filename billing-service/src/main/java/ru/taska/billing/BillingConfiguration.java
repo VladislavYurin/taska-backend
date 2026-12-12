@@ -128,6 +128,11 @@ public class BillingConfiguration {
         case "submitRefund" -> BillingServiceGrpc.getSubmitRefundMethod();
         case "confirmRefund" -> BillingServiceGrpc.getConfirmRefundMethod();
         case "getSubscription" -> BillingServiceGrpc.getGetSubscriptionMethod();
+        case "listSubscriptionPeriods" -> BillingServiceGrpc.getListSubscriptionPeriodsMethod();
+        case "changeSubscriptionPlan" -> BillingServiceGrpc.getChangeSubscriptionPlanMethod();
+        case "cancelSubscriptionRenewal" -> BillingServiceGrpc.getCancelSubscriptionRenewalMethod();
+        case "resumeSubscriptionRenewal" -> BillingServiceGrpc.getResumeSubscriptionRenewalMethod();
+        case "setAutopayConsent" -> BillingServiceGrpc.getSetAutopayConsentMethod();
         case "getBillingProfile" -> BillingServiceGrpc.getGetBillingProfileMethod();
         case "putBillingProfile" -> BillingServiceGrpc.getPutBillingProfileMethod();
         case "downloadInvoiceDocument" -> BillingServiceGrpc.getDownloadInvoiceDocumentMethod();
@@ -136,7 +141,9 @@ public class BillingConfiguration {
         case "createInvoice" -> BillingServiceGrpc.getCreateInvoiceMethod();
         default -> null;
       };
-      boolean mutation = java.util.Set.of("recordDisputeOutcome","putBillingProfile","requestFullSubscriptionRefund","decideRefund","submitRefund","confirmRefund").contains(context.action()) || "createInvoice".equals(context.action());
+      boolean mutation = java.util.Set.of(
+          "changeSubscriptionPlan", "cancelSubscriptionRenewal", "resumeSubscriptionRenewal",
+          "setAutopayConsent", "recordDisputeOutcome","putBillingProfile","requestFullSubscriptionRefund","decideRefund","submitRefund","confirmRefund").contains(context.action()) || "createInvoice".equals(context.action());
       if (method == null
           || guard == null
           || reads == null

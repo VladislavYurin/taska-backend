@@ -9301,6 +9301,263 @@ paths:
         '503':
           $ref: '#/components/responses/ErrorResponse'
 
+  /api/v1/tenants/{tenantId}/billing/periods:
+    get:
+      operationId: listSubscriptionPeriods
+      summary: Периоды оплаченного доступа
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: read
+      description: >-
+        Доступ проверяется биллингом для текущего владельца или подтверждённого администратора с подходящей областью.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: cursor, in: query, schema: {type: string, minLength: 1, maxLength: 2048}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SubscriptionPeriodPageDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
+  /api/v1/tenants/{tenantId}/billing/plan-changes:
+    post:
+      operationId: changeSubscriptionPlan
+      summary: Изменить тариф подписки
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: write
+      description: >-
+        Доступ проверяется биллингом для текущего владельца или подтверждённого администратора с подходящей областью.
+        If-Match содержит текущую Subscription.version. После команды запросите getSubscription заново.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+        - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[1-9][0-9]{0,18}"$'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChangePlanRequestDto'}
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlanChangeDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '412': {$ref: '#/components/responses/ErrorResponse'}
+        '413': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '428': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
+  /api/v1/tenants/{tenantId}/billing/renewal-cancellation:
+    put:
+      operationId: cancelSubscriptionRenewal
+      summary: Отменить продление подписки
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: write
+      description: >-
+        Доступ проверяется биллингом для текущего владельца или подтверждённого администратора с подходящей областью.
+        If-Match содержит текущую Subscription.version. После команды запросите getSubscription заново.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+        - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[1-9][0-9]{0,18}"$'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConfirmedActionDto'}
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SubscriptionDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '412': {$ref: '#/components/responses/ErrorResponse'}
+        '413': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '428': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+    delete:
+      operationId: resumeSubscriptionRenewal
+      summary: Возобновить продление подписки
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: write
+      description: >-
+        Доступ проверяется биллингом для текущего владельца или подтверждённого администратора с подходящей областью.
+        If-Match содержит текущую Subscription.version. После команды запросите getSubscription заново.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+        - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[1-9][0-9]{0,18}"$'}}
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SubscriptionDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '412': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '428': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
+  /api/v1/tenants/{tenantId}/billing/autopay:
+    put:
+      operationId: setAutopayConsent
+      summary: Согласие на автоматическое продление
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: write
+      description: >-
+        Доступ проверяется биллингом для текущего владельца или подтверждённого администратора с подходящей областью.
+        If-Match содержит текущую Subscription.version. После команды запросите getSubscription заново.
+      x-version-source: {operationId: getSubscription, schema: SubscriptionDto, property: version}
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+        - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[1-9][0-9]{0,18}"$'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AutopayConsentRequestDto'}
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AutopayMandateDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '412': {$ref: '#/components/responses/ErrorResponse'}
+        '413': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '428': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
+  /api/v1/tenants/{tenantId}/billing/invoices:
+    get:
+      operationId: listInvoices
+      summary: Счета компании
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: read
+      description: >-
+        Доступ проверяется биллингом для текущего владельца или подтверждённого администратора с подходящей областью.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: cursor, in: query, schema: {type: string, minLength: 1, maxLength: 2048}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvoicePageDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+    post:
+      operationId: createInvoice
+      summary: Создать счёт по действующему обязательству
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: write
+      description: >-
+        Доступ проверяется биллингом для текущего владельца или подтверждённого администратора с подходящей областью.
+        Передайте buyer или billingProfileVersion. При наличии сохранённых реквизитов версия и переданная копия обязаны совпасть с ними. Не поддерживаемое источником обязательство не создаёт счёт.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateInvoiceRequestDto'}
+      responses:
+        '201':
+          description: Результат операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvoiceDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '412': {$ref: '#/components/responses/ErrorResponse'}
+        '413': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
+  /api/v1/tenants/{tenantId}/billing/invoices/{invoiceId}:
+    get:
+      operationId: getInvoice
+      summary: Состояние и реквизиты счёта
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: read
+      description: >-
+        Доступ проверяется биллингом для текущего владельца или подтверждённого администратора с подходящей областью.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: invoiceId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvoiceDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
   "/api/v1/tenants/{tenantId}/billing/profile":
     get:
       operationId: getBillingProfile
@@ -11371,6 +11628,522 @@ components:
       - createdAt
       - updatedAt
       x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    SubscriptionPeriodDto:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        invoiceId:
+          type: string
+          format: uuid
+        planVersionId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        anchorDay:
+          type: integer
+          minimum: 1
+          maximum: 31
+        state:
+          type: string
+          enum:
+          - GRANTED
+          - REVOKED
+          - SUPERSEDED
+        confirmedAt:
+          type: string
+          format: date-time
+        paymentSource:
+          type: string
+          enum:
+          - PSP
+          - WIRE
+      required:
+      - id
+      - tenantId
+      - invoiceId
+      - planVersionId
+      - startsAt
+      - endsAt
+      - anchorDay
+      - state
+      - confirmedAt
+      - paymentSource
+    SubscriptionPeriodPageDto:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubscriptionPeriodDto'
+          maxItems: 100
+        nextCursor:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      required:
+      - items
+    ChangePlanRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        planVersionId:
+          type: string
+          format: uuid
+        currency:
+          type: string
+          enum:
+          - EUR
+          - USD
+        paymentMethod:
+          type: string
+          enum:
+          - PSP
+          - WIRE
+        confirmed:
+          type: boolean
+          enum:
+          - true
+      required:
+      - planVersionId
+      - confirmed
+    PlanChangeDto:
+      type: object
+      additionalProperties: false
+      properties:
+        subscription:
+          $ref: '#/components/schemas/SubscriptionDto'
+        effect:
+          type: string
+          enum:
+          - IMMEDIATE
+          - AFTER_PAYMENT
+          - NEXT_PERIOD
+        invoiceId:
+          type: string
+          format: uuid
+        effectiveAt:
+          type: string
+          format: date-time
+        operationId:
+          type: string
+          format: uuid
+      required:
+      - subscription
+      - effect
+      - operationId
+    SellerSnapshotDto:
+      type: object
+      additionalProperties: false
+      properties:
+        legalName:
+          type: string
+          minLength: 1
+          maxLength: 200
+        registrationId:
+          type: string
+          minLength: 1
+          maxLength: 100
+        taxId:
+          type: string
+          minLength: 1
+          maxLength: 100
+        address:
+          $ref: '#/components/schemas/BillingAddressDto'
+      required:
+      - legalName
+      - registrationId
+      - address
+    TaxLineDto:
+      type: object
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 100
+        rate:
+          type: string
+          minLength: 1
+          maxLength: 20
+          pattern: ^[0-9]+(\.[0-9]{1,8})?$
+        amount:
+          $ref: '#/components/schemas/MoneyDto'
+      required:
+      - label
+      - rate
+      - amount
+    InvoiceLineDto:
+      type: object
+      additionalProperties: false
+      properties:
+        description:
+          type: string
+          minLength: 1
+          maxLength: 300
+        quantity:
+          type: integer
+          minimum: 1
+        net:
+          $ref: '#/components/schemas/MoneyDto'
+        taxes:
+          type: array
+          items:
+            $ref: '#/components/schemas/TaxLineDto'
+          maxItems: 20
+        total:
+          $ref: '#/components/schemas/MoneyDto'
+      required:
+      - description
+      - quantity
+      - net
+      - taxes
+      - total
+    WireInstructionsDto:
+      type: object
+      additionalProperties: false
+      properties:
+        beneficiaryName:
+          type: string
+          minLength: 1
+          maxLength: 200
+        iban:
+          type: string
+          minLength: 15
+          maxLength: 34
+        bic:
+          type: string
+          minLength: 8
+          maxLength: 11
+        bankName:
+          type: string
+          minLength: 1
+          maxLength: 200
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 140
+      required:
+      - beneficiaryName
+      - iban
+      - bic
+      - bankName
+      - reference
+    InvoiceDto:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        number:
+          type: string
+          minLength: 1
+          maxLength: 80
+        purpose:
+          type: string
+          enum:
+          - INITIAL
+          - RENEWAL
+          - PLAN_CHANGE
+        state:
+          type: string
+          enum:
+          - DRAFT
+          - OPEN
+          - PARTIALLY_PAID
+          - PAID
+          - EXPIRED
+          - VOID
+        planVersionId:
+          type: string
+          format: uuid
+        buyer:
+          $ref: '#/components/schemas/BuyerDetailsDto'
+        seller:
+          $ref: '#/components/schemas/SellerSnapshotDto'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceLineDto'
+          maxItems: 100
+        total:
+          $ref: '#/components/schemas/MoneyDto'
+        allocated:
+          $ref: '#/components/schemas/MoneyDto'
+        remaining:
+          $ref: '#/components/schemas/MoneyDto'
+        issuedAt:
+          type: string
+          format: date-time
+        dueAt:
+          type: string
+          format: date-time
+        fxQuote:
+          $ref: '#/components/schemas/FxQuoteDto'
+        paymentMethod:
+          type: string
+          enum:
+          - PSP
+          - WIRE
+        wireInstructions:
+          $ref: '#/components/schemas/WireInstructionsDto'
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: ^(0|[1-9][0-9]{0,18})$
+        replacesInvoiceId:
+          type: string
+          format: uuid
+        matchedUnallocated:
+          $ref: '#/components/schemas/MoneyDto'
+        periodStartsAt: {type: string, format: date-time}
+        periodEndsAt: {type: string, format: date-time}
+        billingProfileVersion: {type: string, pattern: '^(0|[1-9][0-9]{0,18})$'}
+      required:
+      - id
+      - tenantId
+      - number
+      - purpose
+      - state
+      - planVersionId
+      - buyer
+      - seller
+      - lines
+      - total
+      - allocated
+      - remaining
+      - issuedAt
+      - dueAt
+      - paymentMethod
+      - version
+      - matchedUnallocated
+      description: matchedUnallocated is pending matched money without final allocation/coverage. remaining=max(total-allocated-matchedUnallocated,0);
+        partial payments do not activate coverage. Full verified invoice sum is allocated atomically once.
+    InvoicePageDto:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceDto'
+          maxItems: 100
+        nextCursor:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      required:
+      - items
+    CreateInvoiceRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        planVersionId:
+          type: string
+          format: uuid
+        purpose:
+          type: string
+          enum:
+          - INITIAL
+          - RENEWAL
+          - PLAN_CHANGE
+        currency:
+          type: string
+          enum:
+          - EUR
+          - USD
+        paymentMethod:
+          type: string
+          enum:
+          - PSP
+          - WIRE
+        buyer:
+          $ref: '#/components/schemas/BuyerDetailsDto'
+        billingProfileVersion: {type: string, pattern: '^(0|[1-9][0-9]{0,18})$'}
+      description: Требуется buyer либо версия сохранённого профиля billingProfileVersion.
+      required:
+      - planVersionId
+      - purpose
+      - currency
+      - paymentMethod
+    FxQuoteDto:
+      type: object
+      additionalProperties: false
+      properties:
+        baseCurrency:
+          type: string
+          enum:
+          - EUR
+        quoteCurrency:
+          type: string
+          enum:
+          - USD
+        rate:
+          type: string
+          minLength: 1
+          maxLength: 40
+          pattern: ^[0-9]+(\.[0-9]{1,18})?$
+        source:
+          type: string
+          minLength: 1
+          maxLength: 100
+        observedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+      required:
+      - baseCurrency
+      - quoteCurrency
+      - rate
+      - source
+      - observedAt
+      - expiresAt
+    AutopayConsentRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        consent:
+          type: boolean
+        paymentMethodId:
+          type: string
+          format: uuid
+        termsVersion:
+          type: string
+          minLength: 1
+          maxLength: 80
+        confirmed:
+          type: boolean
+          enum:
+          - true
+      required:
+      - consent
+      - confirmed
+      description: Для согласия обязательны paymentMethodId и termsVersion. При отзыве эти поля запрещены.
+    AutopayMandateDto:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        ownerId:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum:
+          - DISABLED
+          - CONSENTED
+          - SUSPENDED
+        consentedAt:
+          type: string
+          format: date-time
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: ^(0|[1-9][0-9]{0,18})$
+        ownerVersion:
+          type: string
+          pattern: ^[1-9][0-9]{0,18}$
+          maxLength: 19
+        consentTermsVersion:
+          type: string
+          minLength: 1
+          maxLength: 80
+        consentChannel:
+          type: string
+          enum:
+          - WEB
+          - PAT
+          - OAUTH
+          - MCP
+        consentSnapshot:
+          $ref: '#/components/schemas/ConsentSnapshotDto'
+      required:
+      - id
+      - ownerId
+      - state
+      - version
+      - ownerVersion
+      description: Для CONSENTED и SUSPENDED сохранены канал, версия условий, время и подтверждение согласия текущего владельца.
+    ConsentSnapshotDto:
+      type: object
+      additionalProperties: false
+      properties:
+        ownerId:
+          type: string
+          format: uuid
+        ownerVersion:
+          type: string
+          pattern: ^[1-9][0-9]{0,18}$
+          maxLength: 19
+        actorUserId:
+          type: string
+          format: uuid
+        consentTermsVersion:
+          type: string
+          minLength: 1
+          maxLength: 80
+        consentTermsSha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        consentChannel:
+          type: string
+          enum:
+          - WEB
+          - PAT
+          - OAUTH
+          - MCP
+        credentialKind:
+          type: string
+          enum:
+          - WEB_GLOBAL
+          - WEB_TENANT
+          - USER_PAT
+          - USER_OAUTH
+          - ADMIN_PAT
+          - ADMIN_OAUTH
+        paymentMethodId:
+          type: string
+          format: uuid
+        consentedAt:
+          type: string
+          format: date-time
+        requestId:
+          type: string
+          format: uuid
+      description: Immutable server-constructed consent evidence. Channel/actor/ownerVersion derive from verified
+        context; no client authority, raw payment credentials or arbitrary JSON.
+      required:
+      - ownerId
+      - ownerVersion
+      - actorUserId
+      - consentTermsVersion
+      - consentTermsSha256
+      - consentChannel
+      - credentialKind
+      - paymentMethodId
+      - consentedAt
+      - requestId
     BillingAddressDto:
       type: object
       additionalProperties: false
