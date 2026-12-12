@@ -74,6 +74,8 @@ public final class AdministrativeAccess {
             java.util.Map.entry("BillingService/GetInvoice", "getInvoice"),
             java.util.Map.entry("BillingService/ListInvoices", "listInvoices"),
             java.util.Map.entry("BillingService/CreateInvoice", "createInvoice"),
+            java.util.Map.entry("SettlementCasesService/ListSettlementCases", "listSettlementCases"),
+            java.util.Map.entry("SettlementCasesService/ManageSettlementCase", "manageSettlementCase"),
             java.util.Map.entry("BillingService/GetEntitlement", "getEntitlement"),
             java.util.Map.entry(
                 "ProjectQuotaReadService/GetProjectTaskQuota", "getProjectTaskQuota"),
@@ -113,6 +115,7 @@ public final class AdministrativeAccess {
     return Set.of(
             "RequestFullSubscriptionRefund","DecideRefund","SubmitRefund","ConfirmRefund",
             "PutBillingProfile", "CreateInvoice", "ReserveQuota",
+            "ManageSettlementCase",
             "Cancel", "Open", "Ensure", "Activate",
             "CommitQuota",
             "ReleaseQuota",

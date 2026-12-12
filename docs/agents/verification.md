@@ -207,6 +207,8 @@ concrete domain authority wiring and shared broker/stage E2E are separate activa
 
 TAS-324: `tenant-service.verify` требует `ProjectQuotaIntegrationTest`: production root/owner на двух PostgreSQL через mTLS/JWS, last-slot/expiry/retry/UNKNOWN, A/B, archive/hard-delete и atomic owner outbox rollback. [Контракт и активация PROJECT](../../tenant-service/PROJECT-QUOTAS.md). Project tenant storage, SEAT и membership checks повторяют затронутые schema/read paths; public REST/stage не заявлены проверенными.
 
+TAS-518 adds required SettlementCasesIntegrationTest and WireReturnCalendarTest for ledger reconciliation, partial coverage loss, PostgreSQL and administrative mTLS/JWS commands. See [settlement cases](../../billing-service/SETTLEMENT-CASES.md).
+
 TAS-352: `billing-service.verify` requires `PaymentSettlementIntegrationTest`: actual PostgreSQL,
 full settlement/coverage/outbox rollback, economic deduplication, current invoice projection,
 selection fences, closed creation and revoked coverage. `TenantProvisioningRpcIntegrationTest`
