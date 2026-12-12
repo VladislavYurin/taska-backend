@@ -20,6 +20,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
+import reactor.test.publisher.PublisherProbe;
 import ru.taska.dto.AuthResponseDto;
 import ru.taska.dto.RefreshTokenResponseDto;
 import ru.taska.entity.Credential;
@@ -864,10 +865,21 @@ class AuthServiceImplTest {
                     .build();
         }
 
+        private PublisherProbe<Integer> freeSignupUpdate(int updated) {
+            var proof = PublisherProbe.of(Mono.fromSupplier(() -> {
+                Assertions.assertThat(invitedUser.getStatus()).isEqualTo(UserStatus.ACTIVE);
+                return updated;
+            }));
+            Mockito.when(userRepository.confirmFreeSignup(testUserId, validTokenHash))
+                    .thenReturn(proof.mono());
+            return proof;
+        }
+
         @Test
         @DisplayName("Should successfully set password for invited user")
         void shouldSuccessfullySetPasswordForInvitedUser() {
             // Given
+            var proof = freeSignupUpdate(0);
             OutboxEvent mockOutboxEvent = OutboxEvent.builder()
                     .id(UUID.randomUUID())
                     .aggregateType("user")
@@ -912,6 +924,7 @@ class AuthServiceImplTest {
             Mockito.verify(credentialRepository).save(ArgumentMatchers.any(Credential.class));
             Mockito.verify(userRepository).save(ArgumentMatchers.any(User.class));
 
+            proof.assertWasRequested();
             Assertions.assertThat(invitedUser.getStatus()).isEqualTo(UserStatus.ACTIVE);
         }
 
@@ -919,6 +932,8 @@ class AuthServiceImplTest {
         @DisplayName("Should successfully set password when credential already exists")
         void shouldSuccessfullySetPasswordWhenCredentialExists() {
             // Given
+            invitedUser.setCreatedVia(ru.taska.entity.UserCreatedVia.SIGNUP);
+            var proof = freeSignupUpdate(1);
             OutboxEvent mockOutboxEvent = OutboxEvent.builder()
                     .id(UUID.randomUUID())
                     .aggregateType("user")
@@ -956,6 +971,7 @@ class AuthServiceImplTest {
 
             Mockito.verify(passwordValidator).validate(newPassword);
             Mockito.verify(credentialRepository).save(testCredential);
+            proof.assertWasRequested();
             Assertions.assertThat(testCredential.getSecretHash()).isEqualTo("newHashedPassword");
         }
 
@@ -1137,6 +1153,7 @@ class AuthServiceImplTest {
         @DisplayName("Should handle password hash service error during set password")
         void shouldHandlePasswordHashServiceErrorDuringSetPassword() {
             // Given
+            var proof = freeSignupUpdate(1);
             // markTokenAsUsedIfValid должна вернуть 1 (токен успешно заблокирован)
             Mockito.when(inviteTokenRepository.markTokenAsUsedIfValid(ArgumentMatchers.anyString()))
                     .thenReturn(Mono.just(1));
@@ -1152,9 +1169,10 @@ class AuthServiceImplTest {
 
             // When & Then
             StepVerifier.create(authServiceImpl.setPasswordByToken(REQUEST_ID, testRawToken, newPassword))
-                    .expectError(RuntimeException.class)
+                    .expectErrorMessage("Hash service error")
                     .verify();
 
+            proof.assertWasNotSubscribed();
             // Проверяем, что encode был вызван
             Mockito.verify(passwordHashService).encode(newPassword, HashingAlgorithm.BCRYPT);
 
