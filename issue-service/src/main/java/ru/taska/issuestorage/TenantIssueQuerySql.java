@@ -15,9 +15,12 @@ import ru.taska.issuestorage.TenantIssueQueries.Board;
 import ru.taska.issuestorage.TenantIssueQueries.BoardPage;
 import ru.taska.issuestorage.TenantIssueQueries.Card;
 import ru.taska.issuestorage.TenantIssueQueries.Filter;
+import ru.taska.issuestorage.TenantIssueQueries.ListItem;
+import ru.taska.issuestorage.TenantIssueQueries.ListPage;
 import ru.taska.issuestorage.TenantIssueQueries.Page;
 import ru.taska.issuestorage.TenantIssueQueries.Search;
 import ru.taska.issuestorage.TenantIssueQueries.Workflow;
+import tools.jackson.databind.ObjectMapper;
 
 /** Только параметризованные запросы; scope применяется до count/window/LIMIT в одном snapshot. */
 final class TenantIssueQuerySql {
@@ -36,16 +39,53 @@ final class TenantIssueQuerySql {
     this.snapshot = snapshot;
   }
 
-  Mono<Page> search(Search q) {
+  private String page(Search q) {
     String filtered = filtered(q.projects(), q.filter());
     bindings.put("size", q.size());
     bindings.put("offset", (long) q.page() * q.size());
-    String sql =
-        "WITH filtered AS MATERIALIZED ("
-            + filtered
-            + "), page AS (SELECT * FROM filtered ORDER BY created_at DESC,id DESC LIMIT :size"
-            + " OFFSET :offset) SELECT totals.total,page.* FROM (SELECT count(*) total FROM"
-            + " filtered) totals LEFT JOIN page ON true ORDER BY page.created_at DESC,page.id DESC";
+    return "WITH filtered AS MATERIALIZED (" + filtered + """
+        ), page AS (SELECT * FROM filtered ORDER BY created_at DESC,id DESC LIMIT :size OFFSET :offset),
+        totals AS (SELECT count(*) total FROM filtered)
+        """;
+  }
+
+  // Fetch labels only for the selected page, without duplicating issues or changing the total.
+  Mono<ListPage> list(Search q, ObjectMapper json) {
+    String sql = page(q) + """
+        SELECT totals.total,page.*,
+          (SELECT jsonb_agg(jsonb_build_object(
+                    'id', l.id, 'project', l.project_id, 'name', l.name, 'color', l.color,
+                    'creator', l.created_by, 'created', l.created_at, 'deleted', l.deleted_at)
+                  ORDER BY l.name,l.id)::text
+             FROM taska.issue_labels a JOIN taska.project_labels l
+               ON l.tenant_id=a.tenant_id AND l.project_id=a.project_id AND l.id=a.label_id
+            WHERE a.tenant_id=page.tenant_id AND a.project_id=page.project_id
+              AND a.issue_id=page.id AND l.deleted_at IS NULL) AS labels
+        FROM totals LEFT JOIN page ON true ORDER BY page.created_at DESC,page.id DESC
+        """;
+    return query(sql)
+        .map((row, metadata) -> {
+          var result = result(row, false);
+          String labels = row.get("labels", String.class);
+          List<TenantIssueMetadataStore.Label> active = labels == null ? List.of()
+              : List.of(json.readValue(labels, TenantIssueMetadataStore.Label[].class));
+          return new ListRow(result, active);
+        })
+        .all()
+        .collectList()
+        .map(rows -> new ListPage(
+            rows.stream().filter(r -> r.result().issue() != null)
+                .map(r -> new ListItem(r.result().issue(), r.labels())).toList(),
+            rows.getFirst().result().total()));
+  }
+
+  private record ListRow(Result result, List<TenantIssueMetadataStore.Label> labels) {}
+
+  Mono<Page> search(Search q) {
+    String sql = page(q) + """
+        SELECT totals.total,page.* FROM totals LEFT JOIN page ON true
+        ORDER BY page.created_at DESC,page.id DESC
+        """;
     return query(sql)
         .map((r, m) -> result(r, false))
         .all()
@@ -144,7 +184,7 @@ final class TenantIssueQuerySql {
     sql = condition(sql, "reporter_id", "reporter", f.reporter());
     if (!f.labels().isEmpty()) {
       bindings.put("labels", f.labels());
-      sql += " AND id IN (SELECT a.issue_id FROM taska.issue_labels a JOIN taska.project_labels l ON l.tenant_id=a.tenant_id AND l.project_id=a.project_id AND l.id=a.label_id WHERE a.tenant_id=:tenant AND l.deleted_at IS NULL AND a.label_id IN (:labels))";
+      sql += " AND id IN (SELECT a.issue_id FROM taska.issue_labels a JOIN taska.project_labels l ON l.tenant_id=a.tenant_id AND l.project_id=a.project_id AND l.id=a.label_id WHERE a.tenant_id=:tenant AND a.project_id=issues.project_id AND l.deleted_at IS NULL AND a.label_id IN (:labels))";
     }
     if (f.text() != null) {
       sql +=

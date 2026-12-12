@@ -1,5 +1,7 @@
 package ru.taska.transport.grpc;
 
+import static ru.taska.service.IssueWriteContext.writeWithTenant;
+
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import lombok.RequiredArgsConstructor;
@@ -83,12 +85,12 @@ public class GrpcIssueWorklogService {
                                     comment
                             );
 
-                            return worklogService.addIssueWorklog(requestId,
+                            return writeWithTenant(() -> worklogService.addIssueWorklog(requestId,
                                     nodeId,
                                     issueId,
                                     actorUserId,
                                     createWorklogDto
-                            ).doOnNext(worklog ->
+                            )).doOnNext(worklog ->
                                     log.info("[{}][{}] addIssueWorklog: successfully created, worklogId={}",
                                             requestId, nodeId, worklog.getId())
                             ).doOnError(DomainException.class,
@@ -150,13 +152,13 @@ public class GrpcIssueWorklogService {
                                     comment
                             );
 
-                            return worklogService.updateIssueWorklog(requestId,
+                            return writeWithTenant(() -> worklogService.updateIssueWorklog(requestId,
                                     nodeId,
                                     issueId,
                                     worklogId,
                                     actorUserId,
                                     updateWorklogDto
-                            ).doOnNext(worklog ->
+                            )).doOnNext(worklog ->
                                     log.info("[{}][{}] updateWorklogDto: successfully updated, worklogId={}",
                                             requestId, nodeId, worklog.getId())
                             ).doOnError(DomainException.class,
@@ -246,12 +248,12 @@ public class GrpcIssueWorklogService {
                             log.info("[{}][{}] deleteIssueWorklog: issueId={}",
                                     requestId, nodeId, issueId);
 
-                            return worklogService.deleteIssueWorklog(requestId,
+                            return writeWithTenant(() -> worklogService.deleteIssueWorklog(requestId,
                                     nodeId,
                                     issueId,
                                     worklogId,
                                     actorUserId
-                            ).doOnNext(worklog ->
+                            )).doOnNext(worklog ->
                                     log.info("[{}][{}] deleteWorklogDto: successfully deleted, worklogId={}",
                                             requestId, nodeId, worklog.getId())
                             ).doOnError(DomainException.class,

@@ -1674,6 +1674,74 @@ class TenantIssueStorageIntegrationTest {
     assertEmpty();
   }
 
+  private String transitionState() {
+    // Include row contents so replacing an event in place would also fail the assertion.
+    return operator.sql("""
+        SELECT jsonb_build_object(
+          'issues', (SELECT jsonb_agg(i ORDER BY i.id) FROM taska.issues i),
+          'history', (SELECT jsonb_agg(h ORDER BY to_jsonb(h)) FROM taska.issue_history h),
+          'outbox', (SELECT jsonb_agg(e ORDER BY e.id) FROM taska.outbox_events e),
+          'receipts', (SELECT jsonb_agg(k ORDER BY to_jsonb(k)) FROM taska.idempotency_keys k),
+          'counters', (SELECT jsonb_agg(c) FROM taska.project_counters c)
+        )::text AS snapshot
+        """).map((row, metadata) -> row.get("snapshot", String.class)).one().block(WAIT);
+  }
+
+  @Test
+  void deniedTransitionPreservesSnapshotHistoryOutboxAndKeyForAnAllowedEdge() {
+    var first = nativeCreate("before-transition");
+    var id = first.identity().id();
+    var forbidden = UUID.randomUUID();
+    var request = ru.taska.api.issue.v1.TransitionIssueRequestBody.newBuilder()
+        .setIssueId(id.toString())
+        .setActorUserId(ACTOR.toString())
+        .setTransitionId(forbidden.toString())
+        .setExpectedVersion(1)
+        .build();
+    var key = "attempt-transition";
+    var before = transitionState();
+    writes = false;
+    var refusal = denied(api.transition(request, key), "transitionIssue", DomainStatus.PERMISSION_DENIED);
+    assertEquals("CURRENT_ACL_DENIED", refusal.getMessage());
+    org.mockito.Mockito.verify(access, org.mockito.Mockito.never())
+        .transition(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.anyString());
+    assertEquals(before, transitionState());
+
+    writes = true;
+    // The workflow owner rejected this edge for the current issue status.
+    org.mockito.Mockito.doReturn(Mono.error(
+            new DomainException(DomainStatus.FAILED_PRECONDITION, "TRANSITION_DENIED")))
+        .when(access).transition(org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.eq(forbidden), org.mockito.ArgumentMatchers.anyString());
+    var rejected = denied(api.transition(request, key), "transitionIssue", DomainStatus.FAILED_PRECONDITION);
+    assertEquals("TRANSITION_DENIED", rejected.getMessage());
+    assertEquals(before, transitionState());
+    var unchanged = as(A, ACTOR, "getIssueByKey",
+        api.getByKey(first.identity().key(), ACTOR.toString())).block(WAIT);
+    assertEquals("TODO", unchanged.statusKey());
+    assertEquals(1, unchanged.identity().version());
+
+    var allowed = request.toBuilder().setTransitionId(UUID.randomUUID().toString()).build();
+    var done = as(A, ACTOR, "transitionIssue", api.transition(allowed, key)).block(WAIT);
+    assertEquals("DONE", done.statusKey());
+    assertEquals(2, done.identity().version());
+    assertEquals(2, count("issue_history"));
+    assertEquals(2, count("outbox_events"));
+    assertEquals(2, count("idempotency_keys"));
+    assertEquals(1L, operator.sql("""
+        SELECT count(*) n FROM taska.issue_history h
+        JOIN taska.outbox_events e ON h.tenant_id=e.tenant_id AND h.issue_id=e.aggregate_id
+          AND h.event_type=e.event_type AND h.payload=e.payload
+        WHERE h.issue_id=:id AND h.tenant_id=:tenant AND h.actor_user_id=:actor
+          AND h.event_type='TRANSITIONED' AND e.aggregate_version=2 AND e.payload->>'statusKey'='DONE'
+        """).bind("id", id).bind("tenant", A).bind("actor", ACTOR)
+        .map((row, metadata) -> row.get("n", Long.class)).one().block(WAIT));
+    var committed = transitionState();
+    assertEquals(done, as(A, ACTOR, "transitionIssue", api.transition(allowed, key)).block(WAIT));
+    assertEquals(committed, transitionState());
+  }
+
   @Test
   void transitionAndSoftDeleteAreIdempotentAndDoNotReclaimLifetimeQuota() {
     var first = nativeCreate("transition");

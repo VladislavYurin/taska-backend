@@ -1,5 +1,7 @@
 package ru.taska.integration;
 
+import static ru.taska.security.tenant.IssueStorageTestContext.as;
+
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -159,7 +161,7 @@ class IssueTransitionVersionIT extends AbstractIT {
     }
 
     private Mono<IssueWithHistory> transition(Integer version) {
-        return service.transitionIssue("tas-422", "issue-service", issueId, TRANSITION, ACTOR, "", version);
+        return as(companyId, ACTOR, "transitionIssue", service.transitionIssue("tas-422", "issue-service", issueId, TRANSITION, ACTOR, "", version));
     }
 
     private Mono<Void> summaryChange() {

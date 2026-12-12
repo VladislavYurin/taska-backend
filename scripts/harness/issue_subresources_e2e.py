@@ -37,12 +37,6 @@ class IssueSubresourcesLocal(IssueAclLocal):
             '-d', database, '-v', 'ON_ERROR_STOP=1'], self.root, 600, statement,
             diagnostic_path=self.dir / 'subresources-sql-diagnostic.json')
 
-    def prepare_extra_databases(self):
-        super().prepare_extra_databases()
-        self.edge('issue-service', 'auth-service', 'ru.taska.b2b.v1.ProjectDirectoryService/Profiles',
-                  'readProjectProfiles', ['SERVICE'], ['memberships:read', 'profiles:read'], 'membership')
-        self.refresh()
-
     def subresource_state(self, tenant, issue):
         return self.sql('issue_db', "SELECT jsonb_build_object('spent',time_spent_minutes,'remaining',remaining_estimate_minutes,'version',version,'comments',(SELECT count(*) FROM taska.issue_comments WHERE tenant_id='%s'),'worklogs',(SELECT count(*) FROM taska.issue_worklogs WHERE tenant_id='%s'),'history',(SELECT count(*) FROM taska.issue_history WHERE tenant_id='%s'),'outbox',(SELECT count(*) FROM taska.outbox_events WHERE tenant_id='%s'),'receipts',(SELECT count(*) FROM taska.issue_subresource_receipts WHERE tenant_id='%s')) FROM taska.issues WHERE tenant_id='%s' AND id='%s';" % (tenant, tenant, tenant, tenant, tenant, tenant, issue)).strip()
 

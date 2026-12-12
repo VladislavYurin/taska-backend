@@ -1,5 +1,7 @@
 package ru.taska.service;
 
+import static ru.taska.integration.TenantTestContext.withTenant;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -108,6 +110,30 @@ class ProjectMemberServiceImplTest {
     }
 
     @Test
+    void classicMembershipCommandsRejectBeforeMutationAfterAclChecks() {
+        Mockito.when(projectMemberRepository.getRequiredMembersInProjectNoLock(Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenReturn(Flux.just(mockMemberAdminDto, mockMemberViewerDto));
+        Mockito.when(projectMemberRepository.getRequiredMembersInProject(Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenReturn(Flux.just(mockMemberAdminDto, mockMemberViewerDto));
+
+        for (var command : java.util.List.of(
+                projectMemberService.addProjectMember(requestId, nodeId, projectMemberId, memberAdminId, ProjectRole.ADMIN, projectId),
+                projectMemberService.rmProjectMember(requestId, nodeId, memberViewerId, memberAdminId, projectId),
+                projectMemberService.changeProjectMemberRole(requestId, nodeId, memberViewerId, memberAdminId, ProjectRole.ADMIN, projectId))) {
+            StepVerifier.create(command).expectErrorSatisfies(error -> {
+                var failure = Assertions.assertInstanceOf(DomainException.class, error);
+                Assertions.assertEquals(DomainStatus.FAILED_PRECONDITION, failure.getStatus());
+                Assertions.assertEquals("TENANT_REQUIRED", failure.getDetails().get("code"));
+            }).verify();
+        }
+        Mockito.verify(writeGuard, Mockito.times(3)).check(projectId, memberAdminId);
+        Mockito.verify(projectMemberRepository, Mockito.never()).save(Mockito.any());
+        Mockito.verify(projectMemberRepository, Mockito.never()).deleteByUserIdAndProjectId(Mockito.any(), Mockito.any());
+        Mockito.verify(projectMemberRepository, Mockito.never()).updateRole(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verifyNoInteractions(outboxEventService, grpcAuthServiceClient);
+    }
+
+    @Test
     @DisplayName("Проверка успешного добавления участника проекта")
     void addProjectMember_Success() {
         Mockito.when(projectMemberRepository.getRequiredMembersInProjectNoLock(Mockito.any(), Mockito.any(), Mockito.any()))
@@ -118,7 +144,7 @@ class ProjectMemberServiceImplTest {
                 .thenReturn(Mono.just(new OutboxEvent()));
         stubUserExists(projectMemberId);
 
-        StepVerifier.create(projectMemberService.addProjectMember(requestId, nodeId, projectMemberId, memberAdminId, ProjectRole.ADMIN, projectId))
+        StepVerifier.create(withTenant(projectMemberService.addProjectMember(requestId, nodeId, projectMemberId, memberAdminId, ProjectRole.ADMIN, projectId)))
                 .expectNextMatches(pm ->
                         pm.getUserId().equals(projectMemberId) && pm.getProjectId().equals(projectId) && pm.getRole().equals(ProjectRole.ADMIN))
                 .verifyComplete();
@@ -177,9 +203,9 @@ class ProjectMemberServiceImplTest {
         Mockito.when(grpcAuthServiceClient.getUserDetailsByIds(Mockito.any(), Mockito.any(), Mockito.any()))
                 .thenReturn(Mono.just(GetUserDetailsByIdsResponse.newBuilder().build()));
 
-        StepVerifier.create(projectMemberService
+        StepVerifier.create(withTenant(projectMemberService
                         .addProjectMember(requestId, nodeId, projectMemberId, memberAdminId, ProjectRole.ADMIN, projectId)
-                )
+                ))
                 .expectErrorSatisfies(throwable -> {
                     Assertions.assertTrue(throwable instanceof DomainException);
                     DomainException exception = (DomainException) throwable;
@@ -200,7 +226,7 @@ class ProjectMemberServiceImplTest {
         Mockito.when(outboxEventService.saveMemberRemoved(requestId, nodeId, memberViewerId, projectId))
                 .thenReturn(Mono.just(new OutboxEvent()));
 
-        StepVerifier.create(projectMemberService.rmProjectMember(requestId, nodeId, memberViewerId, memberAdminId, projectId))
+        StepVerifier.create(withTenant(projectMemberService.rmProjectMember(requestId, nodeId, memberViewerId, memberAdminId, projectId)))
                 .expectNextMatches(pm -> pm.getUserId().equals(memberViewerId) && pm.getProjectId().equals(projectId))
                 .verifyComplete();
 
@@ -277,8 +303,8 @@ class ProjectMemberServiceImplTest {
         Mockito.when(outboxEventService.saveMemberUpdated(requestId, nodeId, memberViewerId, ProjectRole.ADMIN, projectId))
                 .thenReturn(Mono.just(new OutboxEvent()));
 
-        StepVerifier.create(projectMemberService.changeProjectMemberRole(
-                requestId, nodeId, memberViewerId, memberAdminId, ProjectRole.ADMIN, projectId))
+        StepVerifier.create(withTenant(projectMemberService.changeProjectMemberRole(
+                requestId, nodeId, memberViewerId, memberAdminId, ProjectRole.ADMIN, projectId)))
                 .expectNextMatches(pm ->
                         pm.getUserId().equals(memberViewerId) && pm.getProjectId().equals(projectId) && pm.getRole().equals(ProjectRole.ADMIN))
                 .verifyComplete();

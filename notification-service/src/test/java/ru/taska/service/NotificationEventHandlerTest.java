@@ -17,19 +17,20 @@ import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 import ru.taska.domain.Notification;
-import ru.taska.domain.ProcessedEvent;
 import ru.taska.event.TaskaEvent;
 import ru.taska.repository.NotificationRepository;
 import ru.taska.repository.ProcessedEventRepository;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -99,7 +100,7 @@ class NotificationEventHandlerTest {
 
             handler.handle(event).block();
 
-            verify(processedEventRepository, times(1)).save(any(ProcessedEvent.class));
+            verify(processedEventRepository, times(1)).insertIfAbsent(any(), any(), any(Instant.class));
             verify(notificationFactory, times(1)).create(event, EVENT_ID);
             verify(notificationRepository, times(1)).save(any(Notification.class));
             verify(deliveryQueue, times(1)).enqueue(any(Notification.class));
@@ -115,13 +116,7 @@ class NotificationEventHandlerTest {
 
             handler.handle(event).block();
 
-            ArgumentCaptor<ProcessedEvent> captor = ArgumentCaptor.forClass(ProcessedEvent.class);
-            verify(processedEventRepository).save(captor.capture());
-
-            ProcessedEvent saved = captor.getValue();
-            assertThat(saved.getEventId()).isEqualTo(EVENT_ID);
-            assertThat(saved.getSourceType()).isEqualTo(AGGREGATE_TYPE_ISSUE);
-            assertThat(saved.getProcessedAt()).isNotNull();
+            verify(processedEventRepository).insertIfAbsent(eq(EVENT_ID), eq(AGGREGATE_TYPE_ISSUE), any(Instant.class));
         }
 
         @Test
@@ -186,7 +181,7 @@ class NotificationEventHandlerTest {
             handler.handle(event).block();
 
             InOrder inOrder = Mockito.inOrder(processedEventRepository, notificationRepository);
-            inOrder.verify(processedEventRepository).save(any(ProcessedEvent.class));
+            inOrder.verify(processedEventRepository).insertIfAbsent(any(), any(), any(Instant.class));
             inOrder.verify(notificationRepository).save(any(Notification.class));
         }
     }
@@ -202,12 +197,12 @@ class NotificationEventHandlerTest {
         void shouldSkipDuplicateEvent() throws Exception {
             TaskaEvent event = issueAssignedEvent();
 
-            Mockito.when(processedEventRepository.save(any(ProcessedEvent.class)))
-                    .thenReturn(Mono.error(new DuplicateKeyException("duplicate")));
+            Mockito.when(processedEventRepository.insertIfAbsent(any(), any(), any(Instant.class)))
+                    .thenReturn(Mono.just(0L));
 
             StepVerifier.create(handler.handle(event)).verifyComplete();
 
-            verify(processedEventRepository, times(1)).save(any(ProcessedEvent.class));
+            verify(processedEventRepository, times(1)).insertIfAbsent(any(), any(), any(Instant.class));
             verify(notificationFactory, never()).create(any(), any());
             verify(notificationRepository, never()).save(any(Notification.class));
             verify(deliveryQueue, never()).enqueue(any(Notification.class));
@@ -218,9 +213,9 @@ class NotificationEventHandlerTest {
         void shouldNotCreateDuplicatesOnRepeatedDelivery() throws Exception {
             TaskaEvent event = issueAssignedEvent();
 
-            Mockito.when(processedEventRepository.save(any(ProcessedEvent.class)))
-                    .thenReturn(Mono.just(new ProcessedEvent()))
-                    .thenReturn(Mono.error(new DuplicateKeyException("duplicate")));
+            Mockito.when(processedEventRepository.insertIfAbsent(any(), any(), any(Instant.class)))
+                    .thenReturn(Mono.just(1L))
+                    .thenReturn(Mono.just(0L));
 
             stubFactoryCreate(List.of(notificationFor(ASSIGNEE_ID)));
             stubNotificationSaveSuccess();
@@ -229,30 +224,53 @@ class NotificationEventHandlerTest {
             StepVerifier.create(handler.handle(event)).verifyComplete();
             StepVerifier.create(handler.handle(event)).verifyComplete();
 
-            verify(processedEventRepository, times(2)).save(any(ProcessedEvent.class));
+            verify(processedEventRepository, times(2)).insertIfAbsent(any(), any(), any(Instant.class));
             verify(notificationFactory, times(1)).create(event, EVENT_ID);
             verify(notificationRepository, times(1)).save(any(Notification.class));
             verify(deliveryQueue, times(1)).enqueue(any(Notification.class));
         }
 
         @Test
-        @DisplayName("Проглатывает DuplicateKeyException от notificationRepository.save (идемпотентность по уникальному индексу)")
-        void shouldSwallowDuplicateKeyFromNotificationSave() throws Exception {
-            TaskaEvent event = issueAssignedEvent();
+        @DisplayName("Конфликт одного из получателей не превращает всю доставку в повтор")
+        void propagatesDuplicateKeyOnSecondNotification() throws Exception {
+            TaskaEvent event = issueTransitionedEvent();
+            var first = notificationFor(ASSIGNEE_ID);
+            var second = notificationFor(REPORTER_ID);
+            var failure = new DuplicateKeyException("source_event_id, user_id conflict");
+            stubProcessedEventSaveSuccess();
+            stubFactoryCreate(List.of(first, second));
+            Mockito.when(notificationRepository.save(first)).thenReturn(Mono.just(first));
+            Mockito.when(notificationRepository.save(second)).thenReturn(Mono.error(failure));
+            stubEmailSendSuccess();
 
+            StepVerifier.create(handler.handle(event)).expectErrorSatisfies(error ->
+                    assertThat(error).isSameAs(failure)).verify();
+
+            verify(deliveryQueue).enqueue(first);
+            verify(deliveryQueue, never()).enqueue(second);
+        }
+
+        @Test
+        @DisplayName("Конфликт другого ключа при вставке маркера остаётся ошибкой")
+        void propagatesUnrelatedMarkerConflict() throws Exception {
+            var failure = new DuplicateKeyException("processed_events primary key");
+            Mockito.when(processedEventRepository.insertIfAbsent(any(), any(), any(Instant.class)))
+                    .thenReturn(Mono.error(failure));
+            StepVerifier.create(handler.handle(issueAssignedEvent())).expectErrorSatisfies(error ->
+                    assertThat(error).isSameAs(failure)).verify();
+            Mockito.verifyNoInteractions(notificationFactory, notificationRepository, deliveryQueue);
+        }
+
+        @Test
+        @DisplayName("Конфликт в очереди доставки возвращается слушателю")
+        void propagatesDuplicateKeyFromDeliveryQueue() throws Exception {
+            var failure = new DuplicateKeyException("delivery conflict");
             stubProcessedEventSaveSuccess();
             stubFactoryCreate(List.of(notificationFor(ASSIGNEE_ID)));
-
-            Mockito.when(notificationRepository.save(any(Notification.class)))
-                    .thenReturn(Mono.error(new DuplicateKeyException("source_event_id, user_id conflict")));
-
-            // Должно завершиться без ошибки — DuplicateKeyException проглочена
-            StepVerifier.create(handler.handle(event))
-                    .verifyComplete();
-
-            verify(processedEventRepository, times(1)).save(any(ProcessedEvent.class));
-            verify(notificationRepository, times(1)).save(any(Notification.class));
-            verify(deliveryQueue, never()).enqueue(any(Notification.class));
+            stubNotificationSaveSuccess();
+            Mockito.when(deliveryQueue.enqueue(any())).thenReturn(Mono.error(failure));
+            StepVerifier.create(handler.handle(issueAssignedEvent())).expectErrorSatisfies(error ->
+                    assertThat(error).isSameAs(failure)).verify();
         }
     }
 
@@ -267,7 +285,7 @@ class NotificationEventHandlerTest {
         void shouldSkipNullEvent() {
             handler.handle(null).block();
 
-            verify(processedEventRepository, never()).save(any());
+            Mockito.verifyNoInteractions(processedEventRepository);
             verify(notificationFactory, never()).create(any(), any());
             verify(notificationRepository, never()).save(any());
             verify(transactionalOperator, never()).transactional(any(Mono.class));
@@ -287,7 +305,7 @@ class NotificationEventHandlerTest {
 
             handler.handle(event).block();
 
-            verify(processedEventRepository, never()).save(any());
+            Mockito.verifyNoInteractions(processedEventRepository);
             verify(notificationFactory, never()).create(any(), any());
             verify(notificationRepository, never()).save(any());
         }
@@ -351,8 +369,8 @@ class NotificationEventHandlerTest {
     // ==================== Helpers ====================
 
     private void stubProcessedEventSaveSuccess() {
-        Mockito.when(processedEventRepository.save(any(ProcessedEvent.class)))
-                .thenAnswer(inv -> Mono.just((ProcessedEvent) inv.getArgument(0)));
+        Mockito.when(processedEventRepository.insertIfAbsent(any(), any(), any(Instant.class)))
+                .thenReturn(Mono.just(1L));
     }
 
     private void stubFactoryCreate(List<Notification> notifications) {

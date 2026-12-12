@@ -10,7 +10,27 @@ import trusted_rpc_e2e as t
 from workflow_acl_e2e import WorkflowAclLocal
 
 
+def require_lifetime_quota(response):
+    media = (response.header('Content-Type') or '').partition(';')[0].strip().lower()
+    e.require(response.status == 422 and media == 'application/problem+json',
+              'Expected a 422 Problem for issue quota')
+    problem = response.json()
+    e.require(isinstance(problem, dict) and problem.get('code') == 'QUOTA_EXCEEDED',
+              'Unexpected issue quota problem code')
+    details = problem.get('details')
+    e.require(isinstance(details, dict) and details.get('quotaKind') == 'TASK_LIFETIME'
+              and details.get('code') == 'QUOTA_EXCEEDED', 'Missing issue quota details')
+    e.require(problem.get('quota') == {'kind': 'TASK_LIFETIME', 'limit': 50, 'used': 50},
+              'Quota refusal lost authoritative usage')
+
+
 class IssueAclLocal(WorkflowAclLocal):
+    def prepare_extra_databases(self):
+        super().prepare_extra_databases()
+        self.edge('issue-service', 'auth-service', 'ru.taska.b2b.v1.ProjectDirectoryService/Profiles',
+                  'readProjectProfiles', ['SERVICE'], ['memberships:read', 'profiles:read'], 'membership')
+        self.refresh()
+
     def start_applications(self):
         # Последовательный запуск ограничивает пиковую память семи JVM в локальном Docker.
         for name in ('auth-service', 'tenant-service', 'billing-service', 'project-service',
@@ -119,11 +139,10 @@ class IssueAclLocal(WorkflowAclLocal):
         e.require(self.sql('issue_db', "SELECT lifetime_created FROM taska.project_counters WHERE tenant_id='%s' AND project_id='%s';" % (tenant, project)).strip() == '1', 'Delete reclaimed lifetime quota')
         self.sql('issue_db', "UPDATE taska.project_counters SET lifetime_created=50 WHERE tenant_id='%s' AND project_id='%s';" % (tenant, project))
         before = self.issue_state(tenant, project)
-        quota = owner.expect('POST', '/api/v1/projects/' + project + '/issues', 400,
+        quota = owner.request('POST', '/api/v1/projects/' + project + '/issues',
             {'issueType': 'TASK', 'summary': 'Denied quota fixture', 'description': 'Owned fixture', 'priority': 'MEDIUM'},
-            {'Idempotency-Key': str(uuid.uuid4())}).json()
-        e.require(quota['details']['code'] == 'QUOTA_EXCEEDED' and quota['quota'] == {'kind': 'TASK_LIFETIME', 'limit': 50, 'used': 50},
-                  'Quota refusal lost authoritative usage')
+            {'Idempotency-Key': str(uuid.uuid4())})
+        require_lifetime_quota(quota)
         e.require(self.issue_state(tenant, project) == before, 'Quota refusal changed issue/history/outbox/lifetime state')
         return {**core, **denied, **deleted, **admin, 'archivedWriteDenied': archived['aclReadAndWriteDenial'], 'revokedMembership': 'PASS', 'quotaAndVersionRefusalStatePreserved': 'PASS'}
 

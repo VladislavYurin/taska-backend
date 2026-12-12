@@ -1,5 +1,7 @@
 package ru.taska.integration;
 
+import static ru.taska.security.tenant.IssueStorageTestContext.as;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -92,10 +94,10 @@ class IdempotencyKeyIT extends AbstractIT {
 
     @Test
     void shouldSaveIdempotencyKeyAndReturnCreatedIssue() {
-        StepVerifier.create(issueService.createIssue(
+        StepVerifier.create(as(companyId, REPORTER_ID, "createIssue", issueService.createIssue(
                         REQUEST_ID, NODE_ID, IDEMPOTENCY_KEY, PROJECT_ID, IssueType.TASK,
                         SUMMARY, null, IssuePriority.MEDIUM, REPORTER_ID,
-                        null, null, null, null, null))
+                        null, null, null, null, null)))
                 .assertNext(result -> {
                     Assertions.assertNotNull(result.getId());
                     Assertions.assertEquals(SUMMARY, result.getSummary());
@@ -130,19 +132,19 @@ class IdempotencyKeyIT extends AbstractIT {
     @Test
     void shouldReturnPreviousResponseOnSameKeyAndBody() {
 
-        Issue first = issueService.createIssue(
+        Issue first = as(companyId, REPORTER_ID, "createIssue", issueService.createIssue(
                 REQUEST_ID, NODE_ID, IDEMPOTENCY_KEY, PROJECT_ID, IssueType.TASK,
                 SUMMARY, null, IssuePriority.MEDIUM, REPORTER_ID,
-                null, null, null, null, null).block();
+                null, null, null, null, null)).block();
         Assertions.assertNotNull(first);
 
         long issuesAfterFirst = issueRepository.count().block();
         long outboxAfterFirst = outboxEventRepository.count().block();
 
-        StepVerifier.create(issueService.createIssue(
+        StepVerifier.create(as(companyId, REPORTER_ID, "createIssue", issueService.createIssue(
                         REQUEST_ID, NODE_ID, IDEMPOTENCY_KEY, PROJECT_ID, IssueType.TASK,
                         SUMMARY, null, IssuePriority.MEDIUM, REPORTER_ID,
-                        null, null, null, null, null))
+                        null, null, null, null, null)))
                 .assertNext(result -> {
                     Assertions.assertEquals(first.getId(), result.getId());
                     Assertions.assertEquals(SUMMARY, result.getSummary());
@@ -155,17 +157,17 @@ class IdempotencyKeyIT extends AbstractIT {
 
     @Test
     void shouldThrowFailedPreconditionOnSameKeyDifferentBody() {
-        issueService.createIssue(
+        as(companyId, REPORTER_ID, "createIssue", issueService.createIssue(
                 REQUEST_ID, NODE_ID, IDEMPOTENCY_KEY, PROJECT_ID, IssueType.TASK,
                 SUMMARY, null, IssuePriority.MEDIUM, REPORTER_ID,
-                null, null, null, null, null).block();
+                null, null, null, null, null)).block();
 
         long issuesAfterFirst = issueRepository.count().block();
 
-        StepVerifier.create(issueService.createIssue(
+        StepVerifier.create(as(companyId, REPORTER_ID, "createIssue", issueService.createIssue(
                         REQUEST_ID, NODE_ID, IDEMPOTENCY_KEY, PROJECT_ID, IssueType.TASK,
                         "Другое описание из-за которого вернёт ошибку", null, IssuePriority.MEDIUM, REPORTER_ID,
-                        null, null, null, null, null))
+                        null, null, null, null, null)))
                 .expectErrorSatisfies(error -> {
                     DomainException ex = Assertions.assertInstanceOf(DomainException.class, error);
                     Assertions.assertEquals(DomainStatus.FAILED_PRECONDITION, ex.getStatus());
@@ -181,10 +183,10 @@ class IdempotencyKeyIT extends AbstractIT {
 
         List<String> results = Flux.merge(
                 Flux.range(0, parallelism)
-                        .map(i -> issueService.createIssue(
+                        .map(i -> as(companyId, REPORTER_ID, "createIssue", issueService.createIssue(
                                         REQUEST_ID, NODE_ID, IDEMPOTENCY_KEY, PROJECT_ID, IssueType.TASK,
                                         SUMMARY, null, IssuePriority.MEDIUM, REPORTER_ID,
-                                        null, null, null, null, null)
+                                        null, null, null, null, null))
                                 .map(issue -> "OK")
                                 .onErrorResume(e -> Mono.just("ERR:" + e.getClass().getSimpleName()))
                                 .subscribeOn(Schedulers.boundedElastic()))

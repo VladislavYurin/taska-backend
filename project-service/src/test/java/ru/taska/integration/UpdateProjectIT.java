@@ -1,5 +1,7 @@
 package ru.taska.integration;
 
+import static ru.taska.integration.TenantTestContext.withTenant;
+
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,10 +76,10 @@ public class UpdateProjectIT extends AbstractIT {
 
     @Test
     void adminUpdatesNameDescriptionAndColor_Success() {
-        StepVerifier.create(projectService.updateProject(
+        StepVerifier.create(withTenant(projectService.updateProject(
                 REQUEST_ID, NODE_ID, project.getId(), ADMIN_ID,
                 Optional.of("New name"), Optional.of("New description"), false, Optional.of("#ABCDEF"), false
-        )).assertNext(updated -> {
+        ))).assertNext(updated -> {
             Assertions.assertThat(updated.project().getName()).isEqualTo("New name");
             Assertions.assertThat(updated.project().getDescription()).isEqualTo("New description");
             Assertions.assertThat(updated.project().getColor()).isEqualTo("#ABCDEF");
@@ -117,10 +119,10 @@ public class UpdateProjectIT extends AbstractIT {
 
     @Test
     void adminSendsClearColor_ExplicitlyResetsColorToNull() {
-        StepVerifier.create(projectService.updateProject(
+        StepVerifier.create(withTenant(projectService.updateProject(
                 REQUEST_ID, NODE_ID, project.getId(), ADMIN_ID,
                 Optional.empty(), Optional.empty(), false, Optional.empty(), true
-        )).assertNext(updated -> {
+        ))).assertNext(updated -> {
             Assertions.assertThat(updated.project().getColor()).isNull();
             Assertions.assertThat(updated.project().getName()).isEqualTo("Original name");
             Assertions.assertThat(updated.project().getDescription()).isEqualTo("Original description");
@@ -129,10 +131,10 @@ public class UpdateProjectIT extends AbstractIT {
 
     @Test
     void adminSendsClearDescription_ExplicitlyResetsDescriptionToNull() {
-        StepVerifier.create(projectService.updateProject(
+        StepVerifier.create(withTenant(projectService.updateProject(
                 REQUEST_ID, NODE_ID, project.getId(), ADMIN_ID,
                 Optional.empty(), Optional.empty(), true, Optional.empty(), false
-        )).assertNext(updated -> {
+        ))).assertNext(updated -> {
             Assertions.assertThat(updated.project().getDescription()).isNull();
             Assertions.assertThat(updated.project().getName()).isEqualTo("Original name");
             Assertions.assertThat(updated.project().getColor()).isEqualTo("#111111");
@@ -141,10 +143,10 @@ public class UpdateProjectIT extends AbstractIT {
 
     @Test
     void adminSendsBlankDescription_NormalizedToNull() {
-        StepVerifier.create(projectService.updateProject(
+        StepVerifier.create(withTenant(projectService.updateProject(
                 REQUEST_ID, NODE_ID, project.getId(), ADMIN_ID,
                 Optional.empty(), Optional.of(""), false, Optional.empty(), false
-        )).assertNext(updated -> {
+        ))).assertNext(updated -> {
             Assertions.assertThat(updated.project().getDescription()).isNull();
             Assertions.assertThat(updated.project().getName()).isEqualTo("Original name");
             Assertions.assertThat(updated.project().getColor()).isEqualTo("#111111");
@@ -153,10 +155,10 @@ public class UpdateProjectIT extends AbstractIT {
 
     @Test
     void patchOnlyNameField_DoesNotChangeDescriptionOrColor() {
-        StepVerifier.create(projectService.updateProject(
+        StepVerifier.create(withTenant(projectService.updateProject(
                 REQUEST_ID, NODE_ID, project.getId(), ADMIN_ID,
                 Optional.of("Only name changed"), Optional.empty(), false, Optional.empty(), false
-        )).assertNext(updated -> {
+        ))).assertNext(updated -> {
             Assertions.assertThat(updated.project().getName()).isEqualTo("Only name changed");
             Assertions.assertThat(updated.project().getDescription()).isEqualTo("Original description");
             Assertions.assertThat(updated.project().getColor()).isEqualTo("#111111");
@@ -204,10 +206,10 @@ public class UpdateProjectIT extends AbstractIT {
     void adminUpdatesProject_VersionIsIncremented() {
         Integer versionBeforeUpdate = project.getVersion();
 
-        StepVerifier.create(projectService.updateProject(
+        StepVerifier.create(withTenant(projectService.updateProject(
                 REQUEST_ID, NODE_ID, project.getId(), ADMIN_ID,
                 Optional.of("New name"), Optional.empty(), false, Optional.empty(), false
-        )).assertNext(updated ->
+        ))).assertNext(updated ->
                 Assertions.assertThat(updated.project().getVersion()).isEqualTo(versionBeforeUpdate + 1)
         ).verifyComplete();
     }
@@ -221,10 +223,10 @@ public class UpdateProjectIT extends AbstractIT {
         // к одному потоку ради детерминированности теста.
         Project staleSnapshot = project;
 
-        StepVerifier.create(projectService.updateProject(
+        StepVerifier.create(withTenant(projectService.updateProject(
                 REQUEST_ID, NODE_ID, project.getId(), ADMIN_ID,
                 Optional.of("Updated by client B"), Optional.empty(), false, Optional.empty(), false
-        )).assertNext(updated ->
+        ))).assertNext(updated ->
                 Assertions.assertThat(updated.project().getVersion()).isEqualTo(staleSnapshot.getVersion() + 1)
         ).verifyComplete();
 
@@ -243,11 +245,11 @@ public class UpdateProjectIT extends AbstractIT {
     void createProjectWithDescriptionAndWithoutColor_GetReturnsNullColor() {
         UUID creatorId = UUID.randomUUID();
 
-        StepVerifier.create(
+        StepVerifier.create(withTenant(
                 projectService.createProject(REQUEST_ID, NODE_ID, "NEWPROJ", "New project", creatorId,
                                 Optional.of("Some description"), Optional.empty())
                         .flatMap(created -> projectService.getProject(REQUEST_ID, NODE_ID, created.getId(), creatorId))
-        ).assertNext(fetched -> {
+        )).assertNext(fetched -> {
             Assertions.assertThat(fetched.description()).isEqualTo("Some description");
             Assertions.assertThat(fetched.color()).isNull();
         }).verifyComplete();
@@ -257,11 +259,11 @@ public class UpdateProjectIT extends AbstractIT {
     void createProjectWithBlankDescription_GetReturnsNullDescription() {
         UUID creatorId = UUID.randomUUID();
 
-        StepVerifier.create(
+        StepVerifier.create(withTenant(
                 projectService.createProject(REQUEST_ID, NODE_ID, "NEWPROJ2", "New project 2", creatorId,
                                 Optional.of(""), Optional.empty())
                         .flatMap(created -> projectService.getProject(REQUEST_ID, NODE_ID, created.getId(), creatorId))
-        ).assertNext(fetched -> Assertions.assertThat(fetched.description()).isNull())
+        )).assertNext(fetched -> Assertions.assertThat(fetched.description()).isNull())
                 .verifyComplete();
     }
 

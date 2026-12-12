@@ -1,5 +1,7 @@
 package ru.taska.transport.grpc;
 
+import static ru.taska.service.IssueWriteContext.writeWithTenant;
+
 import exception.GrpcExceptionHandler;
 import io.grpc.StatusRuntimeException;
 import lombok.RequiredArgsConstructor;
@@ -55,9 +57,9 @@ public class GrpcIssueWatcherService {
                             log.info("[{}][{}] watchIssue: issueId={}, actorUserId={}, targetUserId={}",
                                     requestId, nodeId, issueId, actorUserId, targetUserId);
 
-                            return issueWatcherService.watchIssue(
+                            return writeWithTenant(() -> issueWatcherService.watchIssue(
                                             requestId, nodeId, issueId, actorUserId, targetUserId
-                                    )
+                                    ))
                                     .map(issueWatcherMapper::toWatchIssueResponse)
                                     .doOnSuccess(response -> log.info(
                                             "[{}][{}] watchIssue: successfully watched, issueId={}, watchersCount={}",
@@ -90,9 +92,9 @@ public class GrpcIssueWatcherService {
                             log.info("[{}][{}] unwatchIssue: issueId={}, actorUserId={}, targetUserId={}",
                                     requestId, nodeId, issueId, actorUserId, targetUserId);
 
-                            return issueWatcherService.unwatchIssue(
+                            return writeWithTenant(() -> issueWatcherService.unwatchIssue(
                                             requestId, nodeId, issueId, actorUserId, targetUserId
-                                    )
+                                    ))
                                     .map(result -> issueWatcherMapper.toUnwatchIssueResponse(issueId, result))
                                     .doOnSuccess(response -> log.info(
                                             "[{}][{}] unwatchIssue: issueId={}, removed={}, watchersCount={}",

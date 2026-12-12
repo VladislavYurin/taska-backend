@@ -29,8 +29,6 @@ class ExportLocal(AttachmentLifecycleLocal):
                 ('issue-service', 'IssueExportService/Content', 'readExportContent', 'export:read')):
             self.edge('tenant-service', audience, base + method, action, ['SERVICE'], [scope], 'EXPORT_BUILD')
             self.snapshot['edges'][-1]['serviceIdentities'] = ['tenant-service']
-        self.edge('issue-service', 'auth-service', base + 'ProjectDirectoryService/Profiles',
-                  'readProjectProfiles', ['SERVICE'], ['memberships:read', 'profiles:read'], 'membership')
         self.refresh()
 
     def archive(self, client, root, include):

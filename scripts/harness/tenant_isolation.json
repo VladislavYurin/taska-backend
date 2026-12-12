@@ -115,7 +115,10 @@
   "issue": {
     "suites": [
       "TenantIssueStorageIntegrationTest",
-      "TenantIssueQueryIntegrationTest"
+      "TenantIssueQueryIntegrationTest",
+      "InitialIssueStatusIT",
+      "IdempotencyKeyIT",
+      "IssuePatchIT"
     ],
     "operations": [
       "REST_OPENAPI createIssue",
@@ -273,6 +276,7 @@
   "directory": {
     "suites": [
       "UserDirectoryServiceTest",
+      "ProfileNamesAndInvitationsIT",
       "GatewayCredentialResolverIntegrationTest"
     ],
     "operations": [
@@ -387,6 +391,7 @@
   "notification": {
     "suites": [
       "TrustedNotificationScopeIntegrationTest",
+      "NotificationHandlerIT",
       "NativeDeliveryIntegrationTest"
     ],
     "operations": [

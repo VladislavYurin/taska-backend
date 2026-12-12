@@ -5,6 +5,8 @@ import java.util.UUID;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import ru.taska.api.issue.v1.IssueShortResponse;
+import ru.taska.api.issue.v1.ListIssuesRequestBody;
+import ru.taska.api.issue.v1.ListIssuesResponse;
 import ru.taska.api.issue.v1.SearchIssuesRequestBody;
 import ru.taska.api.issue.v1.SearchIssuesResponse;
 import ru.taska.security.tenant.VerifiedTenantContext;
@@ -21,6 +23,33 @@ public final class TenantIssueQueryApi {
     this.access = access;
     this.metadata = metadata;
     this.properties = properties;
+  }
+
+  public Mono<ListIssuesResponse> list(ListIssuesRequestBody q) {
+    return TenantIssueApi.actor(q.getActorUserId())
+        .then(Mono.defer(() -> {
+          UUID project = TenantIssueApi.uuid(q.getProjectId());
+          String status = q.hasStatusKey() ? q.getStatusKey() : null;
+          if (status != null && !status.matches("[A-Z][A-Z0-9_]{1,63}"))
+            return Mono.error(TenantIssueQueries.invalid());
+          int page = q.hasPage() ? q.getPage() : 0;
+          int size = q.hasPageSize() ? q.getPageSize() : properties.pagination().defaultPageSize();
+          if (page < 0 || size < 1 || size > properties.pagination().maxPageSize())
+            return Mono.error(TenantIssueQueries.invalid());
+          var filter = new TenantIssueQueries.Filter(
+              null, null, status, q.hasAssigneeId() ? TenantIssueApi.uuid(q.getAssigneeId()) : null,
+              null, null, q.hasLabelId() ? List.of(TenantIssueApi.uuid(q.getLabelId())) : List.of());
+          return queries.list(project, filter, page, size);
+        }))
+        .map(page -> {
+          var response = ListIssuesResponse.newBuilder().setTotalCount(Math.toIntExact(page.total()));
+          for (var item : page.items()) {
+            var issue = TenantIssueApi.response(item.issue()).toBuilder();
+            item.labels().forEach(label -> issue.addLabels(TenantIssueMetadataApi.label(label)));
+            response.addIssues(issue);
+          }
+          return response.build();
+        });
   }
 
   public Mono<SearchIssuesResponse> search(SearchIssuesRequestBody q) {

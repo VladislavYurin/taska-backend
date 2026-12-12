@@ -6,17 +6,24 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import ru.taska.domain.Notification;
@@ -25,9 +32,12 @@ import ru.taska.api.common.v1.Header;
 import ru.taska.api.notification.v1.NotificationSettingsUserRequest;
 import ru.taska.transport.grpc.GrpcNotificationSettingsAdapter;
 import ru.taska.domain.NotificationType;
+import ru.taska.event.EventScopeKind;
 import ru.taska.event.TaskaEvent;
+import ru.taska.event.TaskaEventContract;
 import ru.taska.exception.DomainException;
 import ru.taska.repository.NotificationRepository;
+import ru.taska.transport.kafka.TaskaEventsKafkaListener;
 import ru.taska.service.*;
 import tools.jackson.databind.ObjectMapper;
 import static org.assertj.core.api.Assertions.*;
@@ -44,6 +54,9 @@ class NotificationChannelsIntegrationTest extends AbstractIT {
     @Autowired TelegramUpdateService updates;
     @Autowired NotificationDeliveryQueue queue;
     @Autowired NotificationEventHandler handler;
+    @Autowired TaskaEventsKafkaListener listener;
+    @Autowired TransactionalOperator transactions;
+    @Value("${kafka.topics.issue-events}") String issueTopic;
     @Autowired NotificationRepository notifications;
     @Autowired DatabaseClient db;
     @Autowired ObjectMapper mapper;
@@ -411,6 +424,120 @@ class NotificationChannelsIntegrationTest extends AbstractIT {
         settings.update(user,"fresh@example.test",false,null).block(WAIT);
         assertThat(settings.get(user,"fresh@example.test").block(WAIT).emailEnabled()).isFalse();
         queue.observe().then(queue.cleanup()).block(WAIT);
+    }
+
+    @Test
+    void deliveryQueueSkipsOnlyTheSameNotificationAndChannel() {
+        var first = notification();
+        var second = notification();
+        queue.enqueue(first).then(queue.enqueue(first)).block(WAIT);
+        assertThat(count("taska.notification_deliveries")).isOne();
+
+        // Simulate an inconsistent entry that owns a different notification's delivery key.
+        assertThat(db.sql("UPDATE taska.notification_deliveries SET dedup_key=:occupied WHERE notification_id=:id")
+                .bind("occupied", second.getId() + ":EMAIL").bind("id", first.getId())
+                .fetch().rowsUpdated().block(WAIT)).isOne();
+        assertThatThrownBy(() -> queue.enqueue(second).block(WAIT)).isInstanceOf(DuplicateKeyException.class);
+        assertThat(count("taska.notification_deliveries")).isOne();
+        assertThat(text("SELECT notification_id::text FROM taska.notification_deliveries"))
+                .isEqualTo(first.getId().toString());
+    }
+
+    @Test
+    void deliveryUniqueViolationRollsBackWithoutAckAndTheSameKafkaEventCanBeRetried() {
+        var assignment = assignedEvent();
+        var tenant = UUID.randomUUID();
+        var event = TaskaEvent.builder().id(assignment.id()).aggregateId(assignment.aggregateId())
+                .aggregateType(assignment.aggregateType()).eventType(assignment.eventType())
+                .occurredAt(assignment.occurredAt()).payload(assignment.payload())
+                .producerService("issue-service").schemaVersion(TaskaEventContract.SCHEMA_VERSION)
+                .scopeKind(EventScopeKind.TENANT).scopeId(tenant).tenantId(tenant).build();
+        var message = mapper.writeValueAsString(event);
+        var ack = mock(Acknowledgment.class);
+
+        sql("""
+                CREATE FUNCTION taska.reject_unique_delivery() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION USING ERRCODE='23505', MESSAGE='test delivery uniqueness failure';
+                END $$
+                """);
+        sql("""
+                CREATE TRIGGER reject_unique_delivery BEFORE INSERT ON taska.notification_deliveries
+                FOR EACH ROW EXECUTE FUNCTION taska.reject_unique_delivery()
+                """);
+        try {
+            assertThatThrownBy(() -> handler.handle(event).block(WAIT))
+                    .isInstanceOf(DuplicateKeyException.class);
+            assertThatThrownBy(() -> listener.onMessage(message, ack, issueTopic))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("NOTIFICATION_EVENT_PROCESSING_FAILED");
+            verifyNoInteractions(ack);
+            assertNoEffects();
+        } finally {
+            sql("DROP TRIGGER reject_unique_delivery ON taska.notification_deliveries");
+            sql("DROP FUNCTION taska.reject_unique_delivery()");
+        }
+
+        listener.onMessage(message, ack, issueTopic);
+        verify(ack).acknowledge();
+        assertOneDelivery(event);
+        listener.onMessage(message, ack, issueTopic);
+        verify(ack, times(2)).acknowledge();
+        assertOneDelivery(event);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void concurrentReplayWaitsForCommitOrTakesOverAfterRollback(boolean rollback) throws Exception {
+        var event = assignedEvent();
+        var entered = Sinks.<Void>one();
+        var release = Sinks.<Void>one();
+        // Keep the first transaction open after its inserts. A concurrent replay must wait
+        // for its outcome at the unique event_id index, before it creates any notifications.
+        var first = transactions.execute(status -> handler.handle(event).then(Mono.defer(() -> {
+            if (rollback) status.setRollbackOnly();
+            entered.tryEmitEmpty();
+            return release.asMono();
+        }))).then().toFuture();
+        java.util.concurrent.CompletableFuture<Void> second;
+        try {
+            entered.asMono().block(WAIT);
+            second = handler.handle(event).toFuture();
+            Mono.defer(() -> db.sql("""
+                    SELECT count(*) FROM pg_stat_activity
+                    WHERE datname=current_database() AND pid<>pg_backend_pid()
+                      AND wait_event_type='Lock' AND query ILIKE '%INSERT INTO taska.processed_events%'
+                    """).map(row -> row.get(0, Long.class)).one())
+                    .repeatWhen(done -> done.delayElements(Duration.ofMillis(25)))
+                    .filter(n -> n > 0).next().block(WAIT);
+            assertThat(second.isDone()).isFalse();
+            assertNoEffects();
+        } finally {
+            release.tryEmitEmpty();
+        }
+        first.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        second.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        assertOneDelivery(event);
+    }
+
+    private void assertNoEffects() {
+        assertThat(count("taska.processed_events")).isZero();
+        assertThat(count("taska.notifications")).isZero();
+        assertThat(count("taska.notification_deliveries")).isZero();
+    }
+
+    private void assertOneDelivery(TaskaEvent event) {
+        assertThat(count("taska.processed_events")).isOne();
+        assertThat(count("taska.notifications")).isOne();
+        assertThat(count("taska.notification_deliveries")).isOne();
+        assertThat(db.sql("""
+                SELECT count(*) FROM taska.processed_events p
+                JOIN taska.notifications n ON n.source_event_id=p.event_id
+                JOIN taska.notification_deliveries d ON d.notification_id=n.id AND d.user_id=n.user_id
+                WHERE p.event_id=:id AND n.user_id=:user AND d.channel='EMAIL' AND d.status='PENDING'
+                """).bind("id", event.id()).bind("user", user)
+                .map(row -> row.get(0, Long.class)).one().block(WAIT)).isOne();
+        verify(mail, never()).send(any(MimeMessage.class));
     }
 
     @Test

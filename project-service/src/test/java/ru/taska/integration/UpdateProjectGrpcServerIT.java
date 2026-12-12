@@ -92,7 +92,7 @@ class UpdateProjectGrpcServerIT extends AbstractIT {
     }
 
     @Test
-    void updateProject_ThroughRealGrpcServer_Success() {
+    void classicUpdateRejectsBeforeChangingTheProject() {
         UpdateProjectRequest request = UpdateProjectRequest.newBuilder()
                 .setHeader(Header.newBuilder().setRequestId(REQUEST_ID).setNodeId(NODE_ID).build())
                 .setBody(UpdateProjectRequestBody.newBuilder()
@@ -103,18 +103,24 @@ class UpdateProjectGrpcServerIT extends AbstractIT {
                 .build();
 
         StepVerifier.create(stub.updateProject(Mono.just(request)))
-                .assertNext(response -> Assertions.assertThat(response.getName()).isEqualTo("Updated via real gRPC"))
-                .verifyComplete();
+                .expectErrorSatisfies(error -> {
+                    Assertions.assertThat(error).isInstanceOf(StatusRuntimeException.class);
+                    var ex = (StatusRuntimeException) error;
+                    Assertions.assertThat(ex.getStatus().getCode()).isEqualTo(Status.Code.FAILED_PRECONDITION);
+                    Assertions.assertThat(mapper.GrpcErrorDetails.decode(ex.getTrailers()))
+                            .containsEntry("code", "TENANT_REQUIRED");
+                }).verify();
+        Assertions.assertThat(projectRepository.findById(project.getId()).block().getName()).isEqualTo("Original name");
     }
 
     @Test
-    void updateProject_ThroughRealGrpcServer_ReturnsCurrentUserRoleAdmin() {
+    void unchangedPatchThroughRealGrpcServerReturnsCurrentUserRoleAdmin() {
         UpdateProjectRequest request = UpdateProjectRequest.newBuilder()
                 .setHeader(Header.newBuilder().setRequestId(REQUEST_ID).setNodeId(NODE_ID).build())
                 .setBody(UpdateProjectRequestBody.newBuilder()
                         .setProjectId(project.getId().toString())
                         .setActorUserId(ADMIN_ID.toString())
-                        .setName("Updated by admin")
+                        .setName("Original name")
                         .build())
                 .build();
 
@@ -127,29 +133,8 @@ class UpdateProjectGrpcServerIT extends AbstractIT {
                 .verifyComplete();
     }
 
-    /**
-     * Фиксирует текущее поведение (review, TAS-145): если в {@code UpdateProjectRequestBody}
-     * одновременно пришли непустой {@code description} и {@code clear_description=true}, явный
-     * сброс выигрывает и значение description игнорируется — ещё на уровне
-     * {@code GrpcProjectService} (там description даже не попадает в {@code Optional}, который
-     * увидит {@code ProjectServiceImpl}). Поведение детерминированное, но до этого теста не было
-     * покрыто ни одним тестом.
-     */
     @Test
-    void updateProject_WhenDescriptionAndClearDescriptionBothSet_ClearWins() {
-        UpdateProjectRequest setDescriptionRequest = UpdateProjectRequest.newBuilder()
-                .setHeader(Header.newBuilder().setRequestId(REQUEST_ID).setNodeId(NODE_ID).build())
-                .setBody(UpdateProjectRequestBody.newBuilder()
-                        .setProjectId(project.getId().toString())
-                        .setActorUserId(ADMIN_ID.toString())
-                        .setDescription("Original description")
-                        .build())
-                .build();
-
-        StepVerifier.create(stub.updateProject(Mono.just(setDescriptionRequest)))
-                .assertNext(response -> Assertions.assertThat(response.getDescription()).isEqualTo("Original description"))
-                .verifyComplete();
-
+    void clearDescriptionWinsAndRemainsANoopWhenAlreadyClear() {
         UpdateProjectRequest conflictingRequest = UpdateProjectRequest.newBuilder()
                 .setHeader(Header.newBuilder().setRequestId(REQUEST_ID).setNodeId(NODE_ID).build())
                 .setBody(UpdateProjectRequestBody.newBuilder()

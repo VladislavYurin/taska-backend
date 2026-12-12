@@ -34,6 +34,9 @@ class AttachmentUploadLocal(IssueAclLocal):
         self.edge('tenant-service', 'issue-service', 'ru.taska.issue.attachment.v1.AttachmentAdmissionService/CheckAdmission',
                   'checkAttachmentAdmission', kinds, scopes)
         self.refresh()
+        self.prepare_storage_endpoint()
+
+    def prepare_storage_endpoint(self):
         # Дополнительный port/storage config относится только к собственному Compose.
         compose = json.loads(self.compose_file.read_text())
         compose['services']['storage']['ports'] = ['127.0.0.1::9000']

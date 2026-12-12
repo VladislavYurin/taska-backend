@@ -1,5 +1,7 @@
 package ru.taska.integration;
 
+import static ru.taska.security.tenant.IssueStorageTestContext.as;
+
 import static org.mockito.ArgumentMatchers.any;
 
 import java.math.BigDecimal;
@@ -126,10 +128,10 @@ class IssuePatchIT extends AbstractIT {
     void concurrentPatchesWithSameVersion_onlyOneApplied() {
         Issue issue = createIssue();
 
-        Mono<PatchIssueResult> first = issuePatchService.patchIssue(REQUEST_ID, NODE_ID, issue.getId(), ACTOR_USER_ID,
-                issue.getVersion(), PatchBuilder.patch().summary("Первый").build());
-        Mono<PatchIssueResult> second = issuePatchService.patchIssue(REQUEST_ID, NODE_ID, issue.getId(), ACTOR_USER_ID,
-                issue.getVersion(), PatchBuilder.patch().summary("Второй").build());
+        Mono<PatchIssueResult> first = as(companyId, ACTOR_USER_ID, "patchIssue", issuePatchService.patchIssue(REQUEST_ID, NODE_ID, issue.getId(), ACTOR_USER_ID,
+                issue.getVersion(), PatchBuilder.patch().summary("Первый").build()));
+        Mono<PatchIssueResult> second = as(companyId, ACTOR_USER_ID, "patchIssue", issuePatchService.patchIssue(REQUEST_ID, NODE_ID, issue.getId(), ACTOR_USER_ID,
+                issue.getVersion(), PatchBuilder.patch().summary("Второй").build()));
 
         List<PatchIssueResult> results = Mono.zip(
                                                      first.subscribeOn(Schedulers.parallel()),
@@ -239,8 +241,8 @@ class IssuePatchIT extends AbstractIT {
         Issue deleted = issueRepository.softDeleteAndReturn(issue.getId()).block();
         Assertions.assertThat(deleted).isNotNull();
 
-        StepVerifier.create(issuePatchService.patchIssue(REQUEST_ID, NODE_ID, issue.getId(), ACTOR_USER_ID,
-                            deleted.getVersion(), PatchBuilder.patch().summary("Новое название").build()))
+        StepVerifier.create(as(companyId, ACTOR_USER_ID, "patchIssue", issuePatchService.patchIssue(REQUEST_ID, NODE_ID, issue.getId(), ACTOR_USER_ID,
+                            deleted.getVersion(), PatchBuilder.patch().summary("Новое название").build())))
                     .expectErrorSatisfies(throwable -> {
                         Assertions.assertThat(throwable).isInstanceOf(DomainException.class);
                         Assertions.assertThat(((DomainException) throwable).getStatus()).isEqualTo(DomainStatus.NOT_FOUND);
@@ -333,11 +335,11 @@ class IssuePatchIT extends AbstractIT {
 
         installFailureTrigger(table, conditionTemplate.formatted(issue.getId()));
         try {
-            StepVerifier.create(issuePatchService.patchIssue(REQUEST_ID, NODE_ID, issue.getId(), ACTOR_USER_ID,
+            StepVerifier.create(as(companyId, ACTOR_USER_ID, "patchIssue", issuePatchService.patchIssue(REQUEST_ID, NODE_ID, issue.getId(), ACTOR_USER_ID,
                                 issue.getVersion(), PatchBuilder.patch()
                                                                 .summary("Новое название")
                                                                 .assigneeId(NullableField.of(NEW_ASSIGNEE_ID))
-                                                                .build()))
+                                                                .build())))
                         .expectErrorSatisfies(throwable -> Assertions.assertThat(throwable)
                                                                      .hasStackTraceContaining("simulated insert failure"))
                         .verify();
@@ -360,11 +362,11 @@ class IssuePatchIT extends AbstractIT {
     }
 
     private Issue createIssue() {
-        Issue created = issueService.createIssue(
+        Issue created = as(companyId, ACTOR_USER_ID, "createIssue", issueService.createIssue(
                                             REQUEST_ID, NODE_ID, UUID.randomUUID().toString(), PROJECT_ID, IssueType.TASK,
                                             SUMMARY, DESCRIPTION, IssuePriority.MEDIUM, REPORTER_ID,
                                             STORY_POINTS, START_DATE, DUE_DATE,
-                                            ORIGINAL_ESTIMATE_MINUTES, REMAINING_ESTIMATE_MINUTES)
+                                            ORIGINAL_ESTIMATE_MINUTES, REMAINING_ESTIMATE_MINUTES))
                                     .block();
         Assertions.assertThat(created).isNotNull();
         // Перечитываем из БД, чтобы timestamp'ы были с точностью колонки
@@ -372,8 +374,8 @@ class IssuePatchIT extends AbstractIT {
     }
 
     private PatchIssueResult patch(Issue issue, IssuePatch patch) {
-        PatchIssueResult result = issuePatchService.patchIssue(REQUEST_ID, NODE_ID, issue.getId(), ACTOR_USER_ID,
-                                                           issue.getVersion(), patch)
+        PatchIssueResult result = as(companyId, ACTOR_USER_ID, "patchIssue", issuePatchService.patchIssue(REQUEST_ID, NODE_ID, issue.getId(), ACTOR_USER_ID,
+                                                           issue.getVersion(), patch))
                                                    .block();
         Assertions.assertThat(result).isNotNull();
         return result;

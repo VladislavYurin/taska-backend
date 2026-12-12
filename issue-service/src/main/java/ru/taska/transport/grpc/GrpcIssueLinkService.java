@@ -1,5 +1,7 @@
 package ru.taska.transport.grpc;
 
+import static ru.taska.service.IssueWriteContext.writeWithTenant;
+
 import io.grpc.StatusRuntimeException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -111,7 +113,7 @@ public class GrpcIssueLinkService {
                             log.info("[{}][{}] createIssueLink: sourceIssueId={}, targetIssueId={}, linkType={}, actorUserId={}",
                                     requestId, nodeId, sourceIssueId, targetIssueId, linkType, actorUserId);
 
-                            return issueLinkService.createIssueLink(requestId, nodeId, sourceIssueId, targetIssueId, linkType, actorUserId)
+                            return writeWithTenant(() -> issueLinkService.createIssueLink(requestId, nodeId, sourceIssueId, targetIssueId, linkType, actorUserId))
                                     .doOnNext(issueLink ->
                                             log.info("[{}][{}] createIssueLink: successfully created, id={}",
                                                     requestId, nodeId, issueLink.getId())
@@ -156,7 +158,7 @@ public class GrpcIssueLinkService {
                             log.info("[{}][{}] deleteIssueLink: issueId={}, linkId={}, actorUserId={}",
                                     requestId, nodeId, issueId, linkId, actorUserId);
 
-                            return issueLinkService.deleteIssueLink(requestId, nodeId, issueId, linkId, actorUserId)
+                            return writeWithTenant(() -> issueLinkService.deleteIssueLink(requestId, nodeId, issueId, linkId, actorUserId))
                                     .doOnNext(issueLink ->
                                             log.info("[{}][{}] deleteIssueLink: successfully deleted, id={}",
                                                     requestId, nodeId, issueLink.getId())

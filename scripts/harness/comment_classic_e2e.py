@@ -1,4 +1,4 @@
-"""TAS-551: явный отказ classic comment writes и сохранность собственной БД."""
+"""TAS-551, TAS-584. Отказ записи комментариев и проектов в собственном classic-стеке."""
 import argparse
 import hashlib
 import json
@@ -32,6 +32,42 @@ def snapshot(local, issue):
         % (issue, issue, issue, issue, issue)))
 
 
+def project_snapshot(local):
+    tables = ('projects', 'project_members', 'project_settings', 'project_issue_types', 'outbox_events')
+    fields = ["'%s',(SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)) FROM taska.%s r)" % (t, t)
+              for t in tables]
+    return sql(local, 'project_db', 'SELECT jsonb_build_object(' + ','.join(fields) + ');')
+
+
+def project_commands(local, client, actors, project):
+    viewer = actors['V']['id']
+    sql(local, 'project_db',
+        "INSERT INTO taska.project_members(project_id,user_id,role,added_by) VALUES('%s','%s','VIEWER','%s');"
+        % (project, viewer, actors['A']['id']))
+    projects = '/api/v1/projects'
+    path = projects + '/' + project
+    members = path + '/members'
+    before = project_snapshot(local)
+    for method, route, body in [
+            ('POST', projects, {'projectKey': 'FRESH', 'name': 'Owned project'}),
+            ('POST', projects, {'projectKey': 'OWNED', 'name': 'Owned project'}),
+            ('POST', projects, {'projectKey': 'FRESH', 'name': 'Owned project'}),
+            ('PATCH', path, {'name': 'Must not change'}),
+            ('POST', members, {'userId': actors['M']['id'], 'role': 'MEMBER'}),
+            ('PATCH', members + '/' + viewer, {'role': 'MEMBER'}),
+            ('DELETE', members + '/' + viewer, None)]:
+        error = client.expect(method, route, 400, body).json()
+        e.require(error.get('code') == 'FAILED_PRECONDITION'
+                  and error.get('details', {}).get('code') == 'TENANT_REQUIRED',
+                  'Unexpected classic project refusal')
+        e.require(project_snapshot(local) == before, 'Refusal changed project or outbox')
+    e.Http(local.state['origin'], actors['V']['token']).expect('PATCH', path, 403, {'name': 'Forbidden'})
+    original = client.expect('GET', path, 200).json()
+    unchanged = client.expect('PATCH', path, 200, {'name': 'Owned comments'}).json()
+    e.require(unchanged['name'] == original['name'] == 'Owned comments', 'Classic no-op changed name')
+    e.require(project_snapshot(local) == before, 'Classic read, ACL or no-op changed project or outbox')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cleanup', help='Signed state.json собственного прерванного local RUN')
@@ -56,12 +92,12 @@ def main():
             actor = actors['A']['id']
             client = e.Http(state['origin'], actors['A']['token'])
             project, issue, comment = (str(uuid.uuid4()) for _ in range(3))
-            # Project creation требует native outbox: готовые classic fixtures нужны только
-            # для проверки раннего отказа комментариев, не заявляют успешный project CRUD.
+            # Собственный classic-проект позволяет проверить занятый ключ, права и вложенные команды.
             sql(local, 'project_db',
                 "INSERT INTO taska.projects(id,project_key,name,created_by) VALUES('%s','OWNED','Owned comments','%s');"
                 "INSERT INTO taska.project_members(project_id,user_id,role,added_by) VALUES('%s','%s','ADMIN','%s');"
                 % (project, actor, project, actor, actor))
+            project_commands(local, client, actors, project)
             sql(local, 'issue_db',
                 "INSERT INTO taska.issues(id,project_id,issue_number,issue_key,issue_type,summary,status_key,priority,reporter_id) "
                 "VALUES('%s','%s',1,'OWNED-1','TASK','Owned comments','OPEN','MEDIUM','%s');"
@@ -85,6 +121,7 @@ def main():
                       'Classic read changed after refused writes')
             e.require(snapshot(local, issue) == before, 'Classic read changed persisted state')
             report.update(status='PASS', createUpdateDeleteRefusal='PASS', statePreservation='PASS',
+                          projectWritesRefused='PASS', projectAclAndNoop='PASS', projectStatePreserved='PASS',
                           classicRead='PASS', jars=state['jarRevisions'])
         except Exception as error:
             report['error'] = type(error).__name__

@@ -327,6 +327,7 @@ SELECT current_user='taska_issue_app' AND NOT
             (rpc, policy) -> {
               String method = rpc.substring(rpc.lastIndexOf('/') + 1);
               if (java.util.Set.of(
+                      "ListIssues",
                       "SearchIssues",
                       "ListIssuesForBoard",
                       "CountProjectIssuesBatchInternal",

@@ -64,7 +64,7 @@ storage-lib `S3StorageClientIT` по-прежнему запускается я�
 
 ```sh
 ./mvnw -B -ntp -pl issue-service -am test \
-  -Dtest=ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT \
+  -Dtest=ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT,IdempotencyKeyIT,InitialIssueStatusIT,IssueDetailsServiceIT,IssueLinkServiceIT,IssuePatchIT,IssueTransitionVersionIT,LabelServiceIT,PaginationIssuesIT,PlanningFieldsIT,SearchIssuesIT,WorklogIT,WorklogSnapshotIT \
   -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
@@ -76,11 +76,11 @@ storage-lib `S3StorageClientIT` по-прежнему запускается я�
 |---|---|---|
 | REST endpoint, DTO, mapping, ACL | `api-gateway` и сервис-владелец | OpenAPI parity, успех/валидация/отказ, неизменность после отказа, применимые E2E |
 | Proto или `common-lib` | производитель и все найденные потребители | сериализация/совместимость, семантика enum и отсутствующих значений; широкая CI-матрица |
-| Проекты и типы | `project-service` | `IssueTypeDeletionIT`, `IssueTypeCreationIT`; связанные workflow/issue проверки |
+| Проекты и типы | `project-service` | `IssueTypeDeletionIT`, `IssueTypeCreationIT`, `UpdateProjectIT`, `UpdateProjectGrpcServerIT` и связанные проверки workflow/issue |
 | Project tenant storage | `project-service` | обязательный `TenantProjectStorageIntegrationTest`: app LOGIN/RLS/FK, A/B, archive/rollback, query plans и чистый профиль |
 | Workflow и привязки типов | `workflow-service`, `project-service`, `issue-service`, gateway при изменении REST | reservation/binding IT из списка ниже; версии, повторы, перенос/восстановление |
 | Workflow tenant storage/templates | `workflow-service`, common RLS templates | обязательный `TenantWorkflowStorageIntegrationTest` и `TenantWorkflowApiIntegrationTest`: app LOGIN/RLS/FK, current RPC/ACL, parallel provision/instantiate, immutable snapshots, rollback и profile health; `TenantRlsTemplatesIntegrationTest` проверяет v1/v2 |
-| Доска, issue migration | `issue-service` | `ListIssuesForBoardIT`, `IssueTypeMoveIT`, `WorkflowBindingMigrationIT` по изменённой логике |
+| Задачи и доска | `issue-service` | `issue-service.it` проверяет создание, повторы, версии, переходы, поиск, доску, связи, метки, учёт времени и миграции. `InitialIssueStatusIT` проверяет отказ gRPC без контекста компании и сохранность состояния. |
 | Блокировка приглашённого | `auth-service`, gateway при изменении REST | `InvitedUnblockIT`; online access и сохранность credentials |
 | Outbox retry/admin | `admin-service`, `kafka-lib` и затронутые владельцы | `OutboxRetryServiceIT`, `OutboxRetryRepositoryIT`; аудит и повторный вызов |
 | MCP | `mcp-server`, gateway и владелец изменённой операции | snapshot, `McpClientSecurityIT`, локальный Compose E2E для сквозного поведения |
@@ -100,12 +100,25 @@ storage-lib `S3StorageClientIT` по-прежнему запускается я�
 
 | MODULE | CLASSES |
 |---|---|
+| `storage-lib` | `S3StorageClientIT` |
+| `notification-service` | `NotificationHandlerIT` |
+| `tenant-service` | `RetentionControlIT` |
 | `mcp-server` | `McpClientSecurityIT` |
-| `admin-service` | `OutboxRetryServiceIT,OutboxRetryRepositoryIT` |
-| `issue-service` | `ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT` |
-| `project-service` | `IssueTypeDeletionIT,IssueTypeCreationIT` |
+| `admin-service` | `OutboxRetryServiceIT,OutboxRetryRepositoryIT,AdminReadOnlyServiceIT,AuditLogRepositoryIT,MetadataSchemaRepositoryIT,ProblematicOutboxEventIT,ReadonlyDatasourceHealthIT,RetentionAuditIT,UuidFilterIT` |
+| `issue-service` | `ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT,IdempotencyKeyIT,InitialIssueStatusIT,IssueDetailsServiceIT,IssueLinkServiceIT,IssuePatchIT,IssueTransitionVersionIT,LabelServiceIT,PaginationIssuesIT,PlanningFieldsIT,SearchIssuesIT,WorklogIT,WorklogSnapshotIT` |
+| `project-service` | `IssueTypeDeletionIT,IssueTypeCreationIT,UpdateProjectIT,UpdateProjectGrpcServerIT` |
 | `workflow-service` | `IssueTypeWorkflowReservationIT,WorkflowBindingChangeIT,WorkflowCreatedTypeBindingIT,WorkflowScopeCheckIT,WorkflowCreationIT,WorkflowEditIT,WorkflowServiceIT` |
-| `auth-service` | `InvitedUnblockIT,PersonalAccessTokenIT` |
+| `auth-service` | `InvitedUnblockIT,PersonalAccessTokenIT,AdminGrantStoreIT,AdminOAuthAuthorityIT,EmailSignupIT,ProfileNamesAndInvitationsIT,ProfileRetentionWorkerIT` |
+
+Для `auth-service.it` обязательны свежие результаты всех семи классов. Проверка
+профиля использует PostgreSQL и тестовые ответы сервисов членства. В `requiredCases`
+закреплены два сценария. Первый сверяет имя после записи. Второй проверяет отказ
+без контекста, при отзыве членства и при ответе для чужой компании.
+
+Для вложенных тестов JUnit сверять также элементы testcase в свежем XML.
+У NotificationHandlerIT счётчик внешнего класса может быть нулевым. Harness учитывает
+дочерние проверки один раз, сохраняет ошибки из обоих источников и проверяет
+обязательные сценарии адресатов и дедупликации. Для storage-lib нужен Docker с RustFS.
 
 Источник: [verification.json](../../scripts/harness/verification.json). [PR CI](../../.github/workflows/pr-check.yml) получает все 16 модулей из manifest и вызывает тот же `check --module`. `storage-lib` и `metrics-starter` теперь имеют отдельные matrix jobs. Для `kafka-lib` и `metrics-starter` явно указано отсутствие default Surefire test sources; появление таких тестов требует обновить ожидания manifest. CI проверяет документацию и Python/Node-тесты harness отдельной job.
 
@@ -119,7 +132,7 @@ python3 mcp-server/src/test/compose/run.py
 
 Сначала сверить Docker endpoint и требования [MCP README](../../mcp-server/README.md). Runner собирает jar и поднимает собственные PostgreSQL/Kafka/RustFS и приложения. Его сценарий не покрывает доставку email/Telegram, storage blobs, полноценный admin-service, всех внешних MCP-клиентов или stage deployment. Он использует случайный Compose project и очищает свои ресурсы в `finally`.
 
-`--keep` оставляет только успешный стенд для внешнего клиента; credentials остаются в ignored `mcp-server/target/mcp-e2e/<project>/credentials.json`. После проверки использовать документированный `--cleanup` с этим файлом. Не выводить его содержимое и не удалять чужие Compose projects.
+С `--keep` текущая программа MCP ожидает подтверждения в терминале. Временный файл для клиента находится в приватном каталоге `material` этого запуска. После подтверждения runner выполняет очистку. При прерывании использовать `python3 -B mcp-server/src/test/compose/run.py --cleanup "$OWNED_STATE"`, указав путь к собственному подписанному `state.json` из сообщения `runState`. Поддержка прежнего `credentials.json` оставлена для старых запусков. Содержимое файлов не выводить.
 
 Catalog snapshot — проверяемый контракт. Обновление `-DupdateMcpCatalogSnapshot=true` выполнять только после оценки intentional diff, затем повторить тест без update flag. Не обновлять snapshot автоматически ради зелёного теста.
 

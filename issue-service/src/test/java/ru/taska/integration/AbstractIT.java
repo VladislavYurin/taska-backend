@@ -19,6 +19,9 @@ import ru.taska.security.tenant.VerifiedTenantContext;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 public abstract class AbstractIT {
 
+    /** One company per test, including concurrent writes and retries of the same command. */
+    protected final UUID companyId = UUID.randomUUID();
+
     static {
         System.setProperty("java.net.preferIPv4Stack", "true");
     }

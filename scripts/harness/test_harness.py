@@ -78,6 +78,36 @@ class HarnessTest(unittest.TestCase):
         self.report().write_text('<malformed')
         self.assertEqual(h.test_reports(self.root, reports, {})['status'], 'FAIL')
 
+    def test_nested_surefire_cases_count_once_and_never_hide_a_bad_result(self):
+        reports = {'directory': 'service/target/surefire-reports', 'selectors': ['OuterIT']}
+        path = self.report('OuterIT')
+        for total in (0, 1, 2):
+            for inner, expected in (('', 'PASS'), ('<skipped/>', 'PARTIAL'),
+                                    ('<failure/>', 'FAIL'), ('<error/>', 'FAIL')):
+                with self.subTest(total=total, inner=inner):
+                    path.write_text(f'<testsuite name="demo.OuterIT" tests="{total}">'
+                                    '<testcase name="a" classname="OuterIT"/>'
+                                    f'<testcase name="b" classname="Nested">{inner}</testcase></testsuite>')
+                    result = h.test_reports(self.root, reports, {})
+                    self.assertEqual(result['status'], expected)
+                    self.assertEqual(result['testCounts']['OuterIT']['tests'], 2)
+        path.write_text('<testsuite name="demo.OuterIT" tests="1" errors="1">'
+                        '<testcase name="ok"/></testsuite>')
+        self.assertEqual(h.test_reports(self.root, reports, {})['status'], 'FAIL')
+
+    def test_every_module_includes_its_concrete_integration_tests(self):
+        selected = {c['id']: c['reports']['selectors'] for c in self.manifest['checks']
+                    if c['id'].endswith('.it')}
+        for module in self.manifest['modules']:
+            with self.subTest(module=module):
+                files = (h.ROOT / module / 'src/test/java').rglob('*IT.java')
+                actual = [f.stem for f in files if f.name != 'AbstractIT.java']
+                if module == 'mcp-server':
+                    # This class needs the dedicated stack started by src/test/compose/run.py.
+                    self.assertIn('McpComposeE2EIT', actual)
+                    actual.remove('McpComposeE2EIT')
+                self.assertCountEqual(selected.get(module + '.it', []), actual)
+
     def test_report_requires_each_class_not_only_aggregate(self):
         self.report('OneIT')
         reports = {'directory': 'service/target/surefire-reports', 'selectors': ['OneIT', 'OtherIT']}
@@ -266,9 +296,18 @@ class HarnessTest(unittest.TestCase):
         expected = {'McpClientSecurityIT', 'OutboxRetryServiceIT', 'OutboxRetryRepositoryIT', 'ListIssuesForBoardIT',
                     'IssueTypeMoveIT', 'IssueTypeDeletionIT', 'IssueTypeWorkflowReservationIT', 'InvitedUnblockIT', 'PersonalAccessTokenIT',
                     'WorkflowBindingMigrationIT', 'IssueTypeCreationIT', 'WorkflowBindingChangeIT',
+                    'UpdateProjectIT', 'UpdateProjectGrpcServerIT',
                     'WorkflowCreatedTypeBindingIT', 'WorkflowScopeCheckIT',
                     'WorkflowCreationIT', 'WorkflowEditIT', 'WorkflowServiceIT'}
+        expected.update({'AdminReadOnlyServiceIT', 'AuditLogRepositoryIT', 'MetadataSchemaRepositoryIT',
+                         'ProblematicOutboxEventIT', 'ReadonlyDatasourceHealthIT', 'RetentionAuditIT',
+                         'UuidFilterIT', 'S3StorageClientIT', 'NotificationHandlerIT', 'RetentionControlIT'})
+        expected.update({'AdminGrantStoreIT', 'AdminOAuthAuthorityIT', 'EmailSignupIT',
+                         'ProfileNamesAndInvitationsIT', 'ProfileRetentionWorkerIT'})
         actual = {s for c in self.manifest['checks'] if c['id'].endswith('.it') for s in c['reports']['selectors']}
+        expected.update({'IdempotencyKeyIT', 'InitialIssueStatusIT', 'IssueDetailsServiceIT', 'IssueLinkServiceIT',
+                         'IssuePatchIT', 'IssueTransitionVersionIT', 'LabelServiceIT', 'PaginationIssuesIT',
+                         'PlanningFieldsIT', 'SearchIssuesIT', 'WorklogIT', 'WorklogSnapshotIT'})
         self.assertEqual(expected, actual)
         self.assertEqual(len(self.manifest['modules']), 16)
         billing = next(c for c in self.manifest['checks'] if c['id'] == 'billing-service.verify')

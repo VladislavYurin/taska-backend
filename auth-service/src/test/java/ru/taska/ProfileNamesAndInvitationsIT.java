@@ -4,26 +4,36 @@ import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import reactor.core.publisher.Mono;
+import reactor.util.context.Context;
 import ru.taska.domain.GlobalRole;
 import ru.taska.entity.*;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.repository.InviteTokenRepository;
 import ru.taska.repository.UserRepository;
+import ru.taska.security.tenant.VerifiedTenantContext;
+import ru.taska.security.trust.GrpcMembershipAuthority;
+import ru.taska.security.trust.GrpcTenantServiceClient;
 import ru.taska.service.*;
 import ru.taska.transport.kafka.OutboxEventScheduler;
+import ru.taska.util.DirectoryFixturesTest;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class ProfileNamesAndInvitationsIT extends AbstractIT {
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final String PASSWORD = "StrongPassword204!";
     @MockitoBean OutboxEventScheduler outboxScheduler;
+    @MockitoBean GrpcMembershipAuthority membership;
+    @MockitoBean GrpcTenantServiceClient tenantClient;
     @Autowired UserRepository users;
     @Autowired org.springframework.r2dbc.core.DatabaseClient database;
     @Autowired InviteTokenRepository tokens;
@@ -92,6 +102,13 @@ class ProfileNamesAndInvitationsIT extends AbstractIT {
     @Test
     void profileUpdateChangesOnlyNameAndIsImmediatelyVisibleInBatchAndDirectory() {
         User user = user(UserStatus.LOCKED, GlobalRole.GLOBAL_ADMIN, UserCreatedVia.OAUTH);
+        UUID reader = user(UserStatus.ACTIVE, GlobalRole.USER, UserCreatedVia.INVITATION).getId();
+        UUID tenant = UUID.randomUUID();
+        var context = readContext(tenant, reader);
+        var ids = List.of(user.getId());
+        when(membership.current(tenant, reader)).thenReturn(Mono.just(1L));
+        when(tenantClient.batchValidateMemberships(tenant.toString(), ids))
+                .thenReturn(Mono.just(DirectoryFixturesTest.allowed(tenant, ids)));
         String name = "Directory" + UUID.randomUUID().toString().substring(0, 8);
         Instant previousUpdate = database.sql("UPDATE taska.users SET updated_at=now()-interval '1 day' WHERE id=:id RETURNING updated_at")
                 .bind("id", user.getId()).map(row -> row.get("updated_at", Instant.class)).one().block(TIMEOUT);
@@ -103,9 +120,16 @@ class ProfileNamesAndInvitationsIT extends AbstractIT {
         assertThat(saved.getGlobalRole()).isEqualTo(user.getGlobalRole());
         assertThat(saved.getCreatedVia()).isEqualTo(UserCreatedVia.OAUTH);
         assertThat(saved.getUpdatedAt()).isAfter(previousUpdate);
-        assertThat(profiles.getUserDetailsByIds(List.of(user.getId())).single().block(TIMEOUT).displayName()).isEqualTo(name);
-        assertThat(directory.search(user.getId(), name, 0, 20).block(TIMEOUT).getItemsList())
-                .extracting(item -> item.getDisplayName()).containsExactly(name);
+        var detail = profiles.getUserDetailsByIds(ids).single().contextWrite(context).block(TIMEOUT);
+        assertThat(detail.userId()).isEqualTo(user.getId());
+        assertThat(detail.displayName()).isEqualTo(name);
+        assertThat(directory.search(reader, name, 0, 20).contextWrite(context).block(TIMEOUT).getItemsList())
+                .singleElement().satisfies(item -> {
+                    assertThat(item.getId()).isEqualTo(user.getId().toString());
+                    assertThat(item.getDisplayName()).isEqualTo(name);
+                });
+        verify(membership, times(2)).current(tenant, reader);
+        verify(tenantClient, times(2)).batchValidateMemberships(tenant.toString(), ids);
         rejected(() -> profiles.updateMyProfile(user.getId(), " ").block(TIMEOUT), DomainStatus.INVALID_ARGUMENT);
         assertThat(users.findById(user.getId()).block(TIMEOUT).getDisplayName()).isEqualTo(name);
         String unicodeLimit = "😀".repeat(128);
@@ -113,6 +137,48 @@ class ProfileNamesAndInvitationsIT extends AbstractIT {
         assertThat(users.findById(user.getId()).block(TIMEOUT).getDisplayName()).isEqualTo(unicodeLimit);
         rejected(() -> profiles.updateMyProfile(user.getId(), unicodeLimit + "😀").block(TIMEOUT), DomainStatus.INVALID_ARGUMENT);
         assertThat(users.findById(user.getId()).block(TIMEOUT).getDisplayName()).isEqualTo(unicodeLimit);
+    }
+
+    @Test
+    void directoryReadsRejectMissingContextRevokedReaderAndForeignBatchWithoutEffects() {
+        UUID reader = user(UserStatus.ACTIVE, GlobalRole.USER, UserCreatedVia.INVITATION).getId();
+        UUID target = user(UserStatus.ACTIVE, GlobalRole.USER, UserCreatedVia.OAUTH).getId();
+        UUID tenant = UUID.randomUUID();
+        var context = readContext(tenant, reader);
+        var ids = List.of(target);
+        var before = users.findById(target).block(TIMEOUT);
+        var events = outboxCount(reader, target);
+        var details = profiles.getUserDetailsByIds(ids).collectList();
+        var search = directory.search(reader, before.getEmail(), 0, 20);
+
+        rejected(() -> details.block(TIMEOUT), DomainStatus.UNAUTHENTICATED);
+        rejected(() -> search.block(TIMEOUT), DomainStatus.UNAUTHENTICATED);
+        verifyNoInteractions(membership, tenantClient);
+
+        when(membership.current(tenant, reader)).thenReturn(Mono.empty());
+        rejected(() -> details.contextWrite(context).block(TIMEOUT), DomainStatus.PERMISSION_DENIED);
+        rejected(() -> search.contextWrite(context).block(TIMEOUT), DomainStatus.PERMISSION_DENIED);
+        verifyNoInteractions(tenantClient);
+
+        when(membership.current(tenant, reader)).thenReturn(Mono.just(1L));
+        when(tenantClient.batchValidateMemberships(tenant.toString(), ids))
+                .thenReturn(Mono.just(DirectoryFixturesTest.allowed(UUID.randomUUID(), ids)));
+        rejected(() -> details.contextWrite(context).block(TIMEOUT), DomainStatus.UNAVAILABLE);
+        rejected(() -> search.contextWrite(context).block(TIMEOUT), DomainStatus.UNAVAILABLE);
+        assertThat(users.findById(target).block(TIMEOUT)).isEqualTo(before);
+        assertThat(outboxCount(reader, target)).isEqualTo(events);
+    }
+
+    private static Context readContext(UUID tenant, UUID actor) {
+        var verified = DirectoryFixturesTest.verified(tenant, Set.of("read"));
+        when(verified.actorId()).thenReturn(actor.toString());
+        return Context.of(VerifiedTenantContext.class, verified);
+    }
+
+    private long outboxCount(UUID reader, UUID target) {
+        return database.sql("SELECT count(*) FROM taska.outbox_events WHERE aggregate_id IN (:reader,:target)")
+                .bind("reader", reader).bind("target", target)
+                .map(row -> row.get(0, Long.class)).one().block(TIMEOUT);
     }
 
     @Test

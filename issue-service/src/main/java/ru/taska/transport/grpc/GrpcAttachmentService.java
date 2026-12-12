@@ -1,5 +1,7 @@
 package ru.taska.transport.grpc;
 
+import static ru.taska.service.IssueWriteContext.writeWithTenant;
+
 import com.google.protobuf.Empty;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -126,8 +128,8 @@ public class GrpcAttachmentService {
                             log.info("[{}][{}] confirmAttachmentUpload: issueId={}, actorUserId={}, objectKey={}, fileName={}",
                                     requestId, nodeId, issueId, actorUserId, objectKey, fileName);
 
-                            return attachmentService.confirmUpload(requestId, nodeId, issueId, actorUserId,
-                                            objectKey, fileName, contentType)
+                            return writeWithTenant(() -> attachmentService.confirmUpload(requestId, nodeId, issueId, actorUserId,
+                                            objectKey, fileName, contentType))
                                     .doOnNext(attachment ->
                                             log.info("[{}][{}] confirmAttachmentUpload: successfully confirmed, attachmentId={}",
                                                     requestId, nodeId, attachment.issueAttachment().getId())
@@ -251,7 +253,7 @@ public class GrpcAttachmentService {
                             log.info("[{}][{}] deleteAttachment: attachmentId={}, actorUserId={}",
                                     requestId, nodeId, attachmentId, actorUserId);
 
-                            return attachmentService.deleteAttachment(requestId, nodeId, attachmentId, actorUserId)
+                            return writeWithTenant(() -> attachmentService.deleteAttachment(requestId, nodeId, attachmentId, actorUserId))
                                     .doOnSuccess(v ->
                                             log.info("[{}][{}] deleteAttachment: successfully deleted, attachmentId={}",
                                                     requestId, nodeId, attachmentId)

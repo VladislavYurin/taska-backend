@@ -80,7 +80,7 @@ public class NotificationDeliveryQueue {
                     FROM taska.notification_preferences WHERE user_id=:user AND telegram_enabled
                         AND telegram_chat_id IS NOT NULL AND telegram_error IS NULL
                         AND :telegramAvailable AND telegram_bot_username=:bot
-                ON CONFLICT DO NOTHING
+                ON CONFLICT (notification_id, channel) DO NOTHING
                 """).bind("id", notification.getId()).bind("user", notification.getUserId())
                 .bind("telegramAvailable", properties.isEnabled()
                         && notification.getNotificationType() != NotificationType.PERSONAL_ACCESS_TOKEN_CREATED

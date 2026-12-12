@@ -86,6 +86,10 @@ public final class TenantIssueQueries {
     }
   }
 
+  record ListItem(TenantIssueStore.Snapshot issue, List<TenantIssueMetadataStore.Label> labels) {}
+
+  record ListPage(List<ListItem> items, long total) {}
+
   public record Card(TenantIssueStore.Snapshot issue, long statusTotal, boolean hasMore) {}
 
   public record BoardPage(List<Card> issues, long total) {
@@ -100,6 +104,12 @@ public final class TenantIssueQueries {
   public TenantIssueQueries(TenantIssueStore store, TenantIssueAccess access) {
     this.store = store;
     this.access = access;
+  }
+
+  Mono<ListPage> list(UUID project, Filter filter, int page, int size) {
+    var q = new Search(List.of(project), filter, page, size);
+    return batch(q.projects(), "listIssues")
+        .flatMap(b -> store.execute(s -> s.list(q, b)));
   }
 
   public Mono<Page> search(Search q) {
@@ -132,7 +142,7 @@ public final class TenantIssueQueries {
                     DomainStatus.UNAUTHENTICATED, "VERIFIED_QUERY_CONTEXT_REQUIRED"))
         .flatMap(
             c ->
-                c.action().equals(action)
+                c.tenantId() != null && !c.tenantId().isBlank() && action.equals(c.action())
                     ? reactor.core.publisher.Flux.fromIterable(projects).buffer(100)
                         .concatMap(access::readMany).collectList()
                         .map(parts -> new TenantIssueAccess.ReadBatch(parts.stream().flatMap(p -> p.permits().stream()).toList(), null, true, parts.stream().flatMap(p -> p.projects().entrySet().stream()).collect(java.util.stream.Collectors.toUnmodifiableMap(java.util.Map.Entry::getKey, java.util.Map.Entry::getValue))))
