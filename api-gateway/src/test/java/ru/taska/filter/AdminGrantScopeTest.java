@@ -48,6 +48,30 @@ class AdminGrantScopeTest {
   }
 
   @Test
+  void quotaExceptionOnlyAcceptsTheSelectedTenantAndReadGrant() {
+    String path = "/api/v1/tenants/" + id + "/quotas";
+    for (var kind : java.util.List.of(
+        CredentialKind.CREDENTIAL_KIND_ADMIN_PAT, CredentialKind.CREDENTIAL_KIND_ADMIN_OAUTH)) {
+      var selected = ru.taska.security.tenant.AdminIntegrationAccess.select(
+          maximum().setCredentialKind(kind).build(), id);
+      var read = selected.toBuilder().clearScopes().addScopes("read")
+          .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_READ).build();
+      assertTrue(integrationEndpoint(read, path, "GET"));
+      assertTrue(integrationEndpoint(selected, path, "GET"));
+      assertFalse(integrationEndpoint(maximum().build(), path, "GET"));
+      assertFalse(integrationEndpoint(read, path.replace(id, UUID.randomUUID().toString()), "GET"));
+      assertFalse(integrationEndpoint(read, path, "POST"));
+      assertFalse(integrationEndpoint(read, path + "/anything", "GET"));
+      assertFalse(integrationEndpoint(read, "/api/v1/tenants/" + id + "/projects/" + id + "/task-quota", "GET"));
+      assertFalse(integrationEndpoint(selected.toBuilder().clearScopes().addScopes("write").build(), path, "GET"));
+      assertFalse(integrationEndpoint(read.toBuilder().setCredentialKind(
+          CredentialKind.CREDENTIAL_KIND_USER_PAT).build(), path, "GET"));
+      assertFalse(integrationEndpoint(read.toBuilder().setCredentialKind(
+          CredentialKind.CREDENTIAL_KIND_USER_OAUTH).build(), path, "GET"));
+    }
+  }
+
+  @Test
   void preciseAccountRoutesAndNoSelfAuthorization() {
     String account = "/api/v1/admin/accounts/" + id;
     for (var kind :

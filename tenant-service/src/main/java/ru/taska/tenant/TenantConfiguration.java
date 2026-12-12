@@ -579,9 +579,11 @@ public class TenantConfiguration {
       ru.taska.entitlement.EntitlementProjection.Source source,
       ru.taska.entitlement.TenantTaskQuotaSource tasks,
       ProjectQuotaStore projects,
-      StorageQuotaStore storage) {
+      StorageQuotaStore storage,
+      ObjectProvider<ru.taska.security.tenant.RpcTrustBackend> primary) {
     return new SeatQuotaStore(
-        transactions, authority, source, Clock.systemUTC(), tasks, projects, storage);
+        transactions, authority, source, Clock.systemUTC(), tasks, projects, storage,
+        primary.getIfAvailable());
   }
 
   @Bean

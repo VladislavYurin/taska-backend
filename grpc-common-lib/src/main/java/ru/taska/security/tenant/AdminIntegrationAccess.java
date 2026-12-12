@@ -40,6 +40,26 @@ public final class AdminIntegrationAccess {
                 && c.getScopesList().equals(List.of("read")));
   }
 
+  /** The gateway narrows even a MODIFY grant to this single read on the selected tenant. */
+  public static boolean quotaRead(TrustedTenantContext c) {
+    return tenant(c)
+        && c.hasActorUserId()
+        && "api-gateway".equals(c.getIssuerService())
+        && "tenant-service".equals(c.getAudienceService())
+        && "getTenantQuotas".equals(c.getAction())
+        && c.getScopesList().equals(List.of("read"));
+  }
+
+  /** Inventory is internal to the owner of the aggregate. Never a gateway read of project IDs. */
+  public static boolean quotaInventory(TrustedTenantContext c) {
+    return tenant(c)
+        && c.hasActorUserId()
+        && "tenant-service".equals(c.getIssuerService())
+        && "project-service".equals(c.getAudienceService())
+        && "projectQuotaInventory".equals(c.getAction())
+        && c.getScopesList().equals(List.of("read"));
+  }
+
   public static TrustedTenantContext select(TrustedTenantContext c, String target) {
     if (!integration(c) || c.hasTenantId() || !UUID.fromString(target).toString().equals(target))
       throw new IllegalArgumentException();
