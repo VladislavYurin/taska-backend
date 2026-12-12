@@ -268,6 +268,8 @@ class HarnessTest(unittest.TestCase):
                     'WorkflowBindingMigrationIT', 'IssueTypeCreationIT', 'WorkflowBindingChangeIT',
                     'WorkflowCreatedTypeBindingIT', 'WorkflowScopeCheckIT',
                     'WorkflowCreationIT', 'WorkflowEditIT', 'WorkflowServiceIT'}
+        expected.update({'AdminGrantStoreIT', 'AdminOAuthAuthorityIT', 'EmailSignupIT',
+                         'ProfileNamesAndInvitationsIT', 'ProfileRetentionWorkerIT'})
         actual = {s for c in self.manifest['checks'] if c['id'].endswith('.it') for s in c['reports']['selectors']}
         self.assertEqual(expected, actual)
         self.assertEqual(len(self.manifest['modules']), 16)
