@@ -64,7 +64,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = "jwt.invite-token-ttl=PT2H")
+// Exercise sub-microsecond precision even when the host clock only provides microseconds.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = "jwt.invite-token-ttl=PT2H0.000000007S")
 class InvitationDirectoryIntegrationTest extends AbstractIT {
     @MockitoBean
     private OutboxEventScheduler outboxScheduler;
@@ -140,12 +141,18 @@ class InvitationDirectoryIntegrationTest extends AbstractIT {
         assertThat(results).hasSize(2);
         assertThat(results.stream().filter(InviteUserResponse::getCreated).count()).isEqualTo(1);
         assertThat(results.stream().map(InviteUserResponse::getUserId).distinct()).hasSize(1);
-        String id = results.getFirst().getUserId();
+        var firstResponse = results.getFirst();
+        assertThat(results).extracting(InviteUserResponse::getExpiresAt).containsOnly(firstResponse.getExpiresAt());
+        assertThat(results).filteredOn(InviteUserResponse::getDeliveryQueued).hasSize(1);
+        String id = firstResponse.getUserId();
         assertThat(scalar("SELECT count(*) FROM taska.invite_tokens WHERE user_id=:id", id)).isEqualTo(1);
         assertThat(scalar("SELECT count(*) FROM taska.outbox_events WHERE aggregate_id=:id", id)).isEqualTo(1);
         var repeat = invite(email, "Do not overwrite", false);
         assertThat(repeat.getUserId()).isEqualTo(id);
         assertThat(repeat.getDeliveryQueued()).isFalse();
+        assertThat(repeat.getExpiresAt()).isEqualTo(firstResponse.getExpiresAt());
+        assertStoredExpiry(repeat);
+        assertThat(scalar("SELECT count(*) FROM taska.outbox_events WHERE aggregate_id=:id", id)).isEqualTo(1);
         assertThat(users.findById(UUID.fromString(id)).block(TIMEOUT).getDisplayName()).isNotEqualTo("Do not overwrite");
     }
 
@@ -155,11 +162,18 @@ class InvitationDirectoryIntegrationTest extends AbstractIT {
         var initial = invite(email, "Person", false);
         String oldToken = rawToken(initial.getUserId());
         assertCode(() -> invite(email, "", true), Status.Code.RESOURCE_EXHAUSTED);
+        var ordinary = user("ordinary-" + UUID.randomUUID() + "@example.test", "Member", UserStatus.ACTIVE, GlobalRole.USER);
+        assertCode(() -> invitations.inviteUser(Mono.just(request(email, "", true, ordinary.getId()))).block(TIMEOUT),
+                Status.Code.PERMISSION_DENIED);
+        assertStoredExpiry(initial);
+        assertThat(scalar("SELECT count(*) FROM taska.invite_tokens WHERE user_id=:id", initial.getUserId())).isEqualTo(1);
+        assertThat(scalar("SELECT count(*) FROM taska.outbox_events WHERE aggregate_id=:id", initial.getUserId())).isEqualTo(1);
         ageToken(initial.getUserId(), false);
         var resent = invite(email, "", true);
         assertThat(resent.getCreated()).isFalse();
         assertThat(resent.getDeliveryQueued()).isTrue();
         assertThat(resent.getUserId()).isEqualTo(initial.getUserId());
+        assertStoredExpiry(resent);
         String fresh = rawToken(resent.getUserId());
         assertThat(fresh).isNotEqualTo(oldToken);
         assertCode(() -> activate(oldToken, PASSWORD), Status.Code.UNAUTHENTICATED);
@@ -547,6 +561,16 @@ class InvitationDirectoryIntegrationTest extends AbstractIT {
 
     private long scalar(String sql, String id) {
         return database.sql(sql).bind("id", UUID.fromString(id)).map(row -> row.get(0, Long.class)).one().block(TIMEOUT);
+    }
+
+    private void assertStoredExpiry(InviteUserResponse response) {
+        UUID userId = UUID.fromString(response.getUserId());
+        Instant stored = database.sql("SELECT expires_at FROM taska.invite_tokens WHERE user_id=:id AND used_at IS NULL")
+                .bind("id", userId).map(row -> row.get(0, Instant.class)).one().block(TIMEOUT);
+        String published = database.sql("SELECT payload->>'expiresAt' FROM taska.outbox_events WHERE aggregate_id=:id "
+                        + "AND event_type='UserInvited' ORDER BY created_at DESC, id DESC LIMIT 1")
+                .bind("id", userId).map(row -> row.get(0, String.class)).one().block(TIMEOUT);
+        assertThat(response.getExpiresAt()).isEqualTo(stored.toString()).isEqualTo(published);
     }
 
     private String rawToken(String userId) {
