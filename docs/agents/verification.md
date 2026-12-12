@@ -76,7 +76,7 @@ storage-lib `S3StorageClientIT` по-прежнему запускается я�
 |---|---|---|
 | REST endpoint, DTO, mapping, ACL | `api-gateway` и сервис-владелец | OpenAPI parity, успех/валидация/отказ, неизменность после отказа, применимые E2E |
 | Proto или `common-lib` | производитель и все найденные потребители | сериализация/совместимость, семантика enum и отсутствующих значений; широкая CI-матрица |
-| Проекты и типы | `project-service` | `IssueTypeDeletionIT`, `IssueTypeCreationIT`; связанные workflow/issue проверки |
+| Проекты и типы | `project-service` | `IssueTypeDeletionIT`, `IssueTypeCreationIT`, `UpdateProjectIT`, `UpdateProjectGrpcServerIT` и связанные проверки workflow/issue |
 | Project tenant storage | `project-service` | обязательный `TenantProjectStorageIntegrationTest`: app LOGIN/RLS/FK, A/B, archive/rollback, query plans и чистый профиль |
 | Workflow и привязки типов | `workflow-service`, `project-service`, `issue-service`, gateway при изменении REST | reservation/binding IT из списка ниже; версии, повторы, перенос/восстановление |
 | Workflow tenant storage/templates | `workflow-service`, common RLS templates | обязательный `TenantWorkflowStorageIntegrationTest` и `TenantWorkflowApiIntegrationTest`: app LOGIN/RLS/FK, current RPC/ACL, parallel provision/instantiate, immutable snapshots, rollback и profile health; `TenantRlsTemplatesIntegrationTest` проверяет v1/v2 |
@@ -103,7 +103,7 @@ storage-lib `S3StorageClientIT` по-прежнему запускается я�
 | `mcp-server` | `McpClientSecurityIT` |
 | `admin-service` | `OutboxRetryServiceIT,OutboxRetryRepositoryIT` |
 | `issue-service` | `ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT` |
-| `project-service` | `IssueTypeDeletionIT,IssueTypeCreationIT` |
+| `project-service` | `IssueTypeDeletionIT,IssueTypeCreationIT,UpdateProjectIT,UpdateProjectGrpcServerIT` |
 | `workflow-service` | `IssueTypeWorkflowReservationIT,WorkflowBindingChangeIT,WorkflowCreatedTypeBindingIT,WorkflowScopeCheckIT,WorkflowCreationIT,WorkflowEditIT,WorkflowServiceIT` |
 | `auth-service` | `InvitedUnblockIT,PersonalAccessTokenIT` |
 

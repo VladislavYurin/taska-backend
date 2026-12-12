@@ -962,7 +962,7 @@
         "project-service",
         "-am",
         "test",
-        "-Dtest=IssueTypeDeletionIT,IssueTypeCreationIT",
+        "-Dtest=IssueTypeDeletionIT,IssueTypeCreationIT,UpdateProjectIT,UpdateProjectGrpcServerIT",
         "-Dsurefire.failIfNoSpecifiedTests=false"
       ],
       "workdir": ".",
@@ -976,7 +976,9 @@
         "directory": "project-service/target/surefire-reports",
         "selectors": [
           "IssueTypeDeletionIT",
-          "IssueTypeCreationIT"
+          "IssueTypeCreationIT",
+          "UpdateProjectIT",
+          "UpdateProjectGrpcServerIT"
         ]
       },
       "requires": [

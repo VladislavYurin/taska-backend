@@ -107,3 +107,18 @@ python3 scripts/harness/project_acl_e2e.py
 ```
 
 The dedicated E2E packages seven real applications, creates owned native PostgreSQL/RLS databases and mTLS/JWS material, and destroys its own resources through the signed harness state. It checks REST and direct RPC tenant isolation, batch/stats, current grants, implicit tenant administration, real MFA/audit, current-role create replay, one-slot admission, full graph initialization, confirmed compensation and unknown-outcome recovery after initiating-credential revocation/flag-off. It does not prove shared-stage rollout, full workflow/issue CRUD, Kafka delivery or real payments. Run the ordinary legacy trusted-RPC regression separately when changing shared transport.
+
+## Запись в classic без компании (TAS-584)
+
+События создания проекта, изменения полей и состава участников требуют проверенной компании.
+В classic запрос создания без неё получает HTTP 400, `FAILED_PRECONDITION` и
+`details.code=TENANT_REQUIRED` до проверки занятости ключа. Изменение полей и операции
+с участниками сохраняют прежние проверки прав и данных. Отказ происходит перед записью.
+При добавлении участника проверка компании следует за проверками роли и дубликата до запроса профиля в Auth.
+Чтение и PATCH без фактических изменений работают с прежними правами. Архивация обрабатывается отдельно.
+
+Из корня чистой рабочей копии запустите `python3 -B scripts/harness/comment_classic_e2e.py`.
+На собственном стеке сценарий проверяет отказы для нового и занятого ключа, повтор, изменение проекта,
+три команды участников и комментарии TAS-551. Сверяются строки проекта, настроек, типов, участников
+и outbox. Для штатного режима отдельно выполните `python3 -B scripts/harness/project_acl_e2e.py`
+и `python3 -B scripts/harness/project_outbox_e2e.py`. Проверьте PASS у сценариев и очистки.
