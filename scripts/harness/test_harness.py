@@ -297,6 +297,8 @@ class HarnessTest(unittest.TestCase):
         expected.update({'AdminReadOnlyServiceIT', 'AuditLogRepositoryIT', 'MetadataSchemaRepositoryIT',
                          'ProblematicOutboxEventIT', 'ReadonlyDatasourceHealthIT', 'RetentionAuditIT',
                          'UuidFilterIT', 'S3StorageClientIT', 'NotificationHandlerIT', 'RetentionControlIT'})
+        expected.update({'AdminGrantStoreIT', 'AdminOAuthAuthorityIT', 'EmailSignupIT',
+                         'ProfileNamesAndInvitationsIT', 'ProfileRetentionWorkerIT'})
         actual = {s for c in self.manifest['checks'] if c['id'].endswith('.it') for s in c['reports']['selectors']}
         self.assertEqual(expected, actual)
         self.assertEqual(len(self.manifest['modules']), 16)

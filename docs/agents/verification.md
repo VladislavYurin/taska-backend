@@ -108,7 +108,12 @@ storage-lib `S3StorageClientIT` по-прежнему запускается я�
 | `issue-service` | `ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT` |
 | `project-service` | `IssueTypeDeletionIT,IssueTypeCreationIT,UpdateProjectIT,UpdateProjectGrpcServerIT` |
 | `workflow-service` | `IssueTypeWorkflowReservationIT,WorkflowBindingChangeIT,WorkflowCreatedTypeBindingIT,WorkflowScopeCheckIT,WorkflowCreationIT,WorkflowEditIT,WorkflowServiceIT` |
-| `auth-service` | `InvitedUnblockIT,PersonalAccessTokenIT` |
+| `auth-service` | `InvitedUnblockIT,PersonalAccessTokenIT,AdminGrantStoreIT,AdminOAuthAuthorityIT,EmailSignupIT,ProfileNamesAndInvitationsIT,ProfileRetentionWorkerIT` |
+
+Для `auth-service.it` обязательны свежие результаты всех семи классов. Проверка
+профиля использует PostgreSQL и тестовые ответы сервисов членства. В `requiredCases`
+закреплены два сценария. Первый сверяет имя после записи. Второй проверяет отказ
+без контекста, при отзыве членства и при ответе для чужой компании.
 
 Для вложенных тестов JUnit сверять также элементы testcase в свежем XML.
 У NotificationHandlerIT счётчик внешнего класса может быть нулевым. Harness учитывает

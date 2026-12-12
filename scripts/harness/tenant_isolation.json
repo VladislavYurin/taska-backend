@@ -273,6 +273,7 @@
   "directory": {
     "suites": [
       "UserDirectoryServiceTest",
+      "ProfileNamesAndInvitationsIT",
       "GatewayCredentialResolverIntegrationTest"
     ],
     "operations": [

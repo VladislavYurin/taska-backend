@@ -1172,7 +1172,7 @@
         "auth-service",
         "-am",
         "test",
-        "-Dtest=InvitedUnblockIT,PersonalAccessTokenIT",
+        "-Dtest=InvitedUnblockIT,PersonalAccessTokenIT,AdminGrantStoreIT,AdminOAuthAuthorityIT,EmailSignupIT,ProfileNamesAndInvitationsIT,ProfileRetentionWorkerIT",
         "-Dsurefire.failIfNoSpecifiedTests=false"
       ],
       "workdir": ".",
@@ -1186,8 +1186,19 @@
         "directory": "auth-service/target/surefire-reports",
         "selectors": [
           "InvitedUnblockIT",
-          "PersonalAccessTokenIT"
-        ]
+          "PersonalAccessTokenIT",
+          "AdminGrantStoreIT",
+          "AdminOAuthAuthorityIT",
+          "EmailSignupIT",
+          "ProfileNamesAndInvitationsIT",
+          "ProfileRetentionWorkerIT"
+        ],
+        "requiredCases": {
+          "ProfileNamesAndInvitationsIT": [
+            "profileUpdateChangesOnlyNameAndIsImmediatelyVisibleInBatchAndDirectory",
+            "directoryReadsRejectMissingContextRevokedReaderAndForeignBatchWithoutEffects"
+          ]
+        }
       },
       "requires": [
         "auth-service.verify"
