@@ -15,3 +15,19 @@ UserInitializer сериализует создание первой приви�
 `cutover_data.selected_data(state, selectors, namespace)` получает подтверждённый inventory. В selectors передаются только UUID старых users и tenants. Для зависимостей требуется явное совпадение user либо tenant. Для каждой строки обязательны kind, id, числовая версия и свидетельство test=true. Вывод содержит только ID, вид, версию и SHA-256, без credentials. В состав очистки входят старые USER, пароли, сессии, токены, членство, квоты и тестовые данные проекта. Неизвестная зависимость, другая компания, невыбранный пользователь или пересечение с A/B блокируют план. GLOBAL_ADMIN, SERVICE, CONFIG, CATALOG, SECRET, FINANCIAL и AUDIT сохраняются. Результаты и любые реальные идентификаторы держать в защищённом каталоге вне репозитория.
 
 Очистка общей среды не выполняется этой проверкой. Она требует отдельной процедуры по [R01](../../docs/b2b/operations-design.md).
+
+## Связанные ресурсы (TAS-370)
+
+`cutover_resources.plan(state, selectors, namespace)` выполняет dry-run в памяти над закрытым inventory. Проверяются точные старые id и текущие версии строк из TAS-369. У каждого ресурса есть UUID id, kind, tenant, test=true, числовые version и generation. outbox, job и invitation адресуются по id и ревизии. Для kafka и dlt фиксируются topic, partition, offset и eventId. Запись соседней компании или повторное владение одной позицией блокируют выборку.
+
+У объекта проверяются разрешённый bucket, полный key, objectVersion и SHA-256. Новый ключ формируется как `tenant/{tenant}/project/{project}/issue/{issue}/{upload}/staging` или `.../final`. Для прежнего ключа необходимы legacy=true и отдельный согласованный SHA-256 массива bucket/key/version в legacyObjectRefs. Prefix cleanup отсутствует. `S3Versions` требует AWS CLI, внешний профиль строго ограниченной роли и expected-bucket-owner. Перед удалением HEAD проверяет versionId и SHA-256, после проверяется отсутствие только этой версии. В локальных тестах вызовов S3 нет.
+
+Последовательность применения контролирует TAS-371.
+
+1. Закрыть admission и подтвердить остановку publishers, workers и consumers именно выбранного окружения. Получить актуальный inventory, сверить согласованный хеш и backup до записи.
+2. В `apply_step(..., phase="fence")` сохранить запрет старых tenant и event IDs, а также новое поколение для A/B. Этот шаг предшествует отмене сообщений и удалению объектов.
+3. В asynchronous отозвать приглашения, отменить outbox и jobs, пометить конкретные позиции Kafka и DLT как QUARANTINED в операторском реестре. Темы, offsets соседних компаний и DLT целиком не очищаются.
+4. В objects применить remove_version только к выбранным версиям. После каждого шага сохранить новое состояние и квитанцию атомарно с проверкой поколения исполнителя. При неопределённом исходе внешнего вызова повторить HEAD для конкретной версии.
+5. Сначала проверить на A/B `accepts(state, event, transport_generation)`. Поколение берётся из конфигурации потребителя и сохранённой позиции, не из непроверенного payload. Нужны tenantId, eventId, schemaVersion от 2. Сохранить пару tenantId/eventId в inbox атомарно с эффектом события. Не включать потребитель, не применяющий барьер. Эта библиотека сама не меняет конфигурацию работающих consumers.
+
+Проверка — `python3 -B -m unittest discover -s scripts/harness -p 'test_cutover*.py'`.
