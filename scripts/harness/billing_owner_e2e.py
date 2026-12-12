@@ -1,5 +1,7 @@
 """TAS-574. Подписанные команды владельца в изолированном стеке без связи с PSP."""
+import base64
 import hashlib
+import secrets
 from pathlib import Path
 import tempfile
 import uuid
@@ -10,6 +12,11 @@ from billing_profile_e2e import BillingProfileLocal
 
 
 class BillingOwnerLocal(BillingProfileLocal):
+    def configure_service(self, name, env, props):
+        super().configure_service(name, env, props)
+        if name == 'billing-service':
+            env['BILLING_CATALOG_CURSOR_KEY'] = base64.b64encode(secrets.token_bytes(32)).decode()
+
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
         for verb in ('ListSubscriptionPeriods', 'ChangeSubscriptionPlan', 'CancelSubscriptionRenewal',
