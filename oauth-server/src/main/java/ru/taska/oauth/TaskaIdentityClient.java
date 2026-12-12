@@ -135,7 +135,7 @@ public class TaskaIdentityClient {
       java.util.function.Supplier<TenantOAuthGrantBinding> call, String grantId) {
     try {
       var binding = call.get();
-      if (!grantId.equals(binding.getGrantId()) || binding.getTenantId().isBlank())
+      if (!grantId.equals(binding.getGrantId()) || binding.getAdministrative() != binding.getTenantId().isEmpty())
         throw new TenantGrantRejectedException();
       return binding;
     } catch (StatusRuntimeException failure) {

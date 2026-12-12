@@ -536,6 +536,456 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "billing-profiles-0016",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0016-billing-profiles.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','billing_profiles',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','billing_profile_receipts',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-settlement-cases-0017",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0017-settlement-cases.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','settlement_cases',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','refunds',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','settlement_case_commands',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.audit_service','billing',true),set_config('taska.audit_schema','taska',true),set_config('taska.audit_table','settlement_cases',true),set_config('taska.audit_column','tenant_id',true),set_config('taska.audit_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/audit.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.audit_service','billing',true),set_config('taska.audit_schema','taska',true),set_config('taska.audit_table','refunds',true),set_config('taska.audit_column','tenant_id',true),set_config('taska.audit_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/audit.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.audit_service','billing',true),set_config('taska.audit_schema','taska',true),set_config('taska.audit_table','settlement_case_commands',true),set_config('taska.audit_column','tenant_id',true),set_config('taska.audit_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/audit.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-wire-receipts-0018",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0018-wire-receipts.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "subscription-refunds-0019",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0019-subscription-refunds.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','invoice_refund_requests',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','refund_commands',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-unmatched-wire-0020",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0020-unmatched-wire.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','wire_replacements',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','wire_return_decisions',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.audit_service','billing',true),set_config('taska.audit_schema','taska',true),set_config('taska.audit_table','wire_replacements',true),set_config('taska.audit_column','tenant_id',true),set_config('taska.audit_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/audit.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.audit_service','billing',true),set_config('taska.audit_schema','taska',true),set_config('taska.audit_table','wire_return_decisions',true),set_config('taska.audit_column','tenant_id',true),set_config('taska.audit_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/audit.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-excess-returns-0021",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0021-excess-return.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-payment-disputes-0022",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0022-payment-disputes.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','disputes',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','dispute_observations',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','dispute_commands',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-wire-renewals-0023",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0023-wire-renewals.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','wire_renewal_notices',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','wire_renewal_receipts',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.audit_service','billing',true),set_config('taska.audit_schema','taska',true),set_config('taska.audit_table','wire_renewal_notices',true),set_config('taska.audit_column','tenant_id',true),set_config('taska.audit_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/audit.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.audit_service','billing',true),set_config('taska.audit_schema','taska',true),set_config('taska.audit_table','wire_renewal_receipts',true),set_config('taska.audit_column','tenant_id',true),set_config('taska.audit_app_access','append_only',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/audit.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "invoice-documents-0024",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0024-invoice-documents.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','invoice_documents',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "REVOKE INSERT,DELETE,UPDATE ON taska.invoice_documents FROM taska_billing_app;\nGRANT INSERT(tenant_id,invoice_id),UPDATE(content) ON taska.invoice_documents TO taska_billing_app;\nREVOKE ALL ON taska.invoice_documents FROM taska_billing_admin;\nCREATE POLICY archive_document_by_id ON taska.invoice_documents FOR SELECT TO taska_billing_migrator USING (\n tenant_id=NULLIF(current_setting('app.archive_tenant_id',true),'')::uuid AND\n invoice_id=NULLIF(current_setting('app.archive_invoice_id',true),'')::uuid);"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-tenant-work-0090",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.work_service','billing',true),set_config('taska.work_native','true',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/0090-tenant-work.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-work-monitoring-0091",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.work_service','billing',true),set_config('taska.work_native','true',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/0091-work-monitoring.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-retention-0093",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0093-billing-retention.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "billing-refund-debit-binding-0094",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0094-refund-debit-binding.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

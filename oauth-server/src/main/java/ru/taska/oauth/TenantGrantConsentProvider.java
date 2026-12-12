@@ -71,11 +71,13 @@ final class TenantGrantConsentProvider implements AuthenticationProvider {
       var preview =
           identity.inspectTenantGrant(
               grant, pending.getPrincipalName(), client.getClientId(), posted.getState());
-      if (!preview.getScopesList().containsAll(requested))
+      if (!preview.getScopesList().containsAll(requested)
+          || (requested.contains("accounts:manage") && (!preview.getAdministrative() || !requested.contains("write"))))
         throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_SCOPE);
       binding =
           identity.claimTenantGrant(
               grant, pending.getPrincipalName(), client.getClientId(), posted.getState());
+      if (!preview.equals(binding)) throw denied();
     } catch (TaskaIdentityClient.TenantGrantRejectedException rejected) {
       throw denied();
     } catch (AuthenticationServiceException outage) {
@@ -83,10 +85,18 @@ final class TenantGrantConsentProvider implements AuthenticationProvider {
     }
     if (!binding.getScopesList().containsAll(requested))
       throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_SCOPE);
+    var approved=OAuth2Authorization.from(pending);
+    if(binding.getAdministrative()){
+      String expiry=pending.getAttribute(OAuthGrantStore.FAMILY_EXPIRES);
+      var maximum=java.time.Instant.now().plus(java.time.Duration.ofDays(7)).getEpochSecond();
+      approved.attribute(OAuthGrantStore.FAMILY_EXPIRES,
+          Long.toString(expiry==null?maximum:Math.min(maximum,Long.parseLong(expiry))));
+    }
     grants.save(
-        OAuth2Authorization.from(pending)
+        approved
             .attribute(TenantOAuthGrants.GRANT, binding.getGrantId())
-            .attribute(TenantOAuthGrants.TENANT, binding.getTenantId())
+            .attribute(binding.getAdministrative() ? TenantOAuthGrants.ADMIN : TenantOAuthGrants.TENANT,
+                binding.getAdministrative() ? "true" : binding.getTenantId())
             .attribute(TenantOAuthGrants.VERSION, binding.getGrantGeneration())
             .attribute(
                 TenantOAuthGrants.SCOPES, String.join(" ", List.copyOf(binding.getScopesList())))

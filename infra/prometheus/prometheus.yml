@@ -36,6 +36,15 @@ scrape_configs:
       - source_labels: [ job ]
         target_label: application
 
+  # Tenant registry, internal management endpoint
+  - job_name: 'tenant-service'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['tenant-service:8089']
+    relabel_configs:
+      - source_labels: [job]
+        target_label: application
+
   # Project Service
   - job_name: 'project-service'
     metrics_path: '/actuator/prometheus'

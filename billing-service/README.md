@@ -52,6 +52,10 @@ python3 scripts/harness.py check --module billing-service
 
 [Commercial readiness](COMMERCIAL-READINESS.md) supplies the private versioned seller/market/Stripe/FX policy, exact EUR→USD invoice terms and a guard before provider invocation. Default live readiness is false; operator configuration, credential attestation and real FX/provider adapters remain required. Tenant-service owns policy history; billing-service owns immutable FX quotes.
 
+[Подтверждение банковских поступлений TAS-357](WIRE-RECEIPTS.md) охватывает проверку выписки, недоплаты и агрегированное покрытие.
+
+[Очередь финансового разбора TAS-518](SETTLEMENT-CASES.md) описывает внутренние команды, ограничения и календарь банковского возврата.
+
 [Verified payment settlement TAS-352](SETTLEMENT.md): atomic invoice/ledger/coverage and protected Root activation contracts.
 
 [PaymentProvider и управляемый fake — TAS-320](PAYMENT-PROVIDER.md).
@@ -59,3 +63,7 @@ python3 scripts/harness.py check --module billing-service
 [Authenticated durable provider inbox and activation boundaries (TAS-351)](PROVIDER-INBOX.md).
 
 Явное согласие владельца и автоматическое продление: [TAS-355](AUTOPAY.md). Dispatcher и scheduler закрыты до явной настройки актуальных authority ports и одобренного recurring-провайдера.
+
+[Споры об оплате картой и подтверждение исхода — TAS-490](PAYMENT-DISPUTES.md).
+
+[Полный возврат подписки и календарь банковских переводов — TAS-358](REFUNDS.md).

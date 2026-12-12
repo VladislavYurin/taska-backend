@@ -47,6 +47,7 @@ public final class InvoiceStore {
 
   private final TenantTransactionExecutor transactions;
   private final FinancialAccess access;
+  final InvoiceDocuments documents;
   private final ObligationAuthority obligations;
   private final CommercialPolicy commercial;
   private final BillingCatalog catalog;
@@ -84,7 +85,21 @@ public final class InvoiceStore {
       Clock clock,
       PeriodCursor cursors,
       InvoiceDependencies.RenewalAuthority renewalAuthority) {
+    this(transactions, readers, obligations, commercial, catalog, clock, cursors, renewalAuthority, new InvoicePdf(""));
+  }
+
+  InvoiceStore(
+      TenantTransactionExecutor transactions,
+      FinancialReadAuthority readers,
+      ObligationAuthority obligations,
+      CommercialPolicy commercial,
+      BillingCatalog catalog,
+      Clock clock,
+      PeriodCursor cursors,
+      InvoiceDependencies.RenewalAuthority renewalAuthority,
+      InvoiceDocuments.Renderer renderer) {
     this.renewalAuthority = renewalAuthority;
+    this.documents = new InvoiceDocuments(transactions, new FinancialAccess(readers), renderer);
     this.transactions = transactions;
     this.access = new FinancialAccess(readers);
     this.obligations = obligations;
@@ -94,7 +109,7 @@ public final class InvoiceStore {
     this.cursors = cursors;
   }
 
-  private static UUID uuid(String value) {
+  static UUID uuid(String value) {
     try {
       UUID id = UUID.fromString(value);
       if (!id.toString().equals(value)) throw invalid();
@@ -116,7 +131,7 @@ public final class InvoiceStore {
     return Base64.getEncoder().encodeToString(value.toByteArray());
   }
 
-  private static Invoice parsed(String value) {
+  static Invoice parsed(String value) {
     try {
       return Invoice.parseFrom(Base64.getDecoder().decode(value));
     } catch (com.google.protobuf.InvalidProtocolBufferException | IllegalArgumentException e) {
@@ -137,6 +152,32 @@ public final class InvoiceStore {
     if (value instanceof com.google.protobuf.Descriptors.EnumValueDescriptor e) return e.getName();
     if (value instanceof Long n) return n.toString();
     return value;
+  }
+
+  // Snapshot only the immutable commercial fields. Never serialize the configuration or its
+  // secrets.
+  private Map<String, Object> commercialTerms(CommercialQuote quote) {
+    var t = quote.terms();
+    if (t == null) return Map.of();
+    var fields = new TreeMap<String, Object>();
+    fields.put("configurationVersion", t.configurationVersion());
+    fields.put("environment", t.environment().name());
+    fields.put("seller", document(t.seller()));
+    fields.put("selection", t.selection());
+    fields.put("baseGrossMinor", Long.toString(t.baseGrossMinor()));
+    fields.put("grossMinor", Long.toString(t.grossMinor()));
+    fields.put("netMinor", Long.toString(t.netMinor()));
+    fields.put("taxMinor", Long.toString(t.taxMinor()));
+    fields.put("taxRuleVersion", t.taxRuleVersion());
+    fields.put("taxLabel", t.taxLabel());
+    fields.put("taxRate", t.taxRate());
+    fields.put("documentTemplateVersion", t.documentTemplateVersion());
+    fields.put("refundPolicyVersion", t.refundPolicyVersion());
+    if (t.fx() != null) {
+      fields.put("fxQuoteId", t.fx().id().toString());
+      fields.put("fxSourceVersion", t.fx().observation().sourceVersion());
+    }
+    return fields;
   }
 
   private String json(Object value) {
@@ -168,16 +209,20 @@ public final class InvoiceStore {
         || p.getPaymentMethodValue() > 2
         || (p.getPaymentMethod() == CreateInvoiceRequest.PaymentMethodValue.PAYMENT_METHOD_WIRE
             && p.getCurrency() != CreateInvoiceRequest.CurrencyValue.CURRENCY_EUR)
-        || p.getBuyer().getKindValue() < 1
-        || p.getBuyer().getKindValue() > 2
-        || !p.getUnknownFields().asMap().isEmpty()
-        || !p.getBuyer().getUnknownFields().asMap().isEmpty()
-        || !p.getBuyer().getAddress().getUnknownFields().asMap().isEmpty()) throw invalid();
-    text(p.getBuyer().getName(), 200);
-    text(p.getBuyer().getEmail(), 254);
-    if (!p.getBuyer().getEmail().matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")) throw invalid();
-    address(p.getBuyer().getAddress());
-    if (p.getBuyer().hasTaxId()) text(p.getBuyer().getTaxId(), 80);
+        || !p.getUnknownFields().asMap().isEmpty()) throw invalid();
+    if (p.hasBuyer()) validateBuyer(p.getBuyer());
+  }
+
+  static void validateBuyer(BuyerDetails buyer) {
+    if (buyer.getKindValue() < 1
+        || buyer.getKindValue() > 2
+        || !buyer.getUnknownFields().asMap().isEmpty()
+        || !buyer.getAddress().getUnknownFields().asMap().isEmpty()) throw invalid();
+    text(buyer.getName(), 200);
+    text(buyer.getEmail(), 254);
+    if (!buyer.getEmail().matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")) throw invalid();
+    address(buyer.getAddress());
+    if (buyer.hasTaxId()) text(buyer.getTaxId(), 80);
   }
 
   private static void validate(UUID tenant, CreateInvoiceRequest p, Obligation o) {
@@ -284,6 +329,119 @@ public final class InvoiceStore {
     }
   }
 
+  // Merchant RPC, credential attestation and FX happen outside the write transaction.
+  // Defer configuration errors to issuance: committed responses stay replayable without a seller.
+  Mono<CommercialPolicy> prepare(UUID tenant, CreateInvoiceRequest request) {
+    return transactions
+        .execute(db -> BillingProfiles.load(db, tenant))
+        .map(profile -> BillingProfiles.bind(profile, request))
+        .flatMap(commercial::prepare)
+        .onErrorResume(
+            ru.taska.exception.DomainException.class,
+            error -> Mono.just((db, plan, payload, now) -> Mono.error(error)));
+  }
+
+  record Replacement(CreateInvoiceRequest payload, CommercialPolicy policy) {}
+
+  // Resolve the provisioned seller outside the settlement transaction. Rebind the current
+  // buyer under the subscription lock before issuing. An unversioned legacy invoice is
+  // the fallback only when the company has never saved a billing profile.
+  Mono<Replacement> prepareReplacement(UUID tenant, UUID invoice) {
+    return transactions
+        .execute(
+            db ->
+                db.sql(
+                        """
+                        SELECT snapshot FROM taska.invoices WHERE tenant_id=:tenant AND id=:id AND purpose='INITIAL'
+                        """)
+                    .bind("tenant", tenant)
+                    .bind("id", invoice)
+                    .map((r, m) -> parsed(r.get("snapshot", String.class)))
+                    .one()
+                    .flatMap(
+                        old ->
+                            BillingProfiles.load(db, tenant)
+                                .map(
+                                    profile -> {
+                                      var p =
+                                          CreateInvoiceRequest.newBuilder()
+                                              .setPurpose(
+                                                  CreateInvoiceRequest.PurposeValue.PURPOSE_INITIAL)
+                                              .setPaymentMethod(
+                                                  CreateInvoiceRequest.PaymentMethodValue
+                                                      .PAYMENT_METHOD_WIRE)
+                                              .setCurrency(
+                                                  CreateInvoiceRequest.CurrencyValue.CURRENCY_EUR)
+                                              .setPlanVersionId(old.getPlanVersionId());
+                                      if (!profile.hasBuyer() && "0".equals(profile.getVersion()))
+                                        p.setBuyer(old.getBuyer());
+                                      return BillingProfiles.bind(profile, p.build());
+                                    })))
+        .flatMap(
+            payload -> commercial.prepare(payload).map(policy -> new Replacement(payload, policy)));
+  }
+
+  Mono<Invoice> replaceWire(
+      DatabaseClient db,
+      UUID tenant,
+      UUID previous,
+      Instant deadline,
+      Instant now,
+      Replacement prepared) {
+    var p = prepared.payload();
+    var obligation =
+        new Obligation(
+            tenant,
+            UUID.randomUUID(),
+            uuid(p.getPlanVersionId()),
+            Invoice.PurposeValue.PURPOSE_INITIAL,
+            "wire-replacement:" + previous,
+            null,
+            null,
+            deadline,
+            previous);
+    return BillingProfiles.load(db, tenant)
+        .map(profile -> BillingProfiles.bind(profile, p))
+        .flatMap(
+            current -> issue(db, tenant, current, Mono.just(obligation), now, prepared.policy()));
+  }
+
+  private record Command(
+      UUID tenant, UUID actor, String key, byte[] digest, CreateInvoiceRequest payload) {}
+
+  private Mono<Invoice> replay(DatabaseClient db, Command command) {
+    return db.sql(
+            """
+            SELECT request_hash,response FROM taska.invoice_command_receipts
+            WHERE tenant_id=:tenant AND actor_id=:actor AND key=:key
+            """)
+        .bind("tenant", command.tenant())
+        .bind("actor", command.actor())
+        .bind("key", command.key())
+        .map(
+            (row, metadata) -> {
+              if (!MessageDigest.isEqual(command.digest(), row.get("request_hash", byte[].class)))
+                throw fail(DomainStatus.ALREADY_EXISTS, "IDEMPOTENCY_CONFLICT");
+              return parsed(row.get("response", String.class));
+            })
+        .one();
+  }
+
+  private Mono<Invoice> saveReceipt(DatabaseClient db, Command command, Invoice invoice) {
+    return db.sql(
+            """
+            INSERT INTO taska.invoice_command_receipts(tenant_id,actor_id,key,request_hash,response)
+            VALUES(:tenant,:actor,:key,:hash,:response)
+            """)
+        .bind("tenant", command.tenant())
+        .bind("actor", command.actor())
+        .bind("key", command.key())
+        .bind("hash", command.digest())
+        .bind("response", encoded(invoice))
+        .then()
+        .thenReturn(invoice);
+  }
+
   public Mono<Invoice> create(CreateInvoiceRpcRequest request) {
     UUID tenant = uuid(request.getTenantId());
     return access
@@ -294,63 +452,61 @@ public final class InvoiceStore {
               validate(p);
               String key = request.getMutation().getIdempotencyKey();
               if (!key.matches("[A-Za-z0-9._:-]{1,128}")) throw invalid();
-              byte[] digest = hash(p.toByteArray());
-              return transactions.execute(
-                  db ->
-                      db.sql(
-                              "SELECT tenant_id FROM taska.subscriptions WHERE tenant_id=:tenant"
-                                  + " FOR UPDATE")
-                          .bind("tenant", tenant)
-                          .fetch()
-                          .one()
-                          .switchIfEmpty(
-                              Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")))
-                          .then(
-                              Mono.defer(
-                                  () -> {
-                                    var replay =
-                                        db.sql(
-                                                "SELECT request_hash,response FROM"
-                                                    + " taska.invoice_command_receipts WHERE"
-                                                    + " tenant_id=:tenant AND actor_id=:actor AND"
-                                                    + " key=:key")
-                                            .bind("tenant", tenant)
-                                            .bind("actor", uuid(v.actorId()))
-                                            .bind("key", key)
-                                            .map(
-                                                (r, m) ->
-                                                    Map.of(
-                                                        "request_hash",
-                                                        r.get("request_hash", byte[].class),
-                                                        "response",
-                                                        r.get("response", String.class)))
-                                            .one()
-                                            .map(
-                                                r -> {
-                                                  if (!MessageDigest.isEqual(
-                                                      digest, (byte[]) r.get("request_hash")))
-                                                    throw fail(
-                                                        DomainStatus.ALREADY_EXISTS,
-                                                        "IDEMPOTENCY_CONFLICT");
-                                                  return parsed((String) r.get("response"));
-                                                });
-                                    return replay.switchIfEmpty(
-                                        Mono.defer(() -> issue(db, tenant, p))
-                                            .flatMap(
-                                                invoice ->
-                                                    db.sql(
-                                                            "INSERT INTO"
-                                                                + " taska.invoice_command_receipts(tenant_id,actor_id,key,request_hash,response)"
-                                                                + " VALUES(:tenant,:actor,:key,:hash,:response)")
-                                                        .bind("tenant", tenant)
-                                                        .bind("actor", uuid(v.actorId()))
-                                                        .bind("key", key)
-                                                        .bind("hash", digest)
-                                                        .bind("response", encoded(invoice))
-                                                        .fetch()
-                                                        .rowsUpdated()
-                                                        .thenReturn(invoice)));
-                                  })));
+              var command = new Command(tenant, uuid(v.actorId()), key, hash(p.toByteArray()), p);
+              return transactions
+                  .execute(db -> replay(db, command))
+                  .switchIfEmpty(
+                      Mono.defer(
+                          () -> prepare(tenant, p).flatMap(policy -> create(command, policy))));
+            });
+  }
+
+  private Mono<Invoice> create(Command command, CommercialPolicy policy) {
+    return access
+        .authorize(command.tenant(), "createInvoice", true)
+        .flatMap(current -> transactions.execute(db -> issueOnce(db, command, policy)));
+  }
+
+  private Mono<Invoice> issueOnce(DatabaseClient db, Command command, CommercialPolicy policy) {
+    var tenant = command.tenant();
+    var fresh =
+        BillingProfiles.load(db, tenant)
+            .map(profile -> BillingProfiles.bind(profile, command.payload()))
+            .flatMap(bound -> issue(db, tenant, bound, policy))
+            .flatMap(invoice -> saveReceipt(db, command, invoice));
+    return BillingProfiles.lock(db, tenant).then(replay(db, command)).switchIfEmpty(fresh);
+  }
+
+  Mono<Invoice> issueWire(
+      DatabaseClient db,
+      WireRenewals.Candidate candidate,
+      CommercialPolicy policy,
+      Instant now,
+      java.time.Duration validity) {
+    var tenant = candidate.tenant();
+    return BillingProfiles.load(db, tenant)
+        .map(profile -> BillingProfiles.bind(profile, candidate.payload()))
+        .flatMap(
+            payload -> {
+              validate(payload);
+              var assigned =
+                  new RenewalCalendar()
+                      .forPeriod(db, tenant, candidate.period(), payload, now, true);
+              CommercialPolicy issuer =
+                  (client, plan, p, time) ->
+                      policy
+                          .quote(client, plan, p, time)
+                          .map(
+                              q ->
+                                  new CommercialQuote(
+                                      q.profileVersion(),
+                                      q.seller(),
+                                      q.lines(),
+                                      q.fxQuote(),
+                                      q.wireInstructions(),
+                                      validity,
+                                      q.terms()));
+              return issue(db, tenant, payload, assigned, now, issuer);
             });
   }
 
@@ -372,50 +528,43 @@ public final class InvoiceStore {
                   || !v.scopes().contains("write"))
                 return Mono.error(fail(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED"));
               validate(payload);
-              return transactions.execute(
-                  db ->
-                      db.sql(
-                              "SELECT tenant_id FROM taska.subscriptions WHERE tenant_id=:tenant"
-                                  + " FOR UPDATE")
-                          .bind("tenant", tenant)
-                          .fetch()
-                          .one()
-                          .switchIfEmpty(
-                              Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")))
-                          .flatMap(
-                              ignored ->
-                                  renewalAuthority
-                                      .allowed(db, v, sourcePeriod, payload)
-                                      .switchIfEmpty(
-                                          Mono.error(
-                                              fail(
-                                                  DomainStatus.UNAVAILABLE,
-                                                  "DEPENDENCY_UNAVAILABLE")))
-                                      .flatMap(
-                                          allowed ->
-                                              allowed
-                                                  ? Mono.just(true)
-                                                  : Mono.error(
-                                                      fail(
-                                                          DomainStatus.PERMISSION_DENIED,
-                                                          "SCOPE_DENIED"))))
-                          .flatMap(
-                              ignored -> {
-                                Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-                                return issue(
-                                    db,
-                                    tenant,
-                                    payload,
-                                    new RenewalCalendar()
-                                        .forPeriod(db, tenant, sourcePeriod, payload, now, true),
-                                    now);
-                              }));
+              return prepare(tenant, payload)
+                  .flatMap(
+                      policy ->
+                          transactions.execute(
+                              db -> scheduled(db, tenant, sourcePeriod, v, payload, policy)));
             });
   }
 
-  private Mono<Invoice> issue(DatabaseClient db, UUID tenant, CreateInvoiceRequest p) {
+  private Mono<Invoice> scheduled(
+      DatabaseClient db,
+      UUID tenant,
+      UUID sourcePeriod,
+      VerifiedTenantContext context,
+      CreateInvoiceRequest payload,
+      CommercialPolicy policy) {
+    return BillingProfiles.lock(db, tenant)
+        .then(Mono.defer(() -> renewalAuthority.allowed(db, context, sourcePeriod, payload)))
+        .switchIfEmpty(Mono.error(fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE")))
+        .flatMap(
+            allowed ->
+                allowed
+                    ? BillingProfiles.load(db, tenant)
+                    : Mono.error(fail(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED")))
+        .map(profile -> BillingProfiles.bind(profile, payload))
+        .flatMap(
+            bound -> {
+              Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+              var obligation =
+                  new RenewalCalendar().forPeriod(db, tenant, sourcePeriod, bound, now, true);
+              return issue(db, tenant, bound, obligation, now, policy);
+            });
+  }
+
+  private Mono<Invoice> issue(
+      DatabaseClient db, UUID tenant, CreateInvoiceRequest p, CommercialPolicy policy) {
     Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-    return issue(db, tenant, p, obligations.resolve(db, tenant, p, now), now);
+    return issue(db, tenant, p, obligations.resolve(db, tenant, p, now), now, policy);
   }
 
   private Mono<Invoice> issue(
@@ -423,7 +572,8 @@ public final class InvoiceStore {
       UUID tenant,
       CreateInvoiceRequest p,
       Mono<Obligation> assignment,
-      Instant now) {
+      Instant now,
+      CommercialPolicy policy) {
     return assignment
         .switchIfEmpty(Mono.error(fail(DomainStatus.FAILED_PRECONDITION, "INVALID_STATE")))
         .flatMap(
@@ -471,7 +621,7 @@ public final class InvoiceStore {
                                           fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")))
                                   .flatMap(
                                       row ->
-                                          commercial
+                                          policy
                                               .quote(db, catalog.map(row), p, now)
                                               .switchIfEmpty(
                                                   Mono.error(
@@ -547,6 +697,11 @@ public final class InvoiceStore {
             .setDueAt(due.toString())
             .setPaymentMethodValue(p.getPaymentMethodValue())
             .setVersion("1");
+    if (o.periodStartsAt() != null) {
+      b.setPeriodStartsAt(o.periodStartsAt().toString())
+          .setPeriodEndsAt(o.periodEndsAt().toString());
+    }
+    if (p.hasBillingProfileVersion()) b.setBillingProfileVersion(p.getBillingProfileVersion());
     if (q.fxQuote() != null) b.setFxQuote(q.fxQuote());
     if (q.wireInstructions() != null) b.setWireInstructions(q.wireInstructions());
     if (o.replacesInvoiceId() != null) b.setReplacesInvoiceId(o.replacesInvoiceId().toString());
@@ -577,6 +732,10 @@ public final class InvoiceStore {
                 "pricing",
                 json(
                     Map.of(
+                        "commercialTerms",
+                        commercialTerms(q),
+                        "billingProfileVersion",
+                        p.getBillingProfileVersion(),
                         "profileVersion",
                         q.profileVersion(),
                         "total",
@@ -628,6 +787,7 @@ public final class InvoiceStore {
                 .bind("id", id)
                 .fetch()
                 .rowsUpdated())
+        .then(Mono.defer(() -> documents.issue(db, invoice, json.writeValueAsString(commercialTerms(q)))))
         .then(
             db.sql(
                     "INSERT INTO"
@@ -670,7 +830,10 @@ public final class InvoiceStore {
             .max(BigDecimal.ZERO)
             .longValueExact();
     return original.toBuilder()
-        .setState(Invoice.StateValue.valueOf("STATE_" + row.get("state")))
+        .setState(
+            matched > 0 && "WIRE".equals(row.get("method")) && "OPEN".equals(row.get("state"))
+                ? Invoice.StateValue.STATE_PARTIALLY_PAID
+                : Invoice.StateValue.valueOf("STATE_" + row.get("state")))
         .setAllocated(original.getTotal().toBuilder().setAmountMinor(Long.toString(allocated)))
         .setMatchedUnallocated(
             original.getTotal().toBuilder().setAmountMinor(Long.toString(matched)))

@@ -170,6 +170,27 @@ public final class CommercialReadiness {
             });
   }
 
+  /** Configured choices only. Payment readiness is checked again on invoice and dispatch. */
+  public Mono<java.util.List<ru.taska.api.b2b.v1.BillingOption>> options(
+      ru.taska.api.b2b.v1.BuyerDetails buyer) {
+    return current()
+        .map(this::checked)
+        .map(
+            c ->
+                c.getMarketsList().stream()
+                    .filter(
+                        m ->
+                            m.getCountry().equals(buyer.getAddress().getCountry())
+                                && m.getBuyerTypeValue() == buyer.getKindValue())
+                    .map(
+                        m ->
+                            ru.taska.api.b2b.v1.BillingOption.newBuilder()
+                                .setCurrencyValue(m.getCurrencyValue())
+                                .setPaymentMethodValue(m.getMethodValue())
+                                .build())
+                    .toList());
+  }
+
   public Mono<Boolean> livePaymentEnabled(Selection selection) {
     return current()
         .flatMap(
@@ -190,42 +211,73 @@ public final class CommercialReadiness {
         .onErrorReturn(false);
   }
 
-  public Mono<InvoiceTerms> invoice(
-      DatabaseClient transaction, PlanVersion serverPlan, Selection selection) {
+  /** Capture all external inputs before taking a subscription lock. */
+  public Mono<Prepared> prepare(Selection selection) {
     return current()
         .flatMap(
             s -> {
               var c = checked(s);
-              var m = market(c, selection);
-              require(
-                  serverPlan.getKind() == PlanVersion.KindValue.KIND_PAID
-                      && serverPlan.getState() == PlanVersion.StateValue.STATE_PUBLISHED
-                      && serverPlan.getPrice().getCurrency() == Money.CurrencyValue.CURRENCY_EUR
-                      && serverPlan.getPrice().getExponent() == 2,
-                  "CATALOG_PRICE");
-              long base;
-              try {
-                require(
-                    serverPlan.getPrice().getAmountMinor().matches("[1-9][0-9]{0,18}"),
-                    "CATALOG_PRICE");
-                base = Long.parseLong(serverPlan.getPrice().getAmountMinor());
-              } catch (IllegalArgumentException e) {
-                throw unavailable("CATALOG_PRICE");
-              }
+              var market = market(c, selection);
               Mono<Void> ready =
                   selection.method() == CommercialMethod.COMMERCIAL_METHOD_PSP
                       ? credential(c).then()
                       : Mono.empty();
-              Mono<FxSnapshot> observation =
+              Mono<FxObservation> rate =
                   selection.currency() == CommercialCurrency.COMMERCIAL_CURRENCY_USD
-                      ? quote(transaction, s, c, selection, base)
+                      ? observation(c).onErrorMap(e -> offerEuro(c, selection, e))
                       : Mono.empty();
-              return ready.then(
-                  observation
-                      .map(q -> terms(s, c, m, selection, base, q))
-                      .switchIfEmpty(
-                          Mono.fromSupplier(() -> terms(s, c, m, selection, base, null))));
+              return ready
+                  .then(rate.singleOptional())
+                  .map(observed -> new Prepared(s, market, selection, observed.orElse(null)));
             });
+  }
+
+  public final class Prepared {
+    private final MerchantConfigurationSnapshot profile;
+    private final CommercialMarket market;
+    private final Selection selection;
+    private final FxObservation observed;
+
+    private Prepared(
+        MerchantConfigurationSnapshot profile,
+        CommercialMarket market,
+        Selection selection,
+        FxObservation observed) {
+      this.profile = profile;
+      this.market = market;
+      this.selection = selection;
+      this.observed = observed;
+    }
+
+    public ru.taska.api.b2b.v1.CommercialBank bank() {
+      return profile.getConfiguration().getBank();
+    }
+
+    public Mono<InvoiceTerms> invoice(DatabaseClient transaction, PlanVersion serverPlan) {
+      var c = checked(profile);
+      require(
+          serverPlan.getKind() == PlanVersion.KindValue.KIND_PAID
+              && serverPlan.getState() == PlanVersion.StateValue.STATE_PUBLISHED
+              && serverPlan.getPrice().getCurrency() == Money.CurrencyValue.CURRENCY_EUR
+              && serverPlan.getPrice().getExponent() == 2,
+          "CATALOG_PRICE");
+      long base;
+      try {
+        require(
+            serverPlan.getPrice().getAmountMinor().matches("[1-9][0-9]{0,18}"), "CATALOG_PRICE");
+        base = Long.parseLong(serverPlan.getPrice().getAmountMinor());
+      } catch (IllegalArgumentException e) {
+        throw unavailable("CATALOG_PRICE");
+      }
+      if (observed == null) return Mono.just(terms(profile, c, market, selection, base, null));
+      return quote(transaction, profile, c, selection, base, observed)
+          .map(q -> terms(profile, c, market, selection, base, q));
+    }
+  }
+
+  public Mono<InvoiceTerms> invoice(
+      DatabaseClient transaction, PlanVersion serverPlan, Selection selection) {
+    return prepare(selection).flatMap(prepared -> prepared.invoice(transaction, serverPlan));
   }
 
   private void validateQuote(MerchantConfiguration c, FxObservation q) {
@@ -275,8 +327,9 @@ public final class CommercialReadiness {
       MerchantConfigurationSnapshot profile,
       MerchantConfiguration c,
       Selection selection,
-      long base) {
-    return observation(c)
+      long base,
+      FxObservation observation) {
+    return Mono.just(observation)
         .flatMap(
             q -> {
               validateQuote(c, q);
@@ -301,26 +354,26 @@ public final class CommercialReadiness {
                   .rowsUpdated()
                   .thenReturn(new FxSnapshot(id, q));
             })
-        .onErrorMap(
-            e -> {
-              if (e instanceof DomainException d
-                  && (d.getMessage().equals("POLICY_NOT_CONFIGURED")
-                      || d.getMessage().equals("DEPENDENCY_UNAVAILABLE"))) {
-                boolean eur =
-                    c.getMarketsList().stream()
-                        .anyMatch(
-                            m ->
-                                m.getCountry().equals(selection.country())
-                                    && m.getBuyerType() == selection.buyerType()
-                                    && m.getMethod() == selection.method()
-                                    && m.getCurrency()
-                                        == CommercialCurrency.COMMERCIAL_CURRENCY_EUR);
-                var details = new java.util.HashMap<>(d.getDetails());
-                if (eur) details.put("offeredCurrency", "EUR");
-                return new DomainException(d.getStatus(), d.getMessage(), details);
-              }
-              return e;
-            });
+        .onErrorMap(e -> offerEuro(c, selection, e));
+  }
+
+  private static Throwable offerEuro(MerchantConfiguration c, Selection selection, Throwable e) {
+    if (e instanceof DomainException d
+        && (d.getMessage().equals("POLICY_NOT_CONFIGURED")
+            || d.getMessage().equals("DEPENDENCY_UNAVAILABLE"))) {
+      boolean eur =
+          c.getMarketsList().stream()
+              .anyMatch(
+                  m ->
+                      m.getCountry().equals(selection.country())
+                          && m.getBuyerType() == selection.buyerType()
+                          && m.getMethod() == selection.method()
+                          && m.getCurrency() == CommercialCurrency.COMMERCIAL_CURRENCY_EUR);
+      var details = new java.util.HashMap<>(d.getDetails());
+      if (eur) details.put("offeredCurrency", "EUR");
+      return new DomainException(d.getStatus(), d.getMessage(), details);
+    }
+    return e;
   }
 
   private static InvoiceTerms terms(

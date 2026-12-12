@@ -6,6 +6,10 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import ru.taska.config.props.OutboxRetryProperties;
 import ru.taska.domain.OutboxEventSnapshot;
+import ru.taska.domain.ScopedRetryResult;
+import ru.taska.security.tenant.AdminAuditAccess;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.VerifiedTenantContext;
 import ru.taska.domain.OutboxStatus;
 import ru.taska.domain.OutboxRetryEligibility;
 import ru.taska.dto.AuditEventDto;
@@ -72,6 +76,68 @@ public class OutboxRetryServiceImpl implements OutboxRetryService {
             String actorEmail,
             JsonNode actorRoles
     ) {
+        return Mono.deferContextual(context -> {
+            if (!context.hasKey(VerifiedTenantContext.class)) {
+                return classic(requestId, service, eventId, reason, actorUserId, actorDisplayName, actorEmail, actorRoles);
+            }
+            var verified = VerifiedTenantContext.require(context);
+            var claims = RpcContextBridge.details(verified).getContext();
+            if (!AdminAuditAccess.permits(claims, AdminAuditAccess.RETRY, true)
+                    || !AdminAuditAccess.retry(claims, service)
+                    || !claims.getActorUserId().equals(actorUserId.toString())
+                    || !verified.requestId().equals(requestId))
+                return Mono.error(new DomainException(DomainStatus.PERMISSION_DENIED, "Administrative scope denied",
+                        Map.of("code", "ADMIN_SCOPE_DENIED")));
+            var attempt = new Attempt(requestId, UUID.randomUUID(), service, eventId, actorUserId, actorDisplayName,
+                    actorEmail, Long.parseLong(claims.getActorGeneration()),
+                    claims.hasTenantId() ? UUID.fromString(claims.getTenantId()) : null,
+                    claims.hasGrantId() ? UUID.fromString(claims.getGrantId()) : null,
+                    claims.getCredentialKind().name().substring("CREDENTIAL_KIND_".length()));
+            // The owner database and admin_db commit independently. Keep an immutable intent before any write.
+            return audit(attempt, "REQUESTED", null)
+                    .then(Mono.defer(() -> outboxRetryRepository.retryScoped(service, eventId,
+                            attempt.tenant(), actorUserId, Instant.now().minus(properties.stuckThreshold())))
+                            .onErrorResume(error -> audit(attempt, "UNKNOWN", null).then(Mono.error(
+                                    new DomainException(DomainStatus.INTERNAL, "Retry outcome unavailable")))))
+                    .switchIfEmpty(Mono.defer(() -> audit(attempt, "NOT_FOUND", null).then(Mono.error(
+                            new DomainException(DomainStatus.NOT_FOUND, "Outbox event not found")))))
+                    .flatMap(result -> {
+                        if (!result.updated()) return audit(attempt, "REJECTED", result).then(Mono.error(
+                                new DomainException(DomainStatus.FAILED_PRECONDITION, "Outbox event not eligible")));
+                        return audit(attempt, "SUCCEEDED", result).thenReturn(new OutboxEventSnapshot(eventId,
+                                null, null, null, OutboxStatus.NEW, null, result.attempts(), null, null, null, null, null));
+                    });
+        });
+    }
+
+    private record Attempt(String requestId, UUID operation, String service, UUID event, UUID actor, String name,
+                           String email, long generation, UUID tenant, UUID grant, String channel) {}
+
+    private Mono<Void> audit(Attempt attempt, String result, ScopedRetryResult state) {
+        var next = objectMapper.createObjectNode()
+                .put("operationId", attempt.operation().toString()).put("result", result)
+                .put("scope", attempt.tenant() == null ? "PLATFORM" : "TENANT");
+        if (attempt.tenant() != null) next.put("tenantId", attempt.tenant().toString());
+        var entry = AuditEventDto.builder().requestId(attempt.requestId()).operationId(attempt.operation())
+                .tenantId(attempt.tenant()).grantId(attempt.grant()).channel(attempt.channel())
+                .actorAuthVersion(attempt.generation()).actorUserId(attempt.actor())
+                .actorDisplayName(attempt.name()).actorEmail(attempt.email())
+                .actorRoles(objectMapper.valueToTree(java.util.List.of("GLOBAL_ADMIN")))
+                .action("REQUESTED".equals(result) ? "RETRY_OUTBOX_REQUESTED" : AUDIT_ACTION)
+                .targetService(attempt.service()).targetTable(TARGET_TABLE).targetId(attempt.event().toString())
+                .reason(result);
+        if (state != null) {
+            var old = objectMapper.createObjectNode().put("status", state.previous().name())
+                    .put("attempts", state.attempts());
+            entry.oldValue(old);
+            next.put("status", state.updated() ? "NEW" : state.previous().name()).put("attempts", state.attempts());
+        }
+        return auditService.logAudit(entry.newValue(next).build());
+    }
+
+    private Mono<OutboxEventSnapshot> classic(String requestId, String service, UUID eventId, String reason,
+                                              UUID actorUserId, String actorDisplayName, String actorEmail,
+                                              JsonNode actorRoles) {
         return outboxRetryRepository.findById(service, eventId)
                 .switchIfEmpty(Mono.defer(() ->
                         Mono.error(new DomainException(

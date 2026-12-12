@@ -136,6 +136,14 @@ class InvitationAdmissionLocal(NotificationDeliveryLocal):
             {'projectId': foreign_project, 'role': 'ADMIN'}), self.headers()).json()
         e.require(any(item.get('field') == 'projectGrants.projectId'
                       for item in unavailable.get('violations', [])), 'Не указано поле чужого проекта')
+        e.require(unavailable['details']['projectIds'] == foreign_project,
+                  'Ответ должен называть только недоступные запрошенные проекты')
+        invalid = admin.expect('POST', path, 400, self.invitation('invalid'), self.headers()).json()
+        e.require(invalid['violations'][0]['field'] == 'email' and invalid['details']['violation'] == 'FORMAT',
+                  'Ошибка формата адреса не привязана к полю')
+        repeated = dict(draft, projectGrants=draft['projectGrants'] * 2)
+        duplicate = admin.expect('POST', path, 400, repeated, self.headers()).json()
+        e.require(duplicate['reasons'] == ['INVITATION_PROJECT_DUPLICATE'], 'Не выделен повтор проекта')
         e.require(self.counts() == before, 'Отказ оставил записи')
 
         key = self.headers()
@@ -145,6 +153,9 @@ class InvitationAdmissionLocal(NotificationDeliveryLocal):
             first, replay = list(pool.map(create, range(2)))
         e.require(first == replay and first['email'] == same_email and first['projectGrants'] == draft['projectGrants'],
                   'Повтор изменил результат или потерял выбранную роль проекта')
+        e.require((datetime.fromisoformat(first['resendAvailableAt'].replace('Z', '+00:00'))
+                   - datetime.fromisoformat(first['issuedAt'].replace('Z', '+00:00'))).total_seconds() == 60,
+                  'При выпуске должно действовать минутное ожидание')
         e.require(self.counts() == '1|1|1|1', 'Конкурентные повторы создали дополнительные записи')
         e.require((datetime.fromisoformat(first['expiresAt'].replace("Z", "+00:00")) - datetime.fromisoformat(first['issuedAt'].replace("Z", "+00:00")))
                   .total_seconds() == 604800, 'Срок по умолчанию отличается от семи суток')
@@ -200,6 +211,12 @@ class InvitationAdmissionLocal(NotificationDeliveryLocal):
         e.require(admin.expect('GET', path + '?' + query, 200).json()['items'] == [first],
                   'Продолжение списка изменило первый срок или пропустило приглашение')
         other_admin.expect('GET', other_path + '?' + query, 400)
+        admin.expect('GET', path + '?state=PENDING&' + query, 400)
+        filtered = admin.expect('GET', path + '?state=PENDING&limit=1', 200).json()
+        e.require(filtered['items'] == [newer], 'Фильтр нарушил порядок списка')
+        admin.expect('GET', path + '?state=EXPIRED&' + urlencode({'cursor': filtered['nextCursor']}), 400)
+        e.require(admin.expect('GET', path + '?state=EXPIRED', 200).json()['items'] == [],
+                  'Ожидающие приглашения попали в просроченные')
 
         self.verify_delivery(tenant, first['id'], same_email)
         deadline = time.monotonic() + 40
@@ -212,6 +229,8 @@ class InvitationAdmissionLocal(NotificationDeliveryLocal):
             if time.monotonic() >= deadline:
                 raise e.Failure('В списке нет времени подтверждённой отправки')
             time.sleep(2)
+        e.require(admin.expect('POST', path, 201, draft, key).json() == sent,
+                  'Повтор выпуска потерял время доставки')
         self.verify_late_receipt(second_scope['id'])
         self.sql('tenant_db', """UPDATE taska.tenant_memberships SET version=version+1
                  WHERE tenant_id='%s' AND user_id='%s';""" % (tenant, actor))
@@ -261,6 +280,9 @@ class InvitationAdmissionLocal(NotificationDeliveryLocal):
         e.require(self.sql('notification_db', query).strip() == 'DELIVERED', 'Письмо не принято SMTP')
         mailbox = e.Http('http://' + self.compose('port', 'fake-smtp', '8025').strip())
         messages = mailbox.expect('GET', '/messages', 200, headers={'X-Owned-Mailbox-Key': self.mailbox_key}).json()
+        name = self.sql('tenant_db', "SELECT name FROM taska.tenants WHERE id='%s';" % tenant).strip()
+        e.require(any(address in msg['to'] and name in msg['body'] and 'Expires at:' in msg['body']
+                      and tenant not in msg['body'] for msg in messages), 'Не передано название компании')
         tokens = [match.group(0) for msg in messages if address in msg['to']
                   for match in re.finditer(r'tki_[A-Za-z0-9_-]+', msg['body'])]
         e.require(len(tokens) == 1, 'Не найден единственный токен адресата в почте')

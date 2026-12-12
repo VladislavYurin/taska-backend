@@ -386,11 +386,15 @@ RETURNING *,consent_snapshot::text AS snapshot_document
   }
 
   Mono<Long> revoke(DatabaseClient db, UUID tenant, String reason) {
+    return revokeAt(db, tenant, reason, now());
+  }
+
+  static Mono<Long> revokeAt(DatabaseClient db, UUID tenant, String reason, OffsetDateTime at) {
     return db.sql(
             "UPDATE taska.autopay_mandates SET"
                 + " state='REVOKED',consent_version=consent_version+1,revoked_at=:now,revocation_reason=:reason"
                 + " WHERE tenant_id=:t AND state='ACTIVE'")
-        .bind("now", now())
+        .bind("now", at)
         .bind("reason", reason)
         .bind("t", tenant)
         .fetch()

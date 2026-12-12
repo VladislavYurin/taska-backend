@@ -26,6 +26,32 @@ public final class GrpcInitialPaymentDecisions implements TenantCreationDecision
     this.clock = clock;
   }
 
+  static TenantCreationDecisions.Authority managed(ru.taska.capability.ManagedDomainReads reads) {
+    return (tenant, decision) ->
+        reads
+            .service(
+                "billing",
+                "billing-service",
+                PaymentSettlementServiceGrpc.getGetInitialPaymentDecisionMethod()
+                    .getFullMethodName(),
+                "getTenantInitialPaymentDecision",
+                tenant,
+                java.util.Set.of("read"),
+                c ->
+                    GetInitialPaymentDecisionRequest.newBuilder()
+                        .setContext(c)
+                        .setTenantId(tenant.toString())
+                        .setDecisionId(decision.toString())
+                        .build(),
+                (request, auth) ->
+                    ReactorPaymentSettlementServiceGrpc.newReactorStub(
+                            reads.channel("billing-service"))
+                        .withInterceptors(auth)
+                        .withDeadlineAfter(5, TimeUnit.SECONDS)
+                        .getInitialPaymentDecision(request))
+            .map(GrpcInitialPaymentDecisions::map);
+  }
+
   public Mono<TenantCreationDecisions.InitialPayment> resolve(UUID tenant, UUID decision) {
     return Mono.defer(
             () -> {
@@ -72,21 +98,23 @@ public final class GrpcInitialPaymentDecisions implements TenantCreationDecision
                             .getInitialPaymentDecision(request);
                       });
             })
-        .map(
-            d ->
-                new TenantCreationDecisions.InitialPayment(
-                    UUID.fromString(d.getDecisionId()),
-                    UUID.fromString(d.getTenantId()),
-                    UUID.fromString(d.getCreationOperationId()),
-                    UUID.fromString(d.getFinancialFactId()),
-                    UUID.fromString(d.getInvoiceId()),
-                    UUID.fromString(d.getPlanVersionId()),
-                    true,
-                    UUID.fromString(d.getCoverageId()),
-                    TenantCreationDecisions.Precision.EXACT,
-                    Instant.parse(d.getOccurredAt()),
-                    null,
-                    null,
-                    Instant.parse(d.getInvoiceDeadline())));
+        .map(GrpcInitialPaymentDecisions::map);
+  }
+
+  private static TenantCreationDecisions.InitialPayment map(InitialPaymentDecision d) {
+    return new TenantCreationDecisions.InitialPayment(
+        UUID.fromString(d.getDecisionId()),
+        UUID.fromString(d.getTenantId()),
+        UUID.fromString(d.getCreationOperationId()),
+        UUID.fromString(d.getFinancialFactId()),
+        UUID.fromString(d.getInvoiceId()),
+        UUID.fromString(d.getPlanVersionId()),
+        true,
+        UUID.fromString(d.getCoverageId()),
+        TenantCreationDecisions.Precision.EXACT,
+        Instant.parse(d.getOccurredAt()),
+        null,
+        null,
+        Instant.parse(d.getInvoiceDeadline()));
   }
 }

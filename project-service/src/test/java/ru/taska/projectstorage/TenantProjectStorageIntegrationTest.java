@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static ru.taska.security.tenant.ProjectTestContext.as;
+import static ru.taska.security.tenant.ProjectTestContext.cleanup;
 
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
@@ -37,6 +38,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Signal;
 import ru.taska.ProjectServiceApplication;
+import ru.taska.api.b2b.v1.TenantCleanupProof;
 import ru.taska.domain.ActionMetadata;
 import ru.taska.domain.IssueTypeCreation;
 import ru.taska.domain.IssueTypeDeletion;
@@ -231,6 +233,36 @@ class TenantProjectStorageIntegrationTest {
                         + " VALUES(:t,'NO_CONTEXT','x',:a)")
         .bind("t",A).bind("a",ACTOR).then().block(WAIT));
     assertEquals(a.getId(),as(A,ACTOR,store.execute(s->s.findByKey("A"))).block(WAIT).getId());
+  }
+
+  @Test void nativeDispatcherCannotReadEventsAndJobCanOnlyAckTheLeasedCompany() {
+    var password=UUID.randomUUID().toString();
+    sql("ALTER ROLE taska_project_job PASSWORD '"+password+"'");
+    sql("ALTER ROLE taska_project_dispatcher PASSWORD '"+password+"'");
+    sql("TRUNCATE taska.tenant_work_signals,taska.tenant_work_partitions");
+    var job=DatabaseClient.create(factory("taska_project_job",password));
+    var dispatcher=DatabaseClient.create(factory("taska_project_dispatcher",password));
+    for(var tenant:List.of(A,B)) {
+      var project=create(tenant,"WORK");
+      as(tenant,ACTOR,store.execute(s->s.archive(project.getId()))).block(WAIT);
+    }
+    assertThrows(Exception.class,()->dispatcher.sql("SELECT * FROM taska.outbox_events").fetch().all().collectList().block(WAIT));
+    assertEquals(2L,dispatcher.sql("SELECT count(*) n FROM taska.tenant_work_partitions")
+        .map((r,m)->r.get("n",Long.class)).one().block(WAIT));
+    assertEquals(0L,job.sql("SELECT count(*) n FROM taska.outbox_events")
+        .map((r,m)->r.get("n",Long.class)).one().block(WAIT));
+    var scoped=new TenantTransactionExecutor(job.getConnectionFactory());
+    assertThrows(Exception.class,()->as(A,ACTOR,scoped.execute(db->db.sql(
+        "UPDATE taska.outbox_events SET status='PUBLISHED'").then())).block(WAIT));
+    var events=new java.util.ArrayList<UUID>();
+    var worker=new ru.taska.jobs.TenantOutboxWorker<UUID>(job,(r,m)->r.get("tenant_id",UUID.class),
+        tenant->Mono.fromRunnable(()->events.add(tenant)),false);
+    assertEquals(1,worker.run(1).block(WAIT));
+    assertEquals(1,worker.run(1).block(WAIT));
+    assertEquals(List.of(A,B),events);
+    assertEquals(0,worker.run(2).block(WAIT));
+    assertEquals(2L,operator.sql("SELECT count(*) n FROM taska.outbox_events WHERE status='PUBLISHED'")
+        .map((r,m)->r.get("n",Long.class)).one().block(WAIT));
   }
 
   @Test void archiveKeepsUuidQuotaAndOtherTenantAndEmitsOneEvent() {
@@ -660,6 +692,40 @@ class TenantProjectStorageIntegrationTest {
   }
 
   @Test
+  void archivedProjectsAndDeletionSummariesRespectCurrentPrincipalAndTenant() {
+    var p = create(A, "HIDE");
+    var admin = lifecycleApi(true, false);
+    var member = lifecycleApi(false, false);
+    var owner = new ProjectDeletions(store, admin, org.mockito.Mockito.mock(ProjectDeletions.Owners.class));
+    var archived = transition(admin, A, ACTOR, p.getId(), true, p.getVersion(), UUID.randomUUID().toString());
+    assertEquals(0, as(A, ACTOR, admin.list(ACTOR.toString())).block(WAIT).getProjectResponseCount());
+    var list = as(A, ACTOR, admin.list(ACTOR.toString(), true)).block(WAIT);
+    assertEquals(archived.getVersion(), list.getProjectResponse(0).getVersion());
+    assertTrue(list.getProjectResponse(0).hasArchivedAt());
+    var op = as(A, ACTOR, owner.start(deleteRequest(p, UUID.randomUUID(), archived.getVersion(), "HIDE"))).block(WAIT);
+    var summary = as(A, ACTOR, member.list(ACTOR.toString())).block(WAIT).getDeletions(0);
+    assertEquals(op.getId(), summary.getOperationId());
+    assertEquals("HIDE", summary.getProjectKey());
+    assertEquals("Test", summary.getName());
+    assertEquals("STATE_RUNNING", summary.getState().name());
+    assertFalse(summary.hasFailureCode());
+    var other = UUID.randomUUID();
+    var forAdmin = as(A, other, admin.list(other.toString(), true)).block(WAIT);
+    assertEquals(List.of(summary), forAdmin.getDeletionsList());
+    assertEquals(0, forAdmin.getProjectResponseCount());
+    assertEquals(0, as(A, other, member.list(other.toString())).block(WAIT).getDeletionsCount());
+    assertEquals(0, as(B, ACTOR, admin.list(ACTOR.toString())).block(WAIT).getDeletionsCount());
+    assertEquals(0, as(A, ACTOR, admin.list(ACTOR.toString(), true, false)).block(WAIT).getDeletionsCount());
+    var client = new ProjectDeletions(store, member, org.mockito.Mockito.mock(ProjectDeletions.Owners.class));
+    for (UUID id : List.of(UUID.fromString(op.getId()), UUID.randomUUID())) {
+      var missing = assertThrows(DomainException.class, () -> as(A, other, client.get(id)).block(WAIT));
+      assertEquals(DomainStatus.NOT_FOUND, missing.getStatus());
+      assertEquals("RESOURCE_NOT_FOUND", missing.getDetails().get("code"));
+    }
+    assertEquals(op, as(A, ACTOR, owner.get(UUID.fromString(op.getId()))).block(WAIT));
+  }
+
+  @Test
   void deletionFailureProjectionDistinguishesIntegrityMissingAndTransientFailures() {
     var p = create(A, "ERRORS");
     var deletion =
@@ -694,7 +760,139 @@ class TenantProjectStorageIntegrationTest {
       var projected = as(A, ACTOR, deletion.get(UUID.fromString(op.getId()))).block(WAIT);
       assertEquals("ERROR_CODE_" + code.getValue(), projected.getFailureCode().name());
       assertEquals(manual ? "STATE_MANUAL_REVIEW" : "STATE_RUNNING", projected.getState().name());
+      var entry = as(A, ACTOR, lifecycleApi(true, false).list(ACTOR.toString())).block(WAIT).getDeletions(0);
+      assertEquals(projected.getState(), entry.getState());
+      assertEquals(projected.getFailureCode(), entry.getFailureCode());
     }
+  }
+
+  @Test
+  void deletionTriggerIsBoundToTheMigratorAndCannotBeReusedByTheApplication() {
+    var boundary = raw.sql("""
+        SELECT current_user AS caller, owner.rolname AS owner_name,
+               owner.rolcanlogin OR owner.rolsuper OR owner.rolbypassrls AS privileged,
+               fn.prosecdef AND fn.proconfig @> ARRAY['search_path=pg_catalog'] AS confined,
+               src.relrowsecurity AND src.relforcerowsecurity AS forced_rls,
+               has_function_privilege(current_user,fn.oid,'EXECUTE') AS callable,
+               has_table_privilege(current_user,'taska.project_deletion_work',
+                 'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER') AS writable
+          FROM pg_catalog.pg_trigger tr
+          JOIN pg_catalog.pg_class src ON src.oid=tr.tgrelid
+          JOIN pg_catalog.pg_proc fn ON fn.oid=tr.tgfoid
+          JOIN pg_catalog.pg_roles owner ON owner.oid=fn.proowner
+         WHERE tr.tgrelid='taska.project_deletion_operations'::regclass
+           AND tr.tgfoid='taska.track_project_deletion()'::regprocedure
+           AND tr.tgname='track_project_deletion'
+        """).fetch().one().block(WAIT);
+    assertNotNull(boundary);
+    assertEquals("taska_project_app", boundary.get("caller"));
+    assertEquals("taska_project_migrator", boundary.get("owner_name"));
+    assertEquals(false, boundary.get("privileged"));
+    assertEquals(true, boundary.get("confined"));
+    assertEquals(true, boundary.get("forced_rls"));
+    assertEquals(false, boundary.get("callable"));
+    assertEquals(false, boundary.get("writable"));
+
+    var project = create(A, "BOUNDARY");
+    var deletion = new ProjectDeletions(store, lifecycleApi(true, false),
+        org.mockito.Mockito.mock(ProjectDeletions.Owners.class));
+    var op = as(A, ACTOR, deletion.start(deleteRequest(
+        project, UUID.randomUUID(), project.getVersion(), "BOUNDARY"))).block(WAIT);
+    assertEquals(0L, as(B, ACTOR, tx.execute(db -> db.sql("""
+        UPDATE taska.project_deletion_operations SET state='SUCCEEDED'
+         WHERE tenant_id=:tenant AND id=:id
+        """).bind("tenant", A).bind("id", UUID.fromString(op.getId()))
+        .fetch().rowsUpdated())).block(WAIT));
+    assertEquals(List.of(A), new ru.taska.projectbootstrap.ProjectDeletionDirectory(pool).page(null).block(WAIT));
+  }
+
+  @Test
+  void onlyCommittedUnfinishedDeletionsAreDiscoverableWithoutTenantAuthority() {
+    var directory = new ru.taska.projectbootstrap.ProjectDeletionDirectory(pool);
+    var p = create(A, "FIRST");
+    var q = create(A, "SECOND");
+    var deletion = new ProjectDeletions(store, lifecycleApi(true, false),
+        org.mockito.Mockito.mock(ProjectDeletions.Owners.class));
+    var rejected = deleteRequest(p, UUID.randomUUID(), p.getVersion(), "WRONG");
+    assertThrows(DomainException.class, () -> as(A, ACTOR, deletion.start(rejected)).block(WAIT));
+    assertEquals(List.of(), directory.page(null).block(WAIT));
+    var first = as(A, ACTOR, deletion.start(deleteRequest(p, UUID.randomUUID(), p.getVersion(), "FIRST"))).block(WAIT);
+    as(A, ACTOR, deletion.start(deleteRequest(q, UUID.randomUUID(), q.getVersion(), "SECOND"))).block(WAIT);
+    assertEquals(List.of(A), directory.page(null).block(WAIT));
+    assertEquals(List.of(), directory.page(A).block(WAIT));
+    assertThrows(org.springframework.dao.DataAccessException.class,
+        () -> raw.sql("SELECT * FROM taska.project_deletion_work").fetch().all().collectList().block(WAIT));
+    assertEquals(0L, raw.sql("SELECT count(*) n FROM taska.project_deletion_operations")
+        .map((r,m) -> r.get("n", Long.class)).one().block(WAIT));
+    sql("UPDATE taska.project_deletion_operations SET state='SUCCEEDED' WHERE id='" + first.getId() + "'");
+    assertEquals(List.of(A), directory.page(null).block(WAIT));
+    sql("UPDATE taska.project_deletion_operations SET state='SUCCEEDED' WHERE tenant_id='" + A + "'");
+    assertEquals(List.of(), directory.page(null).block(WAIT));
+  }
+
+  @Test
+  void tenantDeletionNeedsFreshParentProofAfterEnqueueAndBeforeProjectRemoval() {
+    var project = create(A, "HOLD").getId();
+    var other = create(B, "HOLD").getId();
+    UUID parent = UUID.randomUUID();
+    var clients = new org.springframework.beans.factory.support.DefaultListableBeanFactory()
+        .getBeanProvider(ru.taska.capability.ManagedDomainReads.class);
+    var enqueue = new ProjectTenantCleanup(clients, pool);
+    assertFalse(cleanup(A, enqueue.clean(A, parent, ACTOR)).block(WAIT));
+    var owners = org.mockito.Mockito.mock(ProjectDeletions.Owners.class);
+    var deletion = new ProjectDeletions(store, lifecycleApi(true, true), owners);
+    var id = cleanup(A, deletion.pending()).block(WAIT).getFirst();
+    assertTrue(cleanup(B, deletion.pending()).block(WAIT).isEmpty());
+    var proof = TenantCleanupProof.newBuilder()
+        .setOwner("project-service")
+        .setTenantId(A.toString())
+        .setOperationId(parent.toString())
+        .setInitiatorId(ACTOR.toString())
+        .build();
+    var current = new java.util.concurrent.atomic.AtomicReference<TenantCleanupProof>();
+    org.mockito.Mockito.when(owners.tenantCleanup(A, parent))
+        .thenReturn(Mono.defer(() -> Mono.justOrEmpty(current.get())));
+    assertEquals(DomainStatus.PERMISSION_DENIED, assertThrows(DomainException.class,
+        () -> cleanup(A, deletion.recover(id)).block(WAIT)).getStatus());
+    assertThrows(DomainException.class,
+        () -> cleanup(A, deletion.inspect(project, id)).block(WAIT));
+    for (var mismatch : List.of(
+        proof.toBuilder().setOwner("issue-service").build(),
+        proof.toBuilder().setTenantId(B.toString()).build(),
+        proof.toBuilder().setOperationId(id.toString()).build(),
+        proof.toBuilder().setInitiatorId(UUID.randomUUID().toString()).build())) {
+      current.set(mismatch);
+      assertThrows(DomainException.class,
+          () -> cleanup(A, deletion.inspect(project, id)).block(WAIT));
+    }
+    org.mockito.Mockito.verify(owners, org.mockito.Mockito.never()).issues(A, project, id);
+    org.mockito.Mockito.verify(owners, org.mockito.Mockito.never()).workflows(A, project, id);
+
+    current.set(proof);
+    assertTrue(cleanup(A, deletion.inspect(project, id)).block(WAIT).getAccepted());
+    org.mockito.Mockito.when(owners.issues(A, project, id)).thenReturn(Mono.just(true));
+    org.mockito.Mockito.when(owners.workflows(A, project, id))
+        .thenReturn(Mono.just(true).doOnNext(done -> current.set(null)));
+    assertEquals(DomainStatus.PERMISSION_DENIED, assertThrows(DomainException.class,
+        () -> cleanup(A, deletion.recover(id)).block(WAIT)).getStatus());
+    org.mockito.Mockito.verify(owners, org.mockito.Mockito.never()).removeProject(A, project, id);
+    org.mockito.Mockito.verify(owners, org.mockito.Mockito.never()).releaseQuota(A, project, id);
+    assertEquals(List.of(id), cleanup(A, deletion.pending()).block(WAIT));
+    assertNotNull(as(A, ACTOR, store.execute(s -> s.find(project))).block(WAIT));
+    assertNotNull(as(B, ACTOR, store.execute(s -> s.find(other))).block(WAIT));
+
+    current.set(proof);
+    org.mockito.Mockito.when(owners.removeProject(A, project, id)).thenReturn(Mono.empty());
+    org.mockito.Mockito.when(owners.releaseQuota(A, project, id)).thenReturn(Mono.empty());
+    var resumed = cleanup(A, deletion.recover(id)).block(WAIT);
+    assertEquals(id.toString(), resumed.getId());
+    assertEquals("STATE_SUCCEEDED", resumed.getState().name());
+    current.set(null);
+    assertEquals(resumed, cleanup(A, deletion.recover(id)).block(WAIT));
+    org.mockito.Mockito.verify(owners).issues(A, project, id);
+    org.mockito.Mockito.verify(owners).workflows(A, project, id);
+    org.mockito.Mockito.verify(owners).removeProject(A, project, id);
+    org.mockito.Mockito.verify(owners).releaseQuota(A, project, id);
   }
 
   @Test

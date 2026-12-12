@@ -517,6 +517,59 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "project-tenant-work-0090",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_project_migrator; SELECT set_config('taska.work_service','project',true),set_config('taska.work_native','true',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/0090-tenant-work.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "project-work-monitoring-0091",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_project_migrator; SELECT set_config('taska.work_service','project',true),set_config('taska.work_native','true',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/0091-work-monitoring.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "project-deletion-discovery-0016",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0016-project-deletion-discovery.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

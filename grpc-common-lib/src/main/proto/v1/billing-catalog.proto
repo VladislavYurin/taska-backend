@@ -180,6 +180,31 @@ message BuyerDetails {
   optional string tax_id = 5;
 }
 
+message BillingOption {
+  CreateInvoiceRequest.CurrencyValue currency = 1;
+  CreateInvoiceRequest.PaymentMethodValue payment_method = 2;
+}
+
+message BillingProfile {
+  string tenant_id = 1;
+  string version = 2;
+  optional BuyerDetails buyer = 3;
+  repeated BillingOption configured_options = 4;
+  bool policy_unavailable = 5;
+}
+
+message GetBillingProfileRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+}
+
+message PutBillingProfileRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  BuyerDetails buyer = 3;
+  MutationOptions mutation = 4;
+}
+
 message SellerSnapshot {
   string legal_name = 1;
   string registration_id = 2;
@@ -233,6 +258,9 @@ message Invoice {
   string version = 18;
   optional string replaces_invoice_id = 19;
   Money matched_unallocated = 20;
+  optional string period_starts_at = 21;
+  optional string period_ends_at = 22;
+  optional string billing_profile_version = 23;
 }
 
 message InvoicePage {
@@ -248,7 +276,8 @@ message CreateInvoiceRequest {
   PurposeValue purpose = 2;
   CurrencyValue currency = 3;
   PaymentMethodValue payment_method = 4;
-  BuyerDetails buyer = 5;
+  BuyerDetails buyer = 5; // Legacy input or exact copy of the saved buyer.
+  optional string billing_profile_version = 6;
 }
 
 message ListInvoicesRpcRequest {
@@ -263,6 +292,13 @@ message CreateInvoiceRpcRequest {
   CreateInvoiceRequest payload = 3;
   MutationOptions mutation = 4;
 }
+
+message DownloadInvoiceDocumentRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string invoice_id = 3;
+}
+message DownloadChunk { bytes data = 1; string content_type = 2; optional int64 total_bytes = 3; }
 
 message GetInvoiceRpcRequest {
   RequestContext context = 1;
@@ -331,15 +367,209 @@ message SetAutopayConsentRpcRequest {
   MutationOptions mutation = 4;
 }
 
+enum RefundReasonCode {
+ REFUND_REASON_CODE_UNSPECIFIED = 0;
+ REFUND_REASON_CODE_BILLING_ERROR = 1;
+ REFUND_REASON_CODE_SERVICE_FAILURE = 2;
+ REFUND_REASON_CODE_MANDATORY = 3;
+ REFUND_REASON_CODE_EXCESS = 4;
+ REFUND_REASON_CODE_LATE_FIRST_PAYMENT = 5;
+ REFUND_REASON_CODE_CLOSED_CREATION = 6;
+ REFUND_REASON_CODE_INCOMPLETE_BANK_PAYMENT = 7;
+ REFUND_REASON_CODE_DUPLICATE_PAYMENT = 8;
+}
+
+message RefundSlaSnapshot {
+ enum FeeBearerValue { FEE_BEARER_UNSPECIFIED = 0; FEE_BEARER_TASKA = 1; }
+ enum CountingRuleValue { COUNTING_RULE_UNSPECIFIED = 0; COUNTING_RULE_T_PLUS_5_BUSINESS_DATES_SAME_LOCAL_TIME = 1; }
+ enum DstGapRuleValue { DST_GAP_RULE_UNSPECIFIED = 0; DST_GAP_RULE_NEXT_VALID_INSTANT = 1; }
+ enum DstOverlapRuleValue { DST_OVERLAP_RULE_UNSPECIFIED = 0; DST_OVERLAP_RULE_LATER_OFFSET = 1; }
+ uint32 business_days = 1; // exactly 5
+ FeeBearerValue fee_bearer = 2;
+ CountingRuleValue counting_rule = 3;
+ string timezone = 4; // Europe/Madrid
+ string calendar_digest = 5;
+ bool exclude_evidence_date = 6; // true
+ DstGapRuleValue dst_gap_rule = 7;
+ DstOverlapRuleValue dst_overlap_rule = 8;
+}
+
+message RefundRequest {
+  string invoice_id = 5;
+  string payment_id = 1;
+  string reason = 2;
+  bool confirmed = 3;
+  RefundReasonCode reason_code = 4;
+}
+
+message Refund {
+  string invoice_id = 22;
+  repeated string payment_ids = 23;
+  string requested_by = 24;
+  string reason = 25;
+  bool overdue = 26;
+  bool awaiting_evidence = 27;
+  enum KindValue { KIND_UNSPECIFIED = 0; KIND_SUBSCRIPTION_FULL = 1; KIND_UNALLOCATED_RETURN = 2; }
+  enum StateValue { STATE_UNSPECIFIED = 0; STATE_REQUESTED = 1; STATE_APPROVED = 2; STATE_SUBMITTING = 3; STATE_UNKNOWN = 4; STATE_CONFIRMED = 5; STATE_FAILED = 6; STATE_REJECTED = 7; }
+  string id = 1;
+  string tenant_id = 2;
+  string payment_id = 3;
+  KindValue kind = 4;
+  StateValue state = 5;
+  Money amount = 6;
+  string requested_at = 7;
+  optional string confirmed_at = 8;
+  string version = 9;
+  RefundReasonCode reason_code = 10;
+  enum SourceMethodValue { SOURCE_METHOD_UNSPECIFIED = 0; SOURCE_METHOD_PSP = 1; SOURCE_METHOD_WIRE = 2; }
+  SourceMethodValue source_method = 11;
+  optional string evidence_completed_at = 12;
+  optional string business_calendar_id = 13;
+  optional string calendar_version = 14;
+  optional string sla_policy_version = 15;
+  optional RefundSlaSnapshot sla_snapshot = 16;
+  optional string decision_due_at = 17;
+  optional string send_due_at = 18;
+  optional string decided_at = 19;
+  optional string submitted_at = 20;
+  optional RefundSlaSnapshot.FeeBearerValue fee_bearer = 21;
+}
+
+message RefundPage {
+  repeated Refund items = 1;
+  optional string next_cursor = 2;
+}
+
+message RefundDecisionRequest {
+  optional string evidence_reference = 5;
+  enum DecisionValue { DECISION_UNSPECIFIED = 0; DECISION_APPROVE = 1; DECISION_REJECT = 2; DECISION_EVIDENCE_COMPLETE = 3; }
+  DecisionValue decision = 1;
+  string reason = 2;
+  bool confirmed = 3;
+  optional RefundReasonCode reason_code = 4;
+}
+
+message RefundSubmissionRequest {
+  string external_reference = 1;
+  string evidence_reference = 2;
+  bool confirmed = 3;
+}
+
+message RefundConfirmationRequest {
+  string external_reference = 1;
+  string confirmed_at = 2;
+  string evidence_reference = 3;
+  bool confirmed = 4;
+}
+
+message ListRefundsRpcRequest {
+  optional string invoice_id = 4;
+  RequestContext context = 1;
+  string tenant_id = 2;
+  PageRequest page = 3;
+}
+
+message GetRefundRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string refund_id = 3;
+}
+
+message RequestFullSubscriptionRefundRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  RefundRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+
+message DecideRefundRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string refund_id = 3;
+  RefundDecisionRequest payload = 4;
+  MutationOptions mutation = 5;
+}
+
+message SubmitRefundRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string refund_id = 3;
+  RefundSubmissionRequest payload = 4;
+  MutationOptions mutation = 5;
+}
+
+message ConfirmRefundRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string refund_id = 3;
+  RefundConfirmationRequest payload = 4;
+  MutationOptions mutation = 5;
+}
+
+enum FinalDisputeOutcome {
+ FINAL_DISPUTE_OUTCOME_UNSPECIFIED = 0;
+ FINAL_DISPUTE_OUTCOME_WON = 1;
+ FINAL_DISPUTE_OUTCOME_WITHDRAWN_CONFIRMED = 2;
+ FINAL_DISPUTE_OUTCOME_LOST_FULL_REFUND = 3;
+ FINAL_DISPUTE_OUTCOME_LOST_PARTIAL_COVERAGE_REVOKED = 4;
+}
+message Dispute {
+ enum StateValue { STATE_UNSPECIFIED = 0; STATE_OPEN = 1; STATE_WON = 2; STATE_LOST = 3; STATE_WITHDRAWN = 4; STATE_NEEDS_REVIEW = 5; }
+ string id = 1;
+ string tenant_id = 2;
+ string payment_id = 3;
+ StateValue state = 4;
+ string opened_at = 5;
+ optional string resolved_at = 6;
+ string version = 7;
+ optional FinalDisputeOutcome final_outcome = 8;
+ optional string confirmed_money_fact_id = 9;
+ string invoice_id = 10;
+ Money amount = 11;
+ Money chargeback_amount = 12;
+ bool affects_current_coverage = 13;
+}
+message DisputePage { repeated Dispute items = 1; optional string next_cursor = 2; }
+message DisputeOutcomeRequest {
+ FinalDisputeOutcome outcome = 1;
+ string evidence_reference = 2;
+ string external_reference = 3;
+ bool confirmed = 4;
+ optional string confirmed_money_fact_id = 5;
+}
+message ListDisputesRpcRequest {
+ RequestContext context = 1;
+ string tenant_id = 2;
+ PageRequest page = 3;
+ optional string invoice_id = 4;
+}
+message RecordDisputeOutcomeRpcRequest {
+ RequestContext context = 1;
+ string tenant_id = 2;
+ string dispute_id = 3;
+ DisputeOutcomeRequest payload = 4;
+ MutationOptions mutation = 5;
+}
 service BillingService {
+  rpc ListDisputes(ListDisputesRpcRequest) returns (DisputePage);
+  rpc RecordDisputeOutcome(RecordDisputeOutcomeRpcRequest) returns (Dispute);
+ rpc ListRefunds(ListRefundsRpcRequest) returns (RefundPage);
+ rpc GetRefund(GetRefundRpcRequest) returns (Refund);
+ rpc RequestFullSubscriptionRefund(RequestFullSubscriptionRefundRpcRequest) returns (Refund);
+ rpc DecideRefund(DecideRefundRpcRequest) returns (Refund);
+ rpc SubmitRefund(SubmitRefundRpcRequest) returns (Refund);
+ rpc ConfirmRefund(ConfirmRefundRpcRequest) returns (Refund);
  rpc SetAutopayConsent(SetAutopayConsentRpcRequest) returns (AutopayMandate);
  rpc ChangeSubscriptionPlan(ChangeSubscriptionPlanRpcRequest) returns (PlanChange);
  rpc CancelSubscriptionRenewal(CancelSubscriptionRenewalRpcRequest) returns (Subscription);
  rpc ResumeSubscriptionRenewal(ResumeSubscriptionRenewalRpcRequest) returns (Subscription);
  rpc GetEntitlement(GetEntitlementRpcRequest) returns (Entitlement);
+ rpc GetBillingProfile(GetBillingProfileRpcRequest) returns (BillingProfile);
+ rpc PutBillingProfile(PutBillingProfileRpcRequest) returns (BillingProfile);
  rpc ListInvoices(ListInvoicesRpcRequest) returns (InvoicePage);
  rpc CreateInvoice(CreateInvoiceRpcRequest) returns (Invoice);
  rpc GetInvoice(GetInvoiceRpcRequest) returns (Invoice);
+ rpc DownloadInvoiceDocument(DownloadInvoiceDocumentRpcRequest) returns (stream DownloadChunk);
  rpc GetSubscription(GetSubscriptionRpcRequest) returns (Subscription);
  rpc ListSubscriptionPeriods(ListSubscriptionPeriodsRpcRequest) returns (SubscriptionPeriodPage);
  rpc ResolvePublishedPlan(ResolvePublishedPlanRpcRequest) returns (PlanVersion);

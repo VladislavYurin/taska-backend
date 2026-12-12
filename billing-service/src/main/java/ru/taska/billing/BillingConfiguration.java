@@ -118,9 +118,26 @@ public class BillingConfiguration {
     return context -> {
       var guard = securities.getIfAvailable();
       var reads = sources.getIfAvailable();
-      // This adapter enables the announced-terms read only; other financial adapters keep their
-      // independent readiness and business authorization.
-      if (!"getSubscription".equals(context.action())
+      var method = switch (context.action()) {
+        case "listDisputes" -> BillingServiceGrpc.getListDisputesMethod();
+        case "recordDisputeOutcome" -> BillingServiceGrpc.getRecordDisputeOutcomeMethod();
+        case "listRefunds" -> BillingServiceGrpc.getListRefundsMethod();
+        case "getRefund" -> BillingServiceGrpc.getGetRefundMethod();
+        case "requestFullSubscriptionRefund" -> BillingServiceGrpc.getRequestFullSubscriptionRefundMethod();
+        case "decideRefund" -> BillingServiceGrpc.getDecideRefundMethod();
+        case "submitRefund" -> BillingServiceGrpc.getSubmitRefundMethod();
+        case "confirmRefund" -> BillingServiceGrpc.getConfirmRefundMethod();
+        case "getSubscription" -> BillingServiceGrpc.getGetSubscriptionMethod();
+        case "getBillingProfile" -> BillingServiceGrpc.getGetBillingProfileMethod();
+        case "putBillingProfile" -> BillingServiceGrpc.getPutBillingProfileMethod();
+        case "downloadInvoiceDocument" -> BillingServiceGrpc.getDownloadInvoiceDocumentMethod();
+        case "getInvoice" -> BillingServiceGrpc.getGetInvoiceMethod();
+        case "listInvoices" -> BillingServiceGrpc.getListInvoicesMethod();
+        case "createInvoice" -> BillingServiceGrpc.getCreateInvoiceMethod();
+        default -> null;
+      };
+      boolean mutation = java.util.Set.of("recordDisputeOutcome","putBillingProfile","requestFullSubscriptionRefund","decideRefund","submitRefund","confirmRefund").contains(context.action()) || "createInvoice".equals(context.action());
+      if (method == null
           || guard == null
           || reads == null
           || managed.getIfAvailable() == null)
@@ -133,8 +150,8 @@ public class BillingConfiguration {
                 return guard
                     .authorize(
                         request,
-                        BillingServiceGrpc.getGetSubscriptionMethod().getFullMethodName(),
-                        new RpcContextSecurity.Policy(true, false))
+                        method.getFullMethodName(),
+                        new RpcContextSecurity.Policy(true, mutation))
                     .flatMap(
                         verified -> {
                           var kind = request.getContext().getCredentialKind();
@@ -314,11 +331,38 @@ public class BillingConfiguration {
   }
 
   @Bean
-  @ConditionalOnMissingBean
-  InvoiceDependencies.CommercialPolicy invoiceCommercialPolicy() {
-    return (db, plan, request, now) ->
-        Mono.error(CatalogErrors.fail(DomainStatus.UNAVAILABLE, "POLICY_NOT_CONFIGURED"));
+  @DependsOn("safeRuntimeRole")
+  PaymentDisputes paymentDisputes(SubscriptionStore subscriptions,@Value("${BILLING_CATALOG_CURSOR_KEY:}") String key) {
+    var clock=Clock.systemUTC();
+    return new PaymentDisputes(subscriptions,new PeriodCursor(key,clock),clock);
   }
+
+  @Bean
+  @DependsOn("safeRuntimeRole")
+  SubscriptionRefunds subscriptionRefunds(ExcessRefunds excess, ConnectionFactory factory, FinancialReadAuthority readers,
+      FinancialLedger ledger, SubscriptionStore subscriptions,
+      ru.taska.billing.commercial.CommercialDependencies.ConfigurationSource commercial,
+      ObjectProvider<ru.taska.billing.payment.PaymentProviderRegistry> providers,
+      @Value("${BILLING_CATALOG_CURSOR_KEY:}") String key) {
+    var clock = Clock.systemUTC();
+    return new SubscriptionRefunds(new TenantTransactionExecutor(factory),readers,ledger,subscriptions,
+        commercial,providers.getIfAvailable(),new PeriodCursor(key,clock),clock,excess);
+  }
+
+  @Bean
+  @DependsOn("safeRuntimeRole")
+  BillingProfiles billingProfiles(ConnectionFactory factory, FinancialReadAuthority readers,
+      ru.taska.billing.commercial.CommercialReadiness commercial) {
+    return new BillingProfiles(new TenantTransactionExecutor(factory), readers, commercial);
+  }
+
+  @Bean
+  @ConditionalOnMissingBean
+  InvoiceDependencies.CommercialPolicy merchantInvoicePolicy(
+      ru.taska.billing.commercial.CommercialReadiness commercial, WirePolicy wire) {
+    return new MerchantInvoicePolicy(commercial,wire);
+  }
+
 
   @Bean
   @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
@@ -347,6 +391,7 @@ public class BillingConfiguration {
       InvoiceDependencies.CommercialPolicy commercial,
       BillingCatalog catalog,
       @Value("${BILLING_CATALOG_CURSOR_KEY:}") String key,
+      @Value("${billing.documents.live-seller-template:}") String approval,
       InvoiceDependencies.RenewalAuthority renewalAuthority) {
     var clock = Clock.systemUTC();
     return new InvoiceStore(
@@ -357,7 +402,7 @@ public class BillingConfiguration {
         catalog,
         clock,
         new PeriodCursor(key, clock),
-        renewalAuthority);
+        renewalAuthority, new InvoicePdf(approval));
   }
 
   @Bean
@@ -368,7 +413,10 @@ public class BillingConfiguration {
                   ru.taska.api.b2b.v1.ReactorMerchantConfigurationServiceGrpc
                       .ReactorMerchantConfigurationServiceStub>
               stubs,
-          ObjectProvider<RpcContextSecurity> security) {
+          ObjectProvider<RpcContextSecurity> security,
+          ObjectProvider<ru.taska.capability.ManagedDomainReads> sources) {
+    var reads = sources.getIfAvailable();
+    if (reads != null) return new ru.taska.billing.commercial.ManagedMerchantSource(reads);
     var stub = stubs.getIfAvailable();
     var trust = security.getIfAvailable();
     if (stub != null && trust != null)
@@ -447,7 +495,10 @@ public class BillingConfiguration {
               ru.taska.api.b2b.v1.ReactorTenantPaymentStateServiceGrpc
                   .ReactorTenantPaymentStateServiceStub>
           stubs,
-      ObjectProvider<RpcContextSecurity> security) {
+      ObjectProvider<RpcContextSecurity> security,
+      ObjectProvider<ru.taska.capability.ManagedDomainReads> sources) {
+    var managed = sources.getIfAvailable();
+    if (managed != null) return GrpcTenantPaymentState.managed(managed);
     var stub = stubs.getIfAvailable();
     var trust = security.getIfAvailable();
     if (stub != null && trust != null)
@@ -463,7 +514,10 @@ public class BillingConfiguration {
               ru.taska.api.b2b.v1.ReactorTenantCreationLifecycleServiceGrpc
                   .ReactorTenantCreationLifecycleServiceStub>
           stubs,
-      ObjectProvider<RpcContextSecurity> security) {
+      ObjectProvider<RpcContextSecurity> security,
+      ObjectProvider<ru.taska.capability.ManagedDomainReads> sources) {
+    var managed = sources.getIfAvailable();
+    if (managed != null) return GrpcInitialPaymentDelivery.managed(managed);
     var stub = stubs.getIfAvailable();
     var trust = security.getIfAvailable();
     if (stub != null && trust != null)
@@ -485,6 +539,52 @@ public class BillingConfiguration {
   }
 
   @Bean
+  ExcessRefunds excessRefunds(SettlementCases cases, FinancialLedger ledger) {
+    return new ExcessRefunds(cases, ledger);
+  }
+
+  @Bean
+  WirePolicy wirePolicy(ObjectProvider<ru.taska.capability.ManagedDomainReads> reads) {
+    return WirePolicy.managed(reads.getIfAvailable());
+  }
+
+  @Bean
+  WireReceipts wireReceipts(WirePolicy policy, ExcessRefunds excess,
+      SubscriptionStore subscriptions, PaymentSettlement settlement, FinancialLedger ledger,
+      PaymentSettlementDependencies.TenantAuthority tenants, ConnectionFactory factory,
+      ObjectProvider<ru.taska.security.tenant.RpcControlClient> authority,
+      ObjectProvider<RpcContextSecurity> guard,
+      @Value("${BILLING_WIRE_ACCOUNT_REFERENCE:}") String account,
+      @Value("${BILLING_WIRE_ENVIRONMENT:}") String environment,
+      InvoiceStore invoices,
+      @Value("${BILLING_WIRE_RETURN_CALENDAR:}") String calendar,
+      @Value("${BILLING_WIRE_RETURN_CALENDAR_SHA256:}") String digest) {
+    return new WireReceipts(
+        new WireAccess(authority.getIfAvailable(), guard.getIfAvailable()),
+        ledger,subscriptions,settlement,tenants,DatabaseClient.create(factory),
+        org.springframework.transaction.reactive.TransactionalOperator.create(
+            new org.springframework.r2dbc.connection.R2dbcTransactionManager(factory)),
+        Clock.systemUTC(),account,environment,invoices,new WireReturnCalendar(calendar,digest),policy,excess);
+  }
+
+  @Bean
+  SettlementCases settlementCases(
+      SubscriptionStore subscriptions,
+      PaymentSettlement settlement,
+      FinancialLedger ledger,
+      PaymentSettlementDependencies.TenantAuthority tenants,
+      @Value("${BILLING_WIRE_RETURN_CALENDAR:}") String calendar,
+      @Value("${BILLING_WIRE_RETURN_CALENDAR_SHA256:}") String digest) {
+    return new SettlementCases(
+        subscriptions,
+        settlement,
+        ledger,
+        tenants,
+        new WireReturnCalendar(calendar, digest),
+        Clock.systemUTC());
+  }
+
+  @Bean
   @GlobalServerInterceptor
   ServerInterceptor registrySecurity(
       ObjectProvider<RpcContextSecurity> provider,
@@ -494,6 +594,7 @@ public class BillingConfiguration {
       return new TenantServerInterceptor(
           security,
           Map.ofEntries(
+              Map.entry(ru.taska.api.b2b.v1.TenantBillingClosureServiceGrpc.getStopRenewalMethod().getFullMethodName(), new RpcContextSecurity.Policy(true,true)),
               Map.entry(
                   ru.taska.api.b2b.v1.PlanTermsServiceGrpc.getRunMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(false, true)),
@@ -529,6 +630,46 @@ public class BillingConfiguration {
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
               Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getListWireReceiptsMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, false)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getListUnmatchedWireReceiptsMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, false)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getRecordWireReceiptMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getReturnUnallocatedReceiptMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getRecordUnmatchedWireReceiptMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getAssignUnmatchedWireReceiptMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getConfirmWireReceiptMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getAppendWireEvidenceRefinementMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.SettlementCasesServiceGrpc.getListSettlementCasesMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.SettlementCasesServiceGrpc.getManageSettlementCaseMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
+              Map.entry(
                   ru.taska.api.b2b.v1.PaymentSettlementServiceGrpc.getApplyVerifiedPaymentMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
@@ -549,8 +690,25 @@ public class BillingConfiguration {
                       .getInitializeSubscriptionMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getListDisputesMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, false)),
+              Map.entry(BillingServiceGrpc.getRecordDisputeOutcomeMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getListRefundsMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, false)),
+              Map.entry(BillingServiceGrpc.getGetRefundMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, false)),
+              Map.entry(BillingServiceGrpc.getRequestFullSubscriptionRefundMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getDecideRefundMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getSubmitRefundMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getConfirmRefundMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
+              Map.entry(
+                  BillingServiceGrpc.getGetBillingProfileMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              Map.entry(
+                  BillingServiceGrpc.getPutBillingProfileMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, true)),
               Map.entry(
                   BillingServiceGrpc.getListInvoicesMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              Map.entry(
+                  BillingServiceGrpc.getDownloadInvoiceDocumentMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),
               Map.entry(
                   BillingServiceGrpc.getGetInvoiceMethod().getFullMethodName(),

@@ -245,6 +245,50 @@ class BillingCatalogIntegrationTest {
   }
 
   @Test
+  void billingJobRequiresItsLiveOutboxLeaseAndDoesNotRepublishAfterSuccess() {
+    String password = UUID.randomUUID().toString();
+    sql("ALTER ROLE taska_billing_job PASSWORD '" + password + "'");
+    var job = DatabaseClient.create(factory("taska_billing_job", password));
+    var jobTx = TransactionalOperator.create(new R2dbcTransactionManager(job.getConnectionFactory()));
+    var id = UUID.randomUUID();
+    operator.sql(
+        """
+        INSERT INTO taska.outbox_events(id,tenant_id,aggregate_type,aggregate_id,
+         aggregate_version,event_type,schema_version,payload,operation_id,status,created_at,work_due_at)
+        VALUES(:id,:tenant,'SUBSCRIPTION',gen_random_uuid(),1,'CHANGED',1,'{}',
+         gen_random_uuid(),'NEW',statement_timestamp(),statement_timestamp())
+        """)
+        .bind("id", id).bind("tenant", A).then().block(WAIT);
+
+    var isolated = job.sql("SELECT set_config('app.tenant_id',:tenant,true)")
+        .bind("tenant", A.toString()).then();
+    var denied = assertThrows(
+        org.springframework.dao.DataAccessException.class,
+        () -> isolated.then(job.sql("UPDATE taska.outbox_events SET status='PROCESSING' WHERE id=:id")
+            .bind("id",id).then()).as(jobTx::transactional).block(WAIT));
+    assertEquals("42501", ((io.r2dbc.spi.R2dbcException) denied.getMostSpecificCause()).getSqlState());
+
+    var deliveries = new java.util.concurrent.atomic.AtomicInteger();
+    var worker = new ru.taska.jobs.TenantOutboxWorker<UUID>(
+        job, (r,m) -> r.get("id",UUID.class),
+        event -> {
+          assertEquals(id,event);
+          deliveries.incrementAndGet();
+          return reactor.core.publisher.Mono.empty();
+        }, true);
+    assertEquals(1, worker.run(1).block(WAIT));
+    assertEquals(0, worker.run(1).block(WAIT));
+    assertEquals(1, deliveries.get());
+    assertTrue(operator.sql(
+        """
+        SELECT status='PUBLISHED' AND published_at IS NOT NULL AND work_due_at=created_at
+         AND attempts=0 AND work_epoch>0 AS valid
+        FROM taska.outbox_events WHERE id=:id
+        """)
+        .bind("id",id).map((r,m) -> r.get("valid",Boolean.class)).one().block(WAIT));
+  }
+
+  @Test
   void bootstrapIsRepeatableAndDoesNotBill() throws Exception {
     var before = list(0, null);
     migrate();

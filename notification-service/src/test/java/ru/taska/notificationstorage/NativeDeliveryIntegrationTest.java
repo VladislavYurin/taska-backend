@@ -308,7 +308,7 @@ class NativeDeliveryIntegrationTest {
         .thenAnswer(
             i ->
                 i.<NativeDeliveryTransport.Message>getArgument(0).channel().equals("EMAIL")
-                    ? Mono.error(new RuntimeException("SECRET_SMTP_BODY"))
+                    ? Mono.error(new ru.taska.service.DeliveryFailure("TEMPORARY",false,false,0))
                     : Mono.empty());
     for (var j : jobs) run(A, worker.attempt(j));
     var email = jobs.stream().filter(j -> j.channel().equals("EMAIL")).findFirst().orElseThrow();
@@ -378,17 +378,84 @@ class NativeDeliveryIntegrationTest {
   }
 
   @Test
+  void fairSchedulerUsesOnlyAllowedTenantAndConsumesItsWakeup() {
+    sql("TRUNCATE taska.tenant_work_signals,taska.tenant_work_partitions");
+    enqueue(A, UUID.randomUUID(), false);
+    enqueue(B, UUID.randomUUID(), false);
+    var queue=new ru.taska.jobs.TenantWorkScheduler(raw,"EMAIL");
+    var seen=new java.util.ArrayList<UUID>();
+    for(var tenant:List.of(B,A)){
+       assertEquals(1,queue.run(1,List.of(tenant),lease->{
+          seen.add(lease.tenantId());
+          return service(tenant,"notification-service","runTenantNotificationDelivery",Set.of("notifications:deliver"),
+              "NOTIFICATION_DELIVERY",worker.run(lease)).then();
+       }).block(WAIT));
+    }
+    assertEquals(List.of(B,A),seen);
+    assertEquals(0,queue.run(2,lease->Mono.error(new IllegalStateException("Duplicate delivery"))).block(WAIT));
+    verify(transport,times(2)).send(any());
+  }
+
+  private long ambiguousMail(UUID tenant) {
+    try (var sql = getClass().getResourceAsStream("/operations/ambiguous-smtp.sql")) {
+      var query = new String(sql.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+      return run(tenant, tenants.execute(db -> db.sql(query)
+          .map((row, metadata) -> row.get("unresolved", Long.class)).one()));
+    } catch (java.io.IOException error) {
+      throw new java.io.UncheckedIOException(error);
+    }
+  }
+
+  @Test
+  void unknownSmtpAcceptanceCannotResendAfterLeaseExpiry() {
+    enqueue(A, UUID.randomUUID(), false);
+    var job=claim(A,NativeDeliveryStore.Queue.TENANT).getFirst();
+    when(transport.send(any())).thenReturn(Mono.error(new java.util.concurrent.TimeoutException()));
+    run(A,worker.attempt(job));
+    assertEquals(0L, ambiguousMail(A));
+    due(job);
+    assertEquals(1L, ambiguousMail(A));
+    assertEquals(0L, ambiguousMail(B));
+    assertTrue(claim(A,NativeDeliveryStore.Queue.TENANT).isEmpty());
+    assertEquals("ACCEPTED",status(job));
+    verify(transport,times(1)).send(any());
+    assertEquals(1L,operator.sql("SELECT count(*) n FROM taska.notification_delivery_requests WHERE sending_at IS NOT NULL")
+        .map((r,m)->r.get("n",Long.class)).one().block(WAIT));
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(ints = {1, 10})
+  void expiredInvitationRemainsVisibleUntilUnknownSendIsReconciled(int attempts) {
+    producer(A, rpc().enqueue(privateRequest(UUID.randomUUID()), true));
+    var job = claim(A, NativeDeliveryStore.Queue.INVITATION).getFirst();
+    when(source.prepare(any())).thenAnswer(i -> Mono.just(prepared(i.getArgument(0))));
+    when(transport.send(any())).thenReturn(Mono.error(new java.util.concurrent.TimeoutException()));
+    run(A, worker.attempt(job));
+    assertEquals("ACCEPTED", status(job));
+    assertEquals(0L, ambiguousMail(A));
+    sql("UPDATE taska.invitation_email_deliveries SET attempts=" + attempts
+        + ",expires_at=now()-interval '1 second',lease_until=now()-interval '1 second' WHERE id='"
+        + job.id() + "'");
+    assertEquals(1L, ambiguousMail(A));
+    assertTrue(claim(A, NativeDeliveryStore.Queue.INVITATION).isEmpty());
+    assertEquals(attempts == 10 ? "FAILED" : "CANCELLED", status(job));
+    assertEquals(1L, ambiguousMail(A));
+    assertEquals(0L, ambiguousMail(B));
+    verify(transport, times(1)).send(any());
+  }
+
+  @Test
   void primaryOutageRetriesWithoutSendAndBudgetExhausts() {
     enqueue(A, UUID.randomUUID(), false);
     when(policy.contact(USER)).thenReturn(Mono.error(new RuntimeException("private-primary-body")));
     NativeDeliveryStore.Job j = null;
-    for (int n = 0; n < 8; n++) {
+    for (int n = 0; n < 10; n++) {
       j = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
       run(A, worker.attempt(j));
-      if (n < 7) due(j);
+      if (n < 9) due(j);
     }
     assertEquals("FAILED", status(j));
-    assertEquals(8, count("email_delivery_attempts"));
+    assertEquals(10, count("email_delivery_attempts"));
     assertEquals(1, count("notifications"));
     verifyNoInteractions(transport);
   }
@@ -484,6 +551,8 @@ class NativeDeliveryIntegrationTest {
                 ? "tki_" + Base64.getUrlEncoder().withoutPadding().encodeToString(new byte[64])
                 : "OWNED_PRIVATE_TOKEN_" + j.tenant());
     if (j.tenant() != null) b.setTenantId(j.tenant().toString());
+    if ("TENANT_INVITATION".equals(j.purpose()))
+      b.setTenantName(j.tenant().equals(A) ? "Company A" : "Company B");
     return b.build();
   }
 
@@ -513,8 +582,13 @@ class NativeDeliveryIntegrationTest {
     run(B, worker.attempt(jb));
     var messages = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
     verify(transport, times(2)).send(messages.capture());
-    assertTrue(messages.getAllValues().get(0).body().contains(A.toString()));
-    assertTrue(messages.getAllValues().get(1).body().contains(B.toString()));
+    assertTrue(messages.getAllValues().get(0).body().contains("Company A"));
+    assertTrue(messages.getAllValues().get(1).body().contains("Company B"));
+    for (var message : messages.getAllValues()) {
+      assertEquals("Your invitation to Taska", message.title());
+      assertTrue(message.body().contains("Expires at:"));
+      assertFalse(message.body().contains(message.tenant().toString()));
+    }
     assertFalse(messages.getAllValues().get(0).toString().contains("TOKEN"));
     assertEquals(0, count("notifications"));
     assertEquals(2, count("email_delivery_attempts"));
@@ -696,7 +770,7 @@ class NativeDeliveryIntegrationTest {
                             true, true, false, "mandatory", 1, 1))))
         .block(WAIT);
     var job = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
-    doReturn(Mono.error(new RuntimeException("SECRET_SMTP_BODY"))).when(transport).send(any());
+    doReturn(Mono.error(new ru.taska.service.DeliveryFailure("TEMPORARY",false,false,0))).when(transport).send(any());
     run(A, worker.attempt(job));
     assertEquals("ACCEPTED", status(job));
     due(job);
@@ -921,9 +995,12 @@ class NativeDeliveryIntegrationTest {
         try (var result =
             connection
                 .createStatement()
-                .executeQuery("SELECT count(*) FROM notification_liquibase.databasechangelog")) {
+                .executeQuery(
+                    "SELECT count(DISTINCT id) FROM notification_liquibase.databasechangelog"
+                        + " WHERE id IN ('tenant-delete-purpose-0008','notification-tenant-work-0090',"
+                        + " 'notification-work-monitoring-0091')")) {
           assertTrue(result.next());
-          assertEquals(5, result.getInt(1));
+          assertEquals(3, result.getInt(1));
         }
       }
 

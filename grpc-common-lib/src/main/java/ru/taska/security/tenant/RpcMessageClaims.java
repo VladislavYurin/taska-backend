@@ -25,7 +25,9 @@ final class RpcMessageClaims {
     var c = context.getContext();
     if (!route.action().equals(c.getAction()) || !route.audience().equals(c.getAudienceService()))
       throw Status.PERMISSION_DENIED.asRuntimeException();
-    if (route.scope().equals("GLOBAL_TENANT_LIST")
+    boolean globalAdminAvatar = route.scope().equals(RpcRoutePolicies.GLOBAL_ADMIN_AVATAR_WEB);
+    // Глобальная сессия для аватара приходит без tenant и grant. Право проверяет auth-service.
+    if ((route.scope().equals("GLOBAL_TENANT_LIST") || globalAdminAvatar)
         && (c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
             || c.hasTenantId()
             || c.hasGrantId()
@@ -36,7 +38,10 @@ final class RpcMessageClaims {
             || !c.getSessionId().equals(c.getCredentialId())))
       throw Status.PERMISSION_DENIED.asRuntimeException();
     if (route.scope().equals("TENANT_OWNER_OR_ADMIN")) {
-      if (hasAdministrativeClaims(c)) {
+      if (AdminIntegrationAccess.tenant(c)) {
+        if (!c.getScopesList().contains(route.mutation() ? "write" : "read"))
+          throw Status.PERMISSION_DENIED.asRuntimeException();
+      } else if (hasAdministrativeClaims(c)) {
         var scope = c.getAdministrativeScope();
         if ((c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
             && c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
@@ -61,7 +66,15 @@ final class RpcMessageClaims {
         throw Status.PERMISSION_DENIED.asRuntimeException();
       }
     }
-    if (route.scope().equals("ADMIN_EXPLICIT_SCOPE")) {
+    if (AdminAuditAccess.registered(rpc)) {
+      if (!AdminAuditAccess.permits(c, rpc, route.mutation())
+          || (AdminAuditAccess.RETRY.equals(rpc)
+              && (!(request instanceof ru.taska.api.admin.v1.RetryOutboxEventRequest retry)
+                  || !AdminAuditAccess.retry(c, retry.getBody().getServiceKey()))))
+        throw Status.PERMISSION_DENIED.asRuntimeException();
+    } else if (AdminQueryAccess.registered(rpc, c.getAction())) {
+      if (!AdminQueryAccess.permits(c)) throw Status.PERMISSION_DENIED.asRuntimeException();
+    } else if (route.scope().equals("ADMIN_EXPLICIT_SCOPE")) {
       if (!c.hasAdministrativeScope()
           || !c.hasAdministrativeLevel()
           || !c.hasGrantId()
@@ -114,15 +127,18 @@ final class RpcMessageClaims {
           .withDescription("Требуется web-сессия аккаунта")
           .asRuntimeException(GrpcErrorDetails.encode(Map.of("reason", "SESSION_REQUIRED")));
     String scope =
-        route.scope().equals("OPERATOR_ADMIN_EMAIL")
-            ? (c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
-                ? "account:write"
-                : "admin-email:recover")
-            : route.scope().equals("TENANT_STORAGE_ADMISSION")
-                ? storageAdmissionScope(request)
-                : route.scope().equals("GLOBAL_TENANT_LIST")
-                    ? "tenants:select"
-                    : route.mutation() ? "write" : "read";
+        switch (route.scope()) {
+          case "OPERATOR_ADMIN_EMAIL" ->
+              c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+                  ? "account:write"
+                  : "admin-email:recover";
+          case RpcRoutePolicies.GLOBAL_ADMIN_AVATAR_WEB -> "account:write";
+          case "TENANT_STORAGE_ADMISSION" -> storageAdmissionScope(request);
+          case "GLOBAL_TENANT_LIST" -> "tenants:select";
+          default -> route.mutation() ? "write" : "read";
+        };
+    if (globalAdminAvatar && c.getScopesCount() != 1)
+      throw Status.PERMISSION_DENIED.asRuntimeException();
     if (!c.getScopesList().contains(scope)
         && !(route.scope().equals("GLOBAL_SELF_SESSION_FOR_MUTATION")
             && c.getScopesList().contains(route.mutation() ? "account:write" : "account:read")))
@@ -174,6 +190,9 @@ final class RpcMessageClaims {
 
   private static void check(
       Message message, TrustedTenantContext c, String requestId, String rpc, boolean selfUserId) {
+    // This optional actor_user_id is a filter on historical rows, never the current caller.
+    if (AdminAuditAccess.LIST.equals(rpc)
+        && message instanceof ru.taska.api.admin.v1.ListAuditEntriesRequestBody) return;
     // Proto3 omits default strings from getAllFields(): required actor bindings cannot rely on it.
     for (var f : message.getDescriptorForType().getFields()) {
       boolean user =

@@ -1,5 +1,8 @@
 {
   "schemaVersion": 1,
+  "ciMavenBootstrap": {
+    "retryDelaysSeconds": [5, 15]
+  },
   "modules": [
     "common-lib",
     "grpc-common-lib",
@@ -89,7 +92,19 @@
           "TenantIsolationContractIntegrationTest",
           "TenantRlsTemplatesIntegrationTest"
         ],
-        "noTestsReason": null
+        "noTestsReason": null,
+        "requiredCases": {
+          "TenantIsolationContractIntegrationTest": [
+            "runtimeLoginAndMissingContextFailClosed",
+            "joinsAggregatesWindowsAndSubqueriesSeeOnlyOwnRows",
+            "updateDeleteReturningAndWritableCteCannotTouchForeignRows",
+            "withCheckAndCompositeFkRejectForeignWritesWithoutPartialChanges",
+            "boundBatchReturningIsAtomicAndTenantScoped",
+            "nestedQueriesShareConnectionAndRollbackTogether",
+            "cancellationDuringSqlRollsBackBatchAndDoesNotLeakToNextTenant",
+            "overlappingCompaniesUseDistinctConnectionsWithoutMixingRows"
+          ]
+        }
       },
       "requires": [],
       "writeScope": [
@@ -133,9 +148,35 @@
           "LegacyRpcTransportTest",
           "TenantRpcTransactionManagerIntegrationTest",
           "RpcMessageClaimsTest",
-          "ManagedRpcTrustTest"
+          "ManagedRpcTrustTest",
+          "AdministrativeAccessTest",
+          "RpcContextSecurityTest"
         ],
-        "noTestsReason": null
+        "noTestsReason": null,
+        "requiredCases": {
+          "TenantRpcTransactionManagerIntegrationTest": [
+            "separateSagaTransactionsRemainScopedAndDoNotLeakAfterErrorOrCancel"
+          ],
+          "VersionedCapabilitySourceIntegrationTest": [
+            "warmedOwnerFactsNeverBecomeMemberOrReadOnlyGrantAuthority",
+            "membershipAndCredentialRevocationAreCheckedBeforeAnyCacheOrBillingRead",
+            "sourceKeysIncludeTenantAndBothVersionsWithoutCrossCompanyState",
+            "hardCommercialLeaseAndExpiryCannotBeExtendedByCapabilityReads",
+            "criticalDecisionsReconcileAndOutageNeverUsesWarmEntitlementOrFlags"
+          ],
+          "AdministrativeAccessTest": [
+            "selectedScopeMustMatchTheOnlyTenantAndCannotMixMembershipOrGrant"
+          ],
+          "CapabilityEvaluatorTest": [
+            "everyTenantContentActionRejectsForeignAndStaleContextWithoutChangingTheOwnerView",
+            "forgedOrRevokedGlobalRoleAndUserPatNeverAcquireAdminBypass",
+            "financialReadOnlyUsesExplicitRecoveryAllowlistNotUsageReduction",
+            "independentReasonsAccumulateAndNewPaymentCannotClearPauseBlockOrOtherDispute"
+          ],
+          "RpcContextSecurityTest": [
+            "everyRegisteredTenantRouteRequiresCurrentAuthorityAndCompanyBeforeDispatch"
+          ]
+        }
       },
       "requires": [],
       "writeScope": [
@@ -239,14 +280,26 @@
           "*",
           "TrustedGatewayContextTest",
           "TenantCapabilitiesControllerTest",
+          "WireReceiptControllerTest",
           "TrustedRpcConfigurationTest",
           "ManagedRpcStartupTest",
           "PasswordRecoveryHttpTest",
           "AccountEmailChangeHttpTest",
           "AccountDeletionHttpTest",
+          "InvoiceStreamTest",
+          "TenantManagementHttpTest",
           "AccountDeletionClientTest"
         ],
-        "noTestsReason": null
+        "noTestsReason": null,
+        "requiredCases": {
+          "TrustedGatewayContextTest": [
+            "authenticatedBindingEntersReactiveRequestAndDoesNotLeak",
+            "headerCannotSelectDifferentTenant",
+            "urlCannotOverrideBinding",
+            "unavailableOrDeniedAuthorityDoesNotInstallAnyContext",
+            "everyProtectedRouteChecksItsBindingAndRevocationBeforeDispatch"
+          ]
+        }
       },
       "requires": [],
       "writeScope": [
@@ -288,6 +341,7 @@
           "TenantOAuthGrantStoreIntegrationTest",
           "TenantOAuthGrantBoundaryTest",
           "GatewayCredentialResolverIntegrationTest",
+          "UserInitializerTest",
           "AuthRpcTrustIntegrationTest",
           "RpcTrustControlBoundaryTest",
           "PasswordRecoveryStoreIntegrationTest",
@@ -297,9 +351,28 @@
           "AccountEmailChangeBoundaryTest",
           "AccountSecurityKeysTest",
           "AccountDeletionStoreIntegrationTest",
-          "AccountDeletionBoundaryTest"
+          "AccountDeletionBoundaryTest",
+          "UserDirectoryServiceTest"
         ],
-        "noTestsReason": null
+        "noTestsReason": null,
+        "requiredCases": {
+          "GatewayCredentialResolverIntegrationTest": [
+            "realSignedSessionBindsCompanyAndGlobalCannotSelectItByHeader",
+            "globalTargetBindingRequiresSelectionScopeCurrentAdminAndEmailMfa",
+            "authoritativeMembershipChangesDenyImmediatelyAndKeepOtherCompany"
+          ],
+          "TenantPersonalTokenStoreIntegrationTest": [
+            "issuanceFixesSessionTenantAndAuthenticationReturnsThatBindingOnly",
+            "tenantSessionCannotIssueForAnotherTenantOrAfterRevocation",
+            "invalidRequestsWriteNothing"
+          ],
+          "UserDirectoryServiceTest": [
+            "actorASeesOnlyCompanyAMembers",
+            "actorBSeesOnlyCompanyBMembers",
+            "rejectsSpoofedActorUuid",
+            "foreignUserLooksLikeMissingUser"
+          ]
+        }
       },
       "requires": [],
       "writeScope": [
@@ -334,9 +407,20 @@
         "selectors": [
           "*",
           "TenantProjectStorageIntegrationTest",
-          "TrustedProjectOutboxIntegrationTest"
+          "TrustedProjectOutboxIntegrationTest",
+          "ProjectMemberStatsIntegrationTest"
         ],
-        "noTestsReason": null
+        "noTestsReason": null,
+        "requiredCases": {
+          "ProjectMemberStatsIntegrationTest": [
+            "windowCountsAllMembersButReturnsFirstFiveAndChecksEachProjectMembership"
+          ],
+          "TenantProjectStorageIntegrationTest": [
+            "deletionAdmissionIsVersionedScopedAndReplayDoesNotDuplicateIntent",
+            "deletionReceiptFailureRollsBackAdmissionAndAudit",
+            "fullSearchScopeIncludesReadableArchivedProjectsWithoutChangingDefaultList"
+          ]
+        }
       },
       "requires": [],
       "writeScope": [
@@ -375,7 +459,18 @@
           "LegacyWorkflowScopeIntegrationTest",
           "TenantWorkflowApiIntegrationTest"
         ],
-        "noTestsReason": null
+        "noTestsReason": null,
+        "requiredCases": {
+          "TenantWorkflowApiIntegrationTest": [
+            "rejectsForeignWorkflowAndNestedIdsWithoutChangingEitherGraph",
+            "authorityFailureAndPayloadActorSubstitutionPreserveState",
+            "concurrentVersionedSavesHaveOneWinnerAndNoPartialLoser",
+            "runtimeTransitionChecksCurrentAndForeignEdgesWithoutMutation"
+          ],
+          "TenantWorkflowStorageIntegrationTest": [
+            "provisioningReceiptIsAtomicTenantScopedAndRejectsChangedTemplate"
+          ]
+        }
       },
       "requires": [],
       "writeScope": [
@@ -413,9 +508,35 @@
           "TrustedIssueOutboxIntegrationTest",
           "TenantIssueMetadataIntegrationTest",
           "TenantIssueSubresourceIntegrationTest",
-          "TenantIssueQueryIntegrationTest"
+          "TenantIssueQueryIntegrationTest",
+          "TenantIssueLinkIntegrationTest"
         ],
-        "noTestsReason": null
+        "noTestsReason": null,
+        "requiredCases": {
+          "TenantIssueStorageIntegrationTest": [
+            "tenantKeysAndIdempotencyAreIndependentAndUuidVersionStable",
+            "activeLookupByKeyAndIdNeverCrossesTenantOrFallsBackGlobally",
+            "activeLookupValidatesIdentifiersAndRequiresVerifiedContext"
+          ],
+          "TenantIssueQueryIntegrationTest": [
+            "searchScopesBeforeCountAndPaginationAcrossTenantAndProjects",
+            "perColumnLimitAndWindowTotalsExcludeHiddenScopes"
+          ],
+          "TenantIssueLinkIntegrationTest": [
+            "directedViewsAndEffectsBelongToBothIssues",
+            "foreignTenantAndProjectEndpointsRefuseWithoutEffects"
+          ],
+          "TenantIssueMetadataIntegrationTest": [
+            "identicalNamesAreIndependentButForeignAndOtherProjectLabelsCannotAttach",
+            "parallelAttachAndRepeatedDetachHaveOneEffect",
+            "revokedTargetAndOfflinePrimaryDoNotCreateWatcher"
+          ],
+          "TenantIssueSubresourceIntegrationTest": [
+            "worklogReplayVersionAndSoftDeletePreserveAtomicTotals",
+            "tenantProjectIssueAuthorAndReceiptHashRefusalsHaveNoEffects",
+            "failedOutboxRollsBackChildTotalsHistoryAndReceipt"
+          ]
+        }
       },
       "requires": [],
       "writeScope": [
@@ -451,9 +572,24 @@
           "*",
           "TrustedNotificationScopeIntegrationTest",
           "NativeDeliveryIntegrationTest",
+          "NativeNotificationEventsTest",
+          "NativeNotificationStorageIntegrationTest",
           "NotificationChannelsIntegrationTest"
         ],
-        "noTestsReason": null
+        "noTestsReason": null,
+        "requiredCases": {
+          "TrustedNotificationScopeIntegrationTest": [
+            "sameUserInboxCountsAndReadMutationsStayInTheirCompany"
+          ],
+          "NativeDeliveryIntegrationTest": [
+            "concurrentTenantClaimsAndStaleEpochCannotComplete",
+            "contactChangeAndFormerOwnerNeverReceiveOldQueuedData"
+          ],
+          "NativeNotificationEventsTest": [
+            "currentOwnerReceiptSurvivesLostResponseAndOwnerTransferWithoutAnotherLookup",
+            "currentOwnerMustStillPassAuthoritativeOwnerFenceBeforeContactOrInbox"
+          ]
+        }
       },
       "requires": [],
       "writeScope": [
@@ -518,7 +654,9 @@
       "reports": {
         "directory": "admin-service/target/surefire-reports",
         "selectors": [
-          "*"
+          "*",
+          "ArchiveCaseIntegrationTest",
+          "PlatformAuditReceiptIntegrationTest"
         ],
         "noTestsReason": null
       },
@@ -553,9 +691,24 @@
       "reports": {
         "directory": "mcp-server/target/surefire-reports",
         "selectors": [
-          "*"
+          "*",
+          "McpServerIntegrationTest",
+          "McpAuthenticationFilterTest",
+          "McpToolPolicyTest"
         ],
-        "noTestsReason": null
+        "noTestsReason": null,
+        "requiredCases": {
+          "McpServerIntegrationTest": [
+            "realSdkClientInitializesListsCallsWhoamiAndSeesRevocation"
+          ],
+          "McpAuthenticationFilterTest": [
+            "validatesEveryRequestAndRejectsRevocationWithoutPositiveCache",
+            "scopeFailureIs403AndAuthOutageIs503"
+          ],
+          "McpToolPolicyTest": [
+            "everyCatalogToolChecksCurrentScopeBeforeDispatch"
+          ]
+        }
       },
       "requires": [],
       "writeScope": [
@@ -591,7 +744,13 @@
           "*",
           "TenantOAuthGrantProtocolIntegrationTest"
         ],
-        "noTestsReason": null
+        "noTestsReason": null,
+        "requiredCases": {
+          "TenantOAuthGrantProtocolIntegrationTest": [
+            "approvedGrantBindsAuthorizationAndTokensCarryOnlyThatTenant",
+            "rejectedBindingChangeLeavesTheStoredAuthorizationUntouched"
+          ]
+        }
       },
       "requires": [],
       "writeScope": [
@@ -640,7 +799,28 @@
           "StorageQuotaIntegrationTest",
           "AttachmentLifecycleIntegrationTest"
         ],
-        "noTestsReason": null
+        "noTestsReason": null,
+        "requiredCases": {
+          "TenantMembershipIntegrationTest": [
+            "inactiveTargetAndStaleActorHaveDistinctErrorsWithoutMutatingState",
+            "roleChangeIsAtomicAuditedAndIdempotent",
+            "failedAuditRollsBackMembershipReceiptAndOutbox"
+          ],
+          "TenantCapabilitiesIntegrationTest": [
+            "selectedNonMemberAdminHasBusinessAccessButNoSelfMembershipOrUserTokenAuthority",
+            "everyReadRechecksMembershipAndCredentialBeforeReadingWarmSources",
+            "primaryTenantRolesAndIndependentCommercialStatesProduceDifferentDecisions"
+          ],
+          "AttachmentLifecycleIntegrationTest": [
+            "confirmedOnlyPinnedRangeAndForeignPathAreProtected",
+            "readOnlyDenialDoesNotCreateJobButUploadFlagOffAllowsRead",
+            "repeatedDeleteDoesNotAdvanceManifestVersionOrResetRetry"
+          ],
+          "AttachmentUploadIntegrationTest": [
+            "deniedNewAdmissionRollsBackIntentAndReplayDoesNotReadmit",
+            "billingTimeoutRetainsIntentAndSameKeyResumesWithoutDuplicateAccounting"
+          ]
+        }
       },
       "requires": [],
       "writeScope": [
@@ -713,7 +893,14 @@
         "selectors": [
           "OutboxRetryServiceIT",
           "OutboxRetryRepositoryIT"
-        ]
+        ],
+        "requiredCases": {
+          "OutboxRetryServiceIT": [
+            "missingEventReturnsNotFoundWithoutAudit",
+            "retryFailed_shouldPersistAudit",
+            "retryAuditFailure_shouldReturnErrorWithoutCompensation"
+          ]
+        }
       },
       "requires": [
         "admin-service.verify"
@@ -1137,6 +1324,9 @@
           "InvoiceIntegrationTest",
           "FinancialLedgerIntegrationTest",
           "PaymentSettlementIntegrationTest",
+          "SettlementCasesIntegrationTest",
+          "WireReturnCalendarTest",
+          "WireReceiptIntegrationTest",
           "CommercialReadinessIntegrationTest",
           "FakePaymentProviderTest",
           "FakePaymentProviderConcurrencyTest",
@@ -1158,9 +1348,70 @@
           "PlanTermsCalendarTest",
           "PlanTermsSubscriptionReadAuthorityTest",
           "PlanTermsAuthorityTest",
-          "PlanTermsRpcBoundaryTest"
+          "PlanTermsRpcBoundaryTest",
+          "SubscriptionRefundsIntegrationTest"
         ],
-        "noTestsReason": null
+        "noTestsReason": null,
+        "requiredCases": {
+          "EntitlementIntegrationTest": [
+            "runtimeRlsCompositeFkAndAppendOnlyHistoryRejectForeignOrMutableSnapshots",
+            "internalServicePurposeIssuerAndReadScopeAreMandatoryBeforeAnySnapshotWrite",
+            "freeAndPendingHaveExplicitDifferentRightsWithoutFinancialData",
+            "cancellationExpiryAndRecoveryAreIsolatedForOneMemberOfTwoCompanies",
+            "exactExpiryCreatesOneNewVersionAcrossConcurrentReads"
+          ],
+          "SubscriptionIntegrationTest": [
+            "immediateFreeSealsEveryOldPeriodAndOldCoverageReceiptsCannotRevivePaid",
+            "cheaperPlanWaitsForFullFactThenStartsNewMonthWithoutOldRemainder",
+            "cancellationAndResumeNeverChangeCoverageOrRestoreAutopayConsent"
+          ],
+          "PaymentAttemptIntegrationTest": [
+            "compactFirstCreateAndEquivalentJsonReplayHaveOneOperationAndObject",
+            "differentKeysCannotStartTwoActiveChargesForOneInvoice",
+            "transportTimeoutBecomesUnknownWithoutMappingOrResubmission"
+          ],
+          "PaymentReconciliationIntegrationTest": [
+            "lostWebhookAndLateCallbacksShareOneLedgerCoverageAndProof",
+            "closedCompanyKeepsMoneyButDoesNotRestoreCompany",
+            "outageHasBoundedBackoffThenManualAndNoPaidRights"
+          ],
+          "ProviderInboxIntegrationTest": [
+            "newMonthAfterVerifiedPartialLossStartsAtTheNewPayment",
+            "priorPeriodLossLeavesAnIndependentPaymentCurrent",
+            "aWinCannotRestoreAnOutstandingDebit",
+            "disputeRequiresVerifiedProofAndCannotExtendOrReopenThePaidPeriod",
+            "partialLossUsesOnlyAnExistingConfirmedDebit"
+          ],
+          "SettlementCasesIntegrationTest": [
+            "partialChargebackRequiresFinalEvidenceAndRevokesOnlyOnce",
+            "afterPartialDeadlineFreezeSlaAndKeepBreachesVisibleAfterLateSubmission",
+            "assignmentChecksAdminTenantIdempotencyAndVersionUnderContention"
+          ],
+          "PaymentSettlementIntegrationTest": [
+            "latePaymentAfterDeletionNeverReopensCoverageOrChangesTheNeighbor",
+            "timelyWireReceiptConfirmedAfterInvoiceDeadlineStartsItsMonthAtConfirmation",
+            "successfulRootDeliveryIsRememberedAfterRevocationAndDeliveryOutage"
+          ],
+          "WireReceiptIntegrationTest": [
+            "tenPlusTenProducesOnePaymentDecisionWithTwoSources",
+            "excessIsOneReturnOfExactlyFiveAndPreservesPaidCoverage",
+            "lateFirstReceiptIsMoneyWithoutCoverage",
+            "actuallyLatePartialReturnsWithoutExtendingOrReplacingTheInvoice",
+            "actualLateRenewalNeedsCurrentPlatformFactsAndKeepsOwnerPause",
+            "closedCreationOnlyReturnsWhereasTimelyAutoClosedCanActivate",
+            "concurrentWireRenewalWorkersUseOneInvoiceAndStableNotificationIdentity"
+          ],
+          "InvoiceIntegrationTest": [
+            "archivedInvoicesAreImmutableScopedAndRetryableAfterRendererFailure",
+            "issuedSnapshotsSurviveCatalogBuyerAndCommercialChangesAndExpiry"
+          ],
+          "SubscriptionRefundsIntegrationTest": [
+            "wireCalendarFrozenAndOnlyConfirmationRevokesPaidPeriod",
+            "madridClockResolvesSkippedAndAmbiguousTimes",
+            "businessDeadlinesCrossBothClockChangesAndExcludeEvidenceDate",
+            "rejectedProviderDispatchNeverRevokesCoverageAndRemainsObservable"
+          ]
+        }
       },
       "requires": [],
       "writeScope": [

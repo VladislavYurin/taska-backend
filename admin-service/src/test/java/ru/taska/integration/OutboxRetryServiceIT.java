@@ -12,7 +12,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
+import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
+import ru.taska.security.tenant.AdminReadFixture;
 import ru.taska.domain.OutboxEventSnapshot;
 import ru.taska.domain.OutboxStatus;
 import ru.taska.exception.DomainException;
@@ -144,6 +146,7 @@ class OutboxRetryServiceIT {
         executeSql("""
                 CREATE TABLE IF NOT EXISTS taska.outbox_events (
                     id uuid PRIMARY KEY,
+                    tenant_id uuid,
                     aggregate_type varchar(128) NOT NULL,
                     aggregate_id uuid NOT NULL,
                     event_type varchar(128) NOT NULL,
@@ -157,6 +160,20 @@ class OutboxRetryServiceIT {
                     request_id text
                 )
                 """);
+        // The trigger observes the actual UPDATE connection, including when using the pool.
+        executeSql("""
+                CREATE FUNCTION taska.check_retry_scope() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                  IF NEW.tenant_id IS NOT NULL AND NEW.status = 'NEW' AND
+                     (current_setting('app.tenant_id', true) IS DISTINCT FROM NEW.tenant_id::text OR
+                      current_setting('app.actor_id', true) IS DISTINCT FROM '%s') THEN
+                    RAISE EXCEPTION 'Missing transaction-local retry context';
+                  END IF;
+                  RETURN NEW;
+                END $$;
+                CREATE TRIGGER check_retry_scope BEFORE UPDATE ON taska.outbox_events
+                  FOR EACH ROW EXECUTE FUNCTION taska.check_retry_scope()
+                """.formatted(ACTOR_USER_ID));
     }
 
     /**
@@ -168,6 +185,66 @@ class OutboxRetryServiceIT {
     void cleanDatabase() throws Exception {
         executeSql("DELETE FROM taska.outbox_events");
         executeSql("DELETE FROM taska.admin_audit_log");
+    }
+
+    private Mono<OutboxEventSnapshot> scoped(UUID tenant, UUID event, boolean modify) {
+        var requestId = UUID.randomUUID().toString();
+        return AdminReadFixture.call(tenant, "retryOutboxEvent", modify, ACTOR_USER_ID, requestId,
+                outboxRetryService.retryOutboxEvent(requestId, NODE_ID, "project", event, "private-reason",
+                        ACTOR_USER_ID, ACTOR_NAME, "admin@example.invalid", objectMapper.createArrayNode()));
+    }
+
+    @Test
+    void scopedRetryPreservesOriginAndOnlyOneConcurrentRequestChangesState() throws Exception {
+        UUID tenant = UUID.randomUUID(), event = UUID.randomUUID();
+        var payload = objectMapper.createObjectNode().put("token", "private-body");
+        insertEvent(event, OutboxStatus.FAILED, 4, "private-error", payload);
+        executeSql("UPDATE taska.outbox_events SET tenant_id='" + tenant + "'");
+
+        assertEquals(DomainStatus.PERMISSION_DENIED, assertThrows(DomainException.class,
+                () -> scoped(tenant, event, false).block()).getStatus());
+        assertEquals(DomainStatus.PERMISSION_DENIED, assertThrows(DomainException.class,
+                () -> scoped(null, event, true).block()).getStatus());
+        assertEquals(DomainStatus.NOT_FOUND, assertThrows(DomainException.class,
+                () -> scoped(UUID.randomUUID(), event, true).block()).getStatus());
+        assertEquals("FAILED", readOutboxState(event).status());
+
+        var outcomes = reactor.core.publisher.Flux.merge(
+                scoped(tenant, event, true).materialize(), scoped(tenant, event, true).materialize())
+                .collectList().block();
+        assertEquals(1, outcomes.stream().filter(s -> s.isOnNext()).count());
+        var failed = outcomes.stream().filter(s -> s.isOnError()).findFirst().orElseThrow().getThrowable();
+        assertEquals(DomainStatus.FAILED_PRECONDITION, ((DomainException) failed).getStatus());
+        var after = readOutboxState(event);
+        assertEquals("NEW", after.status());
+        assertEquals(4, after.attempts());
+        assertEquals(payload, after.payload());
+
+        try (var db = jdbcConnection(); var stmt = db.createStatement()) {
+            try (var row = stmt.executeQuery("SELECT tenant_id FROM taska.outbox_events WHERE id='" + event + "'")) {
+                row.next();
+                assertEquals(tenant, row.getObject(1));
+            }
+            try (var rows = stmt.executeQuery("""
+                    SELECT count(*) n, count(DISTINCT operation_id) operations,
+                           count(*) FILTER (WHERE reason='SUCCEEDED') successes,
+                           bool_and(actor_auth_version=2 AND channel='WEB_TENANT'
+                             AND actor_user_id='%s' AND target_id='%s' AND a::text NOT LIKE '%%private-%%') safe
+                    FROM taska.admin_audit_log a WHERE tenant_id='%s'
+                    """.formatted(ACTOR_USER_ID, event, tenant))) {
+                rows.next();
+                assertEquals(4, rows.getInt("n"));
+                assertEquals(2, rows.getInt("operations"));
+                assertEquals(1, rows.getInt("successes"));
+                assertEquals(true, rows.getBoolean("safe"));
+            }
+        }
+        var page = adminReadonlyService.listAuditEntries(null, 0, 20);
+        assertEquals(DomainStatus.PERMISSION_DENIED, assertThrows(DomainException.class, () ->
+                AdminReadFixture.query(tenant, "listAuditEntries", page).block()).getStatus());
+        var entries = AdminReadFixture.query(null, "listAuditEntries", page).block();
+        assertEquals(6, entries.totalCount());
+        assertFalse(entries.toString().contains("private-"));
     }
 
     @ParameterizedTest

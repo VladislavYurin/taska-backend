@@ -2,6 +2,9 @@ package ru.taska.security.gateway;
 
 import io.jsonwebtoken.Jwts;
 import java.security.PublicKey;
+import ru.taska.security.oauth.AdminGrantAuthority;
+import ru.taska.security.oauth.OAuthTokenService;
+import ru.taska.security.tenant.AdminIntegrationAccess;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -11,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
+import ru.taska.security.tenant.AdministrativeAccess;
 import ru.taska.api.b2b.v1.AdminGrant;
 import ru.taska.api.b2b.v1.AdminScope;
 import ru.taska.api.b2b.v1.CredentialKind;
@@ -37,9 +41,27 @@ public final class GatewayCredentialResolver {
   private final PublicKey publicKey;
   private final String kid;
   private final Clock clock;
+  @org.springframework.beans.factory.annotation.Autowired(required=false)
+  private AdminGrantAuthority admins;
+  @org.springframework.beans.factory.annotation.Autowired(required=false)
+  private OAuthTokenService oauth;
   private static final Set<String> TENANT_TARGET_ACTIONS =
       Set.of(
           "getTenant",
+          "downloadInvoiceDocument",
+          "getBillingProfile",
+          "putBillingProfile",
+          "listDisputes",
+          "recordDisputeOutcome",
+          "listRefunds",
+          "getRefund",
+          "requestFullSubscriptionRefund",
+          "decideRefund",
+          "submitRefund",
+          "confirmRefund",
+          "createTenantExport",
+          "getTenantExport",
+          "downloadTenantExport",
           "renameTenant",
           "transferTenantOwnership",
           "deleteProject",
@@ -96,6 +118,18 @@ public final class GatewayCredentialResolver {
     return parsed;
   }
 
+  private Mono<GatewayCredential> administrative(TrustedTenantContext binding, UUID target, String action) {
+    if (target != null) {
+      try {
+        binding = AdminIntegrationAccess.select(binding, target.toString());
+      } catch (IllegalArgumentException mismatch) {
+        return Mono.error(tenantMismatch());
+      }
+      if (!binding.getScopesList().contains(requiredScope(action))) return Mono.error(scopeDenied());
+    }
+    return profile(id(binding.getActorUserId()), binding, binding.getCredentialId());
+  }
+
   public Mono<GatewayCredential> resolve(String secret) {
     return resolve(secret, null, null);
   }
@@ -117,7 +151,13 @@ public final class GatewayCredentialResolver {
                   || (hasAction && !TENANT_TARGET_ACTIONS.contains(targetAction)))
                 return Mono.error(rejected());
               UUID target = hasTarget ? id(targetTenantId) : null;
+              if (oauth != null && OAuthTokenService.looksDelegated(secret))
+                return oauth.administrativeDelegation(secret)
+                    .flatMap(b -> administrative(b,target,targetAction));
               if (secret.startsWith("tsk_pat_")) {
+                Mono<GatewayCredential> admin=admins==null?Mono.empty():admins.pat(secret)
+                    .flatMap(b -> administrative(b,target,targetAction));
+                return admin.switchIfEmpty(Mono.defer(()->{
                 if (tokens == null) return Mono.error(rejected());
                 return tokens
                     .authenticate(secret)
@@ -146,6 +186,7 @@ public final class GatewayCredentialResolver {
                                               .build(),
                                           b.tokenId().toString()));
                         });
+                }));
               }
               final io.jsonwebtoken.Claims c;
               try {
@@ -268,11 +309,11 @@ public final class GatewayCredentialResolver {
                                   .addTenantIds(target.toString())
                                   .build();
                           var level =
-                              !Set.of("getTenant", "getProjectDeletion").contains(targetAction)
+                              !AdministrativeAccess.readOnlyTarget(targetAction)
                                   ? AdminGrant.LevelValue.LEVEL_MODIFY
                                   : AdminGrant.LevelValue.LEVEL_READ;
                           var targetScopes =
-                              !Set.of("getTenant", "getProjectDeletion").contains(targetAction)
+                              !AdministrativeAccess.readOnlyTarget(targetAction)
                                   ? List.of("read", "write")
                                   : List.of("read");
                           return profile(
@@ -358,7 +399,7 @@ public final class GatewayCredentialResolver {
   }
 
   private static String requiredScope(String action) {
-    return Set.of("getTenant", "getProjectDeletion").contains(action) ? "read" : "write";
+    return AdministrativeAccess.readOnlyTarget(action) ? "read" : "write";
   }
 
   private record SessionFacts(Long membershipGeneration, String globalRole, String assurance, boolean administrative) {}
@@ -383,7 +424,9 @@ public final class GatewayCredentialResolver {
                       .setTokenKind(
                           token == null
                               ? AccessTokenKind.ACCESS_TOKEN_KIND_JWT
-                              : AccessTokenKind.ACCESS_TOKEN_KIND_PAT)
+                              : binding.getCredentialKind()==CredentialKind.CREDENTIAL_KIND_ADMIN_OAUTH
+                                  ? AccessTokenKind.ACCESS_TOKEN_KIND_DELEGATION
+                                  : AccessTokenKind.ACCESS_TOKEN_KIND_PAT)
                       .addAllScopes(binding.getScopesList());
               if (token != null) profile.setTokenId(token);
               return Mono.just(

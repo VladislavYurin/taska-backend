@@ -2,6 +2,7 @@ package ru.taska.repository;
 
 import reactor.core.publisher.Mono;
 import ru.taska.domain.OutboxEventSnapshot;
+import ru.taska.domain.ScopedRetryResult;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -15,6 +16,8 @@ import java.util.UUID;
  * и его перевода обратно в состояние NEW при ручном retry.
  */
 public interface OutboxRetryRepository {
+
+    Mono<ScopedRetryResult> retryScoped(String service, UUID eventId, UUID tenant, UUID actor, Instant stuckBefore);
 
     /**
      * Получает текущее состояние outbox-события.

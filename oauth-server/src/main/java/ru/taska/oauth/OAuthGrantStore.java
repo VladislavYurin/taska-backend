@@ -54,12 +54,13 @@ public class OAuthGrantStore implements OAuth2AuthorizationService {
           if (binding != null
               && jdbc.update(
                       "UPDATE oauth2_authorization SET"
-                          + " integration_grant_id=?,tenant_id=?,grant_version=? WHERE id=? AND"
+                          + " integration_grant_id=?,tenant_id=?,grant_version=?,administrative=? WHERE id=? AND"
                           + " (integration_grant_id IS NULL OR (integration_grant_id=? AND"
-                          + " tenant_id=? AND grant_version=?))",
+                          + " tenant_id IS NOT DISTINCT FROM ? AND grant_version=?))",
                       binding.grant(),
                       binding.tenant(),
                       binding.version(),
+                      binding.tenant() == null,
                       saved.getId(),
                       binding.grant(),
                       binding.tenant(),

@@ -346,7 +346,8 @@ class TenantIssueSubresourceIntegrationTest {
             .setIssueId(issue.toString())
             .build();
     var result = as(A, ACTOR, "subresource", api.listIssueComments(list)).block(WAIT);
-    assertEquals("Удалённый пользователь", result.getComments(0).getAuthor().getDisplayName());
+    assertFalse(result.getComments(0).hasAuthor());
+    assertEquals(ACTOR.toString(), result.getComments(0).getAuthorUserId());
     assertEquals(q.getBody(), result.getComments(0).getBody());
     assertEquals(
         1,

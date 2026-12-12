@@ -190,6 +190,7 @@ public final class EntitlementStore {
       String features,
       String restrictions,
       String coverage,
+      boolean localDispute,
       String signature) {}
 
   private Mono<Projection> projection(
@@ -198,6 +199,14 @@ public final class EntitlementStore {
 """
 SELECT s.*,c.kind selected_kind,s.selected_terms_snapshot::text selected_terms,
   p.id effective_period_id,p.plan_version_id effective_plan_id,
+  EXISTS(SELECT 1 FROM taska.settlement_cases d WHERE d.tenant_id=s.tenant_id
+    AND d.invoice_id=p.invoice_id AND (d.payment_fact_id=p.source_financial_fact_id
+      OR EXISTS(SELECT 1 FROM taska.wire_assessments w JOIN taska.payment_settlements j ON j.id=w.decision_id
+        WHERE w.payment_id=d.payment_fact_id AND j.tenant_id=p.tenant_id AND j.coverage_id=p.id))
+    AND d.dispute_state='NEEDS_REVIEW' AND p.ends_at>:now)
+   OR EXISTS(SELECT 1 FROM taska.disputes d WHERE d.tenant_id=s.tenant_id
+      AND d.invoice_id=p.invoice_id AND d.payment_id=p.source_financial_fact_id
+      AND d.final_outcome IS NULL AND p.starts_at<=:now AND p.ends_at>:now) AS case_dispute,
   p.starts_at effective_start,p.ends_at effective_end,p.terms_snapshot::text period_terms,
   applied.id applied_plan_id,applied.snapshot applied_terms,
   (SELECT min(n.effective_at) FROM taska.change_notices n
@@ -253,12 +262,17 @@ LEFT JOIN LATERAL (
               // Preserve independently owned dispute restrictions across coverage changes.
               // Lifecycle/ACL/quotas are evaluated by their owners, never cleared here.
               var restrictions = new TreeSet<String>();
-              if (previous.containsKey("restrictions_text"))
+              if (previous.containsKey("restrictions_text")
+                  && !Boolean.TRUE.equals(previous.get("case_dispute_only")))
                 for (JsonNode value : json.readTree(previous.get("restrictions_text").toString()))
                   if (value
                       .asText()
                       .equals(RestrictionCode.RESTRICTION_CODE_PAYMENT_DISPUTE.name()))
                     restrictions.add(value.asText());
+              boolean localDispute =
+                  Boolean.TRUE.equals(row.get("case_dispute")) && restrictions.isEmpty();
+              if (localDispute)
+                restrictions.add(RestrictionCode.RESTRICTION_CODE_PAYMENT_DISPUTE.name());
               boolean pending = !free && !paid && "AWAITING_PAYMENT".equals(row.get("mode"));
               if (!free && !paid)
                 restrictions.add(
@@ -305,7 +319,8 @@ LEFT JOIN LATERAL (
                           storage,
                           features,
                           restrictionJson,
-                          coverage));
+                          coverage,
+                          localDispute));
               return new Projection(
                   plan,
                   period,
@@ -319,6 +334,7 @@ LEFT JOIN LATERAL (
                   features,
                   restrictionJson,
                   coverage,
+                  localDispute,
                   signature);
             });
   }
@@ -331,9 +347,9 @@ LEFT JOIN LATERAL (
 """
 INSERT INTO taska.entitlement_snapshots(tenant_id,version,plan_version_id,period_id,
   valid_from,valid_until,paid_through,max_projects,max_members,max_tasks_per_project,
-  max_storage_bytes,features,restrictions,coverage_state,state_key,source_operation_id,created_at)
+  max_storage_bytes,features,restrictions,coverage_state,state_key,source_operation_id,created_at,case_dispute_only)
 VALUES(:tenant,:version,:plan,:period,:from,:until,:paid,:projects,:members,:tasks,:storage,
-  CAST(:features AS jsonb),CAST(:restrictions AS jsonb),:coverage,:signature,:operation,:now)
+  CAST(:features AS jsonb),CAST(:restrictions AS jsonb),:coverage,:signature,:operation,:now,:localDispute)
 RETURNING *,features::text AS features_text,restrictions::text AS restrictions_text
 """)
             .bind("tenant", tenant)
@@ -347,6 +363,7 @@ RETURNING *,features::text AS features_text,restrictions::text AS restrictions_t
             .bind("restrictions", p.restrictions())
             .bind("coverage", p.coverage())
             .bind("signature", p.signature())
+            .bind("localDispute", p.localDispute())
             .bind("operation", operation)
             .bind("now", now.atOffset(ZoneOffset.UTC));
     statement =

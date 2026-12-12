@@ -45,7 +45,7 @@ message CreateOwnerNoticeRequest {
     PURPOSE_PAYMENT_STATUS = 3;
   }
   PurposeValue purpose = 4;
-  // Billing terms use a stable current-owner command. owner_user_id must be empty.
+  // Billing terms and bank renewals support a stable current-owner command. owner_user_id must be empty.
   bool resolve_current_owner = 5;
 }
 service NotificationIngressService {
@@ -66,6 +66,7 @@ enum PrivateDeliveryPurpose {
   EMAIL_CHANGE_SECURITY = 7;
   DELETE_ACCOUNT = 8;
   ADMIN_EMAIL_ENROLLMENT = 9;
+  DELETE_TENANT = 10;
 }
 message EnqueuePrivateDeliveryRequest {
   RequestContext context = 100;
@@ -132,6 +133,7 @@ message PreparedPrivateDelivery {
   string channel = 13; // empty is EMAIL for existing producers
   string user_id = 14; // global binding owner for TELEGRAM only
   string binding_version = 15;
+  optional string tenant_name = 16; // current name for private tenant invitation only
   string secret = 11; // raw token/code only on this private channel, held in memory
 }
 service PrivateDeliverySourceService {

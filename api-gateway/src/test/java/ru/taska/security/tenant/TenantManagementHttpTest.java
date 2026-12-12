@@ -30,6 +30,134 @@ class TenantManagementHttpTest {
   GatewayContext context;
   WebTestClient http;
 
+  @Test
+  void invoicePdfIsAttachedAndNeverCached() {
+    UUID invoice = UUID.randomUUID();
+    var path = "/api/v1/tenants/" + tenant + "/billing/invoices/" + invoice + "/document";
+    var pdf="%PDF-1.6 test only".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    when(client.invoiceDocument(eq(tenant),eq(invoice),any())).thenReturn(Mono.just(pdf))
+        .thenReturn(Mono.error(Status.PERMISSION_DENIED.asRuntimeException()));
+    http.get().uri(path).exchange().expectStatus().isOk()
+        .expectHeader().valueEquals("Cache-Control", "private, no-store")
+        .expectHeader().valueEquals("Content-Disposition","attachment; filename=invoice-"+invoice+".pdf")
+        .expectHeader().contentType(MediaType.APPLICATION_PDF)
+        .expectBody(byte[].class).isEqualTo(pdf);
+    http.get().uri(path).exchange().expectStatus().isForbidden();
+  }
+
+  @Test
+  void billingProfileIsVersionedStrictAndNeverCached() {
+    var path = "/api/v1/tenants/" + tenant + "/billing/profile";
+    var key = UUID.randomUUID().toString();
+    var empty = BillingProfile.newBuilder().setTenantId(tenant.toString()).setVersion("0").build();
+    when(client.billingProfile(eq(tenant), any())).thenReturn(Mono.just(empty));
+    http.get().uri(path).exchange().expectStatus().isOk()
+        .expectHeader().valueEquals("Cache-Control", "private, no-store")
+        .expectBody().jsonPath("$.buyer").doesNotExist().jsonPath("$.version").isEqualTo("0")
+        .jsonPath("$.configuredOptions").isEmpty();
+    var buyer = BuyerDetails.newBuilder().setKind(BuyerDetails.KindValue.KIND_CONSUMER)
+        .setName("Buyer").setEmail("buyer@example.test").setAddress(BillingAddress.newBuilder()
+            .setCountry("ES").setPostalCode("28001").setCity("Madrid").setLine1("Example")).build();
+    var body = Map.of("buyer",TenantRestViews.rest(buyer));
+    var updated = empty.toBuilder().setVersion("1").setBuyer(buyer).addConfiguredOptions(
+        BillingOption.newBuilder().setCurrencyValue(1).setPaymentMethodValue(2)).build();
+    var mutation = MutationOptions.newBuilder().setExpectedVersion("0").setIdempotencyKey(key).build();
+    when(client.putBillingProfile(eq(tenant), eq(buyer), eq(mutation), any())).thenReturn(Mono.just(updated));
+    http.put().uri(path).header("Idempotency-Key",key).header("If-Match","\"0\"")
+        .contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange().expectStatus().isOk()
+        .expectHeader().valueEquals("Cache-Control","private, no-store").expectBody()
+        .jsonPath("$.buyer.kind").isEqualTo("CONSUMER").jsonPath("$.buyer.taxId").doesNotExist()
+        .jsonPath("$.configuredOptions[0].currency").isEqualTo("EUR")
+        .jsonPath("$.configuredOptions[0].paymentMethod").isEqualTo("WIRE");
+    http.put().uri(path).header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(body).exchange().expectStatus().isEqualTo(428);
+    http.put().uri(path).header("Idempotency-Key",key).header("If-Match","\"0\"")
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(Map.of("buyer",Map.of("cardNumber","forbidden"))).exchange().expectStatus().isBadRequest();
+    verify(client,times(1)).putBillingProfile(any(),any(),any(),any());
+  }
+
+  @Test
+  void disputeRequiresTerminalEvidenceAndFactOnlyOnLoss() {
+    var path="/api/v1/tenants/"+tenant+"/billing/disputes";
+    var dispute=UUID.randomUUID();
+    var invoice=UUID.randomUUID();
+    var key=UUID.randomUUID().toString();
+    var fact=UUID.randomUUID().toString();
+    var amount=Money.newBuilder().setAmountMinor("1200").setCurrencyValue(1).setExponent(2);
+    var open=Dispute.newBuilder().setId(dispute.toString()).setTenantId(tenant.toString())
+        .setInvoiceId(invoice.toString()).setPaymentId(UUID.randomUUID().toString()).setAmount(amount)
+        .setChargebackAmount(amount).setAffectsCurrentCoverage(true).setStateValue(5).setVersion("2").build();
+    when(client.listDisputes(eq(tenant),eq(invoice),any(),any()))
+        .thenReturn(Mono.just(DisputePage.newBuilder().addItems(open).build()));
+    http.get().uri(path+"?invoiceId="+invoice).exchange().expectStatus().isOk()
+        .expectHeader().valueEquals("Cache-Control","private, no-store").expectBody()
+        .jsonPath("$.items[0].state").isEqualTo("NEEDS_REVIEW")
+        .jsonPath("$.items[0].affectsCurrentCoverage").isEqualTo(true)
+        .jsonPath("$.items[0].externalReference").doesNotExist();
+    path="/api/v1/admin/tenants/"+tenant+"/disputes/"+dispute+"/outcome";
+    var fields=new java.util.HashMap<String,Object>();
+    fields.put("confirmed",true);
+    fields.put("externalReference","psp-dispute");
+    fields.put("evidenceReference","psp-event");
+    for(var invalid:java.util.List.of("CLOSED","PARTIAL_MANUAL_REVIEW","LOST_PARTIAL_COVERAGE_REVOKED")) {
+      fields.put("outcome",invalid);
+      http.post().uri(path).header("Idempotency-Key",key).header("If-Match","\"2\"")
+          .contentType(MediaType.APPLICATION_JSON).bodyValue(fields).exchange().expectStatus().isBadRequest();
+    }
+    fields.put("confirmedMoneyFactId",fact);
+    var body=DisputeOutcomeRequest.newBuilder().setConfirmed(true).setConfirmedMoneyFactId(fact)
+        .setExternalReference("psp-dispute").setEvidenceReference("psp-event").setOutcomeValue(4).build();
+    var lost=open.toBuilder().setAffectsCurrentCoverage(false).setStateValue(3).setVersion("3")
+        .setConfirmedMoneyFactId(fact).setFinalOutcome(body.getOutcome()).build();
+    when(client.recordDisputeOutcome(eq(tenant),eq(dispute),eq(body),any(),any())).thenReturn(Mono.just(lost));
+    http.post().uri(path).header("Idempotency-Key",key).header("If-Match","\"2\"")
+        .contentType(MediaType.APPLICATION_JSON).bodyValue(fields).exchange().expectStatus().isOk()
+        .expectBody().jsonPath("$.finalOutcome").isEqualTo("LOST_PARTIAL_COVERAGE_REVOKED")
+        .jsonPath("$.confirmedMoneyFactId").isEqualTo(fact);
+    fields.put("outcome","WON");
+    http.post().uri(path).header("Idempotency-Key",key).header("If-Match","\"2\"")
+        .contentType(MediaType.APPLICATION_JSON).bodyValue(fields).exchange().expectStatus().isBadRequest();
+    verify(client,times(1)).recordDisputeOutcome(any(),any(),any(),any(),any());
+  }
+
+  @Test
+  void ownerRequestsFullRefundByInvoiceWithoutChoosingAmountOrProvider() {
+    var path="/api/v1/tenants/"+tenant+"/billing/refunds";
+    var invoice=UUID.randomUUID().toString();
+    var key=UUID.randomUUID().toString();
+    var payload=RefundRequest.newBuilder().setInvoiceId(invoice).setReason("Owned outage")
+        .setReasonCodeValue(2).setConfirmed(true).build();
+    var receipt=Refund.newBuilder().setTenantId(tenant.toString()).setId(UUID.randomUUID().toString())
+        .setInvoiceId(invoice).setPaymentId(UUID.randomUUID().toString()).setRequestedBy(user.toString())
+        .setReasonCodeValue(2).setReason(payload.getReason()).setSourceMethodValue(2).setKindValue(1).setStateValue(1)
+        .setFeeBearerValue(1).setAwaitingEvidence(true).setAmount(Money.newBuilder()
+            .setAmountMinor("2000").setCurrencyValue(1).setExponent(2)).setVersion("1").build();
+    when(client.requestFullSubscriptionRefund(eq(tenant),eq(payload),any(),any())).thenReturn(Mono.just(receipt));
+    var fields=new java.util.HashMap<String,Object>();
+    fields.put("reasonCode","SERVICE_FAILURE");
+    fields.put("reason",payload.getReason());
+    fields.put("invoiceId",invoice);
+    http.post().uri(path).header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(fields).exchange().expectStatus().value(status -> assertThat(status).isEqualTo(422))
+        .expectBody().jsonPath("$.code").isEqualTo("CONFIRMATION_REQUIRED");
+    fields.put("confirmed",true);
+    http.post().uri(path).header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(fields).exchange().expectStatus().isCreated()
+        .expectHeader().valueEquals("Cache-Control","private, no-store").expectBody()
+        .jsonPath("$.invoiceId").isEqualTo(invoice).jsonPath("$.state").isEqualTo("REQUESTED")
+        .jsonPath("$.amount.amountMinor").isEqualTo("2000").jsonPath("$.feeBearer").isEqualTo("TASKA")
+        .jsonPath("$.sourceMethod").isEqualTo("WIRE").jsonPath("$.evidenceReference").doesNotExist()
+        .jsonPath("$.sendDueAt").doesNotExist();
+    for(var field:java.util.List.of("amount","paymentId","sourceMethod")){
+      fields.put(field,"forbidden");
+      http.post().uri(path).header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON)
+          .bodyValue(fields).exchange().expectStatus().isBadRequest();
+      fields.remove(field);
+    }
+    verify(client,times(1)).requestFullSubscriptionRefund(any(),any(),any(),any());
+  }
+
   String operations() {
     return "/api/v1/tenants/" + tenant + "/operations/" + operation;
   }
@@ -96,6 +224,35 @@ class TenantManagementHttpTest {
                         .filter(exchange)
                         .onErrorResume(error -> errors.handleError(exchange, error, "trace")))
             .build();
+  }
+
+  @Test
+  void invitationFilterIsExplicitAndRejectsUnsupportedOrAmbiguousStates() {
+    var path = "/api/v1/tenants/" + tenant + "/invitations";
+    for (var query : new String[] {"?state=", "?state=REVOKED", "?state=PENDING&state=EXPIRED"}) {
+      http.get().uri(path + query).exchange().expectStatus().isBadRequest()
+          .expectBody().jsonPath("$.violations[0].field").isEqualTo("state");
+    }
+    verifyNoInteractions(client);
+    var invitation = Invitation.newBuilder().setState(Invitation.StateValue.STATE_PENDING)
+        .setRole(Invitation.RoleValue.ROLE_MEMBER).setResendAvailableAt("2026-12-10T10:01:00Z");
+    when(client.invitations(eq(tenant), any(), eq(Invitation.StateValue.STATE_PENDING), eq(context)))
+        .thenReturn(Mono.just(InvitationPage.newBuilder().addItems(invitation).build()));
+    http.get().uri(path + "?state=PENDING").exchange().expectStatus().isOk()
+        .expectBody().jsonPath("$.items[0].resendAvailableAt").isEqualTo("2026-12-10T10:01:00Z");
+  }
+
+  @Test
+  void invitationRestrictionsExposeAllCurrentReasons() {
+    var problem = new ru.taska.exception.DomainException(
+        ru.taska.exception.DomainStatus.PERMISSION_DENIED, "Invitation restricted",
+        Map.of("code", "READ_ONLY", "reason", "OWNER_PAUSE", "reasons", "OWNER_PAUSE,PLATFORM_BLOCK"));
+    when(client.resendInvitation(eq(tenant), any(), any(), eq(context)))
+        .thenReturn(Mono.error(mapper.GrpcExceptionMapper.toStatusRuntimeException(problem)));
+    http.post().uri("/api/v1/tenants/" + tenant + "/invitations/" + UUID.randomUUID() + "/resend")
+        .header("Idempotency-Key", UUID.randomUUID().toString()).exchange().expectStatus().isForbidden()
+        .expectBody().jsonPath("$.reasons[0]").isEqualTo("OWNER_PAUSE")
+        .jsonPath("$.reasons[1]").isEqualTo("PLATFORM_BLOCK");
   }
 
   @Test
@@ -345,6 +502,8 @@ class TenantManagementHttpTest {
         .isOk()
         .expectBody()
         .jsonPath("$.role")
-        .isEqualTo("TENANT_ADMIN");
+        .isEqualTo("TENANT_ADMIN")
+        .jsonPath("$.email").isEqualTo("")
+        .jsonPath("$.displayName").isEqualTo("");
   }
 }

@@ -1,10 +1,11 @@
 package ru.taska.billing.reconciliation;
 
+import ru.taska.jobs.TenantWorkMetrics;
+import ru.taska.jobs.TenantWorkMetrics.Lane;
+import ru.taska.jobs.TenantWorkMetrics.Failure;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -12,7 +13,6 @@ import ru.taska.api.b2b.v1.PaymentReconciliationResult;
 
 /** Claim one at a time so a bounded batch never exhausts leases waiting for earlier RPC calls. */
 public final class PaymentReconciliationPump {
-  private static final Logger log = LoggerFactory.getLogger(PaymentReconciliationPump.class);
   private final PaymentReconciliationStore jobs;
   private final Function<PaymentReconciliationStore.Job, Mono<PaymentReconciliationResult>> send;
   private final int size;
@@ -50,14 +50,9 @@ public final class PaymentReconciliationPump {
                                         .doOnNext(
                                             s -> {
                                               if ("MANUAL".equals(s.getState()))
-                                                log.warn(
-                                                    "Payment reconciliation requires review"
-                                                        + " tenant={} attempt={} correlation={}"
-                                                        + " reason={}",
-                                                    j.tenantId(),
-                                                    j.attemptId(),
-                                                    j.correlationId(),
-                                                    s.getReasonCode());
+                                                TenantWorkMetrics.current().failed(
+                                                    Lane.RECONCILIATION,Failure.AMBIGUOUS,
+                                                    j.tenantId(),j.attemptId());
                                             })
                                         .onErrorResume(
                                             e ->

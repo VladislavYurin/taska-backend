@@ -81,7 +81,7 @@ public class InvitationRegistrationRpc
     return inbound(request.flatMap(q -> authority("api-gateway", "registerInvitationAccount")
         .flatMap(tenant -> {
           if (!q.getTermsAccepted() || q.getDisplayName().isBlank()) return Mono.error(invalid());
-          validator.validate(q.getPassword());
+          validator.validateForInvitation(q.getPassword());
           UUID id = uuid(q.getGrantId());
           return Mono.fromCallable(() -> passwords.encode(q.getPassword(), HashingAlgorithm.ARGON2))
               .subscribeOn(Schedulers.boundedElastic())
@@ -224,7 +224,12 @@ public class InvitationRegistrationRpc
                       : Mono.error(fail(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED"));
                 if (!Set.of("ACTIVE", "INVITED").contains(row.get("status")))
                   return Mono.error(fail(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED"));
-                return db.sql("UPDATE taska.users SET status='ACTIVE',updated_at=clock_timestamp() WHERE id=:user")
+                return db.sql("""
+                        UPDATE taska.users SET status='ACTIVE',updated_at=clock_timestamp(),
+                          free_verified_contact_version=CASE WHEN global_role='USER' AND status='INVITED'
+                            THEN contact_version ELSE free_verified_contact_version END
+                        WHERE id=:user
+                        """)
                     .bind("user", user).fetch().rowsUpdated()
                     .then(db.sql("""
                         UPDATE taska.tenant_invitation_registration_grants SET activated_at=clock_timestamp()

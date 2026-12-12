@@ -428,6 +428,30 @@ public final class EmailChangeStore {
                                                                 : "MISMATCH")))));
   }
 
+  // The caller already holds the account row lock and has completed reauthentication.
+  // An unverified current address can be proved without performing a contact change.
+  private boolean currentUnverified(Map<String, Object> user, String target) {
+    return "USER".equals(user.get("global_role"))
+        && target.equals(((String) user.get("email")).strip().toLowerCase(Locale.ROOT))
+        && !Objects.equals(user.get("contact_version"), user.get("free_verified_contact_version"));
+  }
+
+  private Mono<Void> markFreeVerified(UUID actor, String target) {
+    return db.sql(
+            """
+            UPDATE taska.users SET free_verified_contact_version=contact_version
+             WHERE id=:u AND global_role='USER' AND lower(btrim(email))=:e
+               AND account_deleted_at IS NULL
+            """)
+        .bind("u", actor)
+        .bind("e", target)
+        .fetch()
+        .rowsUpdated()
+        .filter(count -> count == 1)
+        .switchIfEmpty(Mono.error(error("SESSION_REQUIRED")))
+        .then();
+  }
+
   private Mono<Result> issueChecked(
       UUID actor,
       Map<String, Object> current,
@@ -449,6 +473,7 @@ public final class EmailChangeStore {
               return currentProof.flatMap(
                   valid -> {
                     if (!valid) return Mono.just(Result.fail("REAUTHENTICATION_REQUIRED"));
+                    if (currentUnverified(current, target)) return issue(actor, current, target);
                     return lock("email/" + target)
                         .then(occupied(target))
                         .flatMap(
@@ -589,13 +614,25 @@ public final class EmailChangeStore {
                                               ? Result.fail("CONFIRMATION_EXPIRED")
                                               : Result.invalid("code"));
                                 String target = (String) c.get("pending_email");
+                                if (!Objects.equals(c.get("old_email"), u.get("email")))
+                                  return Mono.just(Result.fail("RESOURCE_NOT_FOUND"));
+                                if (currentUnverified(u, target))
+                                  return markFreeVerified(actor, target)
+                                      .then(
+                                          exec(
+                                              "UPDATE taska.email_change_challenges SET"
+                                                  + " used_at=:now WHERE id=:id",
+                                              Map.of("now", time(now()), "id", id)))
+                                      .thenReturn(Result.ok());
                                 return lock("email/" + target)
                                     .then(occupied(target))
                                     .flatMap(
                                         taken ->
                                             taken
                                                 ? Mono.just(Result.fail("EMAIL_IN_USE"))
-                                                : change(actor, key, c, u).thenReturn(Result.ok()));
+                                                : change(actor, key, c, u)
+                                                    .then(markFreeVerified(actor, target))
+                                                    .thenReturn(Result.ok()));
                               })
                           .defaultIfEmpty(Result.fail("RESOURCE_NOT_FOUND")))
               .onErrorMap(

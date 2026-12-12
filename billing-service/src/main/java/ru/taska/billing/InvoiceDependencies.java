@@ -53,13 +53,28 @@ public final class InvoiceDependencies {
       List<InvoiceLine> lines,
       FxQuote fxQuote,
       WireInstructions wireInstructions,
-      Duration validity) {
+      Duration validity,
+      ru.taska.billing.commercial.CommercialReadiness.InvoiceTerms terms) {
+    public CommercialQuote(
+        String profileVersion,
+        SellerSnapshot seller,
+        List<InvoiceLine> lines,
+        FxQuote fxQuote,
+        WireInstructions wireInstructions,
+        Duration validity) {
+      this(profileVersion, seller, lines, fxQuote, wireInstructions, validity, null);
+    }
+
     public CommercialQuote {
       lines = List.copyOf(lines);
     }
   }
 
   public interface CommercialPolicy {
+    default Mono<CommercialPolicy> prepare(CreateInvoiceRequest request) {
+      return Mono.just(this);
+    }
+
     /**
      * Provisioned seller, gross-inclusive tax breakdown, fresh approved FX and method readiness.
      * Amounts must exactly match the catalog gross (USD converted once HALF_UP). This adapter must

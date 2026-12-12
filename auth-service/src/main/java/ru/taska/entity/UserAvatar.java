@@ -37,6 +37,10 @@ public class UserAvatar {
     @Column("object_key")
     private String objectKey;
 
+    /** Версия подтверждённого объекта. Для ранее сохранённого аватара может отсутствовать. */
+    @Column("object_version")
+    private String objectVersion;
+
     /**
      * Оригинальное имя файла, переданное клиентом при загрузке.
      */

@@ -19,11 +19,18 @@ import java.util.function.Function;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
+@RequiredArgsConstructor(onConstructor_ = @org.springframework.beans.factory.annotation.Autowired)
+@org.springframework.context.annotation.Import(GatewayAdmission.class)
 public class GatewayRequestExecutor {
 
     private final RequestIdProvider requestIdProvider;
     private final GatewayContextFactory contextFactory;
+
+    private final GatewayAdmission admission;
+
+    public GatewayRequestExecutor(RequestIdProvider requestIdProvider, GatewayContextFactory contextFactory) {
+        this(requestIdProvider, contextFactory, GatewayAdmission.local());
+    }
 
     /**
      * Формирует {@link ru.taska.domain.GatewayContext} и передаёт его в обработчик {@code action}.
@@ -39,6 +46,7 @@ public class GatewayRequestExecutor {
             EndpointSecurity secured,
             Function<GatewayContext, Mono<RES>> action) {
 
+        var dispatched = new java.util.concurrent.atomic.AtomicBoolean();
         return Mono.defer(() -> {
             String requestId = requestIdProvider.resolve(exchange);
             exchange.getResponse().getHeaders().set("X-Request-Id", requestId);
@@ -46,8 +54,12 @@ public class GatewayRequestExecutor {
             log.info("[{}] Executing request, secured={}", requestId, secured);
 
             return contextFactory.buildContext(requestId, exchange, secured).flatMap(context -> {
-                Mono<RES> work=Mono.defer(()->action.apply(context));
-                return context.verified()==null?work:ru.taska.security.tenant.RpcContextBridge.install(work,context.verified());
+                Mono<RES> work = Mono.defer(() -> dispatched.compareAndSet(false, true)
+                        ? action.apply(context)
+                        : Mono.error(io.grpc.Status.ABORTED.withDescription("Retry budget exhausted").asRuntimeException()));
+                if (context.verified() != null)
+                    work = ru.taska.security.tenant.RpcContextBridge.install(work, context.verified());
+                return admission.execute(admission.key(exchange, context), work);
             });
         });
     }

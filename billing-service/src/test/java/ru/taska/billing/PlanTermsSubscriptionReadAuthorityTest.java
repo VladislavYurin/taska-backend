@@ -68,8 +68,17 @@ class PlanTermsSubscriptionReadAuthorityTest {
                             .setMembership(MembershipSnapshot.newBuilder().setIsOwner(true)))
                     .build()));
     assertTrue(allowed(claims()));
+    for (String action :
+        java.util.List.of(
+            "getBillingProfile",
+            "putBillingProfile",
+            "getInvoice",
+            "listInvoices",
+            "createInvoice")) {
+      assertTrue(allowed(claims().setAction(action)));
+    }
     clearInvocations(guard, reads);
-    assertThrows(Exception.class, () -> allowed(claims().setAction("createInvoice")));
+    assertThrows(Exception.class, () -> allowed(claims().setAction("setAutopayConsent")));
     verifyNoInteractions(guard, reads);
   }
 

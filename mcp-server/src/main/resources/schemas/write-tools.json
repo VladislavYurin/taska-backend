@@ -216,7 +216,7 @@
             "authorUserId" : {
               "type" : "string",
               "format" : "uuid",
-              "description" : "Идентификатор автора комментария"
+              "description" : "Идентификатор автора комментария. При подтверждённом удалении author содержит прежний ID и имя «Удалённый пользователь». Если профиль просто недоступен, author не заполнен."
             },
             "author" : {
               "$ref" : "#/$defs/UserSummaryDto"
@@ -1741,7 +1741,7 @@
               "format" : "uuid"
             },
             "author" : {
-              "description" : "Текущий профиль автора. В tenant-storage отсутствующий или недоступный профиль отображается как «Удалённый пользователь» без старых персональных данных; authorUserId сохраняется. Legacy-ответы могут не содержать поле.",
+              "description" : "Текущий профиль автора, если доступен. При подтверждённом удалении отображается «Удалённый пользователь». Отсутствие профиля не подтверждает удаление аккаунта. Идентификатор authorUserId сохраняется.",
               "$ref" : "#/$defs/NullableUserSummaryDto"
             },
             "spentMinutes" : {
@@ -3560,6 +3560,242 @@
               "description" : "Количество подписчиков после операции"
             }
           }
+        }
+      }
+    }
+  },
+  "change_global_account" : {
+    "inputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "user_id" : {
+          "type" : "string",
+          "pattern" : "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "format" : "uuid"
+        },
+        "action" : {
+          "enum" : [ "BLOCK", "UNBLOCK", "SET_GLOBAL_ADMIN_ROLE", "SET_USER_ROLE" ],
+          "type" : "string"
+        },
+        "reason" : {
+          "type" : "string",
+          "minLength" : 1,
+          "maxLength" : 1000
+        },
+        "confirmed" : {
+          "const" : true,
+          "type" : "boolean"
+        },
+        "version" : {
+          "pattern" : "^[1-9][0-9]{0,18}$",
+          "type" : "string"
+        },
+        "idempotency_key" : {
+          "type" : "string",
+          "pattern" : "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "format" : "uuid"
+        }
+      },
+      "required" : [ "user_id", "action", "reason", "confirmed", "version", "idempotency_key" ],
+      "additionalProperties" : false,
+      "$schema" : "https://json-schema.org/draft/2020-12/schema"
+    },
+    "outputSchema" : {
+      "type" : "object",
+      "properties" : {
+        "request_id" : {
+          "type" : "string",
+          "minLength" : 1,
+          "maxLength" : 128
+        },
+        "truncated" : {
+          "type" : "boolean"
+        },
+        "data" : {
+          "$ref" : "#/$defs/AdminAccountDto"
+        },
+        "error" : {
+          "type" : "object",
+          "properties" : {
+            "code" : {
+              "type" : "string",
+              "minLength" : 1,
+              "maxLength" : 64
+            },
+            "message" : {
+              "type" : "string",
+              "minLength" : 1,
+              "maxLength" : 2000
+            },
+            "details" : {
+              "type" : "object",
+              "properties" : {
+                "reason" : {
+                  "type" : "string",
+                  "minLength" : 1,
+                  "maxLength" : 64
+                },
+                "required_scope" : {
+                  "enum" : [ "accounts:manage" ],
+                  "type" : "string"
+                },
+                "retry_after_seconds" : {
+                  "minimum" : 0,
+                  "type" : "integer"
+                },
+                "current_version" : {
+                  "minimum" : 0,
+                  "type" : "integer"
+                },
+                "current_status" : {
+                  "type" : "string",
+                  "minLength" : 0,
+                  "maxLength" : 64
+                },
+                "candidates" : {
+                  "items" : {
+                    "type" : "object",
+                    "properties" : {
+                      "id" : {
+                        "type" : "string",
+                        "minLength" : 1,
+                        "maxLength" : 100
+                      },
+                      "displayName" : {
+                        "type" : "string",
+                        "minLength" : 0,
+                        "maxLength" : 320
+                      },
+                      "email" : {
+                        "type" : "string",
+                        "minLength" : 0,
+                        "maxLength" : 320
+                      }
+                    },
+                    "required" : [ "id" ]
+                  },
+                  "type" : "array"
+                },
+                "allowed_values" : {
+                  "items" : {
+                    "type" : "string",
+                    "minLength" : 0,
+                    "maxLength" : 500
+                  },
+                  "type" : "array"
+                },
+                "created_issue_key" : {
+                  "type" : "string",
+                  "minLength" : 1,
+                  "maxLength" : 64
+                },
+                "completed_steps" : {
+                  "items" : {
+                    "type" : "string",
+                    "minLength" : 1,
+                    "maxLength" : 100
+                  },
+                  "type" : "array"
+                },
+                "remaining_steps" : {
+                  "items" : {
+                    "type" : "string",
+                    "minLength" : 1,
+                    "maxLength" : 100
+                  },
+                  "type" : "array"
+                }
+              },
+              "required" : [ ]
+            }
+          },
+          "required" : [ "code", "message", "details" ]
+        },
+        "context" : {
+          "type" : "object",
+          "properties" : {
+            "project_key" : {
+              "type" : "string",
+              "minLength" : 0,
+              "maxLength" : 32
+            },
+            "project_name" : {
+              "type" : "string"
+            },
+            "issue_key" : {
+              "type" : "string",
+              "minLength" : 0,
+              "maxLength" : 64
+            },
+            "issue_summary" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ ]
+        },
+        "text_windows" : {
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "path" : {
+                "type" : "string"
+              },
+              "offset" : {
+                "minimum" : 0,
+                "type" : "integer"
+              },
+              "total_chars" : {
+                "minimum" : 0,
+                "type" : "integer"
+              },
+              "next_offset" : {
+                "minimum" : 0,
+                "type" : [ "integer", "null" ]
+              }
+            },
+            "required" : [ "path", "offset", "total_chars", "next_offset" ]
+          },
+          "type" : "array"
+        }
+      },
+      "required" : [ "request_id", "truncated" ],
+      "$schema" : "https://json-schema.org/draft/2020-12/schema",
+      "oneOf" : [ {
+        "not" : {
+          "required" : [ "error" ]
+        },
+        "required" : [ "data" ]
+      }, {
+        "not" : {
+          "required" : [ "data" ]
+        },
+        "required" : [ "error" ]
+      } ],
+      "$defs" : {
+        "AdminAccountDto" : {
+          "type" : "object",
+          "additionalProperties" : false,
+          "properties" : {
+            "userId" : {
+              "type" : "string",
+              "format" : "uuid"
+            },
+            "role" : {
+              "type" : "string",
+              "enum" : [ "USER", "GLOBAL_ADMIN" ]
+            },
+            "state" : {
+              "type" : "string",
+              "enum" : [ "ACTIVE", "BLOCKED", "DELETED", "INVITED", "LOCKED" ]
+            },
+            "version" : {
+              "type" : "string",
+              "minLength" : 1,
+              "maxLength" : 19,
+              "pattern" : "^[1-9][0-9]{0,18}$"
+            }
+          },
+          "required" : [ "userId", "role", "state", "version" ]
         }
       }
     }

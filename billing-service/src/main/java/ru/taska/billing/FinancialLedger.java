@@ -50,6 +50,7 @@ public final class FinancialLedger {
   private final EvidenceAuthority evidence;
   private final EligibilityAuthority eligibility;
   private final Clock clock;
+  private final EntitlementStore rights;
   private final JsonMapper json = JsonMapper.builder().build();
 
   public FinancialLedger(
@@ -63,6 +64,7 @@ public final class FinancialLedger {
     this.evidence = evidence;
     this.eligibility = eligibility;
     this.clock = clock;
+    this.rights = new EntitlementStore(transactions, ignored -> Mono.just(false), clock);
   }
 
   private Mono<VerifiedTenantContext> worker(UUID tenant, String action) {
@@ -268,6 +270,32 @@ public final class FinancialLedger {
   }
 
   private Mono<Fact> insert(DatabaseClient db, Movement m) {
+    if (m.allocationId() == null) return insertLocked(db, m);
+    // Acquire the same outer lock as settlement before the ledger trigger takes the root.
+    return db.sql("SELECT tenant_id FROM taska.subscriptions WHERE tenant_id=:t FOR UPDATE")
+        .bind("t", m.tenantId())
+        .fetch()
+        .one()
+        .flatMap(row -> insertLocked(db, m));
+  }
+
+  Mono<Fact> assignWire(DatabaseClient db, UUID tenant, Movement m, UUID receipt) {
+    validate(tenant, m);
+    if (m.kind() != Kind.PAYMENT || m.source().method() != Method.WIRE || receipt == null)
+      throw invalid();
+    return insertLocked(db, m, receipt)
+        .flatMap(
+            f ->
+                receipt.equals(f.id())
+                    ? Mono.just(f)
+                    : Mono.error(fail(DomainStatus.ALREADY_EXISTS, "FINANCIAL_FACT_CONFLICT")));
+  }
+
+  private Mono<Fact> insertLocked(DatabaseClient db, Movement m) {
+    return insertLocked(db, m, UUID.randomUUID());
+  }
+
+  private Mono<Fact> insertLocked(DatabaseClient db, Movement m, UUID id) {
     byte[] hash = movementHash(m);
     var s = m.source();
     return db.sql("SELECT pg_advisory_xact_lock(hashtextextended(:lock,0))")
@@ -314,7 +342,6 @@ public final class FinancialLedger {
                   return previous.switchIfEmpty(
                       Mono.defer(
                           () -> {
-                            UUID id = UUID.randomUUID();
                             Mono<UUID> root =
                                 m.parentId() == null
                                     ? Mono.just(id)
@@ -378,6 +405,9 @@ public final class FinancialLedger {
                                                       m.tenantId(),
                                                       saved,
                                                       "FinancialFactRecorded")
+                                                  .then(
+                                                      SettlementDisputes.ingest(
+                                                          db, m, saved, rights, clock.instant()))
                                                   .thenReturn(new Fact(saved, m)));
                                 });
                           }));
@@ -394,7 +424,7 @@ public final class FinancialLedger {
     return nullable(q, n, v == null ? null : v.atOffset(ZoneOffset.UTC), OffsetDateTime.class);
   }
 
-  private Mono<Fact> fact(DatabaseClient db, UUID tenant, UUID id) {
+  Mono<Fact> fact(DatabaseClient db, UUID tenant, UUID id) {
     return db.sql("SELECT * FROM taska.payment_facts WHERE tenant_id=:tenant AND id=:id")
         .bind("tenant", tenant)
         .bind("id", id)
@@ -444,7 +474,7 @@ public final class FinancialLedger {
     return r.get(name) == null ? null : ((OffsetDateTime) r.get(name)).toInstant();
   }
 
-  private Mono<Balance> balance(DatabaseClient db, UUID tenant, UUID id) {
+  Mono<Balance> balance(DatabaseClient db, UUID tenant, UUID id) {
     return db.sql("SELECT * FROM taska.financial_balances WHERE tenant_id=:tenant AND id=:id")
         .bind("tenant", tenant)
         .bind("id", id)
@@ -489,7 +519,7 @@ public final class FinancialLedger {
         .switchIfEmpty(Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));
   }
 
-  private Mono<Void> lockPayment(DatabaseClient db, UUID tenant, UUID payment) {
+  Mono<Void> lockPayment(DatabaseClient db, UUID tenant, UUID payment) {
     return db.sql(
             "SELECT id FROM taska.payment_facts WHERE tenant_id=:tenant AND id=:payment AND"
                 + " fact_kind='PAYMENT' FOR UPDATE")

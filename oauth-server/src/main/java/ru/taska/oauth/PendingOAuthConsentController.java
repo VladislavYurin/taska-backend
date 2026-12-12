@@ -48,7 +48,7 @@ public class PendingOAuthConsentController {
         || !client.getRedirectUris().contains(original.getRedirectUri())
         || !policy.redirectUris().contains(original.getRedirectUri())
         || !client.getScopes().containsAll(original.getScopes())
-        || !Set.of("read", "write", "offline_access").containsAll(original.getScopes())
+        || !Set.of("read", "write", "accounts:manage", "offline_access").containsAll(original.getScopes())
         || !original.getScopes().contains("read")) return Map.of("active", false);
     var scopes = new TreeSet<>(original.getScopes());
     scopes.remove("offline_access");

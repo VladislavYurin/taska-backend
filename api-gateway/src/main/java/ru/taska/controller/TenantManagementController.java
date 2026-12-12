@@ -1,5 +1,6 @@
 package ru.taska.controller;
 
+import ru.taska.api.b2b.v1.ExportRequest;
 import com.google.protobuf.Message;
 import java.util.ArrayList;
 import java.util.Set;
@@ -11,13 +12,17 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.DeleteTenantRequest;
+import ru.taska.api.b2b.v1.DeletionChallengeRequest;
 import ru.taska.api.b2b.v1.ChangeMemberRoleRequest;
 import ru.taska.api.b2b.v1.ChangeMemberStateRequest;
 import ru.taska.api.b2b.v1.CreateInvitationRequest;
+import ru.taska.api.b2b.v1.Invitation;
 import ru.taska.api.b2b.v1.ProjectGrant;
 import ru.taska.domain.EndpointSecurity;
 import ru.taska.domain.GatewayContext;
@@ -75,6 +80,17 @@ public class TenantManagementController {
             e,
             EndpointSecurity.PROTECTED,
             c -> client.revokeSession(sessionId, TenantRestInput.mutation(e, false), c))
+        .thenReturn(ResponseEntity.noContent().build());
+  }
+
+  @DeleteMapping("/api/v1/auth/web-sessions/current")
+  public Mono<ResponseEntity<Void>> revokeWebSession(ServerWebExchange e) {
+    e.getResponse().getHeaders().setCacheControl("private, no-store");
+    return executor
+        .execute(
+            e,
+            EndpointSecurity.PROTECTED,
+            c -> client.revokeWebSession(TenantRestInput.mutation(e, false), c))
         .thenReturn(ResponseEntity.noContent().build());
   }
 
@@ -156,7 +172,19 @@ public class TenantManagementController {
       @RequestParam(required = false, defaultValue = "50") int limit,
       ServerWebExchange e) {
     return response(e, 200, EndpointSecurity.PROTECTED,
-        c -> client.invitations(tenantId, TenantRestInput.page(cursor, limit), c));
+        c -> {
+          var states = e.getRequest().getQueryParams().get("state");
+          Invitation.StateValue state = null;
+          if (states != null) {
+            if (states.size() != 1 || states.getFirst() == null) throw TenantRestInput.invalid("state");
+            state = switch (states.getFirst()) {
+              case "PENDING" -> Invitation.StateValue.STATE_PENDING;
+              case "EXPIRED" -> Invitation.StateValue.STATE_EXPIRED;
+              default -> throw TenantRestInput.invalid("state");
+            };
+          }
+          return client.invitations(tenantId, TenantRestInput.page(cursor, limit), state, c);
+        });
   }
 
   @PostMapping("/api/v1/tenants/{tenantId}/invitations")
@@ -290,6 +318,105 @@ public class TenantManagementController {
         e, 200, EndpointSecurity.PROTECTED, c -> client.projectQuota(tenantId, projectId, c));
   }
 
+  private static final String REFUNDS="/api/v1/tenants/{tenantId}/billing/refunds";
+  private static final String ADMIN_REFUND="/api/v1/admin/tenants/{tenantId}/refunds/{refundId}";
+
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/disputes")
+  public Mono<ResponseEntity<Object>> listDisputes(@PathVariable UUID tenantId,
+      @RequestParam(required=false) UUID invoiceId,@RequestParam(required=false) String cursor,
+      @RequestParam(defaultValue="50") int limit,ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,
+        c -> client.listDisputes(tenantId,invoiceId,TenantRestInput.page(cursor,limit),c));
+  }
+
+  @PostMapping("/api/v1/admin/tenants/{tenantId}/disputes/{disputeId}/outcome")
+  public Mono<ResponseEntity<Object>> recordDisputeOutcome(@PathVariable UUID tenantId,
+      @PathVariable UUID disputeId, ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,c -> {
+      var mutation=TenantRestInput.mutation(e,true);
+      return TenantRestInput.body(e,Set.of("outcome","externalReference","evidenceReference"),
+              Set.of("confirmed","confirmedMoneyFactId"))
+          .flatMap(b -> client.recordDisputeOutcome(tenantId,disputeId,RefundInput.outcome(b),mutation,c));
+    });
+  }
+
+  @GetMapping(REFUNDS)
+  public Mono<ResponseEntity<Object>> listRefunds(@PathVariable UUID tenantId,
+      @RequestParam(required=false) UUID invoiceId,@RequestParam(required=false) String cursor,
+      @RequestParam(defaultValue="50") int limit,ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,
+        c -> client.listRefunds(tenantId,invoiceId,TenantRestInput.page(cursor,limit),c));
+  }
+
+  @GetMapping(REFUNDS+"/{refundId}")
+  public Mono<ResponseEntity<Object>> getRefund(@PathVariable UUID tenantId,@PathVariable UUID refundId,
+      ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,c -> client.getRefund(tenantId,refundId,c));
+  }
+
+  @PostMapping(REFUNDS)
+  public Mono<ResponseEntity<Object>> requestFullSubscriptionRefund(@PathVariable UUID tenantId,ServerWebExchange e) {
+    return response(e,201,EndpointSecurity.PROTECTED,c->{
+      var mutation=TenantRestInput.mutation(e,false);
+      return TenantRestInput.body(e, Set.of("reason","reasonCode"),Set.of("invoiceId","paymentId","confirmed"))
+          .flatMap(b->client.requestFullSubscriptionRefund(tenantId,RefundInput.request(b),mutation,c));
+    });
+  }
+
+  @PostMapping(ADMIN_REFUND+"/decision")
+  public Mono<ResponseEntity<Object>> decideRefund(@PathVariable UUID tenantId,@PathVariable UUID refundId,ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,c->{
+      var mutation=TenantRestInput.mutation(e,true);
+      return TenantRestInput.body(e,Set.of("decision","reason"),Set.of("reasonCode","confirmed","evidenceReference"))
+          .flatMap(b->client.decideRefund(tenantId,refundId,RefundInput.decision(b),mutation,c));
+    });
+  }
+
+  @PostMapping(ADMIN_REFUND+"/submit")
+  public Mono<ResponseEntity<Object>> submitRefund(@PathVariable UUID tenantId,@PathVariable UUID refundId,ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,c->{
+      var mutation=TenantRestInput.mutation(e,true);
+      return TenantRestInput.body(e, Set.of("externalReference","evidenceReference"),Set.of("confirmed"))
+          .flatMap(b->client.submitRefund(tenantId,refundId,RefundInput.submit(b),mutation,c));
+    });
+  }
+
+  @PostMapping(ADMIN_REFUND+"/confirm")
+  public Mono<ResponseEntity<Object>> confirmRefund(@PathVariable UUID tenantId,@PathVariable UUID refundId,ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,c->{
+      var mutation=TenantRestInput.mutation(e,true);
+      return TenantRestInput.body(e,Set.of("externalReference","confirmedAt","evidenceReference"),Set.of("confirmed"))
+          .flatMap(b->client.confirmRefund(tenantId,refundId,RefundInput.confirm(b),mutation,c));
+    });
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/invoices/{invoiceId}/document")
+  public Mono<ResponseEntity<byte[]>> downloadInvoiceDocument(
+      @PathVariable UUID tenantId, @PathVariable UUID invoiceId, ServerWebExchange e) {
+    e.getResponse().getHeaders().setCacheControl("private, no-store");
+    return executor.execute(e, EndpointSecurity.PROTECTED,
+            c -> client.invoiceDocument(tenantId, invoiceId, c))
+        .map(pdf -> ResponseEntity.ok()
+            .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+            .header("Content-Disposition", "attachment; filename=invoice-" + invoiceId + ".pdf")
+            .header("X-Content-Type-Options", "nosniff")
+            .contentLength(pdf.length).body(pdf));
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/profile")
+  public Mono<ResponseEntity<Object>> billingProfile(@PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PROTECTED, c -> client.billingProfile(tenantId, c));
+  }
+
+  @PutMapping("/api/v1/tenants/{tenantId}/billing/profile")
+  public Mono<ResponseEntity<Object>> putBillingProfile(@PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PROTECTED, c -> {
+      var mutation = TenantRestInput.mutation(e, true);
+      return TenantRestInput.body(e, Set.of("buyer"))
+          .flatMap(b -> client.putBillingProfile(tenantId, TenantRestInput.buyer(b), mutation, c));
+    });
+  }
+
   @GetMapping("/api/v1/tenants/{tenantId}/billing/subscription")
   public Mono<ResponseEntity<Object>> subscription(
       @PathVariable UUID tenantId, ServerWebExchange e) {
@@ -308,5 +435,74 @@ public class TenantManagementController {
       @RequestParam(required = false, defaultValue = "50") int limit,
       ServerWebExchange e) {
     return response(e, 200, EndpointSecurity.PUBLIC, c -> client.plans(cursor, limit));
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/deletion-challenges")
+  public Mono<ResponseEntity<Object>> createTenantDeletionChallenge(@PathVariable UUID tenantId,ServerWebExchange e) {
+    return response(e,201,EndpointSecurity.PROTECTED,c -> {
+       var mutation=TenantRestInput.mutation(e,false);
+       return TenantRestInput.body(e,Set.of("channel")).flatMap(b -> {
+         var channel=switch(TenantRestInput.text(b,"channel",16)){
+           case "EMAIL" -> DeletionChallengeRequest.ChannelValue.CHANNEL_EMAIL;
+           case "TELEGRAM" -> DeletionChallengeRequest.ChannelValue.CHANNEL_TELEGRAM;
+           default -> throw TenantRestInput.invalid("channel");
+         };
+         return client.createTenantDeletionChallenge(tenantId,DeletionChallengeRequest.newBuilder()
+             .setChannel(channel).build(),mutation,c);
+       });
+    });
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/deletion")
+  public Mono<ResponseEntity<Object>> deleteTenant(@PathVariable UUID tenantId,ServerWebExchange e) {
+    return response(e,202,EndpointSecurity.PROTECTED,c -> {
+       var mutation=TenantRestInput.mutation(e,true);
+       return TenantRestInput.body(e,Set.of("challengeId","code","confirmed","confirmedName")).flatMap(b -> {
+         if (!TenantRestInput.confirmed(b)) throw TenantRestInput.invalid("confirmed");
+         var code=TenantRestInput.text(b,"code",8);
+         if(!code.matches("[0-9]{8}"))throw TenantRestInput.invalid("code");
+         var payload=DeleteTenantRequest.newBuilder().setConfirmed(true).setCode(code)
+             .setConfirmedName(TenantRestInput.text(b,"confirmedName",120))
+             .setChallengeId(TenantRestInput.uuid(TenantRestInput.text(b,"challengeId",36),"challengeId").toString())
+             .build();
+         return client.deleteTenant(tenantId,payload,mutation,c);
+       });
+    });
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/exports")
+  public Mono<ResponseEntity<Object>> createTenantExport(@PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(e, 202, EndpointSecurity.PROTECTED, c -> {
+      var mutation = TenantRestInput.mutation(e, false);
+      return TenantRestInput.body(e, Set.of("format","includeAttachments")).flatMap(b -> {
+        if (!"JSON_ZIP".equals(TenantRestInput.text(b,"format",16))) throw TenantRestInput.invalid("format");
+        if (!b.path("includeAttachments").isBoolean()) throw TenantRestInput.invalid("includeAttachments");
+        var payload=ExportRequest.newBuilder().setFormat(ExportRequest.FormatValue.FORMAT_JSON_ZIP)
+            .setIncludeAttachments(b.get("includeAttachments").asBoolean()).build();
+        return client.createExport(tenantId, payload, mutation, c);
+      });
+    });
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/exports/{exportId}")
+  public Mono<ResponseEntity<Object>> getTenantExport(@PathVariable UUID tenantId,
+      @PathVariable UUID exportId, ServerWebExchange e) {
+    return response(e,200,EndpointSecurity.PROTECTED,c -> client.getExport(tenantId,exportId,c));
+  }
+
+  @GetMapping("/api/v1/tenants/{tenantId}/exports/{exportId}/content")
+  public Mono<Void> downloadTenantExport(@PathVariable UUID tenantId,
+      @PathVariable UUID exportId, ServerWebExchange e) {
+    var response=e.getResponse();
+    response.getHeaders().setCacheControl("private, no-store");
+    return executor.execute(e, EndpointSecurity.PROTECTED, c -> response.writeWith(
+        client.downloadExport(tenantId,exportId,c).doOnNext(chunk -> {
+          if(chunk.hasTotalBytes()) {
+            var headers=response.getHeaders();
+            headers.setContentType(org.springframework.http.MediaType.parseMediaType("application/zip"));
+            headers.setContentLength(chunk.getTotalBytes());
+            headers.set("Content-Disposition","attachment; filename=\"export-"+exportId+".zip\"");
+          }
+        }).map(chunk -> response.bufferFactory().wrap(chunk.getData().asReadOnlyByteBuffer()))));
   }
 }

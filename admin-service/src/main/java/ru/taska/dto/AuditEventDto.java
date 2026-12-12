@@ -12,6 +12,11 @@ import java.util.UUID;
 @Builder
 public class AuditEventDto {
     private String requestId; // nullable
+    private UUID tenantId;
+    private UUID grantId;
+    private UUID operationId;
+    private Long actorAuthVersion;
+    private String channel;
 
     @NotNull
     private UUID actorUserId;

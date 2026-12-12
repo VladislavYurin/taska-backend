@@ -36,6 +36,36 @@ class StripePaymentProviderTest {
   }
 
   @Test
+  void reconcileOnlyWhenSessionAndRefundShareTheSamePaymentIntent() {
+    var web = org.springframework.web.reactive.function.client.WebClient.builder()
+        .exchangeFunction(request -> {
+          assertEquals(org.springframework.http.HttpMethod.GET,request.method());
+          var body = switch (request.url().getPath()) {
+            case "/v1/checkout/sessions/cs_owned" -> """
+              {"id":"cs_owned","payment_intent":"pi_owned"}
+              """;
+            case "/v1/refunds/re_owned" -> """
+              {"id":"re_owned","payment_intent":"pi_owned","amount":2000,"currency":"eur","status":"succeeded"}
+              """;
+            case "/v1/refunds/re_other" -> """
+              {"id":"re_other","payment_intent":"pi_other","amount":2000,"currency":"eur","status":"succeeded"}
+              """;
+            default -> throw new AssertionError();
+          };
+          return reactor.core.publisher.Mono.just(org.springframework.web.reactive.function.client.ClientResponse
+            .create(org.springframework.http.HttpStatus.OK).body(body).build());
+        });
+    var provider = new StripePaymentProvider(web, configuration("owned"), new ObjectMapper(),
+        Clock.fixed(NOW,ZoneOffset.UTC));
+    var merchant = new PaymentProvider.Merchant("acct_test", PaymentProvider.Environment.TEST);
+    var result=provider.fetchRefund(merchant,"cs_owned","re_owned").block();
+    assertEquals(PaymentProvider.RefundState.SUCCEEDED, result.state());
+    assertEquals(new PaymentProvider.Money(2000,"EUR"),result.amount());
+    StepVerifier.create(provider.fetchRefund(merchant,"cs_owned","re_other"))
+        .expectError(ProviderException.class).verify();
+  }
+
+  @Test
   void verifiesFreshStripeWebhookAndRejectsWrongOrExpiredSignature() throws Exception {
     var clock = Clock.fixed(NOW, ZoneOffset.UTC);
     var secret = "whsec_test";

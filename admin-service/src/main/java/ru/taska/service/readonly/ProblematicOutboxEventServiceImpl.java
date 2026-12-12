@@ -59,11 +59,14 @@ public class ProblematicOutboxEventServiceImpl implements ProblematicOutboxEvent
             String serviceKey,
             String requestId,
             String nodeId) {
-        return Mono.defer(() -> {
-            List<String> outboxServices = outboxProperties.services();
+        return Mono.deferContextual(context -> {
+            var scope = AdminReadScope.from(context);
+            List<String> outboxServices = outboxProperties.services().stream()
+                    .filter(key -> scope.allows(key, OUTBOX_TABLE)).toList();
             int maxSize = outboxProperties.maxProblematicListSize();
 
             boolean serviceSpecified = serviceKey != null && !serviceKey.isEmpty();
+            if (serviceSpecified) scope.requireTable(serviceKey, OUTBOX_TABLE);
             if (serviceSpecified && !outboxServices.contains(serviceKey)) {
                 log.warn("Requested service '{}' is not in the outbox services list: {}", serviceKey, outboxServices);
                 return Mono.error(new DomainException(
@@ -82,7 +85,9 @@ public class ProblematicOutboxEventServiceImpl implements ProblematicOutboxEvent
                     // Запрашиваем на 1 больше лимита: если вернётся maxSize+1 записей,
                     // значит есть ещё не показанные — выставляем флаг notAllShown в ответе
                     .flatMap(sk -> fetchProblematicEvents(sk, now, maxSize + 1, requestId, nodeId))
-                    .collectSortedList(Comparator.comparing(ProblematicOutboxEventResponseDto::createdAt));
+                    .collectSortedList(Comparator.comparing(ProblematicOutboxEventResponseDto::createdAt)
+                            .thenComparing(ProblematicOutboxEventResponseDto::serviceKey)
+                            .thenComparing(ProblematicOutboxEventResponseDto::id));
 
             return Mono.zip(countsMono, eventsMono)
                     .map(tuple -> {

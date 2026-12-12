@@ -17,10 +17,18 @@ public final class PlanTermsScan {
   }
 
   Mono<List<UUID>> claim(int limit) {
+    return claim(limit, "plan-terms");
+  }
+
+  Mono<List<UUID>> wire(int limit) {
+    return claim(limit, "wire-renewal");
+  }
+
+  private Mono<List<UUID>> claim(int limit, String cursor) {
     if (limit < 1 || limit > 20) return Mono.error(CatalogErrors.invalid());
     return catalog
-        .sql(
-            "SELECT last_tenant_id FROM taska.catalog_notice_scan WHERE id='plan-terms' FOR UPDATE")
+        .sql("SELECT last_tenant_id FROM taska.catalog_notice_scan WHERE id=:cursor FOR UPDATE")
+        .bind("cursor", cursor)
         .fetch()
         .one()
         .switchIfEmpty(
@@ -32,9 +40,11 @@ public final class PlanTermsScan {
         .flatMap(
             ids -> {
               var update =
-                  catalog.sql(
-                      "UPDATE taska.catalog_notice_scan SET last_tenant_id=:id WHERE"
-                          + " id='plan-terms'");
+                  catalog
+                      .sql(
+                          "UPDATE taska.catalog_notice_scan SET last_tenant_id=:id WHERE"
+                              + " id=:cursor")
+                      .bind("cursor", cursor);
               update =
                   ids.isEmpty()
                       ? update.bindNull("id", UUID.class)

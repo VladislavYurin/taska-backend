@@ -1,5 +1,11 @@
 package ru.taska.service;
 
+import ru.taska.api.b2b.v1.Export;
+import ru.taska.api.b2b.v1.ExportRequest;
+import ru.taska.api.b2b.v1.CreateTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.GetTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.DownloadTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.ExportDownloadChunk;
 import com.google.protobuf.Message;
 import io.grpc.Channel;
 import io.grpc.ClientInterceptor;
@@ -19,10 +25,45 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.AppendWireEvidenceRefinementRpcRequest;
+import ru.taska.api.b2b.v1.AssignUnmatchedWireReceiptRequest;
+import ru.taska.api.b2b.v1.AssignUnmatchedWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.ConfirmWireReceiptRequest;
+import ru.taska.api.b2b.v1.ConfirmWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.ConfirmationChallenge;
+import ru.taska.api.b2b.v1.CreateTenantDeletionChallengeRpcRequest;
+import ru.taska.api.b2b.v1.DeleteTenantRequest;
+import ru.taska.api.b2b.v1.DeleteTenantRpcRequest;
+import ru.taska.api.b2b.v1.DeletionChallengeRequest;
+import ru.taska.api.b2b.v1.FinancialEvidenceRefinement;
+import ru.taska.api.b2b.v1.FinancialEvidenceRefinementRequest;
+import ru.taska.api.b2b.v1.ListUnmatchedWireReceiptsRpcRequest;
+import ru.taska.api.b2b.v1.ListWireReceiptsRpcRequest;
+import ru.taska.api.b2b.v1.PaymentFact;
+import ru.taska.api.b2b.v1.PaymentFactPage;
+import ru.taska.api.b2b.v1.ReactorWireReceiptServiceGrpc;
+import ru.taska.api.b2b.v1.RecordUnmatchedWireReceiptRequest;
+import ru.taska.api.b2b.v1.RecordUnmatchedWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.RecordWireReceiptRequest;
+import ru.taska.api.b2b.v1.RecordWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.UnmatchedWireReceipt;
+import ru.taska.api.b2b.v1.UnmatchedWireReceiptPage;
+import ru.taska.api.b2b.v1.WireReceiptServiceGrpc;
+import ru.taska.api.b2b.v1.WireReconciliationResult;
 import ru.taska.api.b2b.v1.AccessSession;
 import ru.taska.api.b2b.v1.AccountEmailChangeServiceGrpc;
+import ru.taska.api.b2b.v1.AdminAccount;
+import ru.taska.api.b2b.v1.AdminAccountRequest;
+import ru.taska.api.b2b.v1.AdminUserManagementServiceGrpc;
+import ru.taska.api.b2b.v1.ChangeGlobalAccountRpcRequest;
+import ru.taska.api.b2b.v1.GetGlobalAccountRpcRequest;
+import ru.taska.api.b2b.v1.ReactorAdminUserManagementServiceGrpc;
 import ru.taska.api.b2b.v1.AuthSessionServiceGrpc;
+import ru.taska.api.b2b.v1.BillingProfile;
 import ru.taska.api.b2b.v1.BillingServiceGrpc;
+import ru.taska.api.b2b.v1.BuyerDetails;
+import ru.taska.api.b2b.v1.GetBillingProfileRpcRequest;
+import ru.taska.api.b2b.v1.PutBillingProfileRpcRequest;
 import ru.taska.api.b2b.v1.CancelTenantCreationRpcRequest;
 import ru.taska.api.b2b.v1.ChangeMemberRoleRequest;
 import ru.taska.api.b2b.v1.ChangeMemberStateRequest;
@@ -68,10 +109,30 @@ import ru.taska.api.b2b.v1.ReactorTenantServiceGrpc;
 import ru.taska.api.b2b.v1.RefreshSessionRequest;
 import ru.taska.api.b2b.v1.RefreshWebSessionRpcRequest;
 import ru.taska.api.b2b.v1.RemoveTenantMemberRpcRequest;
+import ru.taska.api.b2b.v1.ConfirmRefundRpcRequest;
+import ru.taska.api.b2b.v1.DecideRefundRpcRequest;
+import ru.taska.api.b2b.v1.Dispute;
+import ru.taska.api.b2b.v1.DisputeOutcomeRequest;
+import ru.taska.api.b2b.v1.DisputePage;
+import ru.taska.api.b2b.v1.ListDisputesRpcRequest;
+import ru.taska.api.b2b.v1.RecordDisputeOutcomeRpcRequest;
+import ru.taska.api.b2b.v1.GetRefundRpcRequest;
+import ru.taska.api.b2b.v1.ListRefundsRpcRequest;
+import ru.taska.api.b2b.v1.Refund;
+import ru.taska.api.b2b.v1.ReturnUnallocatedReceiptRpcRequest;
+import ru.taska.api.b2b.v1.UnallocatedReturnRequest;
+import ru.taska.api.b2b.v1.RefundConfirmationRequest;
+import ru.taska.api.b2b.v1.RefundDecisionRequest;
+import ru.taska.api.b2b.v1.RefundPage;
+import ru.taska.api.b2b.v1.RefundRequest;
+import ru.taska.api.b2b.v1.RefundSubmissionRequest;
+import ru.taska.api.b2b.v1.RequestFullSubscriptionRefundRpcRequest;
+import ru.taska.api.b2b.v1.SubmitRefundRpcRequest;
 import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.ResendAdminMfaRpcRequest;
 import ru.taska.api.b2b.v1.ResendEmailChangeRequest;
 import ru.taska.api.b2b.v1.RevokeTenantSessionRpcRequest;
+import ru.taska.api.b2b.v1.RevokeWebSessionRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberRoleRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberStateRpcRequest;
 import ru.taska.api.b2b.v1.StartEmailChangeRequest;
@@ -180,7 +241,7 @@ public class TenantManagementClient implements AutoCloseable {
     return p.scopes().contains("read") ? Set.of("read", "write") : Set.of("write");
   }
 
-  private <Q extends Message, R extends Message> Mono<R> call(
+  private <Q extends Message, R> Mono<R> call(
       GatewayContext c,
       String audience,
       String action,
@@ -202,7 +263,7 @@ public class TenantManagementClient implements AutoCloseable {
         .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
   }
 
-  private <Q extends Message, R extends Message> Mono<R> signed(
+  private <Q extends Message, R> Mono<R> signed(
       RpcContextSecurity g,
       VerifiedTenantContext p,
       Q q,
@@ -280,6 +341,24 @@ public class TenantManagementClient implements AutoCloseable {
                       .setSessionId(id.toString())
                       .build(),
               (q, a) -> sessions().withInterceptors(a).revokeTenantSession(q));
+        });
+  }
+
+  public Mono<com.google.protobuf.Empty> revokeWebSession(MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          global(c);
+          return call(
+              c,
+              "auth-service",
+              "revokeWebSession",
+              AuthSessionServiceGrpc.getRevokeWebSessionMethod().getFullMethodName(),
+              Set.of("tenants:select"),
+              false,
+              true,
+              ctx -> RevokeWebSessionRpcRequest.newBuilder()
+                  .setContext(ctx).setMutation(mutation).build(),
+              (q, a) -> sessions().withInterceptors(a).revokeWebSession(q));
         });
   }
 
@@ -393,14 +472,36 @@ public class TenantManagementClient implements AutoCloseable {
         });
   }
 
-  public Mono<InvitationPage> invitations(UUID id, PageRequest page, GatewayContext c) {
+  public Mono<ru.taska.api.b2b.v1.TenantActivityPage> activity(
+      UUID id, PageRequest page, UUID actor, java.util.List<String> kinds, GatewayContext c) {
+    return Mono.defer(() -> {
+      tenant(c,id,false);
+      return call(c,"tenant-service","listTenantActivity",
+          TenantServiceGrpc.getListTenantActivityMethod().getFullMethodName(),
+          Set.of("read"),true,false,
+          ctx -> {
+            var q=ru.taska.api.b2b.v1.ListTenantActivityRpcRequest.newBuilder()
+                .setContext(ctx).setTenantId(id.toString()).setPage(page).addAllKinds(kinds);
+            if(actor!=null)q.setActorUserId(actor.toString());
+            return q.build();
+          },
+          (q,auth)->tenants(auth).listTenantActivity(q));
+    });
+  }
+
+  public Mono<InvitationPage> invitations(
+      UUID id, PageRequest page, Invitation.StateValue state, GatewayContext c) {
     return Mono.defer(() -> {
       tenant(c, id, false);
       return call(c, "tenant-service", "listTenantInvitations",
           TenantServiceGrpc.getListTenantInvitationsMethod().getFullMethodName(),
           Set.of("read"), true, false,
-          ctx -> ListTenantInvitationsRpcRequest.newBuilder().setContext(ctx)
-              .setTenantId(id.toString()).setPage(page).build(),
+          ctx -> {
+            var request = ListTenantInvitationsRpcRequest.newBuilder().setContext(ctx)
+                .setTenantId(id.toString()).setPage(page);
+            if (state != null) request.setState(state);
+            return request.build();
+          },
           (q, auth) -> tenants(auth).listTenantInvitations(q));
     });
   }
@@ -596,6 +697,275 @@ public class TenantManagementClient implements AutoCloseable {
         });
   }
 
+  public Mono<Refund> returnUnallocatedReceipt(UnallocatedReturnRequest payload,
+      MutationOptions key, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "returnUnallocatedReceipt",
+          WireReceiptServiceGrpc.getReturnUnallocatedReceiptMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, true,
+          ctx -> ReturnUnallocatedReceiptRpcRequest.newBuilder().setContext(ctx)
+              .setPayload(payload).setMutation(key).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).returnUnallocatedReceipt(q));
+    });
+  }
+
+  public Mono<PaymentFactPage> listWireReceipts(PageRequest pageRequest, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "listWireReceipts",
+          WireReceiptServiceGrpc.getListWireReceiptsMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, false,
+          ctx -> ListWireReceiptsRpcRequest.newBuilder().setContext(ctx).setPage(pageRequest).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).listWireReceipts(q));
+    });
+  }
+
+  public Mono<UnmatchedWireReceiptPage> listUnmatchedWireReceipts(PageRequest pageRequest, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "listUnmatchedWireReceipts",
+          WireReceiptServiceGrpc.getListUnmatchedWireReceiptsMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, false,
+          ctx -> ListUnmatchedWireReceiptsRpcRequest.newBuilder().setContext(ctx).setPage(pageRequest).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).listUnmatchedWireReceipts(q));
+    });
+  }
+
+  public Mono<UnmatchedWireReceipt> recordUnmatchedWireReceipt(RecordUnmatchedWireReceiptRequest payload, MutationOptions key, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "recordUnmatchedWireReceipt",
+          WireReceiptServiceGrpc.getRecordUnmatchedWireReceiptMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, true,
+          ctx -> RecordUnmatchedWireReceiptRpcRequest.newBuilder().setContext(ctx).setPayload(payload).setMutation(key).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).recordUnmatchedWireReceipt(q));
+    });
+  }
+
+  public Mono<PaymentFact> assignUnmatchedWireReceipt(UUID receipt, AssignUnmatchedWireReceiptRequest payload, MutationOptions key, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "assignUnmatchedWireReceipt",
+          WireReceiptServiceGrpc.getAssignUnmatchedWireReceiptMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, true,
+          ctx -> AssignUnmatchedWireReceiptRpcRequest.newBuilder().setContext(ctx).setReceiptId(receipt.toString()).setPayload(payload).setMutation(key).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).assignUnmatchedWireReceipt(q));
+    });
+  }
+
+  public Mono<PaymentFact> recordWireReceipt(RecordWireReceiptRequest payload, MutationOptions key, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "recordWireReceipt",
+          WireReceiptServiceGrpc.getRecordWireReceiptMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, true,
+          ctx -> RecordWireReceiptRpcRequest.newBuilder().setContext(ctx).setPayload(payload).setMutation(key).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).recordWireReceipt(q));
+    });
+  }
+
+  public Mono<WireReconciliationResult> confirmWireReceipt(UUID payment, ConfirmWireReceiptRequest payload, MutationOptions key, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "confirmWireReceipt",
+          WireReceiptServiceGrpc.getConfirmWireReceiptMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, true,
+          ctx -> ConfirmWireReceiptRpcRequest.newBuilder().setContext(ctx).setPaymentId(payment.toString()).setPayload(payload).setMutation(key).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).confirmWireReceipt(q));
+    });
+  }
+
+  public Mono<FinancialEvidenceRefinement> appendWireEvidenceRefinement(UUID payment, FinancialEvidenceRefinementRequest payload, MutationOptions key, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "appendWireEvidenceRefinement",
+          WireReceiptServiceGrpc.getAppendWireEvidenceRefinementMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, true,
+          ctx -> AppendWireEvidenceRefinementRpcRequest.newBuilder().setContext(ctx).setPaymentId(payment.toString()).setPayload(payload).setMutation(key).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).appendWireEvidenceRefinement(q));
+    });
+  }
+
+  public Mono<DisputePage> listDisputes(UUID id, UUID invoiceId, PageRequest page, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","listDisputes",BillingServiceGrpc.getListDisputesMethod().getFullMethodName(),
+          Set.of("read"),true,false,ctx->{
+            var builder=ListDisputesRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            if(invoiceId!=null) builder.setInvoiceId(invoiceId.toString()); builder.setPage(page);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).listDisputes(q));
+    });
+  }
+
+  public Mono<Dispute> recordDisputeOutcome(UUID id, UUID disputeId, DisputeOutcomeRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","recordDisputeOutcome",BillingServiceGrpc.getRecordDisputeOutcomeMethod().getFullMethodName(),
+          scopes(c,true,""),true,true,ctx->{
+            var builder=RecordDisputeOutcomeRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            builder.setDisputeId(disputeId.toString()); builder.setMutation(mutation).setPayload(payload);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).recordDisputeOutcome(q));
+    });
+  }
+
+  public Mono<RefundPage> listRefunds(UUID id, UUID invoiceId, PageRequest page, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","listRefunds",BillingServiceGrpc.getListRefundsMethod().getFullMethodName(),
+          Set.of("read"),true,false,ctx->{
+            var builder=ListRefundsRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            if(invoiceId!=null) builder.setInvoiceId(invoiceId.toString()); builder.setPage(page);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).listRefunds(q));
+    });
+  }
+
+  public Mono<Refund> getRefund(UUID id, UUID refundId, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","getRefund",BillingServiceGrpc.getGetRefundMethod().getFullMethodName(),
+          Set.of("read"),true,false,ctx->{
+            var builder=GetRefundRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            builder.setRefundId(refundId.toString());
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).getRefund(q));
+    });
+  }
+
+  public Mono<Refund> requestFullSubscriptionRefund(UUID id, RefundRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","requestFullSubscriptionRefund",BillingServiceGrpc.getRequestFullSubscriptionRefundMethod().getFullMethodName(),
+          scopes(c,true,""),true,true,ctx->{
+            var builder=RequestFullSubscriptionRefundRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+             builder.setMutation(mutation).setPayload(payload);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).requestFullSubscriptionRefund(q));
+    });
+  }
+
+  public Mono<Refund> decideRefund(UUID id, UUID refundId, RefundDecisionRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","decideRefund",BillingServiceGrpc.getDecideRefundMethod().getFullMethodName(),
+          scopes(c,true,""),true,true,ctx->{
+            var builder=DecideRefundRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            builder.setRefundId(refundId.toString()); builder.setMutation(mutation).setPayload(payload);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).decideRefund(q));
+    });
+  }
+
+  public Mono<Refund> submitRefund(UUID id, UUID refundId, RefundSubmissionRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","submitRefund",BillingServiceGrpc.getSubmitRefundMethod().getFullMethodName(),
+          scopes(c,true,""),true,true,ctx->{
+            var builder=SubmitRefundRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            builder.setRefundId(refundId.toString()); builder.setMutation(mutation).setPayload(payload);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).submitRefund(q));
+    });
+  }
+
+  public Mono<Refund> confirmRefund(UUID id, UUID refundId, RefundConfirmationRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","confirmRefund",BillingServiceGrpc.getConfirmRefundMethod().getFullMethodName(),
+          scopes(c,true,""),true,true,ctx->{
+            var builder=ConfirmRefundRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            builder.setRefundId(refundId.toString()); builder.setMutation(mutation).setPayload(payload);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).confirmRefund(q));
+    });
+  }
+
+  public Mono<byte[]> invoiceDocument(UUID id, UUID invoice, GatewayContext c) {
+    return Mono.defer(() -> {
+      tenant(c, id, false);
+      return call(c, "billing-service", "downloadInvoiceDocument",
+          BillingServiceGrpc.getDownloadInvoiceDocumentMethod().getFullMethodName(),
+          Set.of("read"), true, false,
+          ctx -> ru.taska.api.b2b.v1.DownloadInvoiceDocumentRpcRequest.newBuilder()
+              .setTenantId(id.toString()).setInvoiceId(invoice.toString()).setContext(ctx).build(),
+          (q, auth) -> ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+              .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth)
+              .downloadInvoiceDocument(q).reduce(new InvoiceStream(), InvoiceStream::append)
+              .map(InvoiceStream::finish));
+    });
+  }
+
+  public Mono<BillingProfile> billingProfile(UUID id, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "getBillingProfile",
+              BillingServiceGrpc.getGetBillingProfileMethod().getFullMethodName(),
+              Set.of("read"),
+              true,
+              false,
+              ctx ->
+                  GetBillingProfileRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .getBillingProfile(q));
+        });
+  }
+
+  public Mono<BillingProfile> putBillingProfile(UUID id, BuyerDetails buyer, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          tenant(c, id, false);
+          return call(
+              c,
+              "billing-service",
+              "putBillingProfile",
+              BillingServiceGrpc.getPutBillingProfileMethod().getFullMethodName(),
+              scopes(c, true, ""),
+              true,
+              true,
+              ctx ->
+                  PutBillingProfileRpcRequest.newBuilder()
+                      .setContext(ctx)
+                      .setTenantId(id.toString())
+                      .setBuyer(buyer)
+                      .setMutation(mutation)
+                      .build(),
+              (q, auth) ->
+                  ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                      .withDeadlineAfter(10, TimeUnit.SECONDS)
+                      .withInterceptors(auth)
+                      .putBillingProfile(q));
+        });
+  }
+
   public Mono<Subscription> subscription(UUID id, GatewayContext c) {
     return Mono.defer(
         () -> {
@@ -714,6 +1084,66 @@ public class TenantManagementClient implements AutoCloseable {
             .contains(q.getCredentialKind())) throw denied("SESSION_REQUIRED");
   }
 
+  private static Set<String> accountManagementScope(GatewayContext c) {
+    var p = parent(c);
+    if (p.tenantId() != null) throw denied("SCOPE_DENIED");
+    var claims = RpcContextBridge.details(p).getContext();
+    return switch (claims.getCredentialKind()) {
+      case CREDENTIAL_KIND_WEB_GLOBAL -> Set.of("account:write");
+      case CREDENTIAL_KIND_ADMIN_PAT, CREDENTIAL_KIND_ADMIN_OAUTH -> Set.of("accounts:manage");
+      default -> throw denied("SCOPE_DENIED");
+    };
+  }
+
+  public Mono<AdminAccount> getGlobalAccount(UUID user, GatewayContext c) {
+    return Mono.defer(() -> call(c, "auth-service", "getGlobalAccount",
+        AdminUserManagementServiceGrpc.getGetGlobalAccountMethod().getFullMethodName(),
+        accountManagementScope(c), false, false,
+        ctx -> GetGlobalAccountRpcRequest.newBuilder().setContext(ctx).setUserId(user.toString()).build(),
+        (q, auth) -> ReactorAdminUserManagementServiceGrpc.newReactorStub(channel("auth-service"))
+            .withDeadlineAfter(10, TimeUnit.SECONDS).withInterceptors(auth).getGlobalAccount(q)));
+  }
+
+  public Mono<AdminAccount> changeGlobalAccount(UUID user, AdminAccountRequest payload,
+      MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(() -> call(c, "auth-service", "changeGlobalAccount",
+        AdminUserManagementServiceGrpc.getChangeGlobalAccountMethod().getFullMethodName(),
+        accountManagementScope(c), false, true,
+        ctx -> ChangeGlobalAccountRpcRequest.newBuilder().setContext(ctx).setUserId(user.toString())
+            .setPayload(payload).setMutation(mutation).build(),
+        (q, auth) -> ReactorAdminUserManagementServiceGrpc.newReactorStub(channel("auth-service"))
+            .withDeadlineAfter(10, TimeUnit.SECONDS).withInterceptors(auth).changeGlobalAccount(q)));
+  }
+
+  public Mono<ru.taska.api.b2b.v1.Operation> adminDeleteAccount(
+      UUID user,
+      ru.taska.api.b2b.v1.AdminDeleteAccountRequest payload,
+      MutationOptions mutation,
+      GatewayContext c) {
+    return Mono.defer(
+        () ->
+            call(
+                c,
+                "auth-service",
+                "adminDeleteAccount",
+                AdminUserManagementServiceGrpc.getAdminDeleteAccountMethod().getFullMethodName(),
+                accountManagementScope(c),
+                false,
+                true,
+                ctx ->
+                    ru.taska.api.b2b.v1.AdminDeleteAccountRpcRequest.newBuilder()
+                        .setContext(ctx)
+                        .setUserId(user.toString())
+                        .setPayload(payload)
+                        .setMutation(mutation)
+                        .build(),
+                (q, auth) ->
+                    ReactorAdminUserManagementServiceGrpc.newReactorStub(channel("auth-service"))
+                        .withDeadlineAfter(10, TimeUnit.SECONDS)
+                        .withInterceptors(auth)
+                        .adminDeleteAccount(q)));
+  }
+
   public Mono<EmailChangeChallenge> startEmailChange(
       String email, String password, String ip, MutationOptions mutation, GatewayContext c) {
     return Mono.defer(
@@ -797,5 +1227,58 @@ public class TenantManagementClient implements AutoCloseable {
                       .withInterceptors(auth)
                       .resend(q));
         });
+  }
+
+  public Mono<ConfirmationChallenge> createTenantDeletionChallenge(UUID id,DeletionChallengeRequest body,MutationOptions mutation,GatewayContext c){
+    tenant(c,id,false);
+    return call(c,"tenant-service","createTenantDeletionChallenge",
+        TenantServiceGrpc.getCreateTenantDeletionChallengeMethod().getFullMethodName(),
+        scopes(c,true,""),true,true,ctx -> CreateTenantDeletionChallengeRpcRequest.newBuilder().setContext(ctx)
+           .setTenantId(id.toString()).setPayload(body).setMutation(mutation).build(),
+        (q,auth) -> tenants(auth).createTenantDeletionChallenge(q));
+  }
+
+  public Mono<Operation> deleteTenant(UUID id,DeleteTenantRequest body,MutationOptions mutation,GatewayContext c){
+    tenant(c,id,false);
+    return call(c,"tenant-service","deleteTenant",
+        TenantServiceGrpc.getDeleteTenantMethod().getFullMethodName(),
+        scopes(c,true,""),true,true,ctx -> DeleteTenantRpcRequest.newBuilder().setContext(ctx)
+           .setTenantId(id.toString()).setPayload(body).setMutation(mutation).build(),
+        (q,auth) -> tenants(auth).deleteTenant(q));
+  }
+
+  public Mono<Export> createExport(UUID tenantId, ExportRequest payload, MutationOptions mutation, GatewayContext c) {
+    tenant(c,tenantId,false);
+    return call(c,"tenant-service","createTenantExport",
+        TenantServiceGrpc.getCreateTenantExportMethod().getFullMethodName(),scopes(c,true,""),true,true,
+        ctx -> CreateTenantExportRpcRequest.newBuilder().setContext(ctx).setTenantId(tenantId.toString())
+           .setPayload(payload).setMutation(mutation).build(), (q,auth) -> tenants(auth).createTenantExport(q));
+  }
+
+  public Mono<Export> getExport(UUID tenantId, UUID id, GatewayContext c) {
+    tenant(c,tenantId,false);
+    return call(c,"tenant-service","getTenantExport",
+        TenantServiceGrpc.getGetTenantExportMethod().getFullMethodName(),scopes(c,false,""),true,false,
+        ctx -> GetTenantExportRpcRequest.newBuilder().setContext(ctx).setTenantId(tenantId.toString())
+           .setExportId(id.toString()).build(), (q,auth) -> tenants(auth).getTenantExport(q));
+  }
+
+  public reactor.core.publisher.Flux<ExportDownloadChunk> downloadExport(UUID tenantId, UUID id, GatewayContext c) {
+    return reactor.core.publisher.Flux.defer(() -> {
+      tenant(c,tenantId,false);
+      var g=guard();
+      var p=parent(c);
+      if(!p.scopes().contains("read")) throw denied("SCOPE_DENIED");
+      var q=DownloadTenantExportRpcRequest.newBuilder()
+          .setContext(g.delegate(p,"tenant-service","downloadTenantExport",Set.of("read")))
+          .setTenantId(tenantId.toString()).setExportId(id.toString()).build();
+      return g.sign(p,q,TenantServiceGrpc.getDownloadTenantExportMethod().getFullMethodName(),
+          new RpcContextSecurity.Policy(true,false)).flatMapMany(assertion -> {
+            var headers=new Metadata();
+            headers.put(Metadata.Key.of("x-taska-context",Metadata.ASCII_STRING_MARSHALLER),assertion);
+            return tenants(MetadataUtils.newAttachHeadersInterceptor(headers))
+                .withDeadlineAfter(90,TimeUnit.SECONDS).downloadTenantExport(q);
+          });
+    }).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
   }
 }

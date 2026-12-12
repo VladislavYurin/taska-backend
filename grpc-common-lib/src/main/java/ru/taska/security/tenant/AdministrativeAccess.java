@@ -18,6 +18,16 @@ public final class AdministrativeAccess {
           "TENANT_STORAGE_ADMISSION",
           "TENANT");
 
+  public static boolean readOnlyTarget(String action) {
+    return Set.of("getTenant", "getProjectDeletion", "getBillingProfile", "getRefund", "listRefunds", "listDisputes", "downloadInvoiceDocument", "getTenantExport", "downloadTenantExport")
+        .contains(action);
+  }
+
+  /** For verified tenant operations only. Never substitutes for an MFA-required web session. */
+  public static boolean selectedTarget(TrustedTenantContext c) {
+    return selectedWeb(c) || AdminIntegrationAccess.tenant(c);
+  }
+
   public static boolean selectedWeb(TrustedTenantContext c) {
     var kind = c.getCredentialKind();
     if ((kind != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
@@ -58,10 +68,35 @@ public final class AdministrativeAccess {
             java.util.Map.entry("TenantService/GetTenantOperation", "getTenantOperation"),
             java.util.Map.entry("TenantService/CancelTenantCreation", "cancelTenantCreation"),
             java.util.Map.entry("BillingService/GetSubscription", "getSubscription"),
+            java.util.Map.entry("BillingService/ListDisputes", "listDisputes"),
+            java.util.Map.entry("BillingService/RecordDisputeOutcome", "recordDisputeOutcome"),
+            java.util.Map.entry("BillingService/ListRefunds", "listRefunds"),
+            java.util.Map.entry("BillingService/GetRefund", "getRefund"),
+            java.util.Map.entry("BillingService/RequestFullSubscriptionRefund", "requestFullSubscriptionRefund"),
+            java.util.Map.entry("BillingService/DecideRefund", "decideRefund"),
+            java.util.Map.entry("BillingService/SubmitRefund", "submitRefund"),
+            java.util.Map.entry("BillingService/ConfirmRefund", "confirmRefund"),
+            java.util.Map.entry("BillingService/GetBillingProfile", "getBillingProfile"),
+            java.util.Map.entry("BillingService/PutBillingProfile", "putBillingProfile"),
+            java.util.Map.entry("BillingService/GetInvoice", "getInvoice"),
+            java.util.Map.entry("BillingService/DownloadInvoiceDocument", "downloadInvoiceDocument"),
+            java.util.Map.entry("BillingService/ListInvoices", "listInvoices"),
+            java.util.Map.entry("BillingService/CreateInvoice", "createInvoice"),
+            java.util.Map.entry("WireReceiptService/AssignUnmatchedWireReceipt", "assignUnmatchedWireReceipt"),
+            java.util.Map.entry("WireReceiptService/RecordWireReceipt", "recordWireReceipt"),
+            java.util.Map.entry("WireReceiptService/ConfirmWireReceipt", "confirmWireReceipt"),
+            java.util.Map.entry("WireReceiptService/ReturnUnallocatedReceipt", "returnUnallocatedReceipt"),
+            java.util.Map.entry("WireReceiptService/AppendWireEvidenceRefinement", "appendWireEvidenceRefinement"),
+            java.util.Map.entry("SettlementCasesService/ListSettlementCases", "listSettlementCases"),
+            java.util.Map.entry("SettlementCasesService/ManageSettlementCase", "manageSettlementCase"),
             java.util.Map.entry("BillingService/GetEntitlement", "getEntitlement"),
             java.util.Map.entry(
                 "ProjectQuotaReadService/GetProjectTaskQuota", "getProjectTaskQuota"),
+            java.util.Map.entry("TenantService/ListTenantActivity", "listTenantActivity"),
             java.util.Map.entry("TenantService/ListTenantMembers", "listTenantMembers"),
+            java.util.Map.entry("TenantService/CreateTenantExport", "createTenantExport"),
+            java.util.Map.entry("TenantService/GetTenantExport", "getTenantExport"),
+            java.util.Map.entry("TenantService/DownloadTenantExport", "downloadTenantExport"),
             java.util.Map.entry("TenantService/CreateTenantInvitation", "createTenantInvitation"),
             java.util.Map.entry("TenantService/ListTenantInvitations", "listTenantInvitations"),
             java.util.Map.entry("TenantService/SetTenantMemberRole", "setTenantMemberRole"),
@@ -95,12 +130,16 @@ public final class AdministrativeAccess {
 
   public static boolean nativeWrite(String rpc) {
     return Set.of(
-            "ReserveQuota",
+            "AssignUnmatchedWireReceipt", "RecordWireReceipt", "ConfirmWireReceipt", "ReturnUnallocatedReceipt", "AppendWireEvidenceRefinement",
+            "RecordDisputeOutcome", "ManageSettlementCase",
+            "RequestFullSubscriptionRefund","DecideRefund","SubmitRefund","ConfirmRefund",
+            "PutBillingProfile", "CreateInvoice", "ReserveQuota",
             "Cancel", "Open", "Ensure", "Activate",
             "CommitQuota",
             "ReleaseQuota",
             "ReleaseStorageUsage",
             "CancelTenantCreation",
+            "CreateTenantExport",
             "CreateTenantInvitation",
             "SetTenantMemberRole",
             "SetTenantMemberState",

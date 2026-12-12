@@ -55,6 +55,7 @@ abstract class TenantWorkflowFixture {
           "workflow_creation_receipts",
           "type_deletion_workflow_closures",
           "project_cleanup_receipts",
+          "tenant_cleanup_receipts",
           "workflow_resource_identities");
   static ConnectionPool pool;
   static DatabaseClient raw, operator;

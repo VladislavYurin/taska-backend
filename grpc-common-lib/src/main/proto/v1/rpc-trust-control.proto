@@ -22,6 +22,8 @@ message RpcActorFacts {
   bool web_mfa = 6;
   repeated string scopes = 7;
   string expires_at = 8;
+  // Auth primary projects only the selected target, without a grant name or any secret.
+  optional AdminGrant administrative_grant = 9;
 }
 message ConsumeRpcAssertionRequest {
   string recipient = 1;

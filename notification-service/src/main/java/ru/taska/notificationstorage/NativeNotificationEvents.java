@@ -229,8 +229,8 @@ public class NativeNotificationEvents implements NotificationEventHandler {
               boolean automatic = request.getResolveCurrentOwner();
               if (automatic
                   && (!request.getOwnerUserId().isEmpty()
-                      || request.getPurpose()
-                          != CreateOwnerNoticeRequest.PurposeValue.PURPOSE_PLAN_TERMS))
+                      || request.getPurpose()!=CreateOwnerNoticeRequest.PurposeValue.PURPOSE_PLAN_TERMS
+                           && request.getPurpose()!=CreateOwnerNoticeRequest.PurposeValue.PURPOSE_BANK_RENEWAL))
                 throw invalid("INVALID_NOTICE_OWNER_MODE");
               UUID owner = automatic ? null : uuid(request.getOwnerUserId());
               String title =

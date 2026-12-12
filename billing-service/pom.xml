@@ -3,6 +3,7 @@
   <parent><groupId>ru.taska</groupId><artifactId>taska-parent</artifactId><version>1.0-SNAPSHOT</version></parent>
   <artifactId>billing-service</artifactId>
   <dependencies>
+    <dependency><groupId>org.apache.pdfbox</groupId><artifactId>pdfbox</artifactId><version>3.0.7</version></dependency>
     <dependency><groupId>io.micrometer</groupId><artifactId>micrometer-registry-prometheus</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-webflux</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-data-r2dbc</artifactId></dependency>
@@ -15,6 +16,7 @@
     <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId></dependency>
     <dependency><groupId>ru.taska</groupId><artifactId>grpc-common-lib</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>ru.taska</groupId><artifactId>common-lib</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>ru.taska</groupId><artifactId>kafka-lib</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope></dependency>
     <dependency><groupId>io.projectreactor</groupId><artifactId>reactor-test</artifactId><scope>test</scope></dependency>
     <dependency><groupId>org.testcontainers</groupId><artifactId>postgresql</artifactId><scope>test</scope></dependency>

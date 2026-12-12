@@ -233,6 +233,7 @@ admin:
           sensitive-columns:
             admin_audit_log.old_value: HIDE
             admin_audit_log.new_value: HIDE
+            admin_audit_log.details_json: HIDE
 
 management:
   endpoints:

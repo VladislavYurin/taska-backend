@@ -54,9 +54,31 @@ class ProjectDeletionRecoveryTest {
                                 ? Mono.error(new IllegalStateException("Отказ списка"))
                                 : Mono.just(List.of(operation))));
     when(deletions.recover(operation)).thenReturn(Mono.just(Operation.getDefaultInstance()));
-    var worker = new ProjectDeletionRecovery(deletions, contexts, first + "," + second);
+    var directory = mock(ProjectDeletionDirectory.class);
+    when(directory.page(null)).thenReturn(Mono.just(List.of(first, second)));
+    var worker = new ProjectDeletionRecovery(deletions, contexts, directory, "");
     worker.tick();
     worker.tick();
     verify(deletions, times(2)).recover(operation);
+  }
+
+  @Test
+  void cursorAdvancesPastAFullPageAndWrapsWhileOperatorHintsAreDeduplicated() {
+    var directory = mock(ProjectDeletionDirectory.class);
+    var contexts = mock(ManagedServiceContexts.class);
+    var deletions = mock(ProjectDeletions.class);
+    var page = java.util.stream.LongStream.range(0, 100).mapToObj(i -> new UUID(0, i)).toList();
+    var next = UUID.randomUUID();
+    when(directory.page(null)).thenReturn(Mono.just(page));
+    when(directory.page(page.getLast())).thenReturn(Mono.just(List.of(next)));
+    when(contexts.authorize(anyString(), anyString(), anyString(), anyString(), any(), any(), any()))
+        .thenReturn(Mono.empty());
+    var worker = new ProjectDeletionRecovery(deletions, contexts, directory, page.getFirst().toString());
+    worker.tick();
+    worker.tick();
+    worker.tick();
+    verify(directory, times(2)).page(null);
+    verify(directory).page(page.getLast());
+    verify(contexts, times(202)).authorize(anyString(), anyString(), anyString(), anyString(), any(), any(), any());
   }
 }

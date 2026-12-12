@@ -63,7 +63,7 @@ class WriteToolsSdkIntegrationTest {
     try (var client = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(8)).build()) {
       assertThat(client.initialize().protocolVersion()).isEqualTo("2025-11-25");
       assertThat(client.listTools().tools())
-          .hasSize(22)
+          .hasSize(24)
           .anySatisfy(
               tool -> {
                 assertThat(tool.name()).isEqualTo("add_comment");
@@ -71,6 +71,32 @@ class WriteToolsSdkIntegrationTest {
                 assertThat(tool.annotations().idempotentHint()).isFalse();
                 assertThat(tool.annotations().destructiveHint()).isFalse();
               });
+      var readAccount = Map.<String, Object>of("user_id", WriteGatewayFixture.TARGET);
+      var blockAccount =
+          Map.<String, Object>of(
+              "user_id",
+              WriteGatewayFixture.TARGET,
+              "confirmed",
+              true,
+              "version",
+              "1",
+              "reason",
+              "provided reason",
+              "action",
+              "BLOCK",
+              "idempotency_key",
+              WriteToolsTest.KEY);
+      int before = GATEWAY.calls.size();
+      for (var call :
+          java.util.List.of(
+              new McpSchema.CallToolRequest("get_global_account", readAccount),
+              new McpSchema.CallToolRequest("change_global_account", blockAccount))) {
+        var denied = client.callTool(call);
+        assertThat(denied.isError()).isTrue();
+        assertThat(content(denied).path("error").path("code").asText())
+            .isEqualTo("insufficient_scope");
+      }
+      assertThat(GATEWAY.calls).hasSize(before);
       var create =
           Map.<String, Object>of(
               "project_key",

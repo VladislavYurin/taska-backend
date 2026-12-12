@@ -20,6 +20,27 @@ public class OutboxEventProcessor extends AbstractOutboxEventProcessor<OutboxEve
         super(publisher, config, repository);
     }
 
+    private ru.taska.jobs.TenantOutboxWorker<OutboxEvent> scoped;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureQueue(org.springframework.data.r2dbc.core.R2dbcEntityTemplate template) {
+        this.scoped = new ru.taska.jobs.TenantOutboxWorker<>(template.getDatabaseClient(),
+            (row, metadata) -> template.getConverter().read(OutboxEvent.class, row, metadata),
+            publisher::publish, false);
+    }
+
+    @Override
+    public reactor.core.publisher.Mono<Void> processOutboxEvents() {
+        return scoped == null ? super.processOutboxEvents()
+                : scoped.run(Math.min(8, config.getBatchSize())).then();
+    }
+
+    @Override
+    public reactor.core.publisher.Mono<Void> processStuckEvents() {
+        // Expired leases are recovered at the next claim. Never reset a newer holder by age.
+        return scoped == null ? super.processStuckEvents() : reactor.core.publisher.Mono.empty();
+    }
+
     @Override
     protected UUID getEventId(OutboxEvent event) {
         return event.getId();

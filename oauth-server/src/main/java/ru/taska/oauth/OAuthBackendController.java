@@ -175,7 +175,8 @@ public class OAuthBackendController {
       var client = clients.findById(grant.getRegisteredClientId());
       if (client == null) return Map.of("active", false);
       parent.put("integration_grant_id", binding.grant().toString());
-      parent.put("tenant_id", binding.tenant().toString());
+      if (binding.tenant() == null) parent.put("admin_grant", true);
+      else parent.put("tenant_id", binding.tenant().toString());
       parent.put("grant_version", Long.toString(binding.version()));
       parent.put("client_id", client.getClientId());
     }

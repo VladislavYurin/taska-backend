@@ -23,6 +23,28 @@ public final class GrpcTenantPaymentState implements PaymentSettlementDependenci
     this.client = new SignedQuotaClient(security, clock, "billing-service", "tenant-service");
   }
 
+  public static PaymentSettlementDependencies.TenantAuthority managed(
+      ru.taska.capability.ManagedDomainReads reads) {
+    return tenant ->
+        reads.service(
+            "billing",
+            "tenant-service",
+            TenantPaymentStateServiceGrpc.getGetTenantPaymentStateMethod().getFullMethodName(),
+            "getTenantPaymentState",
+            tenant,
+            java.util.Set.of("write"),
+            c ->
+                GetTenantPaymentStateRequest.newBuilder()
+                    .setContext(c)
+                    .setTenantId(tenant.toString())
+                    .build(),
+            (request, auth) ->
+                ReactorTenantPaymentStateServiceGrpc.newReactorStub(reads.channel("tenant-service"))
+                    .withInterceptors(auth)
+                    .withDeadlineAfter(5, TimeUnit.SECONDS)
+                    .getTenantPaymentState(request));
+  }
+
   public Mono<TenantPaymentState> current(UUID tenant) {
     return client.call(
         tenant,

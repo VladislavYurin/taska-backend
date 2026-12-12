@@ -23,14 +23,21 @@ public class ToolRegistry {
     var index = new LinkedHashMap<String, ToolRegistration>();
     for (var registration : tools) {
       var definition = registration.definition();
-      if (!definition.name().matches("[a-z][a-z0-9_]{0,63}")
-          || !("read".equals(definition.scope()) || "write".equals(definition.scope()))
-          || definition.readOnly() != "read".equals(definition.scope()))
+      if (!definition.name().matches("[a-z][a-z0-9_]{0,63}") || !validScope(definition))
         throw new IllegalStateException("Invalid MCP tool registration");
       if (index.putIfAbsent(definition.name(), registration) != null)
         throw new IllegalStateException("Duplicate MCP tool: " + definition.name());
     }
     byName = Map.copyOf(index);
+  }
+
+  private static boolean validScope(ToolDefinition tool) {
+    return switch (tool.name()) {
+      case "get_global_account" -> tool.readOnly() && GlobalAccountTools.SCOPE.equals(tool.scope());
+      case "change_global_account" ->
+          !tool.readOnly() && GlobalAccountTools.SCOPE.equals(tool.scope());
+      default -> (tool.readOnly() ? "read" : "write").equals(tool.scope());
+    };
   }
 
   public List<ToolRegistration> tools() {

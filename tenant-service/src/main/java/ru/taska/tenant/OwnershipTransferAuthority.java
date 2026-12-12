@@ -111,12 +111,8 @@ public final class OwnershipTransferAuthority {
       return Mono.error(fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
     if (!"ACTIVE".equals(row.get("lifecycle")))
       return Mono.error(fail(DomainStatus.FAILED_PRECONDITION, "INVALID_STATE"));
-    // Административные credentials требуют отдельного актуального grant; до его реализации fail
-    // closed.
-    if (admin
-        && (c.getCredentialKind() == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_ADMIN_PAT
-            || c.getCredentialKind()
-                == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_ADMIN_OAUTH))
+    if (admin && ru.taska.security.tenant.AdminIntegrationAccess.integration(c)
+        && !f.actor().hasAdministrativeGrant())
       return Mono.error(fail(DomainStatus.PERMISSION_DENIED, "GRANT_REQUIRED"));
     return member(db, row, v, admin)
         .then(TenantRestrictions.decorate(db, row))
@@ -153,7 +149,7 @@ public final class OwnershipTransferAuthority {
                       Tenant.LifecycleValue.LIFECYCLE_ACTIVE,
                       true,
                       membership.getIsOwner(),
-                      null,
+                      f.actor().hasAdministrativeGrant() ? f.actor().getAdministrativeGrant() : null,
                       f.entitlement(),
                       f.kind(),
                       TenantRestrictions.codes(tenant.get("independent_restrictions")),

@@ -55,15 +55,27 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
+import ru.taska.api.b2b.v1.CreateTenantExportRpcRequest;
 import ru.taska.api.b2b.v1.CreateTenantRequest;
 import ru.taska.api.b2b.v1.CreateTenantResponse;
 import ru.taska.api.b2b.v1.CreateTenantRpcRequest;
+import ru.taska.api.b2b.v1.DeleteTenantRequest;
+import ru.taska.api.b2b.v1.DeleteTenantRpcRequest;
+import ru.taska.api.b2b.v1.DownloadTenantExportRpcRequest;
+import ru.taska.api.b2b.v1.Entitlement;
+import ru.taska.api.b2b.v1.Export;
+import ru.taska.api.b2b.v1.ExportPage;
+import ru.taska.api.b2b.v1.ExportProject;
+import ru.taska.api.b2b.v1.ExportRequest;
+import ru.taska.api.b2b.v1.GetTenantExportRpcRequest;
 import ru.taska.api.b2b.v1.GetTenantRpcRequest;
 import ru.taska.api.b2b.v1.MutationOptions;
 import ru.taska.api.b2b.v1.Operation;
 import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.RestrictionCode;
 import ru.taska.api.b2b.v1.Tenant;
+import ru.taska.api.b2b.v1.TenantBillingClosureResult;
+import ru.taska.api.b2b.v1.TenantConfirmationRequest;
 import ru.taska.api.b2b.v1.TenantServiceGrpc;
 import ru.taska.api.b2b.v1.TrustedTenantContext;
 import ru.taska.exception.DomainException;
@@ -173,7 +185,7 @@ class TenantRegistryIntegrationTest {
     operator
         .sql(
             "TRUNCATE"
-                + " taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
+                + " taska.tenant_activity,taska.free_eligibility_dispositions,taska.free_eligibility_ledger,taska.tenant_exports,taska.tenant_export_dispatch,taska.tenant_deletion_steps,taska.tenant_deletions,taska.tenant_deletion_dispatch,taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
                 + " taska.account_offboarding,taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.idempotency_records,taska.outbox_events,taska.global_outbox_events,taska.processed_events")
         .fetch()
         .rowsUpdated()
@@ -1218,6 +1230,35 @@ class TenantRegistryIntegrationTest {
   }
 
   @Test
+  void disputePreventsOwnerResumeAndKeepsBothRestrictions() {
+    var tenant = UUID.fromString(workingRestrictionTenant("dispute").getId());
+    var paused = pause(tenant, 1, UUID.randomUUID().toString()).block(WAIT);
+    operator
+        .sql(
+            "INSERT INTO taska.tenant_restrictions"
+                + "(tenant_id,kind,source_id,active,version,reason_code,created_at)"
+                + " VALUES(:t,'FINANCIAL_DISPUTE',:id,true,1,'FINANCIAL_DISPUTE',:now)")
+        .bind("t", tenant)
+        .bind("id", UUID.randomUUID())
+        .bind("now", NOW.atOffset(ZoneOffset.UTC))
+        .then()
+        .block(WAIT);
+    var error =
+        assertThrows(
+            DomainException.class,
+            () -> resume(tenant, 2, UUID.randomUUID().toString()).block(WAIT));
+    assertEquals("READ_ONLY", error.getDetails().get("code"));
+    assertEquals("PAYMENT_DISPUTE", error.getDetails().get("reason"));
+    var current = get(OWNER, tenant).block(WAIT);
+    assertEquals(paused.getVersion(), current.getVersion());
+    assertTrue(
+        current.getRestrictionsList().containsAll(
+            List.of(
+                RestrictionCode.RESTRICTION_CODE_OWNER_PAUSE,
+                RestrictionCode.RESTRICTION_CODE_PAYMENT_DISPUTE)));
+  }
+
+  @Test
   void pauseAndPlatformBlockRemainIndependentAndReplayDoesNotReapplyEffect() {
     var tenant = UUID.fromString(workingRestrictionTenant("restrictions").getId());
     var key = UUID.randomUUID().toString();
@@ -1234,12 +1275,17 @@ class TenantRegistryIntegrationTest {
                 List.of(
                     RestrictionCode.RESTRICTION_CODE_OWNER_PAUSE,
                     RestrictionCode.RESTRICTION_CODE_PLATFORM_BLOCK)));
-    assertEquals(
-        DomainStatus.PERMISSION_DENIED,
-        assertThrows(
-                DomainException.class,
-                () -> resume(tenant, 3, UUID.randomUUID().toString()).block(WAIT))
-            .getStatus());
+    for (var command :
+        List.of(
+            resume(tenant, 3, UUID.randomUUID().toString()),
+            pause(tenant, 3, UUID.randomUUID().toString()))) {
+      var failure = assertThrows(DomainException.class, () -> command.block(WAIT));
+      assertEquals(DomainStatus.PERMISSION_DENIED, failure.getStatus());
+      assertEquals("READ_ONLY", failure.getDetails().get("code"));
+      assertEquals("PLATFORM_BLOCK", failure.getDetails().get("reason"));
+    }
+    assertEquals(paused, pause(tenant, 1, key).block(WAIT));
+    assertEquals(blocked.getVersion(), get(OWNER, tenant).block(WAIT).getVersion());
     var unblocked =
         block(tenant, 3, false, "closed operator evidence", UUID.randomUUID().toString())
             .block(WAIT);
@@ -1249,6 +1295,13 @@ class TenantRegistryIntegrationTest {
     assertTrue(resumed.getRestrictionsList().isEmpty());
     assertEquals("5", resumed.getVersion());
     assertEquals(paused, pause(tenant, 1, key).block(WAIT));
+    assertEquals(
+        List.of("TENANT_PAUSED", "TENANT_BLOCKED", "TENANT_UNBLOCKED", "TENANT_RESUMED"),
+        operator.sql("SELECT kind FROM taska.tenant_activity WHERE tenant_id=:tenant"
+                + " AND kind <> 'TENANT_CREATED' ORDER BY created_at,id")
+            .bind("tenant", tenant)
+            .map((row, meta) -> row.get("kind", String.class))
+            .all().collectList().block(WAIT));
     assertTrue(get(OWNER, tenant).block(WAIT).getRestrictionsList().isEmpty());
     assertEquals(
         4L,
@@ -1424,6 +1477,8 @@ class TenantRegistryIntegrationTest {
             .map((r, m) -> r.get("n", Long.class))
             .one()
             .block(WAIT));
+    assertEquals(0L, operator.sql("SELECT count(*) n FROM taska.tenant_activity WHERE kind='TENANT_PAUSED'")
+        .map((row, meta) -> row.get("n", Long.class)).one().block(WAIT));
     var paused = pause(tenant, 1, key).block(WAIT);
     operator
         .sql(
@@ -1482,4 +1537,390 @@ class TenantRegistryIntegrationTest {
             .one()
             .block(WAIT));
   }
+
+  @Test
+  void deleteTenantRequiresCurrentOwnerAndConsumesOneProof() {
+    var company=workingRestrictionTenant("close-company");
+    var id=UUID.fromString(company.getId());
+    var source=org.mockito.Mockito.mock(TenantDeletionSources.class);
+    var primary=org.mockito.Mockito.mock(ru.taska.security.tenant.RpcTrustBackend.class);
+    var service=new TenantDeletions(transactions, source,primary);
+    var owner=restrictionClaims(OWNER,id,"deleteTenant",false);
+    var challenge=UUID.randomUUID();
+    var deletion=DeleteTenantRpcRequest.newBuilder().setTenantId(id.toString())
+       .setPayload(DeleteTenantRequest.newBuilder().setChallengeId(challenge.toString())
+         .setCode("12345678").setConfirmed(true).setConfirmedName(company.getName()))
+       .setMutation(MutationOptions.newBuilder().setExpectedVersion(company.getVersion())
+          .setIdempotencyKey(UUID.randomUUID().toString())).build();
+    org.mockito.Mockito.when(source.financial(id)).thenReturn(Mono.just(Entitlement.newBuilder().setTenantId(id.toString())
+        .addRestrictions(RestrictionCode.RESTRICTION_CODE_PAYMENT_EXPIRED)
+        .addRestrictions(RestrictionCode.RESTRICTION_CODE_OVER_QUOTA).build()));
+    org.mockito.Mockito.when(source.consume(org.mockito.ArgumentMatchers.eq(id),org.mockito.ArgumentMatchers.any()))
+       .thenAnswer(call -> Mono.just("12345678".equals(((TenantConfirmationRequest)call.getArgument(1)).getCode())));
+    org.mockito.Mockito.when(primary.allowed(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyString(),
+       org.mockito.ArgumentMatchers.any())).thenReturn(Mono.just(true));
+    rejects(DomainStatus.PERMISSION_DENIED,RegistryTestContext.withClaims(
+       restrictionClaims(UUID.randomUUID(),id,"deleteTenant",false),service.delete(deletion)));
+    rejects(
+        DomainStatus.INVALID_ARGUMENT,
+        RegistryTestContext.withClaims(
+            owner,
+            service.delete(
+                deletion.toBuilder()
+                    .setPayload(deletion.getPayload().toBuilder().setConfirmedName("foreign"))
+                    .build())));
+    rejects(
+        DomainStatus.FAILED_PRECONDITION,
+        RegistryTestContext.withClaims(
+            owner,
+            service.delete(
+                deletion.toBuilder()
+                    .setPayload(deletion.getPayload().toBuilder().setCode("98765432"))
+                    .build())));
+    assertEquals(0,count("tenant_deletions"));
+    var results=reactor.core.publisher.Flux.merge(
+      RegistryTestContext.withClaims(owner,service.delete(deletion)),
+      RegistryTestContext.withClaims(owner,service.delete(deletion))).collectList().block(WAIT);
+    assertEquals(2,results.size());
+    assertEquals(results.getFirst(),results.getLast());
+    assertEquals("DELETE_TENANT",results.getFirst().getType());
+    assertEquals(1,count("tenant_deletions"));
+    assertEquals(1,count("tenant_deletion_dispatch"));
+    assertEquals("DELETING",operator.sql("SELECT lifecycle FROM taska.tenants WHERE id=:t")
+      .bind("t",id).map((r,m) -> r.get("lifecycle",String.class)).one().block(WAIT));
+    rejects(DomainStatus.ALREADY_EXISTS,RegistryTestContext.withClaims(owner,
+      service.delete(deletion.toBuilder().setMutation(deletion.getMutation().toBuilder()
+         .setIdempotencyKey(UUID.randomUUID().toString())).build())));
+    var operation=UUID.fromString(results.getFirst().getId());
+    var worker=new TenantDeletionWorker(raw,transactions,null,source);
+    org.mockito.Mockito.when(source.stop(id,operation)).thenReturn(Mono.just(TenantBillingClosureResult
+      .newBuilder().setRenewalStopped(true).setPendingFinance(true).build()));
+    RegistryTestContext.withClaims(owner,worker.advance(id,operation)).block(WAIT);
+    RegistryTestContext.withClaims(owner,worker.advance(id,operation)).block(WAIT);
+    assertTrue(
+        operator
+            .sql(
+                "SELECT billing_stopped AND pending_finance FROM taska.tenant_deletions WHERE"
+                    + " id=:id")
+            .bind("id", operation)
+            .map((r, m) -> r.get(0, Boolean.class))
+            .one()
+            .block(WAIT));
+    assertEquals(1,count("tenant_memberships"));
+  }
+
+  @Test
+  void exportScopeLeaseRevocationAndExpiry(){
+    UUID t=UUID.fromString(workingRestrictionTenant("export").getId());
+    var source=org.mockito.Mockito.mock(WorkspaceSources.class);
+    var authority=org.mockito.Mockito.mock(ru.taska.security.tenant.RpcTrustBackend.class);
+    var project =
+        ExportProject.newBuilder()
+            .setProjectId(UUID.randomUUID().toString())
+            .setName("one")
+            .setProjectKey("T")
+            .build();
+    var other=project.toBuilder().setProjectId(UUID.randomUUID().toString()).build();
+    var scope=new AtomicReference<>(List.of(project));
+    org.mockito.Mockito.when(source.projects(t,OWNER,1,true)).thenAnswer(call -> Mono.just(scope.get()));
+    org.mockito.Mockito.when(source.page(t,project.getProjectId(),null,false)).thenReturn(Mono.just(ExportPage.getDefaultInstance()));
+    org.mockito.Mockito.when(authority.allowed(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.anyString(),
+      org.mockito.ArgumentMatchers.any())).thenReturn(Mono.just(true));
+    var exports=new TenantExports(transactions,source,authority);
+    var worker=new TenantExportWorker(raw,transactions,null,exports,source,Duration.ofHours(24),100000);
+    var q=CreateTenantExportRpcRequest.newBuilder().setTenantId(t.toString())
+       .setPayload(ExportRequest.newBuilder().setFormat(ExportRequest.FormatValue.FORMAT_JSON_ZIP))
+       .setMutation(MutationOptions.newBuilder().setIdempotencyKey(UUID.randomUUID().toString())).build();
+    var scheduler=new ru.taska.jobs.TenantWorkScheduler(raw,"EXPORT");
+    var creator=restrictionClaims(OWNER,t,"createTenantExport",false);
+    var queued=RegistryTestContext.withClaims(creator,exports.create(q)).block(WAIT);
+    assertEquals(Export.StateValue.STATE_QUEUED,queued.getState());
+    assertEquals(queued,RegistryTestContext.withClaims(creator,exports.create(q)).block(WAIT));
+    rejects(DomainStatus.ALREADY_EXISTS,RegistryTestContext.withClaims(creator,exports.create(
+       q.toBuilder().setPayload(q.getPayload().toBuilder().setIncludeAttachments(true)).build())));
+    assertEquals(1,count("tenant_exports"));
+    var id=UUID.fromString(queued.getId());
+    var get=GetTenantExportRpcRequest.newBuilder().setTenantId(t.toString()).setExportId(id.toString()).build();
+    var reader=restrictionClaims(OWNER,t,"getTenantExport",false);
+    var dl=DownloadTenantExportRpcRequest.newBuilder().setTenantId(t.toString()).setExportId(id.toString()).build();
+    var download=restrictionClaims(OWNER,t,"downloadTenantExport",false);
+    rejects(DomainStatus.NOT_FOUND,RegistryTestContext.withClaims(download,exports.download(dl)));
+    scope.set(List.of(project,other));
+    RegistryTestContext.withClaims(creator,scheduler.run(1,List.of(t),worker::dispatch)).block(WAIT);
+    var ready=RegistryTestContext.withClaims(reader,exports.get(get)).block(WAIT);
+    assertEquals(Export.StateValue.STATE_READY,ready.getState());
+    assertTrue(ready.hasDownloadPath());
+    assertEquals(ready,RegistryTestContext.withClaims(creator,exports.create(q)).block(WAIT));
+    byte[] data=RegistryTestContext.withClaims(download,exports.download(dl)).block(WAIT);
+    assertEquals(data.length,Long.parseLong(ready.getSizeBytes()));
+    org.mockito.Mockito.verify(source,org.mockito.Mockito.never()).page(t,other.getProjectId(),null,false);
+    RegistryTestContext.withClaims(creator,scheduler.run(1,List.of(t),lease -> worker.publish(t,id,UUID.randomUUID(),new byte[]{9},lease))).block(WAIT);
+    assertEquals(ready,RegistryTestContext.withClaims(reader,exports.get(get)).block(WAIT));
+    scope.set(List.of(other));
+    rejects(DomainStatus.PERMISSION_DENIED,RegistryTestContext.withClaims(download,exports.download(dl)));
+    scope.set(List.of(project));
+    operator
+        .sql(
+            "UPDATE taska.tenant_exports SET ready_at=now()-interval '25"
+                + " hours',expires_at=now()-interval '1 hour' WHERE id=:id")
+        .bind("id", id)
+        .then()
+        .block(WAIT);
+    var expired=RegistryTestContext.withClaims(reader,exports.get(get)).block(WAIT);
+    assertEquals(Export.StateValue.STATE_EXPIRED,expired.getState());
+    assertFalse(expired.hasDownloadPath());
+    rejects(DomainStatus.NOT_FOUND,RegistryTestContext.withClaims(download,exports.download(dl)));
+    operator
+        .sql("UPDATE taska.tenant_export_dispatch SET due_at=now() WHERE id=:id")
+        .bind("id", id)
+        .then()
+        .block(WAIT);
+    RegistryTestContext.withClaims(creator,scheduler.run(1,List.of(t),worker::dispatch)).block(WAIT);
+    assertEquals(0,count("tenant_export_dispatch"));
+    assertTrue(operator.sql("SELECT archive IS NULL AS gone FROM taska.tenant_exports WHERE id=:id")
+      .bind("id",id).map((r,m)->r.get("gone",Boolean.class)).one().block(WAIT));
+    assertEquals(1,count("tenants"));
+  }
+
+
+  @Test
+  void tenantCleanupHonoursHoldsAndRetriesOnlyTheFirstMissingDomain(){
+    var t=UUID.fromString(workingRestrictionTenant("close-a").getId());
+    var b=UUID.fromString(create(OTHER,"keep-b",FREE).block(WAIT).getTenant().getId());
+    var op=UUID.randomUUID();
+    operator
+        .sql("UPDATE taska.tenants SET lifecycle='DELETING' WHERE id=:t")
+        .bind("t", t)
+        .then()
+        .block(WAIT);
+    operator
+        .sql(
+            """
+            INSERT INTO taska.tenant_deletions(tenant_id,id,actor_id,request_key,challenge_id,accepted_version,state,billing_stopped,pending_finance)
+            VALUES(:t,:op,:actor,gen_random_uuid(),gen_random_uuid(),1,'RUNNING',true,true)
+            """)
+        .bind("t", t)
+        .bind("op", op)
+        .bind("actor", OWNER)
+        .then()
+        .block(WAIT);
+    operator
+        .sql("INSERT INTO taska.tenant_deletion_dispatch(tenant_id,id) VALUES(:t,:id)")
+        .bind("t", t)
+        .bind("id", op)
+        .then()
+        .block(WAIT);
+    var calls=new java.util.ArrayList<String>();
+    var ready=new AtomicBoolean();
+    var seats=new SeatQuotaStore(transactions, org.mockito.Mockito.mock(SeatQuotaStore.Authority.class),
+        org.mockito.Mockito.mock(ru.taska.entitlement.EntitlementProjection.Source.class),Clock.systemUTC());
+    var hmac = org.mockito.Mockito.mock(FreeEligibilityDependencies.HmacAuthority.class);
+    org.mockito.Mockito.when(hmac.keys())
+        .thenReturn(Mono.just(new FreeEligibilityDependencies.KeySet(1, java.util.Set.of(1))));
+    org.mockito.Mockito.when(
+            hmac.sign(org.mockito.ArgumentMatchers.eq(1), org.mockito.ArgumentMatchers.any()))
+        .thenReturn(Mono.just(new byte[32]));
+    var free =
+        new FreeEligibilityLedger(
+            raw,
+            org.springframework.transaction.reactive.TransactionalOperator.create(
+                new org.springframework.r2dbc.connection.R2dbcTransactionManager(pool)),
+            transactions,
+            u ->
+                Mono.just(
+                    new FreeEligibilityDependencies.ConfirmedEmail(
+                        u, "updated@harness.invalid", "AUTH_EMAIL_V1")),
+            hmac,
+            Mono::empty,
+            (caller, caseId) -> Mono.empty(),
+            Mono::empty,
+            Clock.systemUTC());
+    operator
+        .sql(
+            """
+            INSERT INTO taska.free_eligibility_ledger(email_digest,digest_key_version,first_user_id,bound_tenant_id,consumed_at,
+              operation_id,purpose_version,review_due_at)
+            VALUES(decode(repeat('11',32),'hex'),1,:actor,:t,now(),gen_random_uuid(),'ES_V1',now()+interval '1 month'),
+                  (decode(repeat('22',32),'hex'),1,:other,:b,now(),gen_random_uuid(),'ES_V1',now()+interval '1 month')
+            """)
+        .bind("actor", OWNER)
+        .bind("t", t)
+        .bind("other", OTHER)
+        .bind("b", b)
+        .then()
+        .block(WAIT);
+    operator
+        .sql(
+            """
+            INSERT INTO taska.free_plan_admissions(tenant_id,operation_id,owner_id,owner_version,accepted_at)
+            VALUES(:t,gen_random_uuid(),:actor,1,now()),(:b,gen_random_uuid(),:other,1,now())
+            """)
+        .bind("actor", OWNER)
+        .bind("t", t)
+        .bind("other", OTHER)
+        .bind("b", b)
+        .then()
+        .block(WAIT);
+    operator
+        .sql(
+            "INSERT INTO taska.free_admission_subjects(owner_id,tenant_id)"
+                + " VALUES(:actor,:t),(:other,:b)")
+        .bind("actor", OWNER)
+        .bind("t", t)
+        .bind("other", OTHER)
+        .bind("b", b)
+        .then()
+        .block(WAIT);
+    var cleanup =
+        new TenantCleanupCoordinator(
+            transactions,
+            seats,
+            free,
+            (owner, tenant, operation) -> {
+              assertEquals(t, tenant);
+              assertEquals(op, operation);
+              calls.add(owner);
+              return Mono.just(!"project-service".equals(owner) || ready.get());
+            });
+    var claims=restrictionClaims(OWNER,t,"deleteTenant",false);
+    Runnable tick=() -> RegistryTestContext.withClaims(claims,cleanup.advance(t,op)).block(WAIT);
+    assertEquals(
+        OWNER,
+        RegistryTestContext.withClaims(claims, cleanup.proof(t, op, "auth-service")).block(WAIT));
+    RegistryTestContext.withClaims(claims, cleanup.revokeAccess(t, op)).block(WAIT);
+    tick.run();
+    assertEquals(java.util.List.of("auth-service"), calls);
+    rejects(
+        DomainStatus.PERMISSION_DENIED,
+        RegistryTestContext.withClaims(claims, cleanup.proof(t, op, "project-service")));
+    operator
+        .sql("UPDATE taska.tenant_deletions SET pending_finance=false WHERE tenant_id=:t")
+        .bind("t", t)
+        .then()
+        .block(WAIT);
+    operator
+        .sql(
+            """
+            INSERT INTO taska.retention_holds(id,subject_kind,subject_id,owner_service,reason_code,policy_version,created_by,case_id,
+               record_refs,legal_basis,case_owner_ref,review_at)
+            SELECT gen_random_uuid(),'TENANT',:t,'resource-owner-service','LEGAL_HOLD',max(version),:owner,gen_random_uuid(),
+               jsonb_build_array(jsonb_build_object('dataset','tenant_workfiles','recordId',CAST(:t AS text))),
+               ARRAY['REVIEW'],'test',now()+interval '1 day'
+            FROM taska.platform_configuration_versions WHERE key='RETENTION_POLICY'
+            """)
+        .bind("t", t)
+        .bind("owner", OTHER)
+        .then()
+        .block(WAIT);
+    tick.run();
+    assertEquals(1, count("tenant_deletion_steps"));
+    assertEquals(java.util.List.of("auth-service"), calls);
+    rejects(
+        DomainStatus.PERMISSION_DENIED,
+        RegistryTestContext.withClaims(claims, cleanup.proof(t, op, "project-service")));
+    operator
+        .sql("UPDATE taska.retention_holds SET state='RESOLVED',resolved_by=:u WHERE subject_id=:t")
+        .bind("u", OTHER)
+        .bind("t", t)
+        .then()
+        .block(WAIT);
+    rejects(
+        DomainStatus.PERMISSION_DENIED,
+        RegistryTestContext.withClaims(claims, cleanup.proof(t, op, "issue-service")));
+    rejects(
+        DomainStatus.PERMISSION_DENIED,
+        RegistryTestContext.withClaims(
+            claims, cleanup.proof(t, UUID.randomUUID(), "auth-service")));
+    RegistryTestContext.withClaims(
+            restrictionClaims(OTHER, b, "deleteTenant", false), cleanup.advance(t, op))
+        .block(WAIT);
+    assertEquals(java.util.List.of("auth-service"), calls);
+    assertEquals(
+        OWNER,
+        RegistryTestContext.withClaims(claims, cleanup.proof(t, op, "project-service"))
+            .block(WAIT));
+    tick.run();
+    assertEquals(java.util.List.of("auth-service","project-service"),calls);
+    assertEquals(1,count("tenant_deletion_steps"));
+    assertEquals(1,count("tenant_deletion_dispatch"));
+    ready.set(true);
+    operator
+        .sql(
+            "INSERT INTO taska.quota_counters(tenant_id,resource,scope_id,used)"
+                + " VALUES(:t,'PROJECT',:t,1)")
+        .bind("t", t)
+        .then()
+        .block(WAIT);
+    assertThrows(ru.taska.exception.DomainException.class,tick::run);
+    assertEquals(5,count("tenant_deletion_steps"));
+    assertEquals(0, count("free_eligibility_dispositions"));
+    assertEquals(2, count("free_eligibility_ledger"));
+    assertEquals(2, count("free_plan_admissions"));
+    assertTrue(
+        operator
+            .sql("SELECT status='ACTIVE' FROM taska.tenant_memberships WHERE tenant_id=:t")
+            .bind("t", t)
+            .map((r, m) -> r.get(0, Boolean.class))
+            .one()
+            .block(WAIT));
+    operator.sql("UPDATE taska.quota_counters SET used=0 WHERE tenant_id=:t AND resource='PROJECT'")
+      .bind("t",t).then().block(WAIT);
+    tick.run();
+    tick.run();
+    assertEquals(
+        java.util.List.of(
+            "auth-service",
+            "project-service",
+            "project-service",
+            "issue-service",
+            "workflow-service",
+            "notification-service"),
+        calls);
+    assertEquals(6,count("tenant_deletion_steps"));
+    assertEquals(1, count("free_eligibility_dispositions"));
+    assertEquals(1, count("free_plan_admissions"));
+    assertEquals(1, count("free_admission_subjects"));
+    assertTrue(
+        operator
+            .sql(
+                """
+                SELECT (SELECT count(*) FROM taska.free_eligibility_ledger
+                         WHERE bound_tenant_id IS NULL AND first_user_id IS NULL AND operation_id IS NULL
+                         AND email_digest IN (decode(repeat('11',32),'hex'),decode(repeat('00',32),'hex')))=2
+                   AND EXISTS(SELECT FROM taska.free_eligibility_ledger WHERE first_user_id=:other AND bound_tenant_id=:b)
+                   AND EXISTS(SELECT FROM taska.free_plan_admissions WHERE tenant_id=:b AND owner_id=:other)
+                   AND EXISTS(SELECT FROM taska.free_admission_subjects WHERE tenant_id=:b AND owner_id=:other)
+                """)
+            .bind("other", OTHER)
+            .bind("b", b)
+            .map((r, m) -> r.get(0, Boolean.class))
+            .one()
+            .block(WAIT));
+    assertEquals(0,count("tenant_deletion_dispatch"));
+    assertTrue(
+        operator
+            .sql(
+                """
+                SELECT EXISTS(SELECT FROM taska.tenants WHERE id=:t AND lifecycle='DELETED' AND deleted_at IS NOT NULL)
+                AND EXISTS(SELECT FROM taska.tenant_deletions WHERE tenant_id=:t AND state='SUCCEEDED')
+                AND EXISTS(SELECT FROM taska.tenant_memberships WHERE tenant_id=:t AND status='REMOVED')
+                AND EXISTS(SELECT FROM taska.quota_counters WHERE tenant_id=:t AND resource='SEAT' AND used=0 AND reserved=0)
+                AND EXISTS(SELECT FROM taska.tenant_memberships WHERE tenant_id=:b AND user_id=:other AND status='ACTIVE')
+                """)
+            .bind("t", t)
+            .bind("b", b)
+            .bind("other", OTHER)
+            .map((r, m) -> r.get(0, Boolean.class))
+            .one()
+            .block(WAIT));
+    assertThrows(
+        org.springframework.dao.DataIntegrityViolationException.class,
+        () ->
+            operator
+                .sql("UPDATE taska.tenants SET lifecycle='ACTIVE' WHERE id=:t")
+                .bind("t", t)
+                .then()
+                .block(WAIT));
+  }
+
 }

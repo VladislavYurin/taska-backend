@@ -54,6 +54,10 @@ class ProviderInboxRpcIntegrationTest {
   }
 
   void certs(Path dir) throws Exception {
+    certs(dir, "payment-adapter");
+  }
+
+  static void certs(Path dir, String client) throws Exception {
     BillingCatalogIntegrationTest.openssl(
         dir,
         "req",
@@ -69,7 +73,7 @@ class ProviderInboxRpcIntegrationTest {
         "1",
         "-subj",
         "/CN=inbox-fixture-ca");
-    for (String name : List.of("payment-adapter", "billing-service")) {
+    for (String name : List.of(client, "billing-service")) {
       BillingCatalogIntegrationTest.openssl(
           dir,
           "req",

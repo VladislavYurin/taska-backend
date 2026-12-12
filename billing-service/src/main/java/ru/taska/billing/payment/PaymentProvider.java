@@ -36,6 +36,11 @@ public interface PaymentProvider {
             UUID operationId,
             String providerIdempotencyKey);
 
+    /** Read-only reconciliation. An operator reference alone is never evidence of PSP success. */
+    default Mono<Refund> fetchRefund(Merchant merchant, String providerPaymentId, String providerRefundId) {
+        return Mono.error(new ProviderException(ProviderException.Reason.UNSUPPORTED_CAPABILITY));
+    }
+
     Mono<VerifiedEvent> verifyWebhook(Merchant merchant, byte[] rawBody, String signature);
 
     enum Environment {

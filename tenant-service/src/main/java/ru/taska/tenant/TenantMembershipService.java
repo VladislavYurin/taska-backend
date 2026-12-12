@@ -85,7 +85,7 @@ public final class TenantMembershipService {
                           || verified.actorId() == null
                           || !verified.scopes().contains("read")
                           || c.getActorGeneration().isBlank()
-                          || (!ru.taska.security.tenant.AdministrativeAccess.selectedWeb(c)
+                          || (!ru.taska.security.tenant.AdministrativeAccess.selectedTarget(c)
                               && (!c.hasMembershipGeneration()
                           || c.getMembershipGeneration().isBlank())))
                         throw TenantRegistryService.fail(
@@ -161,7 +161,7 @@ public final class TenantMembershipService {
                           .bind("actor_version", a.claims().getMembershipGeneration())
                           .bind(
                               "administrative",
-                              ru.taska.security.tenant.AdministrativeAccess.selectedWeb(a.claims()))
+                              ru.taska.security.tenant.AdministrativeAccess.selectedTarget(a.claims()))
                           .bind("tenant", a.tenant())
                           .bind("has_cursor", position != null)
                           .bind("generation", position == null ? 0L : position.generation())
@@ -312,6 +312,9 @@ public final class TenantMembershipService {
         .flatMap(
             result ->
                 result.getItems(0).getFound()
+                        && !(request.getForSessionIssuance()
+                            && result.getTenantLifecycle()
+                                == Tenant.LifecycleValue.LIFECYCLE_DELETING)
                     ? Mono.just(result.getItems(0).getMembership())
                     : Mono.error(
                         TenantRegistryService.fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));

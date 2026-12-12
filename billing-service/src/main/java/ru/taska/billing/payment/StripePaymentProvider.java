@@ -126,6 +126,21 @@ public final class StripePaymentProvider implements PaymentProvider {
   }
 
   @Override
+  public Mono<Refund> fetchRefund(Merchant merchant, String providerPaymentId, String providerRefundId) {
+    requireTest(merchant);
+    return request(HttpMethod.GET, "/v1/checkout/sessions/" + encode(providerPaymentId), null, Map.of())
+        .flatMap(session -> request(HttpMethod.GET,"/v1/refunds/"+encode(providerRefundId),null,Map.of())
+            .map(refund -> {
+              if (!providerPaymentId.equals(text(session,"id"))
+                  || !providerRefundId.equals(text(refund,"id"))
+                  || !text(session,"payment_intent").equals(text(refund,"payment_intent")))
+                throw new ProviderException(ProviderException.Reason.UNKNOWN_OUTCOME);
+              var amount=new Money(parseAmount(refund,"amount"),text(refund,"currency").toUpperCase(java.util.Locale.ROOT));
+              return new Refund(providerRefundId,providerPaymentId,amount,refundState(refund),"");
+            }));
+  }
+
+  @Override
   public Mono<Refund> refund(
       Merchant merchant, String providerPaymentId, Money amount, UUID operationId, String key) {
     requireTest(merchant);

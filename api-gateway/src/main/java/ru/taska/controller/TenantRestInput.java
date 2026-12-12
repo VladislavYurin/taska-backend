@@ -8,6 +8,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.BillingAddress;
+import ru.taska.api.b2b.v1.BuyerDetails;
 import ru.taska.api.b2b.v1.MutationOptions;
 import ru.taska.api.b2b.v1.PageRequest;
 import ru.taska.exception.DomainException;
@@ -65,6 +67,31 @@ final class TenantRestInput {
       throw invalid(field, "REQUIRED");
     if (!value.isTextual() || value.asString().length() > maximum) throw invalid(field);
     return value.asString();
+  }
+
+  private static JsonNode object(JsonNode parent, String key, Set<String> allowed) {
+    JsonNode node = parent.get(key);
+    if (node == null || !node.isObject() || !allowed.containsAll(node.propertyNames()))
+      throw invalid(key);
+    return node;
+  }
+
+  static BuyerDetails buyer(JsonNode body) {
+    var b = object(body, "buyer", Set.of("kind", "name", "email", "address", "taxId"));
+    var a = object(b, "address", Set.of("country", "postalCode", "city", "line1", "line2"));
+    var address = BillingAddress.newBuilder().setCountry(text(a,"country",2))
+        .setPostalCode(text(a,"postalCode",32)).setCity(text(a,"city",120))
+        .setLine1(text(a,"line1",200));
+    if (a.has("line2")) address.setLine2(text(a,"line2",200));
+    var kind = switch (text(b, "kind", 16)) {
+      case "BUSINESS" -> BuyerDetails.KindValue.KIND_BUSINESS;
+      case "CONSUMER" -> BuyerDetails.KindValue.KIND_CONSUMER;
+      default -> throw invalid("kind");
+    };
+    var buyer = BuyerDetails.newBuilder().setKind(kind).setName(text(b,"name",200))
+        .setEmail(text(b,"email",254)).setAddress(address);
+    if (b.has("taxId")) buyer.setTaxId(text(b,"taxId",80));
+    return buyer.build();
   }
 
   static PageRequest page(String cursor, int limit) {

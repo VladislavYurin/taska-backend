@@ -35,6 +35,8 @@ TAS-481: локальная операторская bootstrap/recovery кома
 
 ## R04. Fairness, наблюдаемость и retry
 
+[Очереди, подключение экспорта и восстановление TAS-489](tenant-work.md)
+
 TAS-375: gateway rate budget keyed tenant+actor+credential class, отдельный global credential budget для no-tenant endpoints; atomic distributed admission и bounded concurrency, превышение →429/Retry-After. Не выводить тарифный лимит из инфраструктурной настройки. GLOBAL_ADMIN также имеет transport safety cap, чтобы случайный запрос не исчерпал платформу.
 
 TAS-489: round-robin/weighted fair dequeue по tenant, bounded per-tenant inflight, lease+fencing, compare-and-set ack. Технический default lease60s/heartbeat20s; I/O timeout не превышает lease без heartbeat. Backoff full jitter exponential от 1s до 5min; после 10 технических неудач → quarantine/DLT с диагностикой. UNKNOWN payment/refund остаётся reconciliation, не terminal failed на основании retry count. Business denial permanent не крутить бесконечно. Replay только того же tenant/eventId, с текущей авторизацией и audit. Изменение TTL/worker restart не переписывает tenant исходной работы.

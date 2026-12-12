@@ -1,0 +1,95 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+option java_outer_classname = "SettlementCasesProto";
+
+// Internal operator API. A selected web administrator and tenant-bound primary authorization
+// are mandatory. Never pass raw incoming/outgoing references, account details or a success flag.
+service SettlementCasesService {
+ rpc ListSettlementCases(ListSettlementCasesRequest) returns (SettlementCasesPage);
+ rpc ManageSettlementCase(ManageSettlementCaseRequest) returns (SettlementCaseView);
+}
+message ListSettlementCasesRequest {
+ RequestContext context = 1;
+ string tenant_id = 2;
+ int32 limit = 3;
+ string after_case_id = 4;
+ bool breaches_only = 5;
+}
+message SettlementCasesPage { repeated SettlementCaseView items = 1; optional string next_case_id = 2; }
+message SettlementCaseView {
+ string case_id = 1;
+ string tenant_id = 2;
+ string payment_fact_id = 3;
+ string source_fact_id = 4;
+ string invoice_id = 5;
+ string kind = 6;
+ string state = 7;
+ string assigned_to = 8;
+ int64 version = 9;
+ string dispute_state = 10;
+ string outcome = 11;
+ string currency = 12;
+ int64 unallocated_minor = 13;
+ string method = 14;
+ string time_precision = 15;
+ optional SettlementReturnView refund = 16;
+ optional string reconciliation_target_at = 17;
+ bool reconciliation_overdue = 18;
+}
+message SettlementReturnView {
+ string id = 1;
+ string state = 2;
+ int64 principal_minor = 3;
+ string evidence_completed_at = 4;
+ string decision_due_at = 5;
+ string send_due_at = 6;
+ string decided_at = 7;
+ string submitted_at = 8;
+ string confirmed_at = 9;
+ string fee_bearer = 10;
+ string sla_policy_version = 11;
+ string calendar_version = 12;
+ string calendar_digest = 13;
+ string tzdb_version = 14;
+ string sla_snapshot_hash = 15;
+ bool breached = 16;
+ string business_calendar_id = 17;
+ int32 business_days = 18;
+ string timezone = 19;
+ string counting_rule = 20;
+ bool exclude_evidence_date = 21;
+ string dst_gap_rule = 22;
+ string dst_overlap_rule = 23;
+}
+message ManageSettlementCaseRequest {
+ enum Action {
+  ACTION_UNSPECIFIED = 0;
+  CLAIM = 1;
+  VERIFY_INVOICE = 2;
+  APPLY_INVOICE = 3;
+  REQUEST_RETURN = 4;
+  APPROVE_RETURN = 5;
+  REJECT_RETURN = 6;
+  RECORD_SUBMISSION = 7;
+  RECONCILE = 8;
+  CONFIRM_FINAL_LOSS = 9;
+  REQUEST_EVIDENCE = 10;
+ }
+ RequestContext context = 1;
+ string tenant_id = 2;
+ string case_id = 3;
+ string operation_id = 4;
+ int64 expected_version = 5;
+ Action action = 6;
+ string evidence_id = 7;
+ string evidence_sha256 = 8;
+ string invoice_id = 9;
+ string received_at = 10;
+ string payer_reference_sha256 = 11;
+ string submission_reference_sha256 = 12;
+ string outgoing_fact_id = 13;
+ string reason_code = 14;
+}

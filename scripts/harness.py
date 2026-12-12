@@ -145,6 +145,13 @@ def load_manifest(root):
                 selectors = c['reports']['selectors']
                 if not isinstance(selectors, list) or not all(isinstance(s, str) for s in selectors):
                     raise Invalid('Invalid report selectors')
+                required = c['reports'].get('requiredCases', {})
+                if not isinstance(required, dict) or any(
+                        s not in selectors or not isinstance(cases, list) or not cases or
+                        not all(isinstance(method, str) and re.fullmatch(r'[A-Za-z0-9_]+', method)
+                                for method in cases) or len(cases) != len(set(cases))
+                        for s, cases in required.items()):
+                    raise Invalid('Invalid isolation case selection')
                 if not selectors and not c['reports'].get('noTestsReason'):
                     raise Invalid('No-test module requires an explicit reason')
                 if any(not re.fullmatch(r'[A-Za-z0-9_.*]+', s) for s in selectors):
@@ -229,6 +236,10 @@ def test_reports(root, reports, before):
     directory = inside(root, reports['directory'])
     selectors = reports['selectors']
     found = {s: [] for s in selectors}
+    required = reports.get('requiredCases', {})
+    if not set(required).issubset(selectors):
+        return {'status': 'FAIL', 'reason': 'Required case suite is missing from selectors'}
+    pending = {(suite, case) for suite, cases in required.items() for case in cases}
     try:
         for p in directory.glob('TEST-*.xml'):
             if before.get(str(p)) == fingerprint(p):
@@ -236,6 +247,14 @@ def test_reports(root, reports, before):
             suite = ET.parse(p).getroot()
             # Surefire emits one testsuite per file; only fresh reports count.
             name = suite.attrib.get('name', p.stem[5:]).split('.')[-1]
+            # Match Surefire method names, including parameterized signatures.
+            # Counts alone stay green if an isolation case is silently removed.
+            if name in required:
+                for case in suite.findall('testcase'):
+                    method = re.split(r'[\[(]', case.get('name', ''), maxsplit=1)[0]
+                    # Surefire can use @DisplayName instead of the Java classname on a testcase.
+                    if not any(case.find(tag) is not None for tag in ('failure', 'error', 'skipped')):
+                        pending.discard((name, method))
             for selector in selectors:
                 if fnmatch.fnmatchcase(name, selector):
                     values = {k: int(suite.attrib.get(k, '0')) for k in ('tests', 'failures', 'errors', 'skipped')}
@@ -253,6 +272,9 @@ def test_reports(root, reports, before):
         return {'status': 'FAIL', 'reason': 'Test report contains failures', 'testCounts': counts}
     if any(v['skipped'] for v in counts.values()):
         return {'status': 'PARTIAL', 'reason': 'Selected tests include skipped cases', 'testCounts': counts}
+    if pending:
+        return {'status': 'FAIL', 'reason': 'Missing successful isolation cases',
+                'missingCases': sorted(f'{s}#{c}' for s, c in pending), 'testCounts': counts}
     result = {'status': 'PASS', 'reason': '', 'testCounts': counts}
     if not selectors:
         result['testScope'] = reports['noTestsReason']
@@ -291,7 +313,8 @@ def docs_errors(root, m):
             if wanted not in c['argv']:
                 errors.append('IT argv/report selectors differ: ' + c['id'])
     ci = (root / '.github/workflows/pr-check.yml').read_text()
-    for binding in ('python3 scripts/harness.py check --module ${{ matrix.mod.module }}',
+    for binding in ('python3 -B scripts/harness/prepare_maven.py',
+                    'python3 scripts/harness.py check --module ${{ matrix.mod.module }}',
                     'python3 scripts/harness.py check --group config',
                     'python3 scripts/harness.py check --group harness',
                     "['modules']"):
@@ -418,13 +441,35 @@ def main(argv=None, root=ROOT):
     selection.add_argument('--all', action='store_true')
     sub.add_parser('docs-check', help='Read-only docs, manifest and CI consistency checks')
     import importlib.util
+    if {'b2b-cutover', 'b2b-restore'}.intersection(argv or sys.argv):
+        sys.dont_write_bytecode = True
     e2e_spec = importlib.util.spec_from_file_location('taska_e2e', ROOT / 'scripts/harness/e2e.py')
     e2e = importlib.util.module_from_spec(e2e_spec)
     sys.modules[e2e_spec.name] = e2e
     e2e_spec.loader.exec_module(e2e)
     e2e.add_cli(sub)
+    if {'b2b-cutover', 'b2b-restore'}.intersection(argv or sys.argv):
+        sys.path.insert(0, str(ROOT / 'scripts/harness'))
+        try:
+            import cutover
+            import restore
+        finally:
+            sys.path.pop(0)
+        cutover.add_cli(sub)
+        restore.add_cli(sub)
+    else:
+        sub.add_parser('b2b-restore', help='R02. Restore a single tenant')
+        sub.add_parser('b2b-cutover', help='R01. Scoped clean start and recovery')
     args = parser.parse_args(argv)
     try:
+        if args.command == 'b2b-restore':
+            report, code = restore.handle(args)
+            emit(report)
+            return code
+        if args.command == 'b2b-cutover':
+            report, code = cutover.handle(args)
+            emit(report)
+            return code
         if args.command in ('e2e', 'cleanup'):
             report, code = e2e.handle(args, root)
             emit(report)

@@ -10,12 +10,17 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
+import ru.taska.security.tenant.AdministrativeAccess;
 import ru.taska.domain.EndpointSecurity;
 import ru.taska.domain.GatewayContext;
 import ru.taska.domain.GatewayTokenKind;
-import ru.taska.domain.GatewayUserContext;
 import ru.taska.domain.GlobalRole;
 import ru.taska.mapper.ContextMapper;
+import ru.taska.security.tenant.AdminAuditAccess;
+import ru.taska.security.tenant.AdminQueryAccess;
+import ru.taska.security.tenant.AdminIntegrationAccess;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.api.b2b.v1.TrustedTenantContext;
 import ru.taska.transport.grpc.GrpcAuthServiceClient;
 
 /**
@@ -123,11 +128,75 @@ public class GatewayContextFactory {
 
   private record TenantTarget(String id, String action) {}
 
+  private static boolean isAdminRead(String path, String method) {
+    return ("GET".equals(method) || "HEAD".equals(method))
+        && (path.equals("/api/v1/readonly/catalog")
+            || path.matches("/api/v1/readonly/[^/]+/[^/]+(?:/[^/]+)?"));
+  }
+
   private static boolean isTenantListPath(String path, String method) {
     return ("GET".equals(method) || "HEAD".equals(method)) && "/api/v1/tenants".equals(path);
   }
 
   private static TenantTarget tenantTarget(String path, String method) {
+    if (path.contains("/disputes")) {
+      var read = java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/billing/disputes$").matcher(path);
+      if (read.matches() && ("GET".equals(method) || "HEAD".equals(method)))
+        return new TenantTarget(canonicalTenantId(read.group(1)), "listDisputes");
+      var outcome = java.util.regex.Pattern.compile(
+          "^/api/v1/admin/tenants/([^/]+)/disputes/[^/]+/outcome$").matcher(path);
+      if (outcome.matches() && "POST".equals(method))
+        return new TenantTarget(canonicalTenantId(outcome.group(1)), "recordDisputeOutcome");
+    }
+    if (path.contains("/refunds")) {
+      var refunds =
+          java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/billing/refunds(?:/([^/]+))?$")
+              .matcher(path);
+      if (refunds.matches()) {
+        if ("GET".equals(method) || "HEAD".equals(method))
+          return new TenantTarget(
+              canonicalTenantId(refunds.group(1)),
+              refunds.group(2) == null ? "listRefunds" : "getRefund");
+        if ("POST".equals(method) && refunds.group(2) == null)
+          return new TenantTarget(
+              canonicalTenantId(refunds.group(1)), "requestFullSubscriptionRefund");
+      }
+      var operator =
+          java.util.regex.Pattern.compile(
+                  "^/api/v1/admin/tenants/([^/]+)/refunds/[^/]+/(decision|submit|confirm)$")
+              .matcher(path);
+      if ("POST".equals(method) && operator.matches())
+        return new TenantTarget(
+            canonicalTenantId(operator.group(1)),
+            switch (operator.group(2)) {
+              case "decision" -> "decideRefund";
+              case "submit" -> "submitRefund";
+              case "confirm" -> "confirmRefund";
+              default -> throw new IllegalStateException();
+            });
+    }
+    if ("GET".equals(method) || "HEAD".equals(method)) {
+      var document = java.util.regex.Pattern.compile(
+          "^/api/v1/tenants/([^/]+)/billing/invoices/[^/]+/document$").matcher(path);
+      if (document.matches())
+        return new TenantTarget(canonicalTenantId(document.group(1)), "downloadInvoiceDocument");
+    }
+    if ("GET".equals(method) || "HEAD".equals(method) || "PUT".equals(method)) {
+      var profile =
+          java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/billing/profile$").matcher(path);
+      if (profile.matches())
+        return new TenantTarget(
+            canonicalTenantId(profile.group(1)),
+            "PUT".equals(method) ? "putBillingProfile" : "getBillingProfile");
+    }
+    var exports = java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/exports(?:/([^/]+)(/content)?)?$").matcher(path);
+    if (exports.matches()) {
+      if ("POST".equals(method) && exports.group(2)==null)
+        return new TenantTarget(canonicalTenantId(exports.group(1)), "createTenantExport");
+      if (("GET".equals(method)||"HEAD".equals(method)) && exports.group(2)!=null)
+        return new TenantTarget(canonicalTenantId(exports.group(1)),
+            exports.group(3)==null ? "getTenantExport" : "downloadTenantExport");
+    }
     if ("POST".equals(method)) {
       var resend =
           java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/invitations/[^/]+/resend$")
@@ -234,7 +303,7 @@ public class GatewayContextFactory {
               .flatMap(
                   resolved -> {
                     var user = contextMapper.mapToGatewayUserContext(resolved.getUser());
-                    var binding = resolved.getBinding();
+                    var binding = selectIntegrationTarget(exchange,resolved.getBinding());
                     if (!binding.getActorUserId().equals(user.userId()))
                       return Mono.error(Status.UNAUTHENTICATED.asRuntimeException());
                     if (tenantList
@@ -251,8 +320,7 @@ public class GatewayContextFactory {
                         && !binding
                             .getScopesList()
                             .contains(
-                                java.util.Set.of("getTenant", "getProjectDeletion")
-                                        .contains(target.action())
+                                AdministrativeAccess.readOnlyTarget(target.action())
                                     ? "read"
                                     : "write")) return Mono.error(denied("SCOPE_DENIED"));
                     var suppliedTenants =
@@ -271,8 +339,10 @@ public class GatewayContextFactory {
                         && binding.hasTenantId()
                         && !sameTenant(binding.getTenantId(), matcher.group(1)))
                       return Mono.error(denied("TENANT_MISMATCH"));
-                    var channel =
-                        markerVerifier.resolve(
+                    if (user.tokenKind()==GatewayTokenKind.DELEGATION && markerVerifier.hasMarker(exchange.getRequest()))
+                      return Mono.error(ru.taska.security.McpMarkerVerifier.rejected());
+                    var channel = user.tokenKind()==GatewayTokenKind.DELEGATION
+                        ? ru.taska.domain.ActionChannel.MCP : markerVerifier.resolve(
                             exchange.getRequest(),
                             requestId,
                             token,
@@ -287,6 +357,40 @@ public class GatewayContextFactory {
                             .setIssuedAt(now.toString())
                             .setExpiresAt(now.plusSeconds(30).toString())
                             .setAssertionId(java.util.UUID.randomUUID().toString());
+                    boolean query = isAdminRead(path, method);
+                    boolean journal = ("GET".equals(method) || "HEAD".equals(method))
+                        && "/api/v1/readonly/audit-entries".equals(path);
+                    var retryTarget = java.util.regex.Pattern
+                        .compile("/api/v1/admin/outbox/(auth|issue|project)/[^/]+/retry").matcher(path);
+                    boolean retry = "POST".equals(method) && retryTarget.matches();
+                    var adminScope = exchange.getRequest().getHeaders().getOrEmpty("X-Admin-Scope");
+                    if (!adminScope.isEmpty() && AdminIntegrationAccess.integration(binding)) {
+                      if (!(query || journal || retry) || !adminScope.equals(java.util.List.of("PLATFORM"))
+                          || binding.hasTenantId() || binding.getAdministrativeScope().getKind()
+                             != ru.taska.api.b2b.v1.AdminScope.KindValue.KIND_PLATFORM)
+                        return Mono.error(denied("ADMIN_SCOPE_DENIED"));
+                    } else if (!adminScope.isEmpty()) {
+                      if (!adminScope.equals(java.util.List.of("PLATFORM"))
+                          || !(query || journal || retry)
+                          || user.globalRole() != GlobalRole.GLOBAL_ADMIN
+                          || binding.hasTenantId() || binding.hasAdministrativeScope()
+                          || binding.getCredentialKind()
+                              != ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL)
+                        return Mono.error(denied("ADMIN_SCOPE_DENIED"));
+                      // This is a requested scope. The next online authorization checks role and MFA.
+                      claims.clearScopes().addScopes(retry ? "write" : "read")
+                          .setAdministrativeScope(ru.taska.api.b2b.v1.AdminScope.newBuilder()
+                              .setKind(ru.taska.api.b2b.v1.AdminScope.KindValue.KIND_PLATFORM))
+                          .setAdministrativeLevel(retry
+                              ? ru.taska.api.b2b.v1.AdminGrant.LevelValue.LEVEL_MODIFY
+                              : ru.taska.api.b2b.v1.AdminGrant.LevelValue.LEVEL_READ);
+                    }
+                    if ((query && !AdminQueryAccess.permits(claims.build()))
+                        || (journal && !AdminAuditAccess.platformRead(claims.build()))
+                        || (retry && !AdminAuditAccess.retry(claims.build(), retryTarget.group(1))))
+                      return Mono.error(denied("ADMIN_SCOPE_DENIED"));
+                    if ((query || journal || retry) && AdminIntegrationAccess.integration(binding))
+                      claims.clearScopes().addScopes(retry ? "write" : "read");
                     var header =
                         ru.taska.api.common.v1.Header.newBuilder()
                             .setRequestId(requestId)
@@ -326,7 +430,7 @@ public class GatewayContextFactory {
     return resolveUserContext(exchange, requestId)
         .map(
             context -> {
-              enforcePatPolicy(exchange, context.userContext(), security);
+              enforcePatPolicy(exchange, context, security);
               return context;
             });
   }
@@ -344,7 +448,7 @@ public class GatewayContextFactory {
         .flatMap(
             context -> {
               var userContext = context.userContext();
-              enforcePatPolicy(exchange, userContext, EndpointSecurity.GLOBAL_ADMIN_REQUIRED);
+              enforcePatPolicy(exchange, context, EndpointSecurity.GLOBAL_ADMIN_REQUIRED);
               if (!userContext.globalRole().equals(GlobalRole.GLOBAL_ADMIN)) {
                 log.debug("User doesn't have permission: {}", userContext.userId());
                 return Mono.error(
@@ -356,13 +460,53 @@ public class GatewayContextFactory {
             });
   }
 
+  static TrustedTenantContext selectIntegrationTarget(ServerWebExchange exchange,TrustedTenantContext binding){
+    if (!AdminIntegrationAccess.integration(binding) || binding.hasTenantId()) return binding;
+    var selected=exchange.getRequest().getHeaders().getFirst("X-Tenant-Id");
+    if (selected==null) {
+      var scope=binding.getAdministrativeScope();
+      if (scope.getKind()==ru.taska.api.b2b.v1.AdminScope.KindValue.KIND_PLATFORM
+          && scope.getTenantIdsCount()==0) return binding;
+      if (scope.getTenantIdsCount()!=1) throw denied("ADMIN_SCOPE_DENIED");
+      selected=scope.getTenantIds(0);
+    }
+    try {
+      return AdminIntegrationAccess.select(binding,canonicalTenantId(selected));
+    } catch (IllegalArgumentException error) {
+      throw denied("TENANT_MISMATCH");
+    }
+  }
+
+  static boolean integrationEndpoint(TrustedTenantContext c,String path,String method) {
+    if (!AdminIntegrationAccess.integration(c)) return false;
+    if (isAdminRead(path,method)) return AdminQueryAccess.permits(c);
+    if (("GET".equals(method)||"HEAD".equals(method)) && "/api/v1/readonly/audit-entries".equals(path))
+      return AdminAuditAccess.platformRead(c);
+    var retry=java.util.regex.Pattern.compile("/api/v1/admin/outbox/(auth|issue|project)/[^/]+/retry").matcher(path);
+    if ("POST".equals(method)&&retry.matches()) return AdminAuditAccess.retry(c,retry.group(1));
+    if (AdminIntegrationAccess.accounts(c) &&
+        ("GET".equals(method) && path.matches("/api/v1/admin/accounts/[a-fA-F0-9-]{36}")
+        ||"POST".equals(method) && path.matches("/api/v1/admin/accounts/[a-fA-F0-9-]{36}/(actions|deletion)"))) return true;
+    return false;
+  }
+
   private static void enforcePatPolicy(
-      ServerWebExchange exchange, GatewayUserContext user, EndpointSecurity security) {
+      ServerWebExchange exchange, GatewayContext context, EndpointSecurity security) {
+    var user=context.userContext();
     if (security == EndpointSecurity.JWT_SESSION_REQUIRED) {
       exchange.getResponse().getHeaders().setCacheControl("private, no-store");
     }
     if (user.tokenKind() == GatewayTokenKind.JWT) return;
     String path = EndpointAccessPolicy.canonicalPath(exchange.getRequest());
+    if (context.verified()!=null) {
+      var c=RpcContextBridge.details(context.verified()).getContext();
+      if (AdminIntegrationAccess.integration(c)) {
+        if (user.globalRole()!=GlobalRole.GLOBAL_ADMIN) throw denied("ADMIN_GRANT_REQUIRED");
+        if (integrationEndpoint(c,path,exchange.getRequest().getMethod().name())) return;
+        // Only a singleton projection can be used on ordinary tenant resource endpoints.
+        if (!AdminIntegrationAccess.tenant(c)) throw denied("ADMIN_SCOPE_DENIED");
+      }
+    }
     String scope = PAT_POLICY.scope(exchange.getRequest());
     if (security == EndpointSecurity.GLOBAL_ADMIN_REQUIRED
         || security == EndpointSecurity.JWT_SESSION_REQUIRED

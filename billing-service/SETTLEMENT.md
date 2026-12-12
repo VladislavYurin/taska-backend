@@ -19,8 +19,8 @@ rebound to another invoice. Replays return the original decision and never grant
 
 Received money that cannot settle remains unallocated with `REVIEW_REQUIRED` and a stable reason:
 wrong/full amount, imprecise day-only evidence, expired invoice, ineligible company, superseded
-selection or already paid invoice. This is not PAID or an invented refund. Financial cases, multiple
-bank receipts, excess and returns remain their owner tasks. A pending selection is retryable rather
+selection or already paid invoice. This is not PAID or an invented refund. Single-source reviews, excess and returns are handled by
+[settlement cases](SETTLEMENT-CASES.md). Multiple bank receipts belong to TAS-357. A pending selection is retryable rather
 than a final rejection. A REVIEW_REQUIRED receipt is immutable for its original economic fact:
 subsequent payment/verified evidence uses a distinct owner decision (bank aggregation/refinement is
 TAS-357), never a replay that silently changes historical receipt/amount. No PSP is called by this processor.
