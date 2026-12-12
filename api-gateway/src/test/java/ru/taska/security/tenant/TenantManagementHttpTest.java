@@ -31,6 +31,190 @@ class TenantManagementHttpTest {
   WebTestClient http;
 
   @Test
+  void invoicesUseServerAmountsOwnedProfileAndOriginalMutationKey() {
+    String base = "/api/v1/tenants/" + tenant + "/billing/";
+    var id = UUID.randomUUID();
+    var key = UUID.randomUUID().toString();
+    var plan = UUID.randomUUID().toString();
+    var payload = new java.util.HashMap<String, Object>();
+    payload.put("purpose", "PLAN_CHANGE");
+    payload.put("currency", "EUR");
+    payload.put("paymentMethod", "WIRE");
+    payload.put("planVersionId", plan);
+    payload.put("billingProfileVersion", "4");
+    var illegal = new java.util.HashMap<>(payload);
+    illegal.put("total", 1);
+    http.post()
+        .uri(base + "invoices")
+        .header("Idempotency-Key", key)
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(illegal)
+        .exchange()
+        .expectStatus()
+        .isBadRequest();
+    http.get().uri(base + "invoices?limit=101").exchange().expectStatus().isBadRequest();
+    verifyNoInteractions(client);
+    var request =
+        CreateInvoiceRequest.newBuilder()
+            .setBillingProfileVersion("4")
+            .setPlanVersionId(plan)
+            .setPurpose(CreateInvoiceRequest.PurposeValue.PURPOSE_PLAN_CHANGE)
+            .setCurrency(CreateInvoiceRequest.CurrencyValue.CURRENCY_EUR)
+            .setPaymentMethod(CreateInvoiceRequest.PaymentMethodValue.PAYMENT_METHOD_WIRE)
+            .build();
+    var invoice =
+        Invoice.newBuilder()
+            .setId(id.toString())
+            .setTenantId(tenant.toString())
+            .setPurposeValue(3)
+            .setStateValue(2)
+            .setPaymentMethodValue(2)
+            .setWireInstructions(WireInstructions.newBuilder().setReference("fixture"))
+            .build();
+    var mutation = MutationOptions.newBuilder().setIdempotencyKey(key).build();
+    when(client.createInvoice(eq(tenant), eq(request), eq(mutation), any()))
+        .thenReturn(Mono.just(invoice));
+    for (int n = 0; n < 2; n++)
+      http.post()
+          .uri(base + "invoices")
+          .header("Idempotency-Key", key)
+          .contentType(MediaType.APPLICATION_JSON)
+          .bodyValue(payload)
+          .exchange()
+          .expectStatus()
+          .isCreated()
+          .expectHeader()
+          .valueEquals("Cache-Control", "private, no-store")
+          .expectBody()
+          .jsonPath("$.id")
+          .isEqualTo(id.toString())
+          .jsonPath("$.wireInstructions.reference")
+          .isEqualTo("fixture");
+    verify(client, times(2)).createInvoice(eq(tenant), eq(request), eq(mutation), any());
+    when(client.listInvoices(eq(tenant), any(), any()))
+        .thenReturn(Mono.just(InvoicePage.newBuilder().addItems(invoice).build()));
+    http.get()
+        .uri(base + "invoices")
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.items[0].purpose")
+        .isEqualTo("PLAN_CHANGE");
+    when(client.getInvoice(eq(tenant), eq(id), any()))
+        .thenReturn(Mono.error(Status.PERMISSION_DENIED.asRuntimeException()));
+    http.get().uri(base + "invoices/" + id).exchange().expectStatus().isForbidden();
+  }
+
+  @Test
+  void subscriptionCommandsPreserveParentVersionAndRejectUntrustedConsent() {
+    String base = "/api/v1/tenants/" + tenant + "/billing/";
+    String key = UUID.randomUUID().toString(), plan = UUID.randomUUID().toString();
+    var mutation =
+        MutationOptions.newBuilder().setIdempotencyKey(key).setExpectedVersion("9").build();
+    var off = Map.of("consent", false, "confirmed", true);
+    http.put()
+        .uri(base + "autopay")
+        .header("Idempotency-Key", key)
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(off)
+        .exchange()
+        .expectStatus()
+        .isEqualTo(428);
+    http.put()
+        .uri(base + "autopay")
+        .header("Idempotency-Key", key)
+        .header("If-Match", "\"9\"")
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(Map.of("consent", true, "confirmed", true))
+        .exchange()
+        .expectStatus()
+        .isBadRequest();
+    http.put()
+        .uri(base + "autopay")
+        .header("Idempotency-Key", key)
+        .header("If-Match", "\"9\"")
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(Map.of("consent", false, "confirmed", true, "paymentMethodId", plan))
+        .exchange()
+        .expectStatus()
+        .isBadRequest();
+    verifyNoInteractions(client);
+    var mandate = AutopayMandate.newBuilder().setStateValue(1).setVersion("2").build();
+    when(client.setAutopayConsent(
+            eq(tenant),
+            eq(AutopayConsentRequest.newBuilder().setConfirmed(true).build()),
+            eq(mutation),
+            any()))
+        .thenReturn(Mono.just(mandate));
+    http.put()
+        .uri(base + "autopay")
+        .header("Idempotency-Key", key)
+        .header("If-Match", "\"9\"")
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(off)
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.state")
+        .isEqualTo("DISABLED")
+        .jsonPath("$.version")
+        .isEqualTo("2");
+    var subscription = Subscription.newBuilder().setVersion("10").setAutopayStateValue(1).build();
+    when(client.changeSubscriptionPlan(
+            eq(tenant),
+            eq(ChangePlanRequest.newBuilder().setPlanVersionId(plan).setConfirmed(true).build()),
+            eq(mutation),
+            any()))
+        .thenReturn(
+            Mono.just(
+                PlanChange.newBuilder().setEffectValue(1).setSubscription(subscription).build()));
+    http.post()
+        .uri(base + "plan-changes")
+        .header("Idempotency-Key", key)
+        .header("If-Match", "\"9\"")
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(Map.of("planVersionId", plan, "confirmed", true))
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.effect")
+        .isEqualTo("IMMEDIATE");
+    when(client.cancelSubscriptionRenewal(eq(tenant), any(), eq(mutation), any()))
+        .thenReturn(Mono.just(subscription));
+    http.put()
+        .uri(base + "renewal-cancellation")
+        .header("Idempotency-Key", key)
+        .header("If-Match", "\"9\"")
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(Map.of("confirmed", true))
+        .exchange()
+        .expectStatus()
+        .isOk();
+    when(client.resumeSubscriptionRenewal(eq(tenant), eq(mutation), any()))
+        .thenReturn(Mono.just(subscription));
+    http.delete()
+        .uri(base + "renewal-cancellation")
+        .header("Idempotency-Key", key)
+        .header("If-Match", "\"9\"")
+        .exchange()
+        .expectStatus()
+        .isOk();
+    when(client.listSubscriptionPeriods(eq(tenant), any(), any()))
+        .thenReturn(Mono.just(SubscriptionPeriodPage.getDefaultInstance()));
+    http.get()
+        .uri(base + "periods")
+        .exchange()
+        .expectStatus()
+        .isOk()
+        .expectBody()
+        .jsonPath("$.items")
+        .isEmpty();
+  }
+
+  @Test
   void invoicePdfIsAttachedAndNeverCached() {
     UUID invoice = UUID.randomUUID();
     var path = "/api/v1/tenants/" + tenant + "/billing/invoices/" + invoice + "/document";

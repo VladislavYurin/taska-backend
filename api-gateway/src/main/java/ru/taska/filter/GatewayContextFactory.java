@@ -137,6 +137,28 @@ public class GatewayContextFactory {
   }
 
   private static TenantTarget tenantTarget(String path, String method) {
+    if (path.contains("/billing/")) {
+      var ownerRoute =
+          java.util.regex.Pattern.compile(
+                  "^/api/v1/tenants/([^/]+)/billing/(periods|plan-changes|renewal-cancellation|autopay|invoices(?:/[^/]+)?)$")
+              .matcher(path);
+      if (ownerRoute.matches()) {
+        String route = ownerRoute.group(2).replaceFirst("^(invoices|checkout)/[^/]+", "$1/{}");
+        String action =
+            switch (("HEAD".equals(method) ? "GET" : method) + " " + route) {
+              case "GET periods" -> "listSubscriptionPeriods";
+              case "POST plan-changes" -> "changeSubscriptionPlan";
+              case "PUT renewal-cancellation" -> "cancelSubscriptionRenewal";
+              case "DELETE renewal-cancellation" -> "resumeSubscriptionRenewal";
+              case "PUT autopay" -> "setAutopayConsent";
+              case "GET invoices" -> "listInvoices";
+              case "POST invoices" -> "createInvoice";
+              case "GET invoices/{}" -> "getInvoice";
+              default -> null;
+            };
+        if (action != null) return new TenantTarget(canonicalTenantId(ownerRoute.group(1)), action);
+      }
+    }
     if (path.contains("/disputes")) {
       var read = java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/billing/disputes$").matcher(path);
       if (read.matches() && ("GET".equals(method) || "HEAD".equals(method)))
