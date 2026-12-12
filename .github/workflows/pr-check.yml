@@ -51,6 +51,26 @@ jobs:
           "$RUNNER_TEMP/openspec/openspec" validate --archived --no-interactive
       - name: Harness and review regression tests
         run: python3 scripts/harness.py check --group harness
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Prepare Maven Wrapper distribution
+        timeout-minutes: 5
+        run: python3 -B scripts/harness/prepare_maven.py
+        env:
+          MAVEN_USER_HOME: ${{ runner.temp }}/wrapper-home
+      - name: Share only the Maven binaries within this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: maven-wrapper-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/wrapper-home/wrapper/dists/
+            !${{ runner.temp }}/wrapper-home/wrapper/dists/**/mvnw.url
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+
       - name: Read Java matrix from manifest
         id: matrix
         run: |
@@ -80,9 +100,18 @@ jobs:
           java-version: "25"
           cache: maven
 
-      - name: Prepare Maven Wrapper distribution
-        timeout-minutes: 5
-        run: python3 -B scripts/harness/prepare_maven.py
+      - name: Restore this run's Maven distribution
+        uses: actions/download-artifact@v4
+        with:
+          name: maven-wrapper-${{ github.run_id }}
+          path: ${{ runner.temp }}/wrapper-home/wrapper/dists
+
+      - name: Check the prepared Wrapper before verify
+        run: |
+          export MAVEN_USER_HOME="$RUNNER_TEMP/wrapper-home"
+          echo "MAVEN_USER_HOME=$MAVEN_USER_HOME" >> "$GITHUB_ENV"
+          chmod u+x "$MAVEN_USER_HOME"/wrapper/dists/*/*/bin/mvn
+          ./mvnw --version
 
       - name: Maven verify and required integration tests
         run: python3 scripts/harness.py check --module ${{ matrix.mod.module }}
