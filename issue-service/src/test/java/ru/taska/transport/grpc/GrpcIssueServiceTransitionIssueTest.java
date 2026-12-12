@@ -1,5 +1,7 @@
 package ru.taska.transport.grpc;
 
+import static ru.taska.security.tenant.IssueStorageTestContext.as;
+
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import java.util.UUID;
@@ -38,7 +40,8 @@ class GrpcIssueServiceTransitionIssueTest {
             when(transitions.transitionIssue("request", "node", ISSUE, TRANSITION, ACTOR, "", expected))
                     .thenReturn(Mono.just(result));
             when(mapper.toIssueDetailsProto(result)).thenReturn(IssueWithHistoryResponse.getDefaultInstance());
-            StepVerifier.create(service.transitionIssue(Mono.just(request(expected))))
+            StepVerifier.create(as(UUID.randomUUID(), ACTOR, "transitionIssue",
+                service.transitionIssue(Mono.just(request(expected)))))
                     .expectNext(IssueWithHistoryResponse.getDefaultInstance()).verifyComplete();
             verify(transitions).transitionIssue("request", "node", ISSUE, TRANSITION, ACTOR, "", expected);
         }

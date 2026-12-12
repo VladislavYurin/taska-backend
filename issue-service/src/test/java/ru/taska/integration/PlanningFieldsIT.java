@@ -1,5 +1,7 @@
 package ru.taska.integration;
 
+import static ru.taska.security.tenant.IssueStorageTestContext.as;
+
 import static org.mockito.ArgumentMatchers.any;
 
 import java.math.BigDecimal;
@@ -106,10 +108,10 @@ class PlanningFieldsIT extends AbstractIT {
     @DisplayName("Issue можно создать без planning fields — все поля null")
     @Test
     void createIssue_withoutPlanningFields() {
-        Issue created = issueService.createIssue(
+        Issue created = as(companyId, ACTOR_USER_ID, "createIssue", issueService.createIssue(
                                             REQUEST_ID, NODE_ID, UUID.randomUUID().toString(), PROJECT_ID, IssueType.TASK,
                                             "Задача без планирования", null, IssuePriority.MEDIUM, REPORTER_ID,
-                                            null, null, null, null, null)
+                                            null, null, null, null, null))
                                     .block();
 
         Assertions.assertThat(created).isNotNull();
@@ -130,11 +132,11 @@ class PlanningFieldsIT extends AbstractIT {
     @DisplayName("Issue можно создать с полным набором planning fields")
     @Test
     void createIssue_withValidPlanningFields() {
-        Issue created = issueService.createIssue(
+        Issue created = as(companyId, ACTOR_USER_ID, "createIssue", issueService.createIssue(
                                             REQUEST_ID, NODE_ID, UUID.randomUUID().toString(), PROJECT_ID, IssueType.STORY,
                                             "Задача с планированием", "Описание", IssuePriority.HIGH, REPORTER_ID,
                                             STORY_POINTS, START_DATE, DUE_DATE,
-                                            ORIGINAL_ESTIMATE_MINUTES, REMAINING_ESTIMATE_MINUTES)
+                                            ORIGINAL_ESTIMATE_MINUTES, REMAINING_ESTIMATE_MINUTES))
                                     .block();
 
         Assertions.assertThat(created).isNotNull();
@@ -213,18 +215,18 @@ class PlanningFieldsIT extends AbstractIT {
     @DisplayName("UpdateIssue изменяет planning fields, история и outbox фиксируют изменение")
     @Test
     void updateIssue_changesPlanningFields_historyAndOutboxRecorded() {
-        Issue created = issueService.createIssue(
+        Issue created = as(companyId, ACTOR_USER_ID, "createIssue", issueService.createIssue(
                                             REQUEST_ID, NODE_ID, UUID.randomUUID().toString(), PROJECT_ID, IssueType.TASK,
                                             "Задача", null, IssuePriority.MEDIUM, REPORTER_ID,
-                                            STORY_POINTS, null, null, null, null)
+                                            STORY_POINTS, null, null, null, null))
                                     .block();
         Assertions.assertThat(created).isNotNull();
 
-        Issue updated = issueService.updateIssue(
+        Issue updated = as(companyId, ACTOR_USER_ID, "updateIssue", issueService.updateIssue(
                                             REQUEST_ID, NODE_ID, created.getId(), ACTOR_USER_ID,
                                             created.getSummary(), created.getDescription(), created.getPriority(),
                                             NEW_STORY_POINTS, START_DATE, DUE_DATE,
-                                           ORIGINAL_ESTIMATE_MINUTES, REMAINING_ESTIMATE_MINUTES)
+                                           ORIGINAL_ESTIMATE_MINUTES, REMAINING_ESTIMATE_MINUTES))
                                     .block();
 
         Assertions.assertThat(updated).isNotNull();
@@ -247,11 +249,11 @@ class PlanningFieldsIT extends AbstractIT {
     @DisplayName("ListIssues возвращает planning fields для нескольких задач")
     @Test
     void listIssues_returnsPlanningFields() {
-        issueService.createIssue(
+        as(companyId, ACTOR_USER_ID, "createIssue", issueService.createIssue(
                             REQUEST_ID, NODE_ID, UUID.randomUUID().toString(), PROJECT_ID, IssueType.TASK,
                             "Задача 1", null, IssuePriority.MEDIUM, REPORTER_ID,
                             STORY_POINTS, START_DATE, DUE_DATE,
-                            ORIGINAL_ESTIMATE_MINUTES, REMAINING_ESTIMATE_MINUTES)
+                            ORIGINAL_ESTIMATE_MINUTES, REMAINING_ESTIMATE_MINUTES))
                     .block();
 
         var page = issueService.searchIssues(

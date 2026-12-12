@@ -23,6 +23,8 @@ import ru.taska.domain.IssueType;
 import ru.taska.domain.entity.Issue;
 import ru.taska.domain.entity.IssuePriority;
 import ru.taska.mapper.IssueMapper;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
 import ru.taska.repository.IssueCommentRepository;
 import ru.taska.repository.IssueRepository;
 import ru.taska.service.CommentService;
@@ -92,9 +94,12 @@ class CommentPrivacyIntegrationTest extends AbstractIT {
         Issue issue = createIssue();
         Issue before = issueRepository.findById(issue.getId()).block();
         reactor.test.StepVerifier.create(comments.addComment("rollback", "test", issue.getId(), ACTOR, SECRET))
-                .expectErrorSatisfies(error -> assertThat(error)
-                        .isInstanceOf(IllegalStateException.class)
-                        .hasMessage("Verified context required"))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(DomainException.class);
+                    var failure = (DomainException) error;
+                    assertThat(failure.getStatus()).isEqualTo(DomainStatus.FAILED_PRECONDITION);
+                    assertThat(failure.getDetails()).containsEntry("code", "TENANT_REQUIRED");
+                })
                 .verify();
 
         for (String table : List.of("issue_comments", "issue_history", "issue_watchers", "outbox_events")) {

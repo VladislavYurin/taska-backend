@@ -1,5 +1,7 @@
 package ru.taska.integration;
 
+import static ru.taska.security.tenant.IssueStorageTestContext.as;
+
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -261,7 +263,7 @@ class LabelServiceIT extends AbstractIT {
         );
 
         StepVerifier.create(
-                        labelService.addIssueLabel(REQUEST_ID, NODE_ID, addRequestDto)
+                        as(companyId, MEMBER_ID, "addIssueLabel", labelService.addIssueLabel(REQUEST_ID, NODE_ID, addRequestDto))
                                 .flatMap(result -> {
                                     Assertions.assertThat(result.issueId()).isEqualTo(addRequestDto.issueId());
                                     Assertions.assertThat(result.labelId()).isEqualTo(addRequestDto.labelId());
@@ -312,13 +314,13 @@ class LabelServiceIT extends AbstractIT {
         var addRequestDto = new LabelCommands.AddIssueLabelRequestDto(
                 issueId, created.id(), MEMBER_ID
         );
-        labelService.addIssueLabel(REQUEST_ID, NODE_ID, addRequestDto).block();
+        as(companyId, MEMBER_ID, "addIssueLabel", labelService.addIssueLabel(REQUEST_ID, NODE_ID, addRequestDto)).block();
 
         var removeRequestDto = new LabelCommands.RemoveIssueLabelRequestDto(
                 issueId, created.id(), MEMBER_ID
         );
 
-        StepVerifier.create(labelService.removeIssueLabel(REQUEST_ID, NODE_ID, removeRequestDto))
+        StepVerifier.create(as(companyId, MEMBER_ID, "removeIssueLabel", labelService.removeIssueLabel(REQUEST_ID, NODE_ID, removeRequestDto)))
                 .assertNext(dto -> {
                     Assertions.assertThat(dto.issueId()).isEqualTo(issueId);
                     Assertions.assertThat(dto.labelId()).isEqualTo(created.id());
@@ -411,8 +413,8 @@ class LabelServiceIT extends AbstractIT {
         var addRequestDto2 = new LabelCommands.AddIssueLabelRequestDto(
                 issueId2, label2.getId(), MEMBER_ID
         );
-        labelService.addIssueLabel(REQUEST_ID, NODE_ID, addRequestDto1).block();
-        labelService.addIssueLabel(REQUEST_ID, NODE_ID, addRequestDto2).block();
+        as(companyId, MEMBER_ID, "addIssueLabel", labelService.addIssueLabel(REQUEST_ID, NODE_ID, addRequestDto1)).block();
+        as(companyId, MEMBER_ID, "addIssueLabel", labelService.addIssueLabel(REQUEST_ID, NODE_ID, addRequestDto2)).block();
 
         mockProjectRole(ProjectRole.PROJECT_ROLE_VIEWER);
 
@@ -556,7 +558,7 @@ class LabelServiceIT extends AbstractIT {
         var addRequestDto = new LabelCommands.AddIssueLabelRequestDto(
                 issueId, label.getId(), MEMBER_ID
         );
-        labelService.addIssueLabel(REQUEST_ID, NODE_ID, addRequestDto).block();
+        as(companyId, MEMBER_ID, "addIssueLabel", labelService.addIssueLabel(REQUEST_ID, NODE_ID, addRequestDto)).block();
 
         // Act
         mockProjectRole(ProjectRole.PROJECT_ROLE_VIEWER);
@@ -596,9 +598,9 @@ class LabelServiceIT extends AbstractIT {
         var addRequestDto = new LabelCommands.AddIssueLabelRequestDto(
                 nonExistentIssueId, label.getId(), MEMBER_ID
         );
-        Mono<LabelResponses.AddIssueLabelResponseDto> result = labelService.addIssueLabel(
+        Mono<LabelResponses.AddIssueLabelResponseDto> result = as(companyId, MEMBER_ID, "addIssueLabel", labelService.addIssueLabel(
                 REQUEST_ID, NODE_ID, addRequestDto
-        );
+        ));
 
         // Assert
         StepVerifier.create(result)
@@ -620,9 +622,9 @@ class LabelServiceIT extends AbstractIT {
         var addRequestDto = new LabelCommands.AddIssueLabelRequestDto(
                 issueId, nonExistentLabelId, MEMBER_ID
         );
-        Mono<LabelResponses.AddIssueLabelResponseDto> result = labelService.addIssueLabel(
+        Mono<LabelResponses.AddIssueLabelResponseDto> result = as(companyId, MEMBER_ID, "addIssueLabel", labelService.addIssueLabel(
                 REQUEST_ID, NODE_ID, addRequestDto
-        );
+        ));
 
         // Assert
         StepVerifier.create(result)
@@ -651,12 +653,12 @@ class LabelServiceIT extends AbstractIT {
         var addRequestDto = new LabelCommands.AddIssueLabelRequestDto(
                 issueId, label.getId(), MEMBER_ID
         );
-        labelService.addIssueLabel(REQUEST_ID, NODE_ID, addRequestDto).block();
+        as(companyId, MEMBER_ID, "addIssueLabel", labelService.addIssueLabel(REQUEST_ID, NODE_ID, addRequestDto)).block();
 
         // Act
-        Mono<LabelResponses.AddIssueLabelResponseDto> result = labelService.addIssueLabel(
+        Mono<LabelResponses.AddIssueLabelResponseDto> result = as(companyId, MEMBER_ID, "addIssueLabel", labelService.addIssueLabel(
                 REQUEST_ID, NODE_ID, addRequestDto
-        );
+        ));
 
         // Assert
         StepVerifier.create(result)
@@ -686,9 +688,9 @@ class LabelServiceIT extends AbstractIT {
         var removeRequestDto = new LabelCommands.RemoveIssueLabelRequestDto(
                 issueId, label.getId(), MEMBER_ID
         );
-        Mono<LabelResponses.RemoveIssueLabelResponseDto> result = labelService.removeIssueLabel(
+        Mono<LabelResponses.RemoveIssueLabelResponseDto> result = as(companyId, MEMBER_ID, "removeIssueLabel", labelService.removeIssueLabel(
                 REQUEST_ID, NODE_ID, removeRequestDto
-        );
+        ));
 
         // Assert
         StepVerifier.create(result)
@@ -833,9 +835,9 @@ class LabelServiceIT extends AbstractIT {
         var addRequestDto = new LabelCommands.AddIssueLabelRequestDto(
                 issueId, label.getId(), MEMBER_ID
         );
-        Mono<LabelResponses.AddIssueLabelResponseDto> result = labelService.addIssueLabel(
+        Mono<LabelResponses.AddIssueLabelResponseDto> result = as(companyId, MEMBER_ID, "addIssueLabel", labelService.addIssueLabel(
                 REQUEST_ID, NODE_ID, addRequestDto
-        );
+        ));
 
         // Assert
         StepVerifier.create(result)

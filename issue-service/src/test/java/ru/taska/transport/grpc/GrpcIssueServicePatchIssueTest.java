@@ -1,5 +1,7 @@
 package ru.taska.transport.grpc;
 
+import static ru.taska.security.tenant.IssueStorageTestContext.as;
+
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.r2dbc.spi.R2dbcBadGrammarException;
@@ -115,7 +117,8 @@ class GrpcIssueServicePatchIssueTest {
     void patchIssue_shouldPassAbsentFields_whenBodyHasNoPatchFields() {
         mockPatchServiceReturns(new PatchIssueResult(issue(), false));
 
-        StepVerifier.create(grpcIssueService.patchIssue(Mono.just(request(UnaryOperator.identity()))))
+        StepVerifier.create(as(UUID.randomUUID(), ACTOR_USER_ID, "patchIssue",
+                grpcIssueService.patchIssue(Mono.just(request(UnaryOperator.identity())))))
                 .expectNextCount(1)
                 .verifyComplete();
 
@@ -148,7 +151,8 @@ class GrpcIssueServicePatchIssueTest {
                 .setOriginalEstimateMinutes(NullableInt32.newBuilder().setValue(120).build())
                 .setRemainingEstimateMinutes(NullableInt32.newBuilder().setValue(0).build()));
 
-        StepVerifier.create(grpcIssueService.patchIssue(Mono.just(request)))
+        StepVerifier.create(as(UUID.randomUUID(), ACTOR_USER_ID, "patchIssue",
+                grpcIssueService.patchIssue(Mono.just(request))))
                 .expectNextCount(1)
                 .verifyComplete();
 
@@ -180,7 +184,8 @@ class GrpcIssueServicePatchIssueTest {
                 .setOriginalEstimateMinutes(NullableInt32.newBuilder().setIsNull(true).build())
                 .setRemainingEstimateMinutes(NullableInt32.newBuilder().setIsNull(true).build()));
 
-        StepVerifier.create(grpcIssueService.patchIssue(Mono.just(request)))
+        StepVerifier.create(as(UUID.randomUUID(), ACTOR_USER_ID, "patchIssue",
+                grpcIssueService.patchIssue(Mono.just(request))))
                 .expectNextCount(1)
                 .verifyComplete();
 
@@ -204,7 +209,8 @@ class GrpcIssueServicePatchIssueTest {
                 .setAssigneeId(NullableString.newBuilder().setIsNull(true).setValue("not-a-uuid").build())
                 .setStoryPoints(NullableDouble.newBuilder().setIsNull(true).setValue(-1).build()));
 
-        StepVerifier.create(grpcIssueService.patchIssue(Mono.just(request)))
+        StepVerifier.create(as(UUID.randomUUID(), ACTOR_USER_ID, "patchIssue",
+                grpcIssueService.patchIssue(Mono.just(request))))
                 .expectNextCount(1)
                 .verifyComplete();
 
@@ -223,7 +229,8 @@ class GrpcIssueServicePatchIssueTest {
                 .build();
         mockPatchServiceReturns(new PatchIssueResult(updated, false));
 
-        StepVerifier.create(grpcIssueService.patchIssue(Mono.just(request(body -> body.setSummary("New summary")))))
+        StepVerifier.create(as(UUID.randomUUID(), ACTOR_USER_ID, "patchIssue",
+                grpcIssueService.patchIssue(Mono.just(request(body -> body.setSummary("New summary"))))))
                 .assertNext(response -> {
                     Assertions.assertThat(response.getVersionConflict()).isFalse();
                     Assertions.assertThat(response.getIssue().getId()).isEqualTo(ISSUE_ID.toString());
@@ -241,7 +248,8 @@ class GrpcIssueServicePatchIssueTest {
                 .build();
         mockPatchServiceReturns(new PatchIssueResult(current, true));
 
-        StepVerifier.create(grpcIssueService.patchIssue(Mono.just(request(body -> body.setSummary("New summary")))))
+        StepVerifier.create(as(UUID.randomUUID(), ACTOR_USER_ID, "patchIssue",
+                grpcIssueService.patchIssue(Mono.just(request(body -> body.setSummary("New summary"))))))
                 .assertNext(response -> {
                     Assertions.assertThat(response.getVersionConflict()).isTrue();
                     Assertions.assertThat(response.getIssue().getSummary()).isEqualTo("Old summary");
@@ -258,7 +266,8 @@ class GrpcIssueServicePatchIssueTest {
                         Mockito.eq(ACTOR_USER_ID), Mockito.eq(VERSION), Mockito.any(IssuePatch.class)))
                 .thenReturn(Mono.error(new DomainException(DomainStatus.NOT_FOUND, "Issue not found")));
 
-        StepVerifier.create(grpcIssueService.patchIssue(Mono.just(request(UnaryOperator.identity()))))
+        StepVerifier.create(as(UUID.randomUUID(), ACTOR_USER_ID, "patchIssue",
+                grpcIssueService.patchIssue(Mono.just(request(UnaryOperator.identity())))))
                 .expectErrorSatisfies(error -> {
                     Assertions.assertThat(error).isInstanceOf(DomainException.class);
                     Assertions.assertThat(((DomainException) error).getStatus()).isEqualTo(DomainStatus.NOT_FOUND);
@@ -275,7 +284,8 @@ class GrpcIssueServicePatchIssueTest {
                         Mockito.eq(ACTOR_USER_ID), Mockito.eq(VERSION), Mockito.any(IssuePatch.class)))
                 .thenReturn(Mono.error(serviceError));
 
-        StepVerifier.create(grpcIssueService.patchIssue(Mono.just(request(UnaryOperator.identity()))))
+        StepVerifier.create(as(UUID.randomUUID(), ACTOR_USER_ID, "patchIssue",
+                grpcIssueService.patchIssue(Mono.just(request(UnaryOperator.identity())))))
                 .expectErrorSatisfies(error -> Assertions.assertThat(error).isSameAs(serviceError))
                 .verify();
     }

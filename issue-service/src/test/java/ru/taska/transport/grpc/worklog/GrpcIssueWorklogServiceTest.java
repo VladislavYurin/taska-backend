@@ -1,5 +1,7 @@
 package ru.taska.transport.grpc.worklog;
 
+import static ru.taska.security.tenant.IssueStorageTestContext.as;
+
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import org.assertj.core.api.Assertions;
@@ -112,7 +114,8 @@ class GrpcIssueWorklogServiceTest {
                         Mockito.eq(ISSUE_ID), Mockito.eq(ACTOR_ID), Mockito.any(CreateWorklogDto.class)))
                 .thenReturn(Mono.just(sampleWorklog()));
 
-        StepVerifier.create(grpcIssueWorklogService.addIssueWorklog(Mono.just(request)))
+        StepVerifier.create(as(UUID.randomUUID(), ACTOR_ID, "addIssueWorklog",
+                grpcIssueWorklogService.addIssueWorklog(Mono.just(request))))
                 .assertNext(response -> Assertions.assertThat(response.getWorklog().getId())
                         .isEqualTo(WORKLOG_ID.toString()))
                 .verifyComplete();
@@ -218,7 +221,8 @@ class GrpcIssueWorklogServiceTest {
                         Mockito.eq(ISSUE_ID), Mockito.eq(WORKLOG_ID), Mockito.eq(ACTOR_ID), dtoCaptor.capture()))
                 .thenReturn(Mono.just(sampleWorklog()));
 
-        StepVerifier.create(grpcIssueWorklogService.updateIssueWorklog(Mono.just(request)))
+        StepVerifier.create(as(UUID.randomUUID(), ACTOR_ID, "updateIssueWorklog",
+                grpcIssueWorklogService.updateIssueWorklog(Mono.just(request))))
                 .expectNextCount(1)
                 .verifyComplete();
 
@@ -266,7 +270,8 @@ class GrpcIssueWorklogServiceTest {
                         Mockito.eq(ISSUE_ID), Mockito.eq(WORKLOG_ID), Mockito.eq(ACTOR_ID)))
                 .thenReturn(Mono.just(sampleWorklog()));
 
-        StepVerifier.create(grpcIssueWorklogService.deleteIssueWorklog(Mono.just(request)))
+        StepVerifier.create(as(UUID.randomUUID(), ACTOR_ID, "deleteIssueWorklog",
+                grpcIssueWorklogService.deleteIssueWorklog(Mono.just(request))))
                 .assertNext(response -> Assertions.assertThat(response.getWorklog().getId())
                         .isEqualTo(WORKLOG_ID.toString()))
                 .verifyComplete();

@@ -1,5 +1,7 @@
 package ru.taska.transport.grpc;
 
+import static ru.taska.service.IssueWriteContext.writeWithTenant;
+
 import static ru.taska.transport.grpc.logging.GrpcIssueLogging.logOnError;
 import static ru.taska.transport.grpc.logging.GrpcIssueLogging.logValidationError;
 
@@ -191,7 +193,7 @@ public class GrpcIssueService {
                                     requestId, nodeId, idempotencyKey, projectId, issueType, summary, priority, reporterId, storyPoints,
                                      startDate, dueDate, originalEstimateMinutes, remainingEstimateMinutes);
 
-                            return issueService.createIssue(
+                            return writeWithTenant(() -> issueService.createIssue(
                                             requestId,
                                             nodeId,
                                             idempotencyKey,
@@ -207,7 +209,7 @@ public class GrpcIssueService {
                                             originalEstimateMinutes,
                                             remainingEstimateMinutes,
                                             req.getBody().hasStatusKey() ? req.getBody().getStatusKey() : null
-                                    )
+                                    ))
                                     .doOnNext(issue ->
                                             log.info("[{}][{}] createIssue: successfully created, issueId={}",
                                                     requestId, nodeId, issue.getId())
@@ -451,13 +453,13 @@ public class GrpcIssueService {
                             log.info("[{}][{}] assignIssue: issueId={}, assigneeId={}, actorUserId={}",
                                     requestId, nodeId, issueId, assigneeId, actorUserId);
 
-                            return issueService.assignIssue(
+                            return writeWithTenant(() -> issueService.assignIssue(
                                             requestId,
                                             nodeId,
                                             issueId,
                                             assigneeId,
                                             actorUserId
-                                    )
+                                    ))
                                     .doOnSuccess(e ->
                                             log.info("[{}][{}] assignIssue: successfully assigned, issueId={}",
                                                     requestId, nodeId, issueId)
@@ -506,12 +508,12 @@ public class GrpcIssueService {
                             log.info("[{}][{}] deleteIssue: issueId = {}, actorUserId = {}",
                                     requestId, nodeId, issueId, actorUserId);
 
-                            return issueService.deleteIssue(
+                            return writeWithTenant(() -> issueService.deleteIssue(
                                     requestId,
                                     nodeId,
                                     issueId,
                                     actorUserId
-                            );
+                            ));
                         })
                         .map(issueMapper::toDeleteIssueProto));
     }
@@ -571,8 +573,8 @@ public class GrpcIssueService {
                                      "storyPoints={}, startDate={}, dueDate={}, originalEstimateMinutes={}, remainingEstimateMinutes={}",
                             requestId, nodeId, issueId, actorUserId, summary, description, priority, storyPoints,
                              startDate, dueDate, originalEstimateMinutes, remainingEstimateMinutes);
-                    return issueService.updateIssue(requestId, nodeId, issueId, actorUserId, summary, description, priority, storyPoints,
-                                                    startDate, dueDate, originalEstimateMinutes, remainingEstimateMinutes);
+                    return writeWithTenant(() -> issueService.updateIssue(requestId, nodeId, issueId, actorUserId, summary, description, priority, storyPoints,
+                                                    startDate, dueDate, originalEstimateMinutes, remainingEstimateMinutes));
                 })
                 .map(issueMapper::toUpdateIssueProto);
     }
@@ -638,7 +640,7 @@ public class GrpcIssueService {
                             log.info("[{}][{}] patchIssue: issueId={}, actorUserId={}, ifMatchVersion={}",
                                     requestId, nodeId, issueId, actorUserId, version);
 
-                            return issuePatchService.patchIssue(requestId, nodeId, issueId, actorUserId, version, patch)
+                            return writeWithTenant(() -> issuePatchService.patchIssue(requestId, nodeId, issueId, actorUserId, version, patch))
                                     .doOnNext(result -> log.info("[{}][{}] patchIssue: issueId={}, versionConflict={}",
                                             requestId, nodeId, issueId, result.versionConflict()))
                                     .doOnError(DomainException.class, logOnError(requestId, nodeId, "patchIssue"));
@@ -712,7 +714,7 @@ public class GrpcIssueService {
                             log.info("[{}][{}] transitionIssue: issueId={}, transitionId={}, actorUserId={}",
                                     requestId, nodeId, issueId, transitionId, actorUserId);
 
-                            return issueTransitionService.transitionIssue(
+                            return writeWithTenant(() -> issueTransitionService.transitionIssue(
                                             requestId,
                                             nodeId,
                                             issueId,
@@ -720,7 +722,7 @@ public class GrpcIssueService {
                                             actorUserId,
                                             payload,
                                             t.getT7().map(Number::intValue).orElse(null)
-                                    )
+                                    ))
                                     .doOnNext(issueWithHistory ->
                                             log.info(
                                                     "[{}][{}] transitionIssue: issue successfully transitioned, id={}, statusKey={}",
@@ -962,7 +964,7 @@ public class GrpcIssueService {
 
                                     LabelCommands.AddIssueLabelRequestDto requestDto = labelMapper.toAddIssueLabelRequestDto(req);
 
-                                    return labelService.addIssueLabel(requestId, nodeId, requestDto)
+                                    return writeWithTenant(() -> labelService.addIssueLabel(requestId, nodeId, requestDto))
                                             .map(labelMapper::toAddIssueLabelProtoResponse)
                                             .doOnSuccess(result ->
                                                     log.info("[{}][{}] addIssueLabel: successfully added label={}",
@@ -1008,7 +1010,7 @@ public class GrpcIssueService {
 
                                     LabelCommands.RemoveIssueLabelRequestDto requestDto = labelMapper.toRemoveIssueLabelRequestDto(req);
 
-                                    return labelService.removeIssueLabel(requestId, nodeId, requestDto)
+                                    return writeWithTenant(() -> labelService.removeIssueLabel(requestId, nodeId, requestDto))
                                             .map(labelMapper::toRemoveIssueLabelProtoResponse)
                                             .doOnSuccess(result ->
                                                     log.info("[{}][{}] removeIssueLabel: successfully removed label={}",

@@ -2493,6 +2493,7 @@ paths:
       summary: Создание задачи
       operationId: createIssue
       description: >-
+        В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
         Создаёт задачу сразу в statusKey из workflow её типа; без поля сохраняется TODO.
         История и событие создания содержат фактический статус. Idempotency-Key связывается
         со всеми полями создания, включая статус и планирование; другое тело с тем же ключом
@@ -2645,6 +2646,7 @@ paths:
       x-pat-scope: write
       summary: Устанавливает новую связь для задачи
       description: >-
+        В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
         В tenant-storage обе задачи должны быть доступны в одном tenant и проекте.
         Чужой tenant/project — 404 без записи. Повтор активной связи — 409 с details.code ISSUE_LINK_EXISTS;
         RELATES_TO уникальна независимо от направления, BLOCKS/DUPLICATES — по направлению.
@@ -2687,6 +2689,7 @@ paths:
       x-pat-scope: write
       summary: Выполняет мягкое удаление связи между задачами
       description: >-
+        В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
         В tenant-storage проверяются полномочия на обе задачи и проект. Связь с мягко
         удалённой целью можно очистить без возврата её preview. Чужой issueId/linkId
         и повторное удаление — 404 без записи; версии, history и outbox атомарны.
@@ -2752,6 +2755,7 @@ paths:
       x-pat-scope: write
       summary: Обновляет основные поля задачи
       description: |
+        В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
         Устарел, используйте PATCH /api/v1/issues/{issueId}.
         Вызывающий должен иметь роль из `update-issue-roles`: по умолчанию ADMIN или MEMBER.
         Не участник проекта получает 403 «Access denied», неподходящая роль — 403 «Not allowed role».
@@ -2793,6 +2797,7 @@ paths:
     delete:
       x-pat-scope: write
       summary: Выполняет мягкое удаление задачи
+      description: В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
       operationId: deleteIssue
       tags:
         - issue
@@ -2819,6 +2824,7 @@ paths:
       x-pat-scope: write
       summary: Частично обновляет задачу с оптимистичной блокировкой по версии
       description: |
+        В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
         Поля, которые можно передать: summary, description, priority, assigneeId, storyPoints, startDate, 
         dueDate, originalEstimateMinutes, remainingEstimateMinutes
         Все поля PatchIssueRequestDto необязательные. Отсутствие поля в теле запроса — не изменять значение.
@@ -2915,6 +2921,7 @@ paths:
       x-pat-scope: write
       summary: Назначает исполнителя задачи
       description: |
+        В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
         Устарел, используйте PATCH /api/v1/issues/{issueId}.
         Назначающий и назначаемый должны иметь роль из `assign-issue-roles`: по умолчанию ADMIN или MEMBER.
         При назначении себя проверяется только роль вызывающего; при назначении другого пользователя — роли обоих.
@@ -2959,6 +2966,7 @@ paths:
       x-pat-scope: write
       summary: Выполняет переход задачи по workflow (меняет статус задачи)
       description: >-
+        В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
         Необязательный If-Match защищает переход от изменений после чтения задачи.
         Сравнение версии и переход атомарны. При несовпадении возвращается 409 ABORTED
         с details.currentVersion и details.currentStatus без изменения задачи, истории и outbox.
@@ -3173,7 +3181,7 @@ paths:
     post:
       x-pat-scope: write
       summary: Добавление worklog к задаче
-      description: Дата после latestWorkDate из списка записей отклоняется с details.code INVALID_WORK_DATE. Лимит доступен в ответе списка журнала.
+      description: Дата после latestWorkDate из списка записей отклоняется с details.code INVALID_WORK_DATE. Лимит доступен в ответе списка журнала. В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
       operationId: addIssueWorklog
       tags:
         - worklogs
@@ -3229,7 +3237,7 @@ paths:
     put:
       x-pat-scope: write
       summary: Обновление worklog
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Дата после latestWorkDate из списка записей отклоняется с details.code INVALID_WORK_DATE.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Дата после latestWorkDate из списка записей отклоняется с details.code INVALID_WORK_DATE. В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
       operationId: updateIssueWorklog
       tags:
         - worklogs
@@ -3296,7 +3304,7 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление worklog
-      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Удаление выполняется по версии записи, проверка INVALID_WORK_DATE применяется при создании и изменении даты.
+      description: В tenant-storage вложенные projectId/issueId проверяются совместно. В доверенном tenant-режиме Idempotency-Key обязателен для мутаций; в классическом режиме необязателен и не обеспечивает durable idempotency; необязательный If-Match содержит положительную версию записи для update/delete. Удаление выполняется по версии записи, проверка INVALID_WORK_DATE применяется при создании и изменении даты. В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
       operationId: deleteIssueWorklog
       tags:
         - worklogs
@@ -3477,6 +3485,7 @@ paths:
     post:
       x-pat-scope: write
       summary: Подтверждение успешной загрузки файла в S3
+      description: В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
       operationId: confirmAttachmentUpload
       tags:
         - attachments
@@ -3694,6 +3703,7 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление вложения  задачи
+      description: В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
       operationId: deleteAttachment
       tags:
         - attachments
@@ -4628,6 +4638,7 @@ paths:
     post:
       x-pat-scope: write
       summary: Добавление метки к задаче
+      description: В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
       operationId: addIssueLabel
       tags:
         - labels
@@ -4677,6 +4688,7 @@ paths:
     delete:
       x-pat-scope: write
       summary: Удаление метки у задачи
+      description: В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
       operationId: removeIssueLabel
       tags:
         - labels
@@ -4769,6 +4781,7 @@ paths:
       x-pat-scope: write
       summary: Добавление подписчика на задачу с проверкой проектной роли
       description: |
+        В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
         Подписывает указанного пользователя (`userId` в body) на задачу.
         Для чужого userId проверяется роль вызывающего из `manage-watchers-roles` (по умолчанию ADMIN).
         Для своего userId проверяется роль вызывающего из `watch-issue-roles` (по умолчанию ADMIN или MEMBER).
@@ -4825,6 +4838,7 @@ paths:
       x-pat-scope: write
       summary: Подписка текущего пользователя на задачу
       description: |
+        В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
         userId берётся из Gateway context (JWT), не из тела запроса.
         Проверяется роль текущего пользователя из `watch-issue-roles`: по умолчанию ADMIN или MEMBER.
         VIEWER при настройках по умолчанию получает 403.
@@ -4872,6 +4886,7 @@ paths:
       x-pat-scope: write
       summary: Отписка текущего пользователя от задачи
       description: |
+        В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
         userId берётся из Gateway context (JWT), не из path.
         Проверяется роль текущего пользователя из `watch-issue-roles`: по умолчанию ADMIN или MEMBER.
         VIEWER при настройках по умолчанию получает 403.
@@ -4920,6 +4935,7 @@ paths:
       x-pat-scope: write
       summary: Удаление подписчика задачи с проверкой проектной роли
       description: |
+        В классическом режиме без проверенного контекста компании запись отклоняется до изменения данных с HTTP 400 и details.code=TENANT_REQUIRED (TAS-585).
         Для чужого userId проверяется роль вызывающего из `manage-watchers-roles` (по умолчанию ADMIN).
         Для своего userId проверяется роль вызывающего из `watch-issue-roles` (по умолчанию ADMIN или MEMBER).
         VIEWER при настройках по умолчанию получает 403; MEMBER может отписать себя, но не другого пользователя.

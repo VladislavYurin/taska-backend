@@ -1,5 +1,7 @@
 package ru.taska.transport.grpc;
 
+import static ru.taska.service.IssueWriteContext.writeWithTenant;
+
 import exception.GrpcExceptionHandler;
 import io.grpc.StatusRuntimeException;
 import lombok.RequiredArgsConstructor;
@@ -23,12 +25,6 @@ import ru.taska.transport.grpc.dto.IssueActorContext;
 import ru.taska.transport.grpc.dto.UpdateIssueCommentContext;
 import ru.taska.transport.grpc.logging.GrpcIssueLogging;
 import validator.GrpcRequestValidators;
-import ru.taska.exception.DomainException;
-import ru.taska.exception.DomainStatus;
-import ru.taska.security.tenant.VerifiedTenantContext;
-
-import java.util.Map;
-import java.util.function.Supplier;
 
 @Slf4j
 @Service
@@ -174,18 +170,6 @@ public class GrpcIssueCommentService {
                                     ));
                         }))
                 .transform(GrpcExceptionHandler.withErrorHandling("listIssueComments"));
-    }
-
-    /** Tenant outbox cannot publish a classic command without a verified tenant scope. */
-    private <T> Mono<T> writeWithTenant(Supplier<Mono<T>> mutation) {
-        return Mono.deferContextual(context -> {
-            VerifiedTenantContext verified = context.getOrDefault(VerifiedTenantContext.class, null);
-            if (verified == null || verified.tenantId() == null || verified.tenantId().isBlank()) {
-                return Mono.error(new DomainException(DomainStatus.FAILED_PRECONDITION,
-                        "Comment writes require verified tenant context", Map.of("code", "TENANT_REQUIRED")));
-            }
-            return mutation.get();
-        });
     }
 
     private Mono<AddIssueCommentContext> validateAddComment(
