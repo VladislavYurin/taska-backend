@@ -44,3 +44,21 @@ class MavenPreparationTest(unittest.TestCase):
         self.assertEqual(workflow.count(prepare), 1)
         self.assertEqual(workflow.count(verify), 1)
         self.assertLess(workflow.index(prepare), workflow.index(verify))
+
+    def test_only_the_shared_job_downloads_and_modules_reuse_its_distribution(self):
+        workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/pr-check.yml').read_text()
+        prepare, modules = workflow.split('  java-build:', 1)
+        self.assertIn('prepare_maven.py', prepare)
+        self.assertNotIn('prepare_maven.py', modules)
+        self.assertIn('needs: harness', modules)
+        artifact = 'name: maven-wrapper-${{ github.run_id }}'
+        self.assertEqual(prepare.count(artifact), 1)
+        self.assertEqual(modules.count(artifact), 1)
+        self.assertIn('!${{ runner.temp }}/wrapper-home/wrapper/dists/**/mvnw.url', prepare)
+        self.assertIn('if-no-files-found: error', prepare)
+        self.assertIn('MAVEN_USER_HOME: ${{ runner.temp }}/wrapper-home', prepare)
+        self.assertIn('path: ${{ runner.temp }}/wrapper-home/wrapper/dists', modules)
+        self.assertIn('export MAVEN_USER_HOME="$RUNNER_TEMP/wrapper-home"', modules)
+        self.assertIn('>> "$GITHUB_ENV"', modules)
+        self.assertLess(modules.index('actions/download-artifact@v4'),modules.index('./mvnw --version'))
+        self.assertLess(modules.index('./mvnw --version'),modules.index('check --module'))
