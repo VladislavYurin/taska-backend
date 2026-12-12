@@ -1,0 +1,225 @@
+{
+  "base": "5e76d6eb715bc0793360b7b83239417c909edac1",
+  "pullRequests": [
+    {
+      "number": 359,
+      "task": "TAS-366",
+      "commit": "0aeb75776f44874e60e533931a4728b7d2d39aa3"
+    },
+    {
+      "number": 361,
+      "task": "TAS-554",
+      "commit": "da2650969418243be4db1b4f3891087bacae1a0d"
+    },
+    {
+      "number": 375,
+      "task": "TAS-565",
+      "commit": "510a821f6b9bb8258ec58a58a4515b30dda88856"
+    },
+    {
+      "number": 376,
+      "task": "TAS-566",
+      "commit": "f8ac69ac096268cab2cdf8b4722697a725fe2d00"
+    },
+    {
+      "number": 377,
+      "task": "TAS-567",
+      "commit": "6a7adad26623a599b6c181d114a9e94281a2741c"
+    },
+    {
+      "number": 378,
+      "task": "TAS-568",
+      "commit": "35729da73c658837555875f36012c82ee1748913"
+    },
+    {
+      "number": 379,
+      "task": "TAS-535",
+      "commit": "c216e1bf8811d080accaa8cc65aef0e3b3751bf4"
+    },
+    {
+      "number": 380,
+      "task": "TAS-356",
+      "commit": "30818880de5e4ae3f4356dbdf652acb9bc74c377"
+    },
+    {
+      "number": 381,
+      "task": "TAS-346",
+      "commit": "b60e88b71200cedf99b333efe3639c549e801f41"
+    },
+    {
+      "number": 382,
+      "task": "TAS-518",
+      "commit": "58ad8ed98710cd8304f6ccc2ed09707dcff2cacc"
+    },
+    {
+      "number": 383,
+      "task": "TAS-350",
+      "commit": "c128af2b4bcbc4b376509bbe91abe06729d904dc"
+    },
+    {
+      "number": 384,
+      "task": "TAS-491",
+      "commit": "9ee46ead71e71226616245bf1856304ef3fcb78a"
+    },
+    {
+      "number": 385,
+      "task": "TAS-569",
+      "commit": "e74af28085c59f898daa612d9bf602b23e80bce2"
+    },
+    {
+      "number": 386,
+      "task": "TAS-357",
+      "commit": "6ea11f255f6c44d6566b10bb9832d69f6725204a"
+    },
+    {
+      "number": 387,
+      "task": "TAS-358",
+      "commit": "19fcb20d45819565e45a10f5150103c461f853c1"
+    },
+    {
+      "number": 388,
+      "task": "TAS-520",
+      "commit": "273bd5bf2765093c648e316263d8d408c2676d15"
+    },
+    {
+      "number": 389,
+      "task": "TAS-485",
+      "commit": "81ffed3423fc7f8ad8d2165d0b96bb757d46e0d7"
+    },
+    {
+      "number": 390,
+      "task": "TAS-484",
+      "commit": "acd189a9de1106ca7894178d8c9400141b7db0c9"
+    },
+    {
+      "number": 391,
+      "task": "TAS-494",
+      "commit": "36c983169fc6494f523291f7415a4301253614ee"
+    },
+    {
+      "number": 392,
+      "task": "TAS-486",
+      "commit": "d23aaa5e8b32fce6ce5df92c891350311f064f40"
+    },
+    {
+      "number": 393,
+      "task": "TAS-488",
+      "commit": "61504afaac1c322cce5e6f8986035c44f4410578"
+    },
+    {
+      "number": 394,
+      "task": "TAS-499",
+      "commit": "d11a41fb844a2fbbe92b609abfbb3aef7ebed664"
+    },
+    {
+      "number": 395,
+      "task": "TAS-487",
+      "commit": "0613c434fe2b8d5f781bad3bd8e0e6a836aa2051"
+    },
+    {
+      "number": 396,
+      "task": "TAS-490",
+      "commit": "41a028e6835f150852cf0529bb4002f92a17445a"
+    },
+    {
+      "number": 397,
+      "task": "TAS-496",
+      "commit": "0021c78484abffba3e8c37c1ff582617a1051050"
+    },
+    {
+      "number": 398,
+      "task": "TAS-482",
+      "commit": "7659820378a2d46c02fb964050ab0aa52786a33a"
+    },
+    {
+      "number": 399,
+      "task": "TAS-377",
+      "commit": "dab7c97d8bdc0b00fb5a0d5e1306538c215de8c2"
+    },
+    {
+      "number": 400,
+      "task": "TAS-523",
+      "commit": "860a132750d35fe84c5928e20d90dd3c2dd5e4a9"
+    },
+    {
+      "number": 401,
+      "task": "TAS-361",
+      "commit": "583064663c2b06d15714baf57c03fa16d9f07ee6"
+    },
+    {
+      "number": 402,
+      "task": "TAS-378",
+      "commit": "f82fe857cfdb7b19db621313b7f395e9a30d96be"
+    },
+    {
+      "number": 403,
+      "task": "TAS-369",
+      "commit": "85aef3560fb40d46902c3cd2555f91fc166a8247"
+    },
+    {
+      "number": 404,
+      "task": "TAS-370",
+      "commit": "bce2c7adfb3d75b3bdff226c3234da8598130d2e"
+    },
+    {
+      "number": 405,
+      "task": "TAS-379",
+      "commit": "a20e42b6caa7ebaecf95a1475d0f9e655302de8e"
+    },
+    {
+      "number": 406,
+      "task": "TAS-376",
+      "commit": "a30e904a395b0aedd1a6dd147e73ce2f20bedb9f"
+    },
+    {
+      "number": 407,
+      "task": "TAS-371",
+      "commit": "f03126d735891e9372e9d5e2867d0260747b3a4a"
+    },
+    {
+      "number": 408,
+      "task": "TAS-372",
+      "commit": "aaea739815ed3e0a372c97fcc975e9bef7b97b6e"
+    },
+    {
+      "number": 409,
+      "task": "TAS-375",
+      "commit": "8a09e3ba8b05108fa2b49573a399ed803db9aed1"
+    },
+    {
+      "number": 410,
+      "task": "TAS-374",
+      "commit": "39fde4261863a422b3a761acb9037891e1918c9e"
+    },
+    {
+      "number": 411,
+      "task": "TAS-489",
+      "commit": "1430ed4fd26b2bc34a3c6ce610281992b59b6506"
+    },
+    {
+      "number": 412,
+      "task": "TAS-373",
+      "commit": "349521ce692cef64fc7246e4a4bcb02a80b42da9"
+    },
+    {
+      "number": 413,
+      "task": "TAS-571",
+      "commit": "1249c94bbfc0b08ffdce2870e4bf3a3d9037d8c2"
+    },
+    {
+      "number": 414,
+      "task": "TAS-570",
+      "commit": "a5dd62a4c2a94cfad5818fe60688ad03229cdcb6"
+    },
+    {
+      "number": 415,
+      "task": "TAS-492",
+      "commit": "c97155efaf8e77ea2ae74531ecdad7b5117f5e31"
+    },
+    {
+      "number": 416,
+      "task": "TAS-573",
+      "commit": "fbd9c82d0b268d944c0abfa6c462ad26357dd250"
+    }
+  ]
+}

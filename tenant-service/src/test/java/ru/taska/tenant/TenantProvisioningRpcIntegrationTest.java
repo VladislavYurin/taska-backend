@@ -101,6 +101,19 @@ class TenantProvisioningRpcIntegrationTest {
   static final PostgreSQLContainer<?> workflowPg = new PostgreSQLContainer<>("postgres:16");
 
   @TempDir static Path certificates;
+  // Blocking stubs are reused across independent phases. A deadline set at construction
+  // would also charge each later RPC for setup and preceding transactions.
+  private static final io.grpc.ClientInterceptor PER_CALL_TIMEOUT =
+      new io.grpc.ClientInterceptor() {
+        @Override
+        public <ReqT, RespT> io.grpc.ClientCall<ReqT, RespT> interceptCall(
+            io.grpc.MethodDescriptor<ReqT, RespT> method,
+            io.grpc.CallOptions options,
+            io.grpc.Channel next) {
+          return next.newCall(method, options.withDeadlineAfter(15, TimeUnit.SECONDS));
+        }
+      };
+
   static final Duration WAIT = Duration.ofSeconds(20);
   static final Clock CLOCK = Clock.systemUTC();
   static final UUID OWNER = UUID.randomUUID(),
@@ -485,14 +498,14 @@ class TenantProvisioningRpcIntegrationTest {
     closureRpc =
         ru.taska.api.b2b.v1.TenantCreationLifecycleServiceGrpc.newBlockingStub(
                 channel("tenant-service", tenantPort))
-            .withDeadlineAfter(15, TimeUnit.SECONDS);
+            .withInterceptors(PER_CALL_TIMEOUT);
     paymentRpc =
         ru.taska.api.b2b.v1.TenantCreationLifecycleServiceGrpc.newBlockingStub(
                 channel("billing-service", tenantPort))
-            .withDeadlineAfter(15, TimeUnit.SECONDS);
+            .withInterceptors(PER_CALL_TIMEOUT);
     tenant =
         TenantServiceGrpc.newBlockingStub(channel("gateway", tenantPort))
-            .withDeadlineAfter(15, TimeUnit.SECONDS);
+            .withInterceptors(PER_CALL_TIMEOUT);
   }
 
   static void openssl(String... args) throws Exception {
@@ -1387,7 +1400,7 @@ class TenantProvisioningRpcIntegrationTest {
                 channel("tenant-service", billingPort))));
     var rpc =
         PaymentSettlementServiceGrpc.newBlockingStub(channel("billing-service", billingPort))
-            .withDeadlineAfter(15, TimeUnit.SECONDS);
+            .withInterceptors(PER_CALL_TIMEOUT);
     closureNow.set(
         java.time.Instant.parse(created.getTenant().getCreationDeadline()).plusSeconds(1));
     var expire =

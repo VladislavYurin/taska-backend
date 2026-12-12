@@ -961,9 +961,12 @@ class NativeDeliveryIntegrationTest {
         try (var result =
             connection
                 .createStatement()
-                .executeQuery("SELECT count(*) FROM notification_liquibase.databasechangelog WHERE id='tenant-delete-purpose-0008'")) {
+                .executeQuery(
+                    "SELECT count(DISTINCT id) FROM notification_liquibase.databasechangelog"
+                        + " WHERE id IN ('tenant-delete-purpose-0008','notification-tenant-work-0090',"
+                        + " 'notification-work-monitoring-0091')")) {
           assertTrue(result.next());
-          assertEquals(1, result.getInt(1));
+          assertEquals(3, result.getInt(1));
         }
       }
 

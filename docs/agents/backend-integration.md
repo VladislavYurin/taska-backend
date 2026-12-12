@@ -1,0 +1,51 @@
+# TAS-572. Совместная проверка backend
+
+[Состав](tas-572-sources.json) содержит базу develop и отдельно проверенные головы исходных PR. Номер PR и ключ Jira различаются. Кандидат строится в feature/TAS-572 от TAS-378 с сохранением Git-истории входных веток. Развёртывание и изменение develop в проверку не входят.
+
+## Состав и миграции
+
+Получить полную историю и в корне кандидата выполнить команду:
+
+```bash
+python3 scripts/verify_backend_candidate.py
+```
+
+Скрипт проверяет, что HEAD содержит каждый выбранный SHA. Для изменённых native changelog сравниваются id и author, содержимое и относительный порядок changeset каждой исходной ветки. Для SQL сравнивается объект Git с текущим файлом. При добавлении PR сверить новый SHA, обновить состав и повторить проверку. Порядок задаётся changelog владельца, числовой суффикс не является ключом Liquibase.
+
+- Новые JDBC/R2DBC-эффекты выполняются только в собственных тестовых базах. В Tenant публикация очередей следует за созданием dispatch-таблиц. Для Notification сохраняются как подтверждения удаления, так и пробуждение очередей. Monitoring использует уже созданные очереди.
+- Схемы с protect-table.sql и явные tenant_guard сверяются по каталогу PostgreSQL под ролью приложения. Технические таблицы с доступом только выделенной роли проверяются собственными тестами владельца. Отдельная проверка Billing исключает выдачу зашифрованной копии административной и прикладной ролям.
+- При изменении регистрации вызова сверить метод, выпуск контекста, issuer, scope, проверку получателя и запрет для иной компании. В частности, чтение состояния экспорта и загрузка допускают выбранную компанию, создание экспорта изменяет состояние и требует отдельного права.
+
+## Последовательность
+
+```bash
+OPENSPEC_TELEMETRY=0 openspec validate --all --strict --no-interactive
+OPENSPEC_TELEMETRY=0 openspec validate --archived --no-interactive
+python3 scripts/harness.py docs-check
+python3 scripts/harness.py check --group harness
+python3 docs/b2b/contracts/validate_contracts.py
+python3 scripts/verify_retention_policy.py
+./mvnw -B -ntp test-compile
+```
+
+Для Python-зависимостей см. [проверку контрактов](../b2b/contracts/README.md). Публичная схема находится в [api-gateway](../../api-gateway/src/main/resources/static/openapi.yml). Проверить её опубликованные операции и каталог MCP совместно с проверками доступа. Дополнительно к CI выбрать изменённые классы, включая IT, и сверить результаты Surefire с фактическим списком. McpComposeE2EIT требует отдельного стека и включается отдельно.
+
+```bash
+base=$(git rev-parse --verify "$(python3 -c 'import json; print(json.load(open("docs/agents/tas-572-sources.json"))["base"])')")
+selectors=$(git diff --name-only "$base"...HEAD | awk -F / '/\/src\/test\// && /(Test|IT)\.java$/ && !/McpComposeE2EIT/{sub(/\.java$/,"",$NF); print $NF}' | sort -u | paste -sd ',' -)
+test -n "$selectors" && ./mvnw -B -ntp -fae test -Dtest="$selectors" -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+В собственном Docker последовательно запустить нужные сценарии из [реестра проверок](verification.md). Дождаться успешной очистки каждого запуска. Не использовать общий стенд. Протоколы и креденшелы остаются вне Git.
+
+```bash
+python3 -B scripts/harness/clean_start_e2e.py
+python3 -B scripts/harness/cutover_drill.py
+python3 -B scripts/harness/restore_drill.py
+python3 -B scripts/harness/tenant_management_e2e.py
+python3 -B scripts/harness/issue_subresources_e2e.py
+python3 -B scripts/harness/tenant_invitation_acceptance_e2e.py
+python3 -B scripts/harness/tenant_invitation_lifecycle_e2e.py
+```
+
+Зафиксировать SHA, фактическое количество тестов и состояние очистки в PR. После изменения состава повторить затронутые сценарии. Провести независимую проверку CI и открытых замечаний. Успешная локальная сборка не является разрешением на выкладку.
