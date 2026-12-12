@@ -204,6 +204,18 @@ class TenantCreationLifecycleIntegrationTest {
     };
   }
 
+  @Test
+  void billingReadsTheCurrentOwnerAndOnlyBillingMayRead() {
+    var c = create("owner-proof", FREE);
+    var state = service(c, "billing-service", "getTenantPaymentState", lifecycle.paymentState(id(c))).block(WAIT);
+    assertEquals(OWNER.toString(), state.getOwnerId());
+    assertEquals("1", state.getOwnerVersion());
+    assertTrue(state.hasOwnershipTransferPending());
+    assertFalse(state.getOwnershipTransferPending());
+    assertThrows(DomainException.class,
+        () -> service(c, "api-gateway", "getTenantPaymentState", lifecycle.paymentState(id(c))).block(WAIT));
+  }
+
   CreateTenantResponse create(String key, UUID plan) {
     return RegistryTestContext.as(
             OWNER,

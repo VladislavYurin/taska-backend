@@ -221,9 +221,8 @@ public class BillingConfiguration {
 
   @Bean
   @ConditionalOnMissingBean
-  PlanChangeDependencies.Policy subscriptionPlanPolicy() {
-    return (c, command) ->
-        Mono.error(CatalogErrors.fail(DomainStatus.UNAVAILABLE, "PLAN_POLICY_NOT_CONFIGURED"));
+  PlanChangeDependencies.Policy subscriptionPlanPolicy(PaymentSettlementDependencies.TenantAuthority root) {
+    return new CurrentSubscriptionPolicy(root);
   }
 
   @Bean
