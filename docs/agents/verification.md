@@ -277,3 +277,7 @@ TAS-335 требует сборки Gateway, Root, auth, project и notification
 ### TAS-374
 
 `python3 -B scripts/harness/restore_drill.py` восстанавливает A при доступной B в одноразовом PostgreSQL. [Команды R02 и границы доказательства](../../scripts/harness/TENANT-RESTORE.md). Проверки отказа и повторов включены в harness.tests.
+
+### TAS-571
+
+Проверки [закрытых финансовых периодов](../b2b/billing-retention.md) используют синтетические записи и одноразовые PostgreSQL 16.

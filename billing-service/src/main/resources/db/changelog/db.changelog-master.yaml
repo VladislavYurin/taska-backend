@@ -937,6 +937,21 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "billing-retention-0093",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0093-billing-retention.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }
