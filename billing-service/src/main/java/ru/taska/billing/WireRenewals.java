@@ -241,20 +241,39 @@ final class WireRenewals {
         || !receipt.hasInboxCreatedAt()) return Mono.error(unavailable());
     var created = WireBook.instant(receipt.getInboxCreatedAt());
     if (created.isAfter(now().plusSeconds(30))) throw unavailable();
+    var inbox = PlanTermsAuthority.uuid(receipt.getMandatoryInboxId());
+    // Concurrent acknowledgements can collide on either the notice or the inbox key.
     return tx.execute(
         db ->
             db.sql(
                     """
                     INSERT INTO taska.wire_renewal_receipts(tenant_id,notice_id,inbox_id,created_at)
-                      VALUES(:t,:notice,:inbox,:time) ON CONFLICT(tenant_id,notice_id) DO NOTHING
+                      VALUES(:t,:notice,:inbox,:time) ON CONFLICT DO NOTHING
                     """)
                 .bind("t", tenant)
                 .bind("notice", notice)
-                .bind("inbox", PlanTermsAuthority.uuid(receipt.getMandatoryInboxId()))
+                .bind("inbox", inbox)
                 .bind("time", WireBook.offset(created))
                 .fetch()
                 .rowsUpdated()
-                .map(Math::toIntExact));
+                .flatMap(
+                    written -> {
+                      if (written == 1L) return Mono.just(1);
+                      // A separate READ COMMITTED statement sees the winning transaction.
+                      return db.sql(
+                              """
+                              SELECT 1 FROM taska.wire_renewal_receipts
+                               WHERE tenant_id=:t AND notice_id=:notice
+                                 AND inbox_id=:inbox AND created_at=:time
+                              """)
+                          .bind("t", tenant)
+                          .bind("notice", notice)
+                          .bind("inbox", inbox)
+                          .bind("time", WireBook.offset(created))
+                          .map((row, metadata) -> 0)
+                          .one()
+                          .switchIfEmpty(Mono.error(unavailable()));
+                    }));
   }
 
   private static RuntimeException unavailable() {
