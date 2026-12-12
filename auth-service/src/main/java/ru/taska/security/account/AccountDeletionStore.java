@@ -1141,7 +1141,17 @@ public final class AccountDeletionStore {
                       error -> {
                         org.slf4j.LoggerFactory.getLogger(AccountDeletionStore.class)
                             .warn("Account cleanup remains pending");
-                        return Mono.empty();
+                        String code = io.grpc.Status.fromThrowable(error).getCode().name();
+                        return db.sql(
+                                """
+                                UPDATE taska.account_deletion_operations
+                                SET steps=steps||jsonb_build_object('retryCode',:code::text)
+                                WHERE id=:id AND state='REMOVING_MEMBERSHIPS'
+                                """)
+                            .bind("id", id)
+                            .bind("code", code)
+                            .then()
+                            .thenReturn(0);
                       });
             },
             2)
@@ -1160,7 +1170,7 @@ public final class AccountDeletionStore {
                 return db.sql(
                         """
                         UPDATE taska.account_deletion_operations SET state='ANONYMIZING', updated_at=clock_timestamp(),
-                            steps=(steps-'retryAfter')||jsonb_build_object('credentials','REVOKED','memberships','REMOVED',
+                            steps=(steps-'retryAfter'-'retryCode')||jsonb_build_object('credentials','REVOKED','memberships','REMOVED',
                                 'invitations','REVOKED','assignments','CLEARED','free','MINIMIZED','cleanup','RETENTION_PENDING')
                         WHERE id=:o AND user_id=:u AND state='REMOVING_MEMBERSHIPS'
                         """)

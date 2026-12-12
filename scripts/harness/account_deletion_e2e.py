@@ -132,7 +132,11 @@ class AccountDeletionLocal(AccountEmailChangeLocal):
                        "AND state='ANONYMIZING' AND steps->>'assignments'='CLEARED' AND steps->>'free'='MINIMIZED';"
                        % user).strip() != '1':
             if time.monotonic() > deadline:
-                raise e.Failure('Missing acknowledged account cleanup manifest')
+                stage = self.sql('tenant_db', "SELECT state||' pages='||processed_tenants::text "
+                                 "FROM taska.account_offboarding WHERE user_id='%s';" % user).strip()
+                retry = self.sql('auth_db', "SELECT COALESCE(steps->>'retryCode','WAITING') "
+                                 "FROM taska.account_deletion_operations WHERE user_id='%s';" % user).strip()
+                raise e.Failure('Missing account cleanup receipt, step %s, code %s' % (stage, retry))
             time.sleep(2)
         e.require(self.sql('tenant_db', "SELECT count(*) FROM taska.account_offboarding "
                            "WHERE user_id='%s' AND state='COMPLETED' AND processed_tenants=1;" % user).strip() == '1',
