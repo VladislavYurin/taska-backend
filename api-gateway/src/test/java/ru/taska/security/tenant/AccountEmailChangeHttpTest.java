@@ -260,6 +260,16 @@ class AccountEmailChangeHttpTest {
         .jsonPath("$.violations[0].code")
         .isEqualTo("FORMAT");
     post("/confirm")
+        .bodyValue(Map.of())
+        .exchange()
+        .expectStatus()
+        .isBadRequest()
+        .expectBody()
+        .jsonPath("$.violations[0].field")
+        .isEqualTo("challengeId")
+        .jsonPath("$.violations[0].code")
+        .isEqualTo("REQUIRED");
+    post("/confirm")
         .bodyValue(Map.of("challengeId", id.toString()))
         .exchange()
         .expectStatus()

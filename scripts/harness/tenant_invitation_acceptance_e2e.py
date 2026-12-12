@@ -353,7 +353,23 @@ class InvitationAcceptanceLocal(InvitationAdmissionLocal):
         revoked, revoked_token = self.issue(external, foreign, 'revoked@harness.invalid')
         self.sql('tenant_db', "UPDATE taska.tenant_invitations SET state='REVOKED' WHERE id='%s';" % revoked)
         public.expect('POST', preview, 404, {'token': revoked_token}, self.headers())
+        deleting, deleting_token = self.issue(admin, tenant, 'wrong@harness.invalid')
+        deleting_body = {'token': deleting_token}
+        self.sql('tenant_db', "UPDATE taska.tenants SET lifecycle='DELETING' WHERE id='%s';" % tenant)
+        closed = public.expect('POST', preview, 200, deleting_body, self.headers()).json()
+        refusal = wrong.expect('POST', accept, 403, deleting_body, self.headers()).json()
+        e.require(closed['acceptanceOpen'] is False
+                  and closed['acceptanceBlockedReasons'] == ['TENANT_DELETING']
+                  and refusal['code'] == 'READ_ONLY' and refusal['reasons'] == closed['acceptanceBlockedReasons'],
+                  'Предпросмотр и отказ должны указывать, что компания удаляется')
+        e.require(self.sql('tenant_db', """
+            SELECT i.state,r.state,EXISTS(SELECT 1 FROM taska.tenant_memberships m
+                  WHERE m.tenant_id=i.tenant_id AND m.user_id='%s') FROM taska.tenant_invitations i
+            JOIN taska.quota_reservations r ON r.tenant_id=i.tenant_id AND r.id=i.reservation_id
+            WHERE i.id='%s';""" % (stranger, deleting)).strip() == 'PENDING|ACTIVE|f',
+                  'Запрет приёма в удаляемую компанию изменил приглашение, резерв или членство')
         return {'assertions': e.ASSERTIONS - start, 'previewAndRestrictions': 'PASS',
+                'deletingTenantRefusal': 'PASS',
                 'existingAndNewIdentity': 'PASS', 'partialAuthAndProjectRetry': 'PASS',
                 'replacementInvitationResumesRegistration': 'PASS',
                 'activeAccountRaceAndGrantExpiry': 'PASS',
