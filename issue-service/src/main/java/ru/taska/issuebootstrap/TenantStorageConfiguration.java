@@ -21,6 +21,7 @@ import tools.jackson.databind.ObjectMapper;
 @Configuration
 @Profile("tenant-storage")
 @org.springframework.context.annotation.Import({
+  ru.taska.jobs.NativeTenantOutbox.class,
   ru.taska.issuestorage.StorageQuotaOwnerGrpcService.class,
   ru.taska.issuestorage.ProjectQuotaGrpcService.class
 })

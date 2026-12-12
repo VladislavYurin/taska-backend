@@ -54,6 +54,12 @@ public class NativeDeliveryWorker {
     this.invitationJoinUrl = joinUrl(invitationJoinUrl);
   }
 
+  Mono<Integer> run(ru.taska.jobs.TenantWorkScheduler.Lease lease) {
+    return run(true)
+        .flatMap(n -> store.nextWake(lease).thenReturn(n))
+        .contextWrite(context -> context.put(ru.taska.jobs.TenantWorkScheduler.Lease.class, lease));
+  }
+
   public Mono<Integer> run(boolean tenant) {
     return authority(
             tenant,
@@ -117,15 +123,31 @@ public class NativeDeliveryWorker {
                               return slot.flatMap(
                                   ready -> {
                                     if (!ready) return store.postponeTelegram(j);
-                                    return Mono.defer(
-                                            () -> {
+                                    return store
+                                        .beginSend(j)
+                                        .flatMap(
+                                            started -> {
+                                              if (!started) return Mono.empty();
                                               if (!Instant.now().isBefore(m.until()))
-                                                return Mono.error(
-                                                    NativeNotificationPolicy.unavailable());
-                                              return transport.send(m);
-                                            })
-                                        .then(store.finish(j, "DELIVERED", null))
-                                        .then();
+                                                return store.finish(j, "RETRY", "TEMPORARY").then();
+                                              return Mono.defer(() -> transport.send(m))
+                                                  .timeout(java.time.Duration.ofSeconds(18))
+                                                  .then(store.finish(j, "DELIVERED", null))
+                                                  .then()
+                                                  .onErrorResume(
+                                                      error -> {
+                                                        if (j.tenant() != null
+                                                            && "EMAIL".equals(j.channel())
+                                                            && !(error
+                                                                instanceof DeliveryFailure)) {
+                                                          // Keep sending_at for reconciliation;
+                                                          // never blindly retry an unknown SMTP
+                                                          // result.
+                                                          return Mono.empty();
+                                                        }
+                                                        return Mono.error(error);
+                                                      });
+                                            });
                                   });
                             });
                   })

@@ -20,7 +20,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 @Profile("tenant-storage")
-@org.springframework.context.annotation.Import(ru.taska.projectstorage.InvitationProjectRpc.class)
+@org.springframework.context.annotation.Import({ru.taska.projectstorage.InvitationProjectRpc.class,ru.taska.jobs.NativeTenantOutbox.class})
 public class TenantStorageConfiguration {
   @Bean
   public liquibase.integration.spring.SpringLiquibase projectTenantLiquibase(

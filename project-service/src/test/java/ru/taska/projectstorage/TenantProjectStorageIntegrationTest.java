@@ -233,6 +233,36 @@ class TenantProjectStorageIntegrationTest {
     assertEquals(a.getId(),as(A,ACTOR,store.execute(s->s.findByKey("A"))).block(WAIT).getId());
   }
 
+  @Test void nativeDispatcherCannotReadEventsAndJobCanOnlyAckTheLeasedCompany() {
+    var password=UUID.randomUUID().toString();
+    sql("ALTER ROLE taska_project_job PASSWORD '"+password+"'");
+    sql("ALTER ROLE taska_project_dispatcher PASSWORD '"+password+"'");
+    sql("TRUNCATE taska.tenant_work_signals,taska.tenant_work_partitions");
+    var job=DatabaseClient.create(factory("taska_project_job",password));
+    var dispatcher=DatabaseClient.create(factory("taska_project_dispatcher",password));
+    for(var tenant:List.of(A,B)) {
+      var project=create(tenant,"WORK");
+      as(tenant,ACTOR,store.execute(s->s.archive(project.getId()))).block(WAIT);
+    }
+    assertThrows(Exception.class,()->dispatcher.sql("SELECT * FROM taska.outbox_events").fetch().all().collectList().block(WAIT));
+    assertEquals(2L,dispatcher.sql("SELECT count(*) n FROM taska.tenant_work_partitions")
+        .map((r,m)->r.get("n",Long.class)).one().block(WAIT));
+    assertEquals(0L,job.sql("SELECT count(*) n FROM taska.outbox_events")
+        .map((r,m)->r.get("n",Long.class)).one().block(WAIT));
+    var scoped=new TenantTransactionExecutor(job.getConnectionFactory());
+    assertThrows(Exception.class,()->as(A,ACTOR,scoped.execute(db->db.sql(
+        "UPDATE taska.outbox_events SET status='PUBLISHED'").then())).block(WAIT));
+    var events=new java.util.ArrayList<UUID>();
+    var worker=new ru.taska.jobs.TenantOutboxWorker<UUID>(job,(r,m)->r.get("tenant_id",UUID.class),
+        tenant->Mono.fromRunnable(()->events.add(tenant)),false);
+    assertEquals(1,worker.run(1).block(WAIT));
+    assertEquals(1,worker.run(1).block(WAIT));
+    assertEquals(List.of(A,B),events);
+    assertEquals(0,worker.run(2).block(WAIT));
+    assertEquals(2L,operator.sql("SELECT count(*) n FROM taska.outbox_events WHERE status='PUBLISHED'")
+        .map((r,m)->r.get("n",Long.class)).one().block(WAIT));
+  }
+
   @Test void archiveKeepsUuidQuotaAndOtherTenantAndEmitsOneEvent() {
     var a=create(A,"SAME");var b=create(B,"SAME");
     var results=Flux.merge(as(A,ACTOR,store.execute(s->s.archive(a.getId()))),as(A,ACTOR,store.execute(s->s.archive(a.getId()))))

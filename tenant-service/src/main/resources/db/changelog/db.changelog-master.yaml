@@ -810,6 +810,25 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "tenant-tenant-work-0090",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_tenant_migrator; SELECT set_config('taska.work_service','tenant',true),set_config('taska.work_native','true',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/0090-tenant-work.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

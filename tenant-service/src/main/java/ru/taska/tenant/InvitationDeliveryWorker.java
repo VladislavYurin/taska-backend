@@ -6,10 +6,11 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import reactor.core.publisher.Flux;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.EnqueuePrivateDeliveryRequest;
 import ru.taska.api.b2b.v1.NotificationDeliveryServiceGrpc;
@@ -17,107 +18,222 @@ import ru.taska.api.b2b.v1.PrivateDeliveryPurpose;
 import ru.taska.api.b2b.v1.ReactorNotificationDeliveryServiceGrpc;
 import ru.taska.api.b2b.v1.ReadTenantInvitationDeliveryRequest;
 import ru.taska.capability.ManagedDomainReads;
+import ru.taska.jobs.TenantWorkScheduler;
 
 @Component
 final class InvitationDeliveryWorker {
   private static final Logger LOG = LoggerFactory.getLogger(InvitationDeliveryWorker.class);
   private final DatabaseClient db;
+  private final TenantWorkScheduler work;
+  private final TransactionalOperator transactions;
   private final ObjectProvider<ManagedDomainReads> sources;
 
   private record Dispatch(
-      UUID event, UUID tenant, UUID invitation, UUID secretRef, OffsetDateTime expires,
-      boolean enqueued) {}
+      UUID event,
+      UUID tenant,
+      UUID invitation,
+      UUID secretRef,
+      OffsetDateTime expires,
+      boolean enqueued,
+      int attempts) {}
+
+  private record Result(boolean finished, OffsetDateTime sentAt) {}
 
   InvitationDeliveryWorker(DatabaseClient db, ObjectProvider<ManagedDomainReads> sources) {
     this.db = db;
+    this.work = new TenantWorkScheduler(db, "INVITATION");
+    this.transactions =
+        TransactionalOperator.create(new R2dbcTransactionManager(db.getConnectionFactory()));
     this.sources = sources;
   }
 
   @Scheduled(fixedDelayString = "${taska.tenant.invitation-dispatch-millis:2000}")
   Mono<Void> poll() {
-    return Mono.defer(() -> {
-      var reads = sources.getIfAvailable();
-      if (reads == null) return Mono.empty();
-      return db.sql("""
-              WITH due AS (
-                SELECT event_id FROM taska.invitation_private_dispatch
-                WHERE delivery_finished_at IS NULL
-                    AND (expires_at>clock_timestamp() OR enqueued_at IS NOT NULL)
+    return Mono.defer(
+        () -> {
+          var reads = sources.getIfAvailable();
+          if (reads == null) return Mono.empty();
+          return work.run(
+                  8,
+                  lease ->
+                      lease
+                          .fence(db)
+                          .then(claim(lease))
+                          .as(transactions::transactional)
+                          .flatMap(
+                              event ->
+                                  (event.enqueued()
+                                          ? updateDeliveryState(reads, event)
+                                          : enqueue(reads, event))
+                                      .timeout(java.time.Duration.ofSeconds(25))
+                                      .flatMap(result -> ack(lease, event, result, null))
+                                      .onErrorResume(
+                                          error -> {
+                                            if (error instanceof TenantWorkScheduler.LeaseLost)
+                                              return Mono.error(error);
+                                            return ack(lease, event, null, error);
+                                          }))
+                          .then(next(lease)))
+              .then()
+              .doOnError(error -> LOG.warn("Invitation work admission unavailable"));
+        });
+  }
+
+  private static final String PENDING =
+      """
+      tenant_id=:tenant AND delivery_finished_at IS NULL AND work_failure IS NULL
+      AND (expires_at>clock_timestamp() OR enqueued_at IS NOT NULL)
+      """;
+
+  private Mono<Dispatch> claim(TenantWorkScheduler.Lease lease) {
+    return db.sql(
+            """
+            WITH due AS (
+              SELECT event_id FROM taska.invitation_private_dispatch WHERE
+            """
+                + PENDING
+                + """
                     AND next_attempt_at<=clock_timestamp()
-                ORDER BY next_attempt_at,event_id LIMIT 32 FOR UPDATE SKIP LOCKED
-              )
-              UPDATE taska.invitation_private_dispatch d
-              SET next_attempt_at=clock_timestamp()+interval '20 seconds'
-              FROM due WHERE d.event_id=due.event_id
-              RETURNING d.event_id,d.tenant_id,d.invitation_id,d.secret_ref,d.expires_at,d.enqueued_at
-              """).map((row, metadata) -> new Dispatch(row.get("event_id", UUID.class),
-                  row.get("tenant_id", UUID.class), row.get("invitation_id", UUID.class),
-                  row.get("secret_ref", UUID.class), row.get("expires_at", OffsetDateTime.class),
-                  row.get("enqueued_at", OffsetDateTime.class) != null))
-          .all().collectList()
-          .flatMapMany(Flux::fromIterable)
-          .flatMap(event -> (event.enqueued() ? updateDeliveryState(reads, event) : enqueue(reads, event))
-              .doOnError(error -> LOG.warn("Проверка доставки приглашения будет повторена"))
-              .onErrorComplete(), 8)
-          .then();
-    });
+                  ORDER BY next_attempt_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED
+                )
+                UPDATE taska.invitation_private_dispatch d SET work_epoch=:version
+                FROM due WHERE d.event_id=due.event_id AND d.tenant_id=:tenant
+                RETURNING d.event_id,d.tenant_id,d.invitation_id,d.secret_ref,d.expires_at,d.enqueued_at,d.technical_failures
+                """)
+        .bind("tenant", lease.tenantId())
+        .bind("version", lease.version())
+        .map(
+            (row, metadata) ->
+                new Dispatch(
+                    row.get("event_id", UUID.class),
+                    row.get("tenant_id", UUID.class),
+                    row.get("invitation_id", UUID.class),
+                    row.get("secret_ref", UUID.class),
+                    row.get("expires_at", OffsetDateTime.class),
+                    row.get("enqueued_at", OffsetDateTime.class) != null,
+                    row.get("technical_failures", Integer.class)))
+        .one();
   }
 
-  private Mono<Void> enqueue(ManagedDomainReads reads, Dispatch d) {
-    return reads.service(
-            "NOTIFICATION_INGEST", "notification-service",
+  private Mono<Void> next(TenantWorkScheduler.Lease lease) {
+    return db.sql(
+            "SELECT next_attempt_at FROM taska.invitation_private_dispatch WHERE "
+                + PENDING
+                + " ORDER BY next_attempt_at,event_id LIMIT 1")
+        .bind("tenant", lease.tenantId())
+        .map((r, m) -> r.get("next_attempt_at", OffsetDateTime.class).toInstant())
+        .one()
+        .doOnNext(lease::next)
+        .then();
+  }
+
+  private Mono<Void> ack(
+      TenantWorkScheduler.Lease lease, Dispatch event, Result result, Throwable error) {
+    var failed = error != null;
+    var refusal =
+        failed
+            && switch (io.grpc.Status.fromThrowable(error).getCode()) {
+              case INVALID_ARGUMENT, PERMISSION_DENIED, FAILED_PRECONDITION, NOT_FOUND -> true;
+              default -> false;
+            };
+    int failures = failed ? event.attempts() + 1 : 0;
+    var update =
+        db.sql(
+                """
+                UPDATE taska.invitation_private_dispatch SET
+                 enqueued_at=CASE WHEN :failed THEN enqueued_at ELSE COALESCE(enqueued_at,clock_timestamp()) END,
+                 delivery_finished_at=CASE WHEN :finished THEN clock_timestamp() ELSE NULL END,
+                 sent_at=:sent, technical_failures=:failures,
+                 work_failure=CASE WHEN :refusal THEN 'PERMANENT' WHEN :failures>=10 THEN 'QUARANTINED' ELSE NULL END,
+                 next_attempt_at=clock_timestamp()+:delay*interval '1 millisecond'
+                WHERE tenant_id=:tenant AND event_id=:event AND work_epoch=:version AND delivery_finished_at IS NULL
+                """)
+            .bind("tenant", lease.tenantId())
+            .bind("event", event.event())
+            .bind("version", lease.version())
+            .bind("failed", failed)
+            .bind("finished", result != null && result.finished())
+            .bind("failures", failures)
+            .bind("refusal", refusal)
+            .bind("delay", failed ? TenantWorkScheduler.backoff(failures).toMillis() : 20000L);
+    var complete =
+        result == null || result.sentAt() == null
+            ? update.bindNull("sent", OffsetDateTime.class)
+            : update.bind("sent", result.sentAt());
+    return lease.fence(db).then(complete.then()).as(transactions::transactional);
+  }
+
+  private Mono<Result> enqueue(ManagedDomainReads reads, Dispatch d) {
+    return reads
+        .service(
+            "NOTIFICATION_INGEST",
+            "notification-service",
             NotificationDeliveryServiceGrpc.getEnqueueTenantPrivateMethod().getFullMethodName(),
-            "enqueueTenantPrivateDelivery", d.tenant(), Set.of("notifications:publish"),
-            c -> EnqueuePrivateDeliveryRequest.newBuilder().setContext(c)
-                .setEventId(d.event().toString()).setIdentityId(d.invitation().toString())
-                .setSecretRef(d.secretRef().toString()).setPurpose(PrivateDeliveryPurpose.TENANT_INVITATION)
-                .setExpiresAt(d.expires().toInstant().toString()).build(),
-            (q, auth) -> ReactorNotificationDeliveryServiceGrpc
-                .newReactorStub(reads.channel("notification-service"))
-                .withInterceptors(auth).enqueueTenantPrivate(q))
-        .flatMap(receipt -> {
-          if (!receipt.getEventId().equals(d.event().toString()))
-            return Mono.error(new IllegalStateException("Доставка вернула другой идентификатор события"));
-          return db.sql("""
-              UPDATE taska.invitation_private_dispatch SET enqueued_at=coalesce(enqueued_at,clock_timestamp())
-              WHERE event_id=:event
-              """).bind("event", d.event()).fetch().rowsUpdated().then();
-        });
-  }
-  private Mono<Void> updateDeliveryState(ManagedDomainReads reads, Dispatch d) {
-    return reads.service(
-            "NOTIFICATION_INGEST", "notification-service",
-            NotificationDeliveryServiceGrpc.getReadTenantInvitationDeliveryMethod().getFullMethodName(),
-            "readTenantInvitationDelivery", d.tenant(), Set.of("notifications:receipt"),
-            c -> ReadTenantInvitationDeliveryRequest.newBuilder().setContext(c)
-                .setEventId(d.event().toString()).setIdentityId(d.invitation().toString())
-                .setSecretRef(d.secretRef().toString()).build(),
-            (q, auth) -> ReactorNotificationDeliveryServiceGrpc
-                .newReactorStub(reads.channel("notification-service"))
-                .withInterceptors(auth).readTenantInvitationDelivery(q))
-        .flatMap(receipt -> switch (receipt.getState()) {
-          case PENDING -> Mono.empty();
-          case TERMINATED -> finish(d, null);
-          case DELIVERED -> {
-            var sent = OffsetDateTime.parse(receipt.getSentAt());
-            if (!sent.isBefore(d.expires())) {
-              LOG.warn("Получена квитанция отправки за пределами срока действия приглашения");
-              yield finish(d, null);
-            }
-            yield finish(d, sent);
-          }
-          default -> Mono.error(new IllegalStateException("Неизвестный результат доставки приглашения"));
-        });
+            "enqueueTenantPrivateDelivery",
+            d.tenant(),
+            Set.of("notifications:publish"),
+            c ->
+                EnqueuePrivateDeliveryRequest.newBuilder()
+                    .setContext(c)
+                    .setEventId(d.event().toString())
+                    .setIdentityId(d.invitation().toString())
+                    .setSecretRef(d.secretRef().toString())
+                    .setPurpose(PrivateDeliveryPurpose.TENANT_INVITATION)
+                    .setExpiresAt(d.expires().toInstant().toString())
+                    .build(),
+            (q, auth) ->
+                ReactorNotificationDeliveryServiceGrpc.newReactorStub(
+                        reads.channel("notification-service"))
+                    .withInterceptors(auth)
+                    .enqueueTenantPrivate(q))
+        .flatMap(
+            receipt -> {
+              if (!receipt.getEventId().equals(d.event().toString()))
+                return Mono.error(
+                    new IllegalStateException("Доставка вернула другой идентификатор события"));
+              return Mono.just(new Result(false, null));
+            });
   }
 
-  private Mono<Void> finish(Dispatch d, OffsetDateTime sent) {
-    var update = db.sql("""
-        UPDATE taska.invitation_private_dispatch
-        SET delivery_finished_at=clock_timestamp(),sent_at=:sent
-        WHERE event_id=:event AND delivery_finished_at IS NULL
-        """).bind("event", d.event());
-    return (sent == null ? update.bindNull("sent", OffsetDateTime.class) : update.bind("sent", sent))
-        .fetch().rowsUpdated().then();
+  private Mono<Result> updateDeliveryState(ManagedDomainReads reads, Dispatch d) {
+    return reads
+        .service(
+            "NOTIFICATION_INGEST",
+            "notification-service",
+            NotificationDeliveryServiceGrpc.getReadTenantInvitationDeliveryMethod()
+                .getFullMethodName(),
+            "readTenantInvitationDelivery",
+            d.tenant(),
+            Set.of("notifications:receipt"),
+            c ->
+                ReadTenantInvitationDeliveryRequest.newBuilder()
+                    .setContext(c)
+                    .setEventId(d.event().toString())
+                    .setIdentityId(d.invitation().toString())
+                    .setSecretRef(d.secretRef().toString())
+                    .build(),
+            (q, auth) ->
+                ReactorNotificationDeliveryServiceGrpc.newReactorStub(
+                        reads.channel("notification-service"))
+                    .withInterceptors(auth)
+                    .readTenantInvitationDelivery(q))
+        .flatMap(
+            receipt ->
+                switch (receipt.getState()) {
+                  case PENDING -> Mono.just(new Result(false, null));
+                  case TERMINATED -> Mono.just(new Result(true, null));
+                  case DELIVERED -> {
+                    var sent = OffsetDateTime.parse(receipt.getSentAt());
+                    if (!sent.isBefore(d.expires())) {
+                      LOG.warn(
+                          "Получена квитанция отправки за пределами срока действия приглашения");
+                      yield Mono.just(new Result(true, null));
+                    }
+                    yield Mono.just(new Result(true, sent));
+                  }
+                  default ->
+                      Mono.error(
+                          new IllegalStateException("Неизвестный результат доставки приглашения"));
+                });
   }
-
 }
