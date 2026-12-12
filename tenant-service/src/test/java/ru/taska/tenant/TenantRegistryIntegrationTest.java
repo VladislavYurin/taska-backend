@@ -1218,6 +1218,35 @@ class TenantRegistryIntegrationTest {
   }
 
   @Test
+  void disputePreventsOwnerResumeAndKeepsBothRestrictions() {
+    var tenant = UUID.fromString(workingRestrictionTenant("dispute").getId());
+    var paused = pause(tenant, 1, UUID.randomUUID().toString()).block(WAIT);
+    operator
+        .sql(
+            "INSERT INTO taska.tenant_restrictions"
+                + "(tenant_id,kind,source_id,active,version,reason_code,created_at)"
+                + " VALUES(:t,'FINANCIAL_DISPUTE',:id,true,1,'FINANCIAL_DISPUTE',:now)")
+        .bind("t", tenant)
+        .bind("id", UUID.randomUUID())
+        .bind("now", NOW.atOffset(ZoneOffset.UTC))
+        .then()
+        .block(WAIT);
+    var error =
+        assertThrows(
+            DomainException.class,
+            () -> resume(tenant, 2, UUID.randomUUID().toString()).block(WAIT));
+    assertEquals("READ_ONLY", error.getDetails().get("code"));
+    assertEquals("PAYMENT_DISPUTE", error.getDetails().get("reason"));
+    var current = get(OWNER, tenant).block(WAIT);
+    assertEquals(paused.getVersion(), current.getVersion());
+    assertTrue(
+        current.getRestrictionsList().containsAll(
+            List.of(
+                RestrictionCode.RESTRICTION_CODE_OWNER_PAUSE,
+                RestrictionCode.RESTRICTION_CODE_PAYMENT_DISPUTE)));
+  }
+
+  @Test
   void pauseAndPlatformBlockRemainIndependentAndReplayDoesNotReapplyEffect() {
     var tenant = UUID.fromString(workingRestrictionTenant("restrictions").getId());
     var key = UUID.randomUUID().toString();
@@ -1234,12 +1263,17 @@ class TenantRegistryIntegrationTest {
                 List.of(
                     RestrictionCode.RESTRICTION_CODE_OWNER_PAUSE,
                     RestrictionCode.RESTRICTION_CODE_PLATFORM_BLOCK)));
-    assertEquals(
-        DomainStatus.PERMISSION_DENIED,
-        assertThrows(
-                DomainException.class,
-                () -> resume(tenant, 3, UUID.randomUUID().toString()).block(WAIT))
-            .getStatus());
+    for (var command :
+        List.of(
+            resume(tenant, 3, UUID.randomUUID().toString()),
+            pause(tenant, 3, UUID.randomUUID().toString()))) {
+      var failure = assertThrows(DomainException.class, () -> command.block(WAIT));
+      assertEquals(DomainStatus.PERMISSION_DENIED, failure.getStatus());
+      assertEquals("READ_ONLY", failure.getDetails().get("code"));
+      assertEquals("PLATFORM_BLOCK", failure.getDetails().get("reason"));
+    }
+    assertEquals(paused, pause(tenant, 1, key).block(WAIT));
+    assertEquals(blocked.getVersion(), get(OWNER, tenant).block(WAIT).getVersion());
     var unblocked =
         block(tenant, 3, false, "closed operator evidence", UUID.randomUUID().toString())
             .block(WAIT);

@@ -16,7 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** One domain policy. Current authentication/scope/integrity precede all business exceptions. */
 public final class CapabilityEvaluator {
-  public static final String POLICY_VERSION = "TAS-360/SA-2026-11-03/v1";
+  public static final String POLICY_VERSION = "TAS-535/v2";
 
   public interface Source {
     /**
@@ -455,7 +455,8 @@ public final class CapabilityEvaluator {
   private static boolean denied(
       String profile, RestrictionCode reason, CapabilityFacts f, Set<ErrorCode> errors) {
     return switch (profile) {
-      case "CONTENT_READ", "DIRECTORY", "EXPORT", "INBOX" ->
+      case "DIRECTORY" -> reason == RESTRICTION_CODE_PENDING_FIRST_PAYMENT;
+      case "CONTENT_READ", "EXPORT", "INBOX" ->
           reason == RESTRICTION_CODE_PENDING_FIRST_PAYMENT
               || ((reason == RESTRICTION_CODE_OWNER_PAUSE
                       || reason == RESTRICTION_CODE_PLATFORM_BLOCK)

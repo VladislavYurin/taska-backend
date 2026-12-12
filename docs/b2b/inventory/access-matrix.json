@@ -3570,9 +3570,12 @@
       ]
     },
     "DIRECTORY": {
-      "inherits": "CONTENT_READ",
+      "deniedReasons": [
+        "PENDING_FIRST_PAYMENT"
+      ],
       "checks": [
-        "ACTIVE same tenant",
+        "ACTIVE same tenant or authorized administrative path",
+        "membership and identity fields only, never project content",
         "global profile tombstone"
       ]
     },
@@ -3682,7 +3685,9 @@
       ],
       "checks": [
         "owner",
-        "only ownerPause changes; unrelated reasons persist"
+        "only ownerPause changes; unrelated reasons persist",
+        "authorized matching receipt before new business gates",
+        "new owner command blocked by platform block or dispute returns READ_ONLY"
       ]
     },
     "PENDING_CONTROL": {
@@ -3733,7 +3738,8 @@
       "inherits": "CONTENT_READ",
       "checks": [
         "own recipient",
-        "control/security/finance messages separately authorized"
+        "control/security/finance messages separately authorized",
+        "exclude inaccessible project entries before pagination, counting and read updates"
       ]
     },
     "PERSONAL_INBOX": {
