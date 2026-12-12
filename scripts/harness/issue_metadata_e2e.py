@@ -97,9 +97,9 @@ class IssueMetadataLocal(IssueAclLocal):
             self.ready(client, '/api/v1/projects/' + project)
             # Отдельная read-only fixture прогревает новый primary путь до первой измеряемой записи.
             self.ready(client, '/api/v1/projects/' + project + '/issues/' + warm + '/watchers')
-            fixtures.append((tenant, client, project, issue))
-        tenant, owner, project, issue = fixtures[0]
-        foreign_tenant, foreign, foreign_project, foreign_issue = fixtures[1]
+            fixtures.append((tenant, client, project, issue, warm))
+        tenant, owner, project, issue, warm = fixtures[0]
+        foreign_tenant, foreign, foreign_project, foreign_issue, _ = fixtures[1]
         path = '/api/v1/projects/' + project
         issue_path = path + '/issues/' + issue
         labels_path = issue_path + '/labels'
@@ -131,9 +131,13 @@ class IssueMetadataLocal(IssueAclLocal):
         foreign.expect('GET', labels_path, 404)
         owner.expect('GET', '/api/v1/projects/' + foreign_project + '/issues/' + issue + '/labels', 404)
         owner.expect('PATCH', path + '/labels/' + label, 200, {'name': 'renamed', 'color': '#445566'})
-        # Нереализованные search/list не читают legacy данные и сохраняют закрытую границу.
-        member.expect('GET', '/api/v1/issues/search?query=Owned&projectId=' + project, 503)
-        member.expect('GET', path + '/issues', 503)
+        # Both companies use identical summaries and issue keys. Compare identities and counts.
+        for endpoint in ('/api/v1/issues/search?query=Owned&projectId=' + project, path + '/issues'):
+            page = member.expect('GET', endpoint, 200).json()
+            e.require(page['totalCount'] == 2 and len(page['items']) == 2
+                      and {item['id'] for item in page['items']} == {issue, warm},
+                      'Metadata search or listing lost its project boundary')
+            foreign.expect('GET', endpoint, 404)
         with ThreadPoolExecutor(max_workers=3) as workers:
             results = list(workers.map(lambda _: member.expect('POST', labels_path, 201, {'labelId': label}).json(), range(3)))
         e.require(len({row['createdAt'] for row in results}) == 1, 'Concurrent attach changed its receipt')
@@ -198,7 +202,7 @@ class IssueMetadataLocal(IssueAclLocal):
                 'metadataMutationP95Ms': durations[math.ceil(len(durations) * 0.95) - 1],
                 'publicLabelsAndWatchers': 'PASS', 'tenantProjectIsolation': 'PASS',
                 'nativeRolePolicy': 'PASS', 'retryAndConcurrentOnce': 'PASS', 'currentTargetAndAccount': 'PASS',
-                'scopedPanelAndPrivacy': 'PASS', 'searchListFailClosed': 'PASS', 'archivedWriteDenial': 'PASS', 'readOnlyAndAuditedBypass': 'PASS'}
+                'scopedPanelAndPrivacy': 'PASS', 'scopedSearchAndList': 'PASS', 'archivedWriteDenial': 'PASS', 'readOnlyAndAuditedBypass': 'PASS'}
 
 
 def main():
