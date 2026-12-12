@@ -11223,7 +11223,7 @@ components:
         authorUserId:
           type: string
           format: uuid
-          description: Идентификатор автора комментария. При недоступном профиле author не заполнен, статус аккаунта неизвестен.
+          description: Идентификатор автора комментария. При подтверждённом удалении author содержит прежний ID и имя «Удалённый пользователь». Если профиль просто недоступен, author не заполнен.
         author:
           $ref: '#/components/schemas/UserSummaryDto'
         body:
@@ -11664,7 +11664,7 @@ components:
           type: string
           format: uuid
         author:
-          description: Текущий профиль автора, если доступен. Отсутствие профиля не подтверждает удаление аккаунта. Идентификатор authorUserId сохраняется.
+          description: Текущий профиль автора, если доступен. При подтверждённом удалении отображается «Удалённый пользователь». Отсутствие профиля не подтверждает удаление аккаунта. Идентификатор authorUserId сохраняется.
           $ref: '#/components/schemas/NullableUserSummaryDto'
         spentMinutes:
           type: integer
