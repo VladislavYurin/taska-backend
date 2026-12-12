@@ -1137,6 +1137,8 @@
           "InvoiceIntegrationTest",
           "FinancialLedgerIntegrationTest",
           "PaymentSettlementIntegrationTest",
+          "SettlementCasesIntegrationTest",
+          "WireReturnCalendarTest",
           "CommercialReadinessIntegrationTest",
           "FakePaymentProviderTest",
           "FakePaymentProviderConcurrencyTest",
