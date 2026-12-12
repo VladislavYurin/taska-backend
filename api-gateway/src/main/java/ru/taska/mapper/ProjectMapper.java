@@ -23,6 +23,8 @@ import ru.taska.api.project.v1.WorkflowStatusResponse;
 import ru.taska.api.project.v1.WorkflowTransitionResponse;
 import ru.taska.domain.GlobalRole;
 import ru.taska.domain.dto.AvatarDto;
+import ru.taska.domain.dto.ErrorCodeDto;
+import ru.taska.domain.dto.ProjectDeletionSummaryDto;
 import ru.taska.domain.dto.ListMyProjectResponseDto;
 import ru.taska.domain.dto.ListProjectMemberDetailsDto;
 import ru.taska.domain.dto.ProjectContextResponseDto;
@@ -83,6 +85,20 @@ public class ProjectMapper {
                 .forEach(project -> items.add(this.toRestProjectResponse(project)));
 
         restDto.setItems(items);
+        restDto.setDeletions(protoDto.getDeletionsList().stream().map(deletion -> {
+            var summary = new ProjectDeletionSummaryDto();
+            summary.setProjectId(UUID.fromString(deletion.getProjectId()));
+            summary.setProjectKey(deletion.getProjectKey());
+            if (deletion.hasName()) summary.setName(deletion.getName());
+            summary.setOperationId(UUID.fromString(deletion.getOperationId()));
+            summary.setState(ProjectDeletionSummaryDto.StateEnum.fromValue(
+                    deletion.getState().name().replace("STATE_", "")));
+            if (deletion.hasFailureCode()) {
+                summary.setFailureCode(ErrorCodeDto.fromValue(
+                        deletion.getFailureCode().name().replace("ERROR_CODE_", "")));
+            }
+            return summary;
+        }).toList());
         return restDto;
     }
 

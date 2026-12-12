@@ -290,6 +290,25 @@ public class GrpcProjectServiceClientTest {
     // ========== LIST MY PROJECTS ==========
 
     @Test
+    void requestedArchiveMustBeAcknowledgedByProjectOwner() {
+        var response = ListMyProjectsResponse.newBuilder().setIncludesArchived(true).build();
+        var mapped = new ListMyProjectResponseDto();
+        Mockito.when(stub.listMyProjects(Mockito.any(ListMyProjectsRequest.class)))
+                .thenReturn(Mono.just(ListMyProjectsResponse.getDefaultInstance()), Mono.just(response));
+        Mockito.when(projectMapper.toRestListMyProjectsResponse(response)).thenReturn(mapped);
+        StepVerifier.create(client.listMyProjects(context, true))
+                .expectErrorMatches(e -> io.grpc.Status.fromThrowable(e).getCode() == io.grpc.Status.Code.UNAVAILABLE)
+                .verify();
+        StepVerifier.create(client.listMyProjects(context, true)).expectNext(mapped).verifyComplete();
+        var requests = ArgumentCaptor.forClass(ListMyProjectsRequest.class);
+        Mockito.verify(stub, Mockito.times(2)).listMyProjects(requests.capture());
+        for (var request : requests.getAllValues()) {
+            Assertions.assertThat(request.getBody().getIncludeArchived()).isTrue();
+            Assertions.assertThat(request.getBody().getIncludeDeletions()).isTrue();
+        }
+    }
+
+    @Test
     @DisplayName("Должен вызвать gRPC listMyProjects и вернуть ответ")
     void listMyProjects_shouldCallStubAndReturnMappedResponse() {
         // given

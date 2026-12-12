@@ -517,6 +517,21 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "project-deletion-discovery-0016",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0016-project-deletion-discovery.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }
