@@ -41,6 +41,12 @@ import ru.taska.api.b2b.v1.WireReceiptServiceGrpc;
 import ru.taska.api.b2b.v1.WireReconciliationResult;
 import ru.taska.api.b2b.v1.AccessSession;
 import ru.taska.api.b2b.v1.AccountEmailChangeServiceGrpc;
+import ru.taska.api.b2b.v1.AdminAccount;
+import ru.taska.api.b2b.v1.AdminAccountRequest;
+import ru.taska.api.b2b.v1.AdminUserManagementServiceGrpc;
+import ru.taska.api.b2b.v1.ChangeGlobalAccountRpcRequest;
+import ru.taska.api.b2b.v1.GetGlobalAccountRpcRequest;
+import ru.taska.api.b2b.v1.ReactorAdminUserManagementServiceGrpc;
 import ru.taska.api.b2b.v1.AuthSessionServiceGrpc;
 import ru.taska.api.b2b.v1.BillingProfile;
 import ru.taska.api.b2b.v1.BillingServiceGrpc;
@@ -1043,6 +1049,66 @@ public class TenantManagementClient implements AutoCloseable {
                 CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL,
                 CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
             .contains(q.getCredentialKind())) throw denied("SESSION_REQUIRED");
+  }
+
+  private static Set<String> accountManagementScope(GatewayContext c) {
+    var p = parent(c);
+    if (p.tenantId() != null) throw denied("SCOPE_DENIED");
+    var claims = RpcContextBridge.details(p).getContext();
+    return switch (claims.getCredentialKind()) {
+      case CREDENTIAL_KIND_WEB_GLOBAL -> Set.of("account:write");
+      case CREDENTIAL_KIND_ADMIN_PAT, CREDENTIAL_KIND_ADMIN_OAUTH -> Set.of("accounts:manage");
+      default -> throw denied("SCOPE_DENIED");
+    };
+  }
+
+  public Mono<AdminAccount> getGlobalAccount(UUID user, GatewayContext c) {
+    return Mono.defer(() -> call(c, "auth-service", "getGlobalAccount",
+        AdminUserManagementServiceGrpc.getGetGlobalAccountMethod().getFullMethodName(),
+        accountManagementScope(c), false, false,
+        ctx -> GetGlobalAccountRpcRequest.newBuilder().setContext(ctx).setUserId(user.toString()).build(),
+        (q, auth) -> ReactorAdminUserManagementServiceGrpc.newReactorStub(channel("auth-service"))
+            .withDeadlineAfter(10, TimeUnit.SECONDS).withInterceptors(auth).getGlobalAccount(q)));
+  }
+
+  public Mono<AdminAccount> changeGlobalAccount(UUID user, AdminAccountRequest payload,
+      MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(() -> call(c, "auth-service", "changeGlobalAccount",
+        AdminUserManagementServiceGrpc.getChangeGlobalAccountMethod().getFullMethodName(),
+        accountManagementScope(c), false, true,
+        ctx -> ChangeGlobalAccountRpcRequest.newBuilder().setContext(ctx).setUserId(user.toString())
+            .setPayload(payload).setMutation(mutation).build(),
+        (q, auth) -> ReactorAdminUserManagementServiceGrpc.newReactorStub(channel("auth-service"))
+            .withDeadlineAfter(10, TimeUnit.SECONDS).withInterceptors(auth).changeGlobalAccount(q)));
+  }
+
+  public Mono<ru.taska.api.b2b.v1.Operation> adminDeleteAccount(
+      UUID user,
+      ru.taska.api.b2b.v1.AdminDeleteAccountRequest payload,
+      MutationOptions mutation,
+      GatewayContext c) {
+    return Mono.defer(
+        () ->
+            call(
+                c,
+                "auth-service",
+                "adminDeleteAccount",
+                AdminUserManagementServiceGrpc.getAdminDeleteAccountMethod().getFullMethodName(),
+                accountManagementScope(c),
+                false,
+                true,
+                ctx ->
+                    ru.taska.api.b2b.v1.AdminDeleteAccountRpcRequest.newBuilder()
+                        .setContext(ctx)
+                        .setUserId(user.toString())
+                        .setPayload(payload)
+                        .setMutation(mutation)
+                        .build(),
+                (q, auth) ->
+                    ReactorAdminUserManagementServiceGrpc.newReactorStub(channel("auth-service"))
+                        .withDeadlineAfter(10, TimeUnit.SECONDS)
+                        .withInterceptors(auth)
+                        .adminDeleteAccount(q)));
   }
 
   public Mono<EmailChangeChallenge> startEmailChange(

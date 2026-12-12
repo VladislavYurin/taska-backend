@@ -22,6 +22,13 @@ import static ru.taska.transport.grpc.logging.GrpcAuthLogging.logValidationError
 @Service
 @RequiredArgsConstructor
 public class AdminUserManagementGrpcService {
+    @org.springframework.beans.factory.annotation.Value("${taska.b2b.sessions.enabled:false}")
+    private boolean versionedAdministration;
+
+    private static <T> Mono<T> versionRequired() {
+        return Mono.error(new ru.taska.exception.DomainException(
+                ru.taska.exception.DomainStatus.PERMISSION_DENIED, "VERSIONED_ACCOUNT_COMMAND_REQUIRED"));
+    }
 
     private final AdminUserManagementService adminUserManagementService;
     private final AdminUserMapper adminUserMapper;
@@ -43,6 +50,7 @@ public class AdminUserManagementGrpcService {
     @TrackMetrics(counter = "auth-service_blockUser_grpc_counter",
             timer = "auth-service_blockUser_grpc_timer")
     public Mono<UserStatusAuthResponse> blockUser(Mono<BlockUserRequest> request) {
+        if (versionedAdministration) return versionRequired();
         return request
                 .flatMap(req -> Mono.zip(
                         GrpcRequestValidators.requireNonBlankOrInvalidArgument(
@@ -80,6 +88,7 @@ public class AdminUserManagementGrpcService {
     @TrackMetrics(counter = "auth-service_unblockUser_grpc_counter",
             timer = "auth-service_unblockUser_grpc_timer")
     public Mono<UserStatusAuthResponse> unblockUser(Mono<UnblockUserRequest> request) {
+        if (versionedAdministration) return versionRequired();
         return request
                 .flatMap(req -> Mono.zip(
                         GrpcRequestValidators.requireNonBlankOrInvalidArgument(

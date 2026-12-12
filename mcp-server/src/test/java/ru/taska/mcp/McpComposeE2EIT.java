@@ -160,7 +160,7 @@ class McpComposeE2EIT {
         writer.initialize();
         reader.initialize();
         outsider.initialize();
-        assertThat(writer.listTools().tools()).hasSize(22);
+        assertThat(writer.listTools().tools()).hasSize(24);
         assertThat(writer.listPrompts().prompts()).hasSize(3);
         assertThat(writer.listResourceTemplates().resourceTemplates()).hasSize(2);
         var first =

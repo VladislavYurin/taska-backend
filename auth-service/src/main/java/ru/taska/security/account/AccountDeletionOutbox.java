@@ -120,6 +120,7 @@ public class AccountDeletionOutbox {
         .recoverPending()
         .then(store.cleanup())
         .then(run())
+        .then(store.cleanupAccounts())
         .timeout(Duration.ofSeconds(55))
         .doFinally(ignored -> running.set(false))
         .subscribe(

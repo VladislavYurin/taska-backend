@@ -3,8 +3,14 @@ package ru.taska.mcp;
 import java.util.UUID;
 
 /** The only supported mutation headers. User-supplied header names are never accepted. */
-public record GatewayWriteOptions(Integer version, UUID idempotencyKey) {
+public record GatewayWriteOptions(Integer version, UUID idempotencyKey, Long accountVersion) {
+  public GatewayWriteOptions(Integer version, UUID idempotencyKey) {
+    this(version, idempotencyKey, null);
+  }
+
   public GatewayWriteOptions {
+    if (accountVersion != null && (version != null || idempotencyKey == null || accountVersion < 1))
+      throw ToolArguments.invalid("Укажите положительную версию аккаунта и ключ повтора.");
     if (version != null && version < 1)
       throw ToolArguments.invalid("version должна быть положительной.");
   }

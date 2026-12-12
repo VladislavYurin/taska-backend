@@ -24,13 +24,13 @@ class TenantRenameLocal(t.TrustedLocal):
                       action, ['WEB_TENANT', 'USER_PAT', 'WEB_GLOBAL'], ['read', 'write'])
         self.refresh()
 
-    def web_client(self, actor, tenant=None, membership=1, assurance='PASSWORD'):
+    def web_client(self, actor, tenant=None, membership=1, assurance='PASSWORD', global_scopes=None):
         web, session = str(uuid.uuid4()), str(uuid.uuid4())
         self.sql('auth_db', "INSERT INTO taska.web_sessions(id,user_id,state,assurance,auth_version,created_at,expires_at)"
                  " VALUES('%s','%s','ACTIVE','%s',1,now(),now()+interval '1 hour');" % (web, actor, assurance))
         claims = {'sub': actor, 'iss': 'taska-auth', 'aud': ['taska-api'], 'iat': int(time.time()),
                   'exp': int(time.time()) + 600, 'sid': web, 'kind': 'WEB_GLOBAL',
-                  'account_generation': '1', 'scopes': ['tenants:select']}
+                  'account_generation': '1', 'scopes': global_scopes or ['tenants:select']}
         if tenant is not None:
             self.sql('auth_db', "INSERT INTO taska.tenant_sessions(id,web_session_id,user_id,tenant_id,membership_version,created_at,expires_at)"
                      " VALUES('%s','%s','%s','%s',%d,now(),now()+interval '1 hour');"

@@ -4,6 +4,7 @@ import java.util.Set;
 
 /** Only server-owned paths and query names may reach the fixed gateway origin. */
 public enum GatewayEndpoint {
+  GLOBAL_ACCOUNT("/admin/accounts/{userId}"),
   ME("/users/me"),
   PROJECTS("/projects"),
   PROJECT_CONTEXT("/projects/{projectId}/context"),

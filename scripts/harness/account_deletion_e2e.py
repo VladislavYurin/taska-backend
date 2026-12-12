@@ -33,9 +33,12 @@ class AccountDeletionLocal(AccountEmailChangeLocal):
                       action, ['SERVICE'], [scope], 'ACCOUNT_SECURITY', 'NONE')
         for method, action in (('Prerequisites', 'getAccountOffboardingPrerequisites'),
                                ('CloseAdmission', 'closeAccountAdmission'),
+                               ('AdvanceCleanup', 'advanceAccountCleanup'),
                                ('ReleaseAdmission', 'releaseAccountAdmission')):
             self.edge('auth-service', 'tenant-service', base + 'AccountOffboardingService/' + method,
                       action, ['SERVICE'], ['account-security:offboard'], 'ACCOUNT_SECURITY', 'NONE')
+        self.edge('auth-service', 'issue-service', base + 'AssignmentCleanupService/ClearAssignments',
+                  'clearAccountAssignments', ['SERVICE'], ['account-security:offboard'], 'ACCOUNT_SECURITY', 'BOUND')
         self.edge('auth-service', 'notification-service', base + 'AccountDeletionChannelsService/Read',
                   'getAccountDeletionChannels', ['SERVICE'], ['account-security:channels'],
                   'ACCOUNT_SECURITY', 'NONE')
@@ -74,7 +77,6 @@ class AccountDeletionLocal(AccountEmailChangeLocal):
         user, email, client = self.deletion_user(tenant)
         tenant_client, _ = self.member_client(tenant, user, 1)
         independent, _, independent_client = self.deletion_user()
-        before = self.sql('tenant_db', "SELECT jsonb_agg(to_jsonb(m) ORDER BY tenant_id,user_id) FROM taska.tenant_memberships m WHERE user_id='%s';" % user).strip()
         t.wait_protected_read(client, root + 'deletion-prerequisites', 200)
         p = client.expect('GET', root + 'deletion-prerequisites', 200).json()
         e.require(p['allowed'] and p['policyReady'] and p['ownedTenantCount'] == '0' and p['lastAdminTenantCount'] == '0'
@@ -124,8 +126,27 @@ class AccountDeletionLocal(AccountEmailChangeLocal):
         tenant_client.expect('GET', '/api/v1/users/me', 401)
         independent_client.expect('GET', '/api/v1/users/me', 200)
         e.require(self.sql('auth_db', "SELECT count(*) FROM taska.account_deletion_operations WHERE user_id='%s' AND access_closed_at IS NOT NULL;" % user).strip() == '1', 'Auth tombstone operation missing/duplicated')
-        e.require(self.sql('tenant_db', "SELECT count(*) FROM taska.account_offboarding WHERE user_id='%s' AND state='ADMISSION_CLOSED';" % user).strip() == '1', 'Global admission fence missing')
-        e.require(self.sql('tenant_db', "SELECT jsonb_agg(to_jsonb(m) ORDER BY tenant_id,user_id) FROM taska.tenant_memberships m WHERE user_id='%s';" % user).strip() == before, 'TAS-461 prematurely removed memberships')
+        self.probe('accountDeletionOutbox', 'auth-service', targetService='auth-service', purpose='ACCOUNT_SECURITY')
+        deadline = time.monotonic() + 85
+        while self.sql('auth_db', "SELECT count(*) FROM taska.account_deletion_operations WHERE user_id='%s' "
+                       "AND state='ANONYMIZING' AND steps->>'assignments'='CLEARED' AND steps->>'free'='MINIMIZED';"
+                       % user).strip() != '1':
+            if time.monotonic() > deadline:
+                stage = self.sql('tenant_db', "SELECT state||' pages='||processed_tenants::text "
+                                 "FROM taska.account_offboarding WHERE user_id='%s';" % user).strip()
+                retry = self.sql('auth_db', "SELECT COALESCE(steps->>'retryCode','WAITING') "
+                                 "FROM taska.account_deletion_operations WHERE user_id='%s';" % user).strip()
+                raise e.Failure('Missing account cleanup receipt, step %s, code %s' % (stage, retry))
+            time.sleep(2)
+        e.require(self.sql('tenant_db', "SELECT count(*) FROM taska.account_offboarding "
+                           "WHERE user_id='%s' AND state='COMPLETED' AND processed_tenants=1;" % user).strip() == '1',
+                  'Missing tenant cleanup receipt')
+        e.require(self.sql('tenant_db', "SELECT count(*) FROM taska.tenant_memberships WHERE user_id='%s' "
+                           "AND tenant_id='%s' AND status='REMOVED' AND version=2;" % (user, tenant)).strip() == '1',
+                  'Expected one membership transition')
+        e.require(self.sql('tenant_db', "SELECT count(*) FROM taska.tenants WHERE id='%s' AND lifecycle='ACTIVE';"
+                           % tenant).strip() == '1', 'Deletion changed independent company data')
+        report['accountDeletionMembershipAndAssignmentReceipts'] = 'PASS'
         report['accountDeletionPrivateCodeWrongAttemptAndWebBoundary'] = 'PASS'
         report['accountDeletionConcurrentSingleOperationLostResponseAndAccessClosure'] = 'PASS'
         report['accountDeletionFenceAndCompanyDataPreservedForCleanup'] = 'PASS'

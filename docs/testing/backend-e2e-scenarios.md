@@ -1006,6 +1006,23 @@ revocation перед send, accepted-before-off retry, стабильный SMTP
 Общий стенд и Telegram provider не используются. См. [контракт](../../notification-service/TENANT-DELIVERY.md).
 
 
+## TAS-485 — роли и блокировка глобального аккаунта
+
+Локальный прогон `python3 -B scripts/harness/global_accounts_e2e.py` использует
+изолированные PostgreSQL, mTLS и собственные учётные записи без компаний.
+Включить точные рёбра gateway → auth для GetGlobalAccount и ChangeGlobalAccount
+с WEB_GLOBAL, режимом NONE и account:write. Проверить следующее.
+
+1. В сессии GLOBAL_ADMIN с ADMIN_EMAIL_MFA прочитать версию цели через
+   `GET /api/v1/admin/accounts/{userId}`. Ответ содержит только userId, role,
+   state и version. Обычная и неполная сессии не читают и не меняют цель.
+2. Передать в `POST /api/v1/admin/accounts/{userId}/actions` действие, причину,
+   confirmed, UUID Idempotency-Key и версию в кавычках. Проверить BLOCK и UNBLOCK,
+   428 без версии, 412 с устаревшей версией и 409 при подмене тела повтора.
+3. Точный повтор возвращает исходный результат, текущая версия остаётся прежней.
+   Повысить и понизить второго пользователя. Проверить защиту последнего
+   администратора и ровно четыре записи аудита с настоящим actor.
+
 ## TAS-327 — global password recovery
 
 Owned local: `python3 scripts/harness/password_recovery_e2e.py` (параметры `--help`).
@@ -1138,7 +1155,17 @@ SMTP, OAuth-провайдер и доверенные приложения. П�
 and notification regressions. The final group uses a historical receipt fixture; it
 does not simulate thirty elapsed wall-clock days. See [runtime scope](../../billing-service/PLAN-TERMS.md).
 
-### TAS-461 — удаление глобального аккаунта
+### TAS-487 — удаление аккаунта оператором
+
+В локальной среде выполнить `python3 -B scripts/harness/administrative_deletion_e2e.py`.
+Получить версию цели через GET и передать её в теле и сильном If-Match для
+`POST /api/v1/admin/accounts/{userId}/deletion`. Обычный пользователь не может
+выполнить команду. Несогласованные версии дают 400, устаревшие 412, владелец
+действующей компании получает 409. Для участника первый вызов возвращает 202,
+повтор с тем же ключом возвращает тот же ID. Проверить отказ прежней сессии,
+отсутствие OTP и запись actor в отдельном журнале.
+
+### TAS-461 и TAS-494 — удаление глобального аккаунта
 
 `python3 scripts/harness/account_deletion_e2e.py` проверяет собственные REST,
 signed mTLS, PostgreSQL и private SMTP: prerequisites/channels, отказ Telegram
@@ -1149,6 +1176,10 @@ email, восстановления доступа, уведомлений и п
 Команда `python3 scripts/harness/account_deletion_e2e.py --focused` выполняет полный
 сценарий удаления на собственной фикстуре. Она проверяет список готовых каналов,
 доставку кода, отзыв доступа и восстановление после неоднозначного ответа.
+Для собственного участника дождаться одной квитанции tenant-service в COMPLETED
+и шага ANONYMIZING в auth. Должны сохраниться компания и строка REMOVED
+с единственным увеличением версии. Проверить подтверждение очистки назначений
+и минимизации FREE. Повтор не меняет счётчики или историю повторно.
 Очистка проверяется для каждого прогона отдельно.
 Telegram provider и физическая очистка не эмулируются как выполненные.
 [Контракт, восстановление и границы](../../auth-service/ACCOUNT-DELETION.md).

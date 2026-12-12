@@ -28,6 +28,7 @@ import ru.taska.security.tenant.RpcTrustBackend;
   ru.taska.issuestorage.TenantAttachmentGrpc.class,
   ru.taska.issuestorage.AttachmentAdmissionGrpc.class,
   ru.taska.issuestorage.IssueProjectCleanup.class,
+  ru.taska.issuestorage.AccountAssignmentCleanup.class,
   ru.taska.issuestorage.TenantTypeMigrationGrpc.class
 })
 public class IssueApiConfiguration {

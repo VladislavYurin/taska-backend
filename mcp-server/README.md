@@ -211,6 +211,21 @@ docker run --rm --entrypoint /bin/promtool \
 Проверка histogram API: [Micrometer](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html),
 правил и unit scenarios: [Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/).
 
+## Управление аккаунтами платформы (TAS-485)
+
+Операции `get_global_account` и `change_global_account` требуют отдельного
+`accounts:manage`. Стандартных `read` и `write` недостаточно. Для подключения
+нужен также базовый `read`. Gateway и auth повторно проверяют актуальную роль,
+принадлежность grant, всю платформу, уровень MODIFY и право ACCOUNT_ADMIN.
+Выдача и распознавание таких административных учётных данных зависят от TAS-499.
+
+Первый инструмент по `user_id` возвращает только userId, роль, состояние и
+версию строкой. Второй принимает тот же ID, версию, `action`, `reason`,
+`confirmed=true` и UUID `idempotency_key`. Для этого инструмента установлен
+`destructiveHint=true`. MCP передаёт версию в сильном If-Match, без потери точности
+bigint. Нельзя брать actor из аргументов или повторять команду с новым ключом
+после тайм-аута.
+
 ## Инструменты записи (TAS-405)
 
 Все 12 инструментов требуют PAT `read,write`; handler повторно проверяет `write`, а gateway
@@ -322,7 +337,7 @@ JAVA_TOOL_OPTIONS='-Xms128m -Xmx768m' ./mvnw -pl mcp-server -am test \
 ## Автоматические проверки MCP контракта и безопасности (TAS-408)
 
 `McpCatalogSnapshotTest` запускается обычным `test`/`verify`. Reviewed контракт находится в
-`src/test/resources/contracts/catalog-v1.json`: 22 tools с именами, описаниями, полными
+`src/test/resources/contracts/catalog-v1.json`: 24 tools с именами, описаниями, полными
 input/output schema и annotations; templates ресурсов, определения prompts и их полные тексты.
 Каталог prompts нормализуется по имени, как SDK listing. Сравнение структурное, порядок вложенных
 массивов (required, enum, arguments) тоже сохраняется. Обычный тест ничего не перезаписывает.

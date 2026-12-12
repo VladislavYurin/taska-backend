@@ -21,6 +21,7 @@ class McpCatalogSnapshotTest {
     beans.registerSingleton("read", new ReadTools(gateway, schemas, mapper));
     beans.registerSingleton(
         "write", new WriteTools(gateway, mock(WriteToolSupport.class), schemas, mapper));
+    beans.registerSingleton("accounts", new GlobalAccountTools(gateway, schemas, mapper));
     var registry = new ToolRegistry(beans.getBeanProvider(ToolContributor.class));
     return mapper.valueToTree(
         new TaskaToolCatalog()
@@ -72,6 +73,6 @@ class McpCatalogSnapshotTest {
             "Public MCP contract changed; review the tool/prompt/resource diff before updating"
                 + " snapshot")
         .isEqualTo(mapper.readTree(Files.readString(snapshot)));
-    assertThat(actual.path("tools")).hasSize(22);
+    assertThat(actual.path("tools")).hasSize(24);
   }
 }
