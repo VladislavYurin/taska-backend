@@ -6,9 +6,69 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 import ru.taska.api.common.v1.UserSummaryResponse;
+import ru.taska.api.issue.v1.GetIssueDetailsResponse;
+import ru.taska.api.issue.v1.IssueDetailsResponse;
 import ru.taska.api.issue.v1.IssueHistoryResponse;
 
 class PublicIssueAuthorsTest {
+  @Test
+  void profilesOfReporterAssigneeAndHistoryShareOneBoundedLookup() {
+    UUID reporter = UUID.randomUUID(), assignee = UUID.randomUUID();
+    var author =
+        UserSummaryResponse.newBuilder().setId(reporter.toString()).setDisplayName("Автор").build();
+    var owner =
+        UserSummaryResponse.newBuilder()
+            .setId(assignee.toString())
+            .setDisplayName("Исполнитель")
+            .build();
+    var calls = new ArrayList<List<UUID>>();
+    var authors =
+        new PublicIssueAuthors(
+            ids -> {
+              calls.add(ids);
+              return Mono.just(Map.of(reporter, author, assignee, owner));
+            });
+    var source =
+        GetIssueDetailsResponse.newBuilder()
+            .setIssue(
+                IssueDetailsResponse.newBuilder()
+                    .setReporterId(reporter.toString())
+                    .setAssigneeId(assignee.toString()))
+            .addHistory(IssueHistoryResponse.newBuilder().setActorUserId(reporter.toString()))
+            .build();
+    var result = authors.details(source).block();
+    assertEquals(List.of(List.of(reporter, assignee)), calls);
+    assertEquals(author, result.getIssue().getReporter());
+    assertEquals(owner, result.getIssue().getAssignee());
+    assertEquals(author, result.getHistory(0).getActor());
+    assertFalse(source.getIssue().hasReporter());
+  }
+
+  @Test
+  void inaccessibleProfilesCannotRestoreSnapshotsOrHideDirectoryFailure() {
+    UUID reporter = UUID.randomUUID(), assignee = UUID.randomUUID();
+    var stale = UserSummaryResponse.newBuilder().setDisplayName("private").setAvatarUrl("old");
+    var source =
+        GetIssueDetailsResponse.newBuilder()
+            .setIssue(
+                IssueDetailsResponse.newBuilder()
+                    .setReporterId(reporter.toString())
+                    .setAssigneeId(assignee.toString())
+                    .setReporter(stale)
+                    .setAssignee(stale))
+            .build();
+    var result = new PublicIssueAuthors(ids -> Mono.just(Map.of())).details(source).block();
+    assertEquals(reporter.toString(), result.getIssue().getReporter().getId());
+    assertEquals("Пользователь недоступен", result.getIssue().getReporter().getDisplayName());
+    assertFalse(result.getIssue().getReporter().hasAvatarUrl());
+    assertFalse(result.getIssue().hasAssignee());
+    var failure = new IllegalStateException("profile service unavailable");
+    var unavailable = new PublicIssueAuthors(ids -> Mono.error(failure));
+    assertSame(
+        failure,
+        assertThrows(IllegalStateException.class, () -> unavailable.details(source).block()));
+  }
+
   @Test
   void oldSnapshotAndParticipantsAreReplacedWithoutTouchingProse() {
     UUID former = UUID.randomUUID(), missing = UUID.randomUUID();

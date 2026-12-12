@@ -13,6 +13,7 @@ import org.testcontainers.junit.jupiter.*;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.*;
 import ru.taska.exception.DomainException;
+import ru.taska.security.tenant.AdminIntegrationAccess;
 
 @Testcontainers
 @Timeout(90)
@@ -110,6 +111,30 @@ class AdminOAuthAuthorityIT {
     sql("UPDATE taska.integration_grants SET version=2 WHERE id='" + grant + "'");
     assertNull(admins.consent(grant, actor, client, null, false, 1L).block(WAIT));
     assertThrows(DomainException.class, () -> admins.oauth(identity()).block(WAIT));
+  }
+
+  @Test
+  void quotaReadRevalidatesTheOAuthParentAndCurrentGrant() {
+    admins.consent(grant, actor, client, UUID.randomUUID().toString(), true, null).block(WAIT);
+    var info = identity();
+    var credential = admins.oauth(info).block(WAIT);
+    var selected = AdminIntegrationAccess.select(credential, UUID.randomUUID().toString()).toBuilder()
+        .setIssuerService("api-gateway").setAudienceService("tenant-service")
+        .setAction("getTenantQuotas").clearScopes().addScopes("read")
+        .setAssertionId(UUID.randomUUID().toString())
+        .setExpiresAt(Instant.now().plusSeconds(30).toString()).build();
+    assertTrue(AdminIntegrationAccess.quotaRead(selected));
+    var call = RequestContext.newBuilder().setContext(selected)
+        .setHeader(ru.taska.api.common.v1.Header.newBuilder().setActionChannel("MCP")).build();
+    var rpc = TenantServiceGrpc.getGetTenantQuotasMethod().getFullMethodName();
+    when(bridge.validateParent(family.toString(), jti.toString())).thenReturn(Mono.just(info));
+    assertTrue(admins.authorize(call, rpc).block(WAIT));
+    assertFalse(admins.authorize(call.toBuilder().clearHeader().build(), rpc).block(WAIT));
+    when(bridge.validateParent(family.toString(), jti.toString())).thenReturn(Mono.empty());
+    assertFalse(admins.authorize(call, rpc).block(WAIT));
+    when(bridge.validateParent(family.toString(), jti.toString())).thenReturn(Mono.just(info));
+    sql("UPDATE taska.integration_grants SET version=version+1 WHERE id='" + grant + "'");
+    assertFalse(admins.authorize(call, rpc).block(WAIT));
   }
 
   @Test

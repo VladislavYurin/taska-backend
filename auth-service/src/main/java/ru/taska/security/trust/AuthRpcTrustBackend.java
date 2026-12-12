@@ -243,6 +243,11 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
           && (policy.mutation() ? modify && c.getScopesList().contains("write") : c.getScopesList().contains("read"));
     if (AdminAuditAccess.registered(rpc)) return AdminAuditAccess.permits(c,rpc,policy.mutation());
     if (AdminQueryAccess.registered(rpc,c.getAction())) return !policy.mutation() && AdminQueryAccess.permits(c);
+    if (TENANT_SERVICE_RPC.concat("GetTenantQuotas").equals(rpc))
+      return policy.tenantRequired() && !policy.mutation() && AdminIntegrationAccess.quotaRead(c);
+    if ("ru.taska.b2b.v1.ProjectQuotaOwnerService/Inventory".equals(rpc)
+        && !c.getScopesList().contains("write"))
+      return policy.tenantRequired() && !policy.mutation() && AdminIntegrationAccess.quotaInventory(c);
     if (!c.hasTenantId()) {
       if (!AdminIntegrationAccess.accounts(c) || !"api-gateway".equals(c.getIssuerService())
           || !"auth-service".equals(c.getAudienceService()) || !c.getScopesList().equals(java.util.List.of("accounts:manage")))

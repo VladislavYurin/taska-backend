@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static ru.taska.security.tenant.IssueStorageTestContext.as;
+import static ru.taska.security.tenant.IssueStorageTestContext.attributed;
+import static ru.taska.security.tenant.IssueStorageTestContext.gateway;
 
 import io.r2dbc.pool.ConnectionPool;
 import io.r2dbc.pool.ConnectionPoolConfiguration;
@@ -827,7 +829,7 @@ class TenantIssueStorageIntegrationTest {
                 .safeIssueRuntime(factory(pg.getUsername(), pg.getPassword()))
                 .afterPropertiesSet());
     assertEquals(
-        16L,
+        17L,
         operator
             .sql("SELECT count(*) n FROM issue_liquibase.databasechangelog")
             .map((r, m) -> r.get("n", Long.class))
@@ -1618,6 +1620,58 @@ class TenantIssueStorageIntegrationTest {
     assertEquals(1, count("issue_history"));
     assertEquals(1, count("outbox_events"));
     assertEquals(1, count("idempotency_keys"));
+  }
+
+  @Test
+  void historyUsesOriginalChannelOnReplayAndReadWithoutExportingCredential() {
+    var token = UUID.randomUUID();
+    var first =
+        attributed(
+                gateway(A, ACTOR, "createIssue", "MCP", token),
+                api.create(createRequest("mcp-create")))
+            .block(WAIT);
+    assertEquals(first, nativeCreate("mcp-create"));
+    var transition =
+        ru.taska.api.issue.v1.TransitionIssueRequestBody.newBuilder()
+            .setIssueId(first.identity().id().toString())
+            .setActorUserId(ACTOR.toString())
+            .setTransitionId(UUID.randomUUID().toString())
+            .setExpectedVersion(1)
+            .build();
+    var done =
+        attributed(
+                gateway(A, ACTOR, "transitionIssue", "MCP", token),
+                api.transition(transition, "mcp-move"))
+            .block(WAIT);
+    assertEquals(done,
+        attributed(
+                gateway(A, ACTOR, "transitionIssue", "API_TOKEN", token),
+                api.transition(transition, "mcp-move"))
+            .block(WAIT));
+    var read = ru.taska.api.issue.v1.GetIssueRequestBody.newBuilder()
+        .setIssueId(first.identity().id().toString())
+        .setActorUserId(ACTOR.toString())
+        .build();
+    var history =
+        attributed(gateway(A, ACTOR, "getIssue", "UI", null), api.getWithHistory(read))
+            .block(WAIT).getHistoryList();
+    assertEquals(2, history.size());
+    history.forEach(event -> {
+      assertEquals("MCP", event.getChannel());
+      assertFalse(event.toString().contains(token.toString()));
+    });
+    assertEquals(0, count("issue_history WHERE token_id IS NOT NULL"));
+    assertEquals(0, count("outbox_events WHERE payload::text LIKE '%" + token + "%'"));
+  }
+
+  @Test
+  void forgedChannelRollsBackIssueAndCounters() {
+    var forged = gateway(A, ACTOR, "createIssue", "MCP", UUID.randomUUID()).toBuilder();
+    forged.getContextBuilder().setCredentialId(UUID.randomUUID().toString());
+    var error = assertThrows(DomainException.class,
+        () -> attributed(forged.build(), api.create(createRequest("forged"))).block(WAIT));
+    assertEquals(DomainStatus.PERMISSION_DENIED, error.getStatus());
+    assertEmpty();
   }
 
   @Test

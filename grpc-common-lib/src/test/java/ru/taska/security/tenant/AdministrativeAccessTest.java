@@ -22,8 +22,8 @@ class AdministrativeAccessTest {
   }
 
   @Test
-  void exportReadsRemainReadOnlyAlongsideBillingHistory() {
-    for (String action : java.util.List.of("getTenantExport", "downloadTenantExport",
+  void exportAndQuotaReadsRemainReadOnlyAlongsideBillingHistory() {
+    for (String action : java.util.List.of("getTenantQuotas", "getTenantExport", "downloadTenantExport",
         "listSubscriptionPeriods", "listInvoices", "getInvoice", "downloadInvoiceDocument")) {
       assertTrue(AdministrativeAccess.readOnlyTarget(action), action);
     }

@@ -297,7 +297,7 @@ class GatewayCredentialResolverIntegrationTest {
     assertEquals(List.of("read"), deletionStatus.getScopesList());
     assertEquals(AdminGrant.LevelValue.LEVEL_READ, deletionStatus.getAdministrativeLevel());
 
-    for (String action : List.of("getBillingProfile", "getRefund", "listRefunds", "listDisputes", "getTenantExport", "downloadTenantExport")) {
+    for (String action : List.of("getBillingProfile", "getRefund", "listRefunds", "listDisputes", "getTenantExport", "downloadTenantExport", "getTenantQuotas")) {
       var lookup = resolver.resolve(token, b.toString(), action).block(WAIT).getBinding();
       assertEquals(b.toString(), lookup.getTenantId(), action);
       assertEquals(List.of("read"), lookup.getScopesList(), action);
@@ -342,7 +342,7 @@ class GatewayCredentialResolverIntegrationTest {
         denied(resolver.resolve(withoutSelection, a.toString(), "getTenant"));
     assertEquals(DomainStatus.PERMISSION_DENIED, missingScope.getStatus());
     assertEquals("SCOPE_DENIED", missingScope.getMessage());
-    for (String action : List.of("getTenantExport", "downloadTenantExport", "createTenantExport")) {
+    for (String action : List.of("getTenantExport", "downloadTenantExport", "createTenantExport", "getTenantQuotas")) {
       var rejected = denied(resolver.resolve(issuer.issue(sessionA), b.toString(), action));
       assertEquals("TENANT_MISMATCH", rejected.getMessage());
     }
@@ -468,11 +468,32 @@ class GatewayCredentialResolverIntegrationTest {
     assertEquals(a.toString(), result.getBinding().getTenantId());
     assertEquals(grant.toString(), result.getBinding().getGrantId());
     assertEquals(List.of("read"), result.getBinding().getScopesList());
+    var mcp = resolver.mcpTenantPat(secret).block(WAIT);
+    assertEquals(user.toString(), mcp.getUserId());
+    assertEquals(token.toString(), mcp.getTokenId());
+    assertEquals(ru.taska.api.common.v1.AccessTokenKind.ACCESS_TOKEN_KIND_PAT, mcp.getTokenKind());
+    assertEquals(ru.taska.api.common.v1.UserStatus.USER_STATUS_ACTIVE, mcp.getStatus());
+    assertTrue(mcp.getTokenExpiresAt().getSeconds() > Instant.now().getEpochSecond());
+    assertEquals(List.of("read"), mcp.getScopesList());
+    assertTrue(mcp.getEmail().isEmpty());
+    sql("UPDATE fixture_memberships SET active=false WHERE tenant_id='" + a + "'");
+    assertEquals(DomainStatus.UNAUTHENTICATED, denied(resolver.mcpTenantPat(secret)).getStatus());
+    sql("UPDATE fixture_memberships SET active=true WHERE tenant_id='" + a + "'");
+    offline = true;
+    assertEquals(DomainStatus.UNAVAILABLE, denied(resolver.mcpTenantPat(secret)).getStatus());
+    offline = false;
+    sql("UPDATE taska.personal_access_tokens SET scopes=ARRAY['read','write'] WHERE id='" + token + "'");
+    assertEquals(DomainStatus.UNAUTHENTICATED, denied(resolver.mcpTenantPat(secret)).getStatus());
+    sql("UPDATE taska.integration_grants SET access_level='MODIFY',expires_at=now()+interval '1 hour' WHERE id='" + grant + "'");
+    var writable = resolver.mcpTenantPat(secret).block(WAIT);
+    assertTrue(writable.getTokenExpiresAt().getSeconds() < mcp.getTokenExpiresAt().getSeconds());
+    assertEquals(List.of("read", "write"), writable.getScopesList());
     db.sql("UPDATE taska.integration_grants SET revoked_at=now() WHERE id=:id")
         .bind("id", grant)
         .fetch()
         .rowsUpdated()
         .block(WAIT);
     assertEquals(DomainStatus.UNAUTHENTICATED, denied(resolver.resolve(secret)).getStatus());
+    assertEquals(DomainStatus.UNAUTHENTICATED, denied(resolver.mcpTenantPat(secret)).getStatus());
   }
 }

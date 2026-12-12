@@ -47,7 +47,8 @@ public final class TenantIssueSubresourceStore {
       OffsetDateTime created,
       OffsetDateTime updated,
       int version,
-      OffsetDateTime deleted) {}
+      OffsetDateTime deleted,
+      String channel) {}
 
   public record Page(List<Entry> rows, long total) {}
 
@@ -208,6 +209,7 @@ public final class TenantIssueSubresourceStore {
                       now,
                       now,
                       0,
+                      null,
                       null))
               : child(q, true);
       return old.flatMap(
@@ -233,6 +235,7 @@ public final class TenantIssueSubresourceStore {
       int expected = q.expectedVersion() == null ? observedVersion : q.expectedVersion();
       if (q.operation() != Operation.CREATE && previous.version() != expected)
         return Mono.error(versionConflict());
+      String channel = IssueActionChannel.from(context);
       Entry next =
           new Entry(
               previous.id(),
@@ -245,13 +248,16 @@ public final class TenantIssueSubresourceStore {
               previous.created(),
               now,
               previous.version() + 1,
-              q.operation() == Operation.DELETE ? now : null);
+              q.operation() == Operation.DELETE ? now : null,
+              q.kind() == Kind.COMMENT && q.operation() == Operation.CREATE
+                  ? channel
+                  : previous.channel());
       int delta =
           q.kind() == Kind.COMMENT
               ? 0
               : (next.deleted() == null ? next.minutes() : 0) - previous.minutes();
       return save(q, next)
-          .then(effects(issue, q, next, delta))
+          .then(effects(issue, q, next, delta, channel))
           .then(audit())
           .then(saveReceipt(q, hash, next))
           .thenReturn(next);
@@ -295,8 +301,8 @@ public final class TenantIssueSubresourceStore {
 
     Mono<Void> save(Change q, Entry n) {
       boolean create = q.operation() == Operation.CREATE;
-      String columns = q.kind() == Kind.COMMENT ? "body" : "comment,spent_minutes,work_date";
-      String values = q.kind() == Kind.COMMENT ? ":text" : ":text,:minutes,:date";
+      String columns = q.kind() == Kind.COMMENT ? "body,channel" : "comment,spent_minutes,work_date";
+      String values = q.kind() == Kind.COMMENT ? ":text,:channel" : ":text,:minutes,:date";
       String update =
           q.kind() == Kind.COMMENT
               ? "body=:text"
@@ -332,6 +338,8 @@ public final class TenantIssueSubresourceStore {
                 : sql.bind("deleted", n.deleted());
       }
       if (q.kind() == Kind.WORKLOG) sql = sql.bind("minutes", n.minutes()).bind("date", n.date());
+      else if (create)
+        sql = n.channel() == null ? sql.bindNull("channel", String.class) : sql.bind("channel", n.channel());
       return sql.fetch()
           .rowsUpdated()
           .flatMap(
@@ -341,7 +349,7 @@ public final class TenantIssueSubresourceStore {
                       : Mono.error(versionConflict()));
     }
 
-    Mono<Void> effects(Issue issue, Change q, Entry n, int delta) {
+    Mono<Void> effects(Issue issue, Change q, Entry n, int delta, String channel) {
       String operation =
           q.kind() == Kind.COMMENT
               ? "COMMENT_" + q.operation() + "D"
@@ -381,9 +389,10 @@ public final class TenantIssueSubresourceStore {
           .then(
               db.sql(
                       "INSERT INTO"
-                          + " taska.issue_history(tenant_id,issue_id,event_type,actor_user_id,occurred_at,payload)"
-                          + " VALUES(:t,:i,:e,:a,:now,CAST(:body AS jsonb))")
+                          + " taska.issue_history(tenant_id,issue_id,event_type,actor_user_id,occurred_at,payload,channel)"
+                          + " VALUES(:t,:i,:e,:a,:now,CAST(:body AS jsonb),NULLIF(:channel,''))")
                   .bind("t", tenant)
+                  .bind("channel", java.util.Objects.toString(channel, ""))
                   .bind("i", issue.id())
                   .bind("e", operation)
                   .bind("a", actor)
@@ -440,7 +449,8 @@ public final class TenantIssueSubresourceStore {
         r.get("deleted_at", OffsetDateTime.class) == null
             ? null
             : r.get("deleted_at", OffsetDateTime.class)
-                .withOffsetSameInstant(java.time.ZoneOffset.UTC));
+                .withOffsetSameInstant(java.time.ZoneOffset.UTC),
+        kind == Kind.COMMENT ? r.get("channel", String.class) : null);
   }
 
   private String hash(Change q) {

@@ -207,6 +207,7 @@ public final class TenantIssueApi {
 
   public Mono<IssueWithHistoryResponse> getWithHistory(GetIssueRequestBody q) {
     return view(q)
+        .flatMap(v -> authors.history(v.history()).map(history -> new View(v.issue(), history)))
         .map(
             v ->
                 IssueWithHistoryResponse.newBuilder()
@@ -234,10 +235,7 @@ public final class TenantIssueApi {
                                             current ->
                                                 session
                                                     .history(current.identity().id(), permit)
-                                                    .map(history -> new View(current, history))))))
-        .flatMap(
-            view ->
-                authors.history(view.history()).map(history -> new View(view.issue(), history)));
+                                                    .map(history -> new View(current, history))))));
   }
 
   public Mono<GetIssueDetailsResponse> details(GetIssueRequestBody q) {
@@ -276,7 +274,8 @@ public final class TenantIssueApi {
                   .setIssue(b)
                   .addAllHistory(value.history())
                   .build();
-            });
+            })
+        .flatMap(authors::details);
   }
 
   public Mono<Snapshot> patch(PatchIssueRequestBody q, String key) {
