@@ -5,13 +5,11 @@ import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import ru.taska.domain.Notification;
-import ru.taska.domain.ProcessedEvent;
 import ru.taska.event.TaskaEvent;
 import ru.taska.repository.NotificationRepository;
 import ru.taska.repository.ProcessedEventRepository;
@@ -46,22 +44,12 @@ public class NotificationEventHandlerImpl implements NotificationEventHandler {
 
         UUID eventId = event.id();
 
-        ProcessedEvent processedEvent = ProcessedEvent.builder()
-                .eventId(eventId)
-                .processedAt(Instant.now())
-                .sourceType(event.aggregateType())
-                .build();
-
-        return Mono.defer(() ->
-                        processedEventRepository.save(processedEvent)
-                                .flatMap(saved -> provisionUserEmail(event).then(createNotifications(event, eventId)))
-                                .as(transactionalOperator::transactional)
-                )
-                .onErrorResume(this::isDuplicateEvent, ex -> {
-                    log.warn("Event was already processed: eventId={}", eventId);
-
-                    return Mono.empty();
-                }).then();
+        return Mono.defer(() -> processedEventRepository
+                        .insertIfAbsent(eventId, event.aggregateType(), Instant.now()))
+                .filter(inserted -> inserted > 0)
+                .flatMap(ignored -> provisionUserEmail(event).then(createNotifications(event, eventId)))
+                .as(transactionalOperator::transactional)
+                .then();
     }
 
     private Mono<List<Notification>> createNotifications(TaskaEvent event, UUID eventId) {
@@ -99,9 +87,5 @@ public class NotificationEventHandlerImpl implements NotificationEventHandler {
                 || !event.payload().path("email").isString()) return Mono.empty();
         return settings.ensure(event.aggregateId(), event.payload().path("email").asText())
                 .then(settings.cancelObsolete(event.aggregateId()));
-    }
-
-    private boolean isDuplicateEvent(Throwable ex) {
-        return ex instanceof DuplicateKeyException;
     }
 }

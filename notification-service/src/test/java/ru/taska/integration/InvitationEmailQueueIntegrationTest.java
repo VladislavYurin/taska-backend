@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.mail.MailSendException;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.Session;
@@ -15,6 +16,8 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
+import ru.taska.domain.Notification;
+import ru.taska.domain.NotificationType;
 import ru.taska.event.TaskaEvent;
 import ru.taska.repository.NotificationRepository;
 import ru.taska.service.InvitationEmailQueue;
@@ -26,6 +29,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -210,6 +214,33 @@ class InvitationEmailQueueIntegrationTest extends AbstractIT {
         queue.dispatchBatch().block(TIMEOUT);
         assertThat(status(user)).isEqualTo("PENDING");
         assertThat(storedToken(user)).isEqualTo("d".repeat(43));
+    }
+
+    @Test
+    void existingRecipientWithoutMarkerIsNotAProcessedInvitation() {
+        var event = event(UUID.randomUUID(), TOKEN, Instant.now(), Instant.now().plusSeconds(3600));
+        var prior = notifications.save(Notification.builder()
+                .userId(event.aggregateId()).notificationType(NotificationType.USER_INVITED)
+                .title("Existing").body("Existing invitation").createdAt(Instant.now())
+                .sourceEventId(event.id()).build()).block(TIMEOUT);
+
+        assertThatThrownBy(() -> handler.handle(event).block(TIMEOUT)).isInstanceOf(DuplicateKeyException.class);
+        assertThat(status(event.aggregateId())).isNull();
+        assertThat(markerCount(event.id())).isZero();
+        assertThat(notifications.findAllBySourceEventId(event.id()).map(Notification::getId)
+                .collectList().block(TIMEOUT)).containsExactly(prior.getId());
+
+        notifications.deleteById(prior.getId()).block(TIMEOUT);
+        handler.handle(event).then(handler.handle(event)).block(TIMEOUT);
+        assertThat(status(event.aggregateId())).isEqualTo("PENDING");
+        assertThat(markerCount(event.id())).isOne();
+        assertThat(notifications.findAllBySourceEventId(event.id()).count().block(TIMEOUT)).isOne();
+        verifyNoInteractions(mail);
+    }
+
+    private long markerCount(UUID eventId) {
+        return database.sql("SELECT count(*) FROM taska.processed_events WHERE event_id=:id")
+                .bind("id", eventId).map(row -> row.get(0, Long.class)).one().block(TIMEOUT);
     }
 
     @Test
