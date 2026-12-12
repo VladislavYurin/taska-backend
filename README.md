@@ -6,7 +6,7 @@ Backend системы управления проектами и задачам
 
 Настройка harness на новом компьютере: [инструкция для человека](docs/agents/setup.md); [процедуры агента и handoff](docs/agents/workflows.md).
 
-Целевой B2B-релиз: [системная аналитика, таблицы, контракты и очередь небольших задач](docs/b2b/README.md). Этот пакет описывает будущую реализацию и не означает, что tenant isolation или платёжные функции уже внедрены.
+[Первый инкремент](docs/testing/first-increment-release.md) — сценарии приёмки, требования к среде и порядок проверки выпуска. В репозитории есть и [модули компаний и подписок](docs/b2b/README.md). Для их работы нужны отдельная конфигурация и [проверка готовности окружения](docs/b2b/native-rollout-readiness.md). В обычном профиле `classic` часть операций записи недоступна без проверенного контекста компании.
 
 ## Текущее состояние
 
@@ -97,8 +97,9 @@ flowchart LR
 | `issue-service` | задачи, поиск, история, комментарии, связи, метки, вложения и наблюдатели |
 | `notification-service` | Kafka consumer, дедупликация событий, inbox и email-доставка |
 | `admin-service` | глобальный административный read-only API, маскирование, аудит и мониторинг outbox |
-| `billing-service` | [Версионированный каталог тарифов TAS-313](billing-service/README.md), защищённые gRPC каталога и [модель подписок/покрытия TAS-314](billing-service/SUBSCRIPTIONS.md); реальные платежи — следующие задачи |
-| `tenant-service` | [реестр компаний TAS-310](tenant-service/README.md), защищённые CreateTenant/GetTenant; self-service activation требует следующих B2B-задач |
+| `billing-service` | [Тарифы и подписки](billing-service/README.md), счета, платежи, [изменения тарифа](billing-service/PLAN-CHANGES.md) и [попытки оплаты](billing-service/HOSTED-CHECKOUT.md). Внешний провайдер требует отдельной настройки |
+| `tenant-service` | [Компании](tenant-service/README.md), участники, передача владения, квоты, [ограничения](tenant-service/RESTRICTIONS.md), экспорт и удаление |
+| `oauth-server` | Авторизация подключённых клиентов, согласия и выдача ограниченных OAuth-токенов |
 | `common-lib` | общие доменные типы, события, исключения и R2DBC-конвертеры |
 | `grpc-common-lib` | protobuf-контракты и сгенерированные gRPC/Reactor stubs |
 | `kafka-lib` | общая реализация transactional outbox |
@@ -236,7 +237,7 @@ pgAdmin требует входа по `PGADMIN_DEFAULT_EMAIL` / `PGADMIN_DEFAUL
 
 Реестр типов проекта задаёт названия/цвета/значки и порядок: `sortOrder ASC`, затем `code` по collation C. `PUT /projects/{projectId}/issue-types/order` принимает полную перестановку кодов и атомарно назначает 10/20/30; первая запись становится типом по умолчанию. `/meta.issueTypes` содержит только имена начального посева.
 
-[Tenant storage project-service — TAS-329](project-service/TENANT-STORAGE.md) доступен отдельным профилем на чистой БД с RLS и проверенным tenant context. Tenant API/ACL и включение на стенде требуют TAS-340 и согласованной активации; текущий профиль API не переносит глобальные проекты в компанию.
+[Хранилище проектов](project-service/TENANT-STORAGE.md) и [проектные операции](project-service/TENANT-API.md) в режиме компаний используют RLS, проверенный контекст и актуальные полномочия. Для активации среды нужны отдельная подготовка БД и проверка прав. Глобальные проекты автоматически в компанию не переносятся.
 
 [Tenant storage workflow-service — TAS-330](workflow-service/TENANT-STORAGE.md) отделяет опубликованный read-only шаблон от копий компаний и рабочих графов проектов. Provisioning и повторное создание графа идемпотентны; native RPC/ACL и capability-настройки описаны в [TAS-342](workflow-service/TENANT-API.md); перенос статусов задач требует native-владельца в issue-service.
 
@@ -248,7 +249,7 @@ pgAdmin требует входа по `PGADMIN_DEFAULT_EMAIL` / `PGADMIN_DEFAUL
 
 OAuth login/registration for Google, GitHub and Apple is implemented behind configured provider credentials (TAS-424). The protocol, scoped secret-file setup, callback URLs and local verification are documented in [OAuth setup](docs/tas-424-oauth.md).
 
-Публичные endpoints: login, refresh, preview и принятие приглашения. Остальные пользовательские операции требуют `Authorization: Bearer <access-token>`. Read-only административные endpoints дополнительно требуют глобальную роль `GLOBAL_ADMIN`.
+Требования к авторизации определяет каждая операция [OpenAPI](api-gateway/src/main/resources/static/openapi.yml). Помимо login и refresh публичные маршруты включают, например, доступные способы входа и предварительный просмотр приглашения. Для административного доступа проверяются действующие права, область и уровень операции. Самой роли `GLOBAL_ADMIN` для произвольной работы с проектом недостаточно.
 
 Personal access tokens are implemented in auth-service (TAS-401). Secrets use `tsk_pat_` plus 256 random bits; only their SHA-256 hashes are stored. Tokens have `read` or `read,write` scopes, expire after 30 days by default, and are listed/revoked only through the owner's JWT session. `AUTH_PAT_MAX_LIFETIME_DAYS` defaults to 90 and `AUTH_PAT_MAX_ACTIVE_TOKENS` to 10. LOCKED accounts temporarily suspend PAT validation; blocking, account deletion and password replacement invalidate tokens permanently. Creation/revocation events produce private owner inbox/email notifications (email preferences apply), without token names or secrets.
 

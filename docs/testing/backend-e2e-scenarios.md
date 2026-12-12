@@ -795,7 +795,7 @@ tenant, одного владельца, локальный SMTP и PostgreSQL. 
 
 ## Соответствие операций сценариям
 
-Таблица перечисляет публичные операции gateway. Для каждого семейства позитивная запись должна подтверждаться последующим чтением, негативная — неизменностью состояния и отсутствием побочных эффектов. Это список покрытия сценариями, не отчёт об исполнении.
+Таблица перечисляет операции [публичного контракта](../../api-gateway/src/main/resources/static/openapi.yml) обоих режимов. В колонке сценария указаны идентификатор E2E либо задача TAS с критериями приёмки. Работа внешних интеграций требует отдельного подтверждения. Условия допуска и проверку версии см. в [плане первого инкремента](first-increment-release.md). Для каждого семейства позитивная запись должна подтверждаться последующим чтением, негативная — неизменностью состояния и отсутствием побочных эффектов. Это список покрытия сценариями, не отчёт об исполнении.
 
 | Метод и полный маршрут | operationId | Сценарий | Позитивный HTTP |
 | --- | --- | --- | --- |
@@ -914,6 +914,96 @@ tenant, одного владельца, локальный SMTP и PostgreSQL. 
 | `DELETE /api/v1/projects/{projectId}/workflows/{workflowId}/statuses/{statusId}` | `deleteWorkflowStatus` | E2E-12 | 200 |
 | `PATCH /api/v1/projects/{projectId}/workflows/{workflowId}/transitions/{transitionId}` | `updateWorkflowTransition` | E2E-10 | 200 |
 | `DELETE /api/v1/projects/{projectId}/workflows/{workflowId}/transitions/{transitionId}` | `deleteWorkflowTransition` | E2E-10 | 200 |
+| `GET /api/v1/account/deletion-prerequisites` | `getAccountDeletionPrerequisites` | TAS-461 | 200 |
+| `POST /api/v1/account/deletion-challenges` | `createAccountDeletionChallenge` | TAS-461 | 201 |
+| `POST /api/v1/account/deletion` | `deleteAccount` | TAS-461 | 202 |
+| `POST /api/v1/account/email-changes` | `requestAccountEmailChange` | TAS-479 | 201 |
+| `POST /api/v1/account/email-changes/confirm` | `confirmAccountEmailChange` | TAS-479 | 204 |
+| `POST /api/v1/account/email-changes/{challengeId}/resend` | `resendAccountEmailChange` | TAS-479 | 201 |
+| `POST /api/v1/auth/password-recovery` | `requestPasswordRecovery` | TAS-327 | 202 |
+| `POST /api/v1/auth/password-recovery/complete` | `completePasswordRecovery` | TAS-327 | 204 |
+| `POST /api/v1/auth/tenant-oauth-consents` | `approveTenantOAuthGrant` | TAS-543 | 201 |
+| `DELETE /api/v1/users/me/connected-apps/{appId}/without-tenant` | `revokeConnectedAppWithoutTenant` | TAS-563 | 204 |
+| `POST /api/v1/projects/{projectId}/restore` | `restoreProject` | TAS-341 | 200 |
+| `GET /api/v1/admin/integration-grants` | `listAdminIntegrationGrants` | TAS-499 | 200 |
+| `POST /api/v1/admin/integration-grants` | `createAdminIntegrationGrant` | TAS-499 | 201 |
+| `PUT /api/v1/admin/integration-grants/{grantId}` | `replaceAdminIntegrationGrant` | TAS-499 | 200 |
+| `DELETE /api/v1/admin/integration-grants/{grantId}` | `revokeAdminIntegrationGrant` | TAS-499 | 204 |
+| `POST /api/v1/account/tenant-tokens` | `createTenantPersonalToken` | E2E-47 | 201 |
+| `POST /api/v1/tenants` | `createTenant` | E2E-45 | 202 |
+| `GET /api/v1/tenants` | `listTenants` | TAS-321 | 200 |
+| `GET /api/v1/admin/accounts/{userId}` | `getGlobalAccount` | TAS-485 | 200 |
+| `POST /api/v1/admin/accounts/{userId}/actions` | `changeGlobalAccount` | TAS-485 | 200 |
+| `POST /api/v1/admin/accounts/{userId}/deletion` | `adminDeleteAccount` | TAS-487 | 202 |
+| `GET /api/v1/admin/tenants` | `listAdministrativeTenants` | TAS-346 | 200 |
+| `PUT /api/v1/tenants/{tenantId}/pause` | `pauseTenant` | TAS-480, TAS-535 | 200 |
+| `DELETE /api/v1/tenants/{tenantId}/pause` | `resumeTenant` | TAS-480, TAS-535 | 200 |
+| `PUT /api/v1/admin/tenants/{tenantId}/platform-block` | `setPlatformBlock` | TAS-480, TAS-535 | 200 |
+| `GET /api/v1/tenants/{tenantId}` | `getTenant` | TAS-536 | 200 |
+| `PATCH /api/v1/tenants/{tenantId}` | `renameTenant` | TAS-333 | 200 |
+| `POST /api/v1/tenants/{tenantId}/deletion-challenges` | `createTenantDeletionChallenge` | TAS-373 | 201 |
+| `POST /api/v1/tenants/{tenantId}/deletion` | `deleteTenant` | TAS-373 | 202 |
+| `POST /api/v1/tenants/{tenantId}/ownership-transfer` | `transferTenantOwnership` | E2E-48 | 200 |
+| `POST /api/v1/tenants/{tenantId}/exports` | `createTenantExport` | TAS-372 | 202 |
+| `GET /api/v1/tenants/{tenantId}/exports/{exportId}` | `getTenantExport` | TAS-372 | 200 |
+| `GET /api/v1/tenants/{tenantId}/exports/{exportId}/content` | `downloadTenantExport` | TAS-372 | 200 |
+| `GET /api/v1/tenants/{tenantId}/capabilities` | `getTenantCapabilities` | TAS-497 | 200 |
+| `POST /api/v1/tenants/{tenantId}/cancel-creation` | `cancelTenantCreation` | E2E-46 | 200 |
+| `PATCH /api/v1/tenants/{tenantId}/members/{userId}/role` | `setTenantMemberRole` | TAS-536 | 200 |
+| `PATCH /api/v1/tenants/{tenantId}/members/{userId}/state` | `setTenantMemberState` | TAS-536 | 200 |
+| `DELETE /api/v1/tenants/{tenantId}/members/{userId}` | `removeTenantMember` | TAS-536 | 202 |
+| `POST /api/v1/tenants/{tenantId}/leave` | `leaveTenant` | TAS-536 | 202 |
+| `GET /api/v1/tenants/{tenantId}/quotas` | `getTenantQuotas` | TAS-577 | 200 |
+| `GET /api/v1/tenants/{tenantId}/members` | `listTenantMembers` | TAS-536 | 200 |
+| `POST /api/v1/tenant-invitations/preview` | `previewTenantInvitation` | E2E-52 | 200 |
+| `POST /api/v1/tenant-invitations/accept` | `acceptTenantInvitation` | E2E-52 | 200 |
+| `GET /api/v1/tenants/{tenantId}/activity` | `listTenantActivity` | TAS-523 | 200 |
+| `GET /api/v1/tenants/{tenantId}/invitations` | `listTenantInvitations` | E2E-51 | 200 |
+| `POST /api/v1/tenants/{tenantId}/invitations` | `createTenantInvitation` | E2E-51 | 201 |
+| `POST /api/v1/tenants/{tenantId}/invitations/{invitationId}/resend` | `resendTenantInvitation` | E2E-53 | 200 |
+| `DELETE /api/v1/tenants/{tenantId}/invitations/{invitationId}` | `revokeTenantInvitation` | E2E-53 | 204 |
+| `POST /api/v1/tenants/{tenantId}/projects/{projectId}/deletion` | `deleteProjectIrreversibly` | E2E-49 | 202 |
+| `GET /api/v1/tenants/{tenantId}/operations/{operationId}` | `getTenantOperation` | TAS-492 | 200 |
+| `POST /api/v1/auth/web-sessions` | `startWebSession` | TAS-328 | 200 |
+| `POST /api/v1/auth/mfa/challenges/{challengeId}/verify` | `verifyAdminMfa` | TAS-566 | 200 |
+| `POST /api/v1/auth/mfa/challenges/{challengeId}/resend` | `resendAdminMfa` | TAS-566 | 200 |
+| `DELETE /api/v1/auth/web-sessions/current` | `revokeWebSession` | TAS-566 | 204 |
+| `POST /api/v1/auth/web-sessions/refresh` | `refreshWebSession` | TAS-315 | 200 |
+| `POST /api/v1/auth/tenant-sessions` | `createTenantSession` | TAS-315 | 201 |
+| `DELETE /api/v1/auth/tenant-sessions/{sessionId}` | `revokeTenantSession` | TAS-315 | 204 |
+| `POST /api/v1/admin/billing/unallocated-returns` | `returnUnallocatedReceipt` | TAS-486 | 201 |
+| `GET /api/v1/admin/billing/wire-receipts` | `listWireReceipts` | TAS-357 | 200 |
+| `POST /api/v1/admin/billing/wire-receipts` | `recordWireReceipt` | TAS-357 | 201 |
+| `POST /api/v1/admin/billing/wire-receipts/{paymentId}/confirm` | `confirmWireReceipt` | TAS-357 | 200 |
+| `POST /api/v1/admin/billing/wire-receipts/{paymentId}/evidence-refinements` | `appendWireEvidenceRefinement` | TAS-357 | 201 |
+| `GET /api/v1/admin/billing/unmatched-wire-receipts` | `listUnmatchedWireReceipts` | TAS-484 | 200 |
+| `POST /api/v1/admin/billing/unmatched-wire-receipts` | `recordUnmatchedWireReceipt` | TAS-484 | 201 |
+| `POST /api/v1/admin/billing/unmatched-wire-receipts/{receiptId}/assignment` | `assignUnmatchedWireReceipt` | TAS-484 | 201 |
+| `GET /api/v1/billing/plans` | `listBillingPlans` | TAS-313 | 200 |
+| `GET /api/v1/tenants/{tenantId}/billing/invoices/{invoiceId}/document` | `downloadInvoiceDocument` | TAS-482 | 200 |
+| `GET /api/v1/tenants/{tenantId}/billing/disputes` | `listDisputes` | TAS-490 | 200 |
+| `POST /api/v1/admin/tenants/{tenantId}/disputes/{disputeId}/outcome` | `recordDisputeOutcome` | TAS-490 | 200 |
+| `GET /api/v1/tenants/{tenantId}/billing/refunds` | `listRefunds` | TAS-358 | 200 |
+| `POST /api/v1/tenants/{tenantId}/billing/refunds` | `requestFullSubscriptionRefund` | TAS-358 | 201 |
+| `GET /api/v1/tenants/{tenantId}/billing/refunds/{refundId}` | `getRefund` | TAS-358 | 200 |
+| `POST /api/v1/admin/tenants/{tenantId}/refunds/{refundId}/decision` | `decideRefund` | TAS-358 | 200 |
+| `POST /api/v1/admin/tenants/{tenantId}/refunds/{refundId}/submit` | `submitRefund` | TAS-358 | 200 |
+| `POST /api/v1/admin/tenants/{tenantId}/refunds/{refundId}/confirm` | `confirmRefund` | TAS-358 | 200 |
+| `GET /api/v1/tenants/{tenantId}/billing/periods` | `listSubscriptionPeriods` | TAS-574, TAS-576 | 200 |
+| `POST /api/v1/tenants/{tenantId}/billing/plan-changes` | `changeSubscriptionPlan` | TAS-574, TAS-576 | 200 |
+| `PUT /api/v1/tenants/{tenantId}/billing/renewal-cancellation` | `cancelSubscriptionRenewal` | TAS-574, TAS-576 | 200 |
+| `DELETE /api/v1/tenants/{tenantId}/billing/renewal-cancellation` | `resumeSubscriptionRenewal` | TAS-574, TAS-576 | 200 |
+| `PUT /api/v1/tenants/{tenantId}/billing/autopay` | `setAutopayConsent` | TAS-574, TAS-576 | 200 |
+| `GET /api/v1/tenants/{tenantId}/billing/invoices` | `listInvoices` | TAS-574, TAS-576 | 200 |
+| `POST /api/v1/tenants/{tenantId}/billing/invoices` | `createInvoice` | TAS-574, TAS-576 | 201 |
+| `GET /api/v1/tenants/{tenantId}/billing/invoices/{invoiceId}` | `getInvoice` | TAS-574, TAS-576 | 200 |
+| `POST /api/v1/tenants/{tenantId}/billing/invoices/{invoiceId}/checkout` | `createCheckout` | TAS-575 | 201 |
+| `GET /api/v1/tenants/{tenantId}/billing/checkout/{checkoutId}` | `getCheckout` | TAS-575 | 200 |
+| `GET /api/v1/tenants/{tenantId}/billing/profile` | `getBillingProfile` | TAS-356 | 200 |
+| `PUT /api/v1/tenants/{tenantId}/billing/profile` | `putBillingProfile` | TAS-356 | 200 |
+| `GET /api/v1/tenants/{tenantId}/billing/subscription` | `getSubscription` | TAS-314, TAS-536 | 200 |
+| `GET /api/v1/tenants/{tenantId}/billing/entitlement` | `getEntitlement` | TAS-314, TAS-536 | 200 |
+| `GET /api/v1/tenants/{tenantId}/projects/{projectId}/task-quota` | `getProjectTaskQuota` | TAS-536 | 200 |
 
 
 ## E2E-46. Отмена и deadline неоплаченного создания (TAS-478)
@@ -977,10 +1067,6 @@ state и не затрагивает общий стенд. Invoice/coverage/man
 передачу через HTTP PAT владельца и ответ 403 для PAT обычного участника.
 Доменный допуск и gRPC mapping дополнительно проверяет
 `TenantOwnershipTransfersIntegrationTest`.
-
-| REST | operationId | Сценарий | Позитивный статус |
-| --- | --- | --- | --- |
-| `POST /api/v1/tenants/{tenantId}/ownership-transfer` | `transferTenantOwnership` | E2E-48 | 200 |
 
 ## E2E-49. Безвозвратное удаление проекта (TAS-459, TAS-565)
 

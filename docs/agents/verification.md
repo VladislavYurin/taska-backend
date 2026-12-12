@@ -119,7 +119,7 @@ python3 mcp-server/src/test/compose/run.py
 
 Сначала сверить Docker endpoint и требования [MCP README](../../mcp-server/README.md). Runner собирает jar и поднимает собственные PostgreSQL/Kafka/RustFS и приложения. Его сценарий не покрывает доставку email/Telegram, storage blobs, полноценный admin-service, всех внешних MCP-клиентов или stage deployment. Он использует случайный Compose project и очищает свои ресурсы в `finally`.
 
-`--keep` оставляет только успешный стенд для внешнего клиента; credentials остаются в ignored `mcp-server/target/mcp-e2e/<project>/credentials.json`. После проверки использовать документированный `--cleanup` с этим файлом. Не выводить его содержимое и не удалять чужие Compose projects.
+С `--keep` текущая программа MCP ожидает подтверждения в терминале. Временный файл для клиента находится в приватном каталоге `material` этого запуска. После подтверждения runner выполняет очистку. При прерывании использовать `python3 -B mcp-server/src/test/compose/run.py --cleanup "$OWNED_STATE"`, указав путь к собственному подписанному `state.json` из сообщения `runState`. Поддержка прежнего `credentials.json` оставлена для старых запусков. Содержимое файлов не выводить.
 
 Catalog snapshot — проверяемый контракт. Обновление `-DupdateMcpCatalogSnapshot=true` выполнять только после оценки intentional diff, затем повторить тест без update flag. Не обновлять snapshot автоматически ради зелёного теста.
 

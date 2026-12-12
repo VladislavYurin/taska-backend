@@ -138,6 +138,8 @@ python3 scripts/harness.py cleanup --run-state target/harness-e2e/0123456789abcd
 
 HTTP redirects не следуются, origin строго HTTPS и точно совпадает с allowlist. Перед записью `/users/me` подтверждает UUID каждого actor, health и observed revisions. При cleanup origin/environment/actors должны совпасть с подписанным state; живой объект повторно проверяется по createdBy, projectKey и роли ADMIN. Архивирование оставляет объект в `remainingOwnedResources` как `archived-project` — это ожидаемый согласованный остаток, не физическое удаление.
 
+Для [приёмки первого инкремента](../testing/first-increment-release.md) проверять положительную запись в поддерживаемой среде. Один успешный отказ в `classic` не закрывает положительный сценарий. При запуске через Python используйте `-B`, чтобы не оставлять `__pycache__` в исходниках перед сверкой версии.
+
 ## Карта сценариев
 
 Источник критериев — [backend E2E](../testing/backend-e2e-scenarios.md). Реализованные поднаборы:
