@@ -199,7 +199,7 @@
     {
       "number": 412,
       "task": "TAS-373",
-      "commit": "39d59b14728e5a553bdc6763dfa6aa0bc284a270"
+      "commit": "9fbd21c6d5686a44225a6e819895cc7cb2a7cbc7"
     },
     {
       "number": 413,
@@ -224,7 +224,7 @@
     {
       "number": 419,
       "task": "TAS-474",
-      "commit": "7f80c4c3175f393bb96dbb517960fd5d80e85eaa"
+      "commit": "2916e326532bd3485cc24cb2487163550055a83b"
     }
   ]
 }
