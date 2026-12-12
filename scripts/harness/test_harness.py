@@ -266,6 +266,7 @@ class HarnessTest(unittest.TestCase):
         expected = {'McpClientSecurityIT', 'OutboxRetryServiceIT', 'OutboxRetryRepositoryIT', 'ListIssuesForBoardIT',
                     'IssueTypeMoveIT', 'IssueTypeDeletionIT', 'IssueTypeWorkflowReservationIT', 'InvitedUnblockIT', 'PersonalAccessTokenIT',
                     'WorkflowBindingMigrationIT', 'IssueTypeCreationIT', 'WorkflowBindingChangeIT',
+                    'UpdateProjectIT', 'UpdateProjectGrpcServerIT',
                     'WorkflowCreatedTypeBindingIT', 'WorkflowScopeCheckIT',
                     'WorkflowCreationIT', 'WorkflowEditIT', 'WorkflowServiceIT'}
         actual = {s for c in self.manifest['checks'] if c['id'].endswith('.it') for s in c['reports']['selectors']}

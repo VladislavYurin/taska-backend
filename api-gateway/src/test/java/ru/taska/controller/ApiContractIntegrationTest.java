@@ -51,6 +51,17 @@ class ApiContractIntegrationTest {
                 .isFalse();
         assertThat(schemas.get("ErrorCodeDto").get("enum").toString())
                 .contains("PROJECT_DELETING", "ISSUE_TYPE_OPERATION_PENDING");
+        var paths = contract.get("paths");
+        var member = paths.get("/api/v1/projects/{projectId}/members/{userId}");
+        for (var command : java.util.List.of(
+                paths.get("/api/v1/projects").get("post"),
+                paths.get("/api/v1/projects/{projectId}").get("patch"),
+                paths.get("/api/v1/projects/{projectId}/members").get("post"),
+                member.get("patch"), member.get("delete"))) {
+            assertThat(command.get("description").asString()).contains("details.code=TENANT_REQUIRED");
+            assertThat(command.get("responses").get("400").get("$ref").asString())
+                    .isEqualTo("#/components/responses/ErrorResponse");
+        }
         var deletion = contract.get("paths").get("/api/v1/tenants/{tenantId}/projects/{projectId}/deletion").get("post");
         assertThat(deletion.get("x-policy").asString()).isEqualTo("project.delete");
         var match = deletion.get("parameters").values().stream()

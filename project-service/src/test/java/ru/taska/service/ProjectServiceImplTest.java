@@ -1,5 +1,7 @@
 package ru.taska.service;
 
+import static ru.taska.integration.TenantTestContext.withTenant;
+
 import io.grpc.Status;
 
 import org.junit.jupiter.api.Assertions;
@@ -120,6 +122,44 @@ class ProjectServiceImplTest {
     }
 
     @Test
+    void creationRequiresCompanyBeforeLookingUpEvenAnOccupiedKey() {
+        var create = projectService.createProject(requestId, nodeId, projectKey, projectName, userId,
+                Optional.empty(), Optional.empty());
+        assertTenantRequired(create);
+        for (String tenant : List.of("", "   ", "invalid")) {
+            var verified = Mockito.mock(ru.taska.security.tenant.VerifiedTenantContext.class);
+            Mockito.when(verified.tenantId()).thenReturn(tenant);
+            assertTenantRequired(create.contextWrite(context ->
+                    context.put(ru.taska.security.tenant.VerifiedTenantContext.class, verified)));
+        }
+        Mockito.verifyNoInteractions(projectRepository, projectMemberRepository, projectSettingRepository,
+                issueTypeRepository, outboxEventService);
+    }
+
+    @Test
+    void classicAdminCanReadUnchangedPatchButCannotSaveAnEdit() {
+        var member = ProjectMember.builder().role(ProjectRole.ADMIN).build();
+        Mockito.when(projectRepository.findByIdForUpdate(projectId)).thenReturn(Mono.just(mockProject));
+        Mockito.when(projectMemberRepository.findByUserIdAndProjectIdForShare(actorUserId, projectId))
+                .thenReturn(Mono.just(member));
+        StepVerifier.create(projectService.updateProject(requestId, nodeId, projectId, actorUserId,
+                Optional.of(projectName), Optional.empty(), false, Optional.empty(), false))
+                .expectNextMatches(value -> value.project() == mockProject).verifyComplete();
+        assertTenantRequired(projectService.updateProject(requestId, nodeId, projectId, actorUserId,
+                Optional.of("Changed"), Optional.empty(), false, Optional.empty(), false));
+        Mockito.verify(projectRepository, Mockito.never()).save(ArgumentMatchers.any());
+        Mockito.verifyNoInteractions(outboxEventService);
+    }
+
+    private static void assertTenantRequired(Mono<?> command) {
+        StepVerifier.create(command).expectErrorSatisfies(error -> {
+            var failure = Assertions.assertInstanceOf(DomainException.class, error);
+            Assertions.assertEquals(DomainStatus.FAILED_PRECONDITION, failure.getStatus());
+            Assertions.assertEquals("TENANT_REQUIRED", failure.getDetails().get("code"));
+        }).verify();
+    }
+
+    @Test
     void createProject_Success() {
         Mockito.when(projectRepository.findByProjectKey(projectKey)).thenReturn(Mono.empty());
         Mockito.when(issueTypeRepository.seedDefaults(projectId)).thenReturn(Mono.empty());
@@ -137,7 +177,7 @@ class ProjectServiceImplTest {
                         ArgumentMatchers.eq(requestId), ArgumentMatchers.eq(nodeId), ArgumentMatchers.any(Project.class)))
                 .thenReturn(Mono.just(new OutboxEvent()));
 
-        StepVerifier.create(projectService.createProject(requestId, nodeId, projectKey, projectName, userId, Optional.empty(), Optional.empty()))
+        StepVerifier.create(withTenant(projectService.createProject(requestId, nodeId, projectKey, projectName, userId, Optional.empty(), Optional.empty())))
                 .expectNext(mockProject)
                 .verifyComplete();
 
@@ -168,8 +208,8 @@ class ProjectServiceImplTest {
                         ArgumentMatchers.eq(requestId), ArgumentMatchers.eq(nodeId), ArgumentMatchers.any(Project.class)))
                 .thenReturn(Mono.just(new OutboxEvent()));
 
-        StepVerifier.create(projectService.createProject(requestId, nodeId, projectKey, projectName, userId,
-                        Optional.of(""), Optional.empty()))
+        StepVerifier.create(withTenant(projectService.createProject(requestId, nodeId, projectKey, projectName, userId,
+                        Optional.of(""), Optional.empty())))
                 .expectNext(mockProject)
                 .verifyComplete();
 
@@ -182,7 +222,7 @@ class ProjectServiceImplTest {
     void createProject_ThrowsAlreadyExistsException_WhenProjectExists() {
         Mockito.when(projectRepository.findByProjectKey(projectKey)).thenReturn(Mono.just(mockProject));
 
-        StepVerifier.create(projectService.createProject(requestId, nodeId, projectKey, projectName, userId, Optional.empty(), Optional.empty()))
+        StepVerifier.create(withTenant(projectService.createProject(requestId, nodeId, projectKey, projectName, userId, Optional.empty(), Optional.empty())))
                 .expectErrorSatisfies(throwable -> {
                     Assertions.assertTrue(throwable instanceof DomainException);
                     DomainException exception = (DomainException) throwable;
@@ -318,8 +358,8 @@ class ProjectServiceImplTest {
         Mockito.when(projectRepository.save(ArgumentMatchers.any(Project.class)))
                 .thenReturn(Mono.error(new OptimisticLockingFailureException("Project was concurrently modified")));
 
-        StepVerifier.create(projectService.updateProject(requestId, nodeId, projectId, actorUserId,
-                        Optional.of("New name"), Optional.empty(), false, Optional.empty(), false))
+        StepVerifier.create(withTenant(projectService.updateProject(requestId, nodeId, projectId, actorUserId,
+                        Optional.of("New name"), Optional.empty(), false, Optional.empty(), false)))
                 .expectErrorSatisfies(throwable -> {
                     Assertions.assertInstanceOf(DomainException.class, throwable);
                     DomainException exception = (DomainException) throwable;
@@ -348,8 +388,8 @@ class ProjectServiceImplTest {
                         ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenReturn(Mono.just(new OutboxEvent()));
 
-        StepVerifier.create(projectService.updateProject(requestId, nodeId, projectId, actorUserId,
-                        Optional.empty(), Optional.of(""), false, Optional.empty(), false))
+        StepVerifier.create(withTenant(projectService.updateProject(requestId, nodeId, projectId, actorUserId,
+                        Optional.empty(), Optional.of(""), false, Optional.empty(), false)))
                 .assertNext(updated -> Assertions.assertNull(updated.project().getDescription()))
                 .verifyComplete();
 
@@ -374,8 +414,8 @@ class ProjectServiceImplTest {
                         ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenReturn(Mono.just(new OutboxEvent()));
 
-        StepVerifier.create(projectService.updateProject(requestId, nodeId, projectId, actorUserId,
-                        Optional.of("New name"), Optional.empty(), false, Optional.empty(), false))
+        StepVerifier.create(withTenant(projectService.updateProject(requestId, nodeId, projectId, actorUserId,
+                        Optional.of("New name"), Optional.empty(), false, Optional.empty(), false)))
                 .assertNext(updated -> {
                     Assertions.assertEquals(ProjectRole.ADMIN, updated.actorRole());
                     Assertions.assertEquals("New name", updated.project().getName());

@@ -275,6 +275,25 @@ class TrustedProjectOutboxIntegrationTest {
     }
   }
 
+  private ProjectResponse update(
+      ReactorProjectServiceGrpc.ReactorProjectServiceStub stub,
+      UUID project,
+      UpdateProjectRequestBody.Builder changes) {
+    String rid = UUID.randomUUID().toString();
+    var parent =
+        gateway
+            .authorize(root(a, rid), "gatewayRequest", new RpcContextSecurity.Policy(true, true))
+            .block(WAIT);
+    var request =
+        UpdateProjectRequest.newBuilder()
+            .setHeader(Header.newBuilder().setRequestId(rid).setNodeId("api-gateway"))
+            .setBody(changes.setProjectId(project.toString()).setActorUserId(actor.toString()))
+            .build();
+    return RpcContextBridge.install(
+            RpcContextBridge.outbound(() -> stub.updateProject(request)), parent)
+        .block(WAIT);
+  }
+
   @Test
   void realCreateTransactionPublishesVerifiedCompanyAndRetryPreservesEventIdentity()
       throws Exception {
@@ -366,6 +385,36 @@ class TrustedProjectOutboxIntegrationTest {
                         .block(WAIT));
         assertEquals(Status.Code.NOT_FOUND, error.getStatus().getCode());
       }
+      // Exercise actual writes and clear precedence over the signed gRPC channel.
+      var updated =
+          update(
+              stub,
+              created.get(a),
+              UpdateProjectRequestBody.newBuilder()
+                  .setName("Updated via real gRPC")
+                  .setDescription("Original description"));
+      assertEquals("Updated via real gRPC", updated.getName());
+      assertTrue(updated.hasCurrentUserRole());
+      assertEquals(ProjectRole.PROJECT_ROLE_ADMIN, updated.getCurrentUserRole());
+      assertEquals("Original description", updated.getDescription());
+      var cleared =
+          update(
+              stub,
+              created.get(a),
+              UpdateProjectRequestBody.newBuilder()
+                  .setDescription("Should be ignored")
+                  .setClearDescription(true));
+      assertFalse(cleared.hasDescription());
+      var edits =
+          outbox
+              .findAll()
+              .filter(e -> e.getEventType().equals(EventType.PROJECT_UPDATED.getValue()))
+              .collectList()
+              .block(WAIT);
+      assertEquals(2, edits.size());
+      assertTrue(edits.stream()
+          .allMatch(e -> a.equals(e.getTenantId()) && created.get(a).equals(e.getAggregateId())));
+
       long before = ownerCount("projects"), events = outbox.count().block(WAIT);
       String rid = UUID.randomUUID().toString();
       var parent =

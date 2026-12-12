@@ -66,7 +66,7 @@ public class ProjectServiceImpl implements ProjectService {
     public Mono<Project> createProject(String requestId, String nodeId, String projectKey, String projectName, UUID userId,
                                        Optional<String> description, Optional<String> color) {
         ru.taska.service.ProjectInputValidator.validate(Optional.ofNullable(projectName), description, color);
-        return projectRepository.findByProjectKey(projectKey)
+        return ProjectOutboxScope.withTenant(() -> projectRepository.findByProjectKey(projectKey))
                 .flatMap(p -> {
                     log.info("[{}][{}] Project already exists: projectKey={}",
                             requestId, nodeId, projectKey);
@@ -344,7 +344,7 @@ public class ProjectServiceImpl implements ProjectService {
                                     && Objects.equals(newColor, project.getColor())) {
                                 return Mono.just(new ProjectUpdateResult(project, member.getRole()));
                             }
-                            return projectRepository.save(updatedProject)
+                            return ProjectOutboxScope.withTenant(() -> projectRepository.save(updatedProject))
                                     .onErrorMap(OptimisticLockingFailureException.class, ex -> {
                                         log.warn("[{}][{}] Project was concurrently modified: projectId={}", requestId, nodeId, projectId);
                                         return new DomainException(DomainStatus.ABORTED,

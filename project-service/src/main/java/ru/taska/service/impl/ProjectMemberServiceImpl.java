@@ -57,9 +57,9 @@ public class ProjectMemberServiceImpl implements ProjectMemberService {
                             .addedBy(actorUserId)
                             .build();
 
-                    return projectMemberRepository.save(addedMember)
+                    return ProjectOutboxScope.withTenant(() -> projectMemberRepository.save(addedMember)
                             .then(outboxEventService.saveMemberAdded(requestId, nodeId, addedMember))
-                            .thenReturn(addedMember);
+                            .thenReturn(addedMember));
                 })
                 .doOnSuccess(pm ->
                         log.info("[{}][{}] Project member with id {} successfully added to project with id {}",
@@ -77,9 +77,9 @@ public class ProjectMemberServiceImpl implements ProjectMemberService {
                                 .projectId(projectId)
                                 .build();
 
-                        return projectMemberRepository.deleteByUserIdAndProjectId(deletedMemberId, projectId)
+                        return ProjectOutboxScope.withTenant(() -> projectMemberRepository.deleteByUserIdAndProjectId(deletedMemberId, projectId)
                                 .then(outboxEventService.saveMemberRemoved(requestId, nodeId, deletedMemberId, projectId))
-                                .thenReturn(deletedMember);
+                                .thenReturn(deletedMember));
                     })
                 .doOnSuccess(deletedMember ->
                             log.info("[{}][{}] Project member with id {} successfully deleted from project with id {}",
@@ -97,9 +97,9 @@ public class ProjectMemberServiceImpl implements ProjectMemberService {
                         .role(role)
                         .projectId(projectId)
                         .build();
-                return projectMemberRepository.updateRole(changedMemberId, role, projectId)
+                return ProjectOutboxScope.withTenant(() -> projectMemberRepository.updateRole(changedMemberId, role, projectId)
                         .then(outboxEventService.saveMemberUpdated(requestId, nodeId, changedMemberId, role, projectId))
-                        .thenReturn(changedMember);
+                        .thenReturn(changedMember));
             })
             .doOnSuccess(changedMemberResponse ->
                     log.info("[{}][{}] Role of project member: {} successfully changed for: {} in project: {}",
