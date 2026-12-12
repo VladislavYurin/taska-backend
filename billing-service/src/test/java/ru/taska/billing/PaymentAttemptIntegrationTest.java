@@ -72,10 +72,13 @@ class PaymentAttemptIntegrationTest {
   private final AtomicBoolean loseFirstRegistration = new AtomicBoolean();
 
   HostedCheckouts hosted() {
+    return hosted(CommercialBuyerType.COMMERCIAL_BUYER_CONSUMER);
+  }
+
+  HostedCheckouts hosted(CommercialBuyerType buyer) {
     var readiness = mock(CommercialReadiness.class);
     var env = CommercialEnvironment.COMMERCIAL_ENVIRONMENT_SANDBOX;
     var currency = CommercialCurrency.COMMERCIAL_CURRENCY_EUR;
-    var buyer = CommercialBuyerType.COMMERCIAL_BUYER_CONSUMER;
     f.resetInvoices();
     var q = f.quote.get();
     var terms =
@@ -191,12 +194,15 @@ class PaymentAttemptIntegrationTest {
             .setCheckoutId(created.getId())
             .build();
     assertEquals(created, f.as("getCheckout", api.get(get)).block(WAIT));
-    var leaked =
-        new PaymentProvider.HostedSession(
-            original, "https://fake.invalid@foreign.invalid/", NOW.plusSeconds(50));
-    doReturn(Mono.just(leaked)).when(fake).hostedSession(merchant, "test-only");
-    assertFalse(f.as("getCheckout", api.get(get)).block(WAIT).hasRedirectUrl());
     var statusOnly = created.toBuilder().clearRedirectUrl().clearExpiresAt().build();
+    for (String address : List.of(
+        "https://fake.invalid@foreign.invalid/", "https://sub.fake.invalid/checkout/",
+        "https://fake.invalid.foreign.invalid/checkout/", "https://fake.invalid:8443/",
+        "http://fake.invalid/checkout/")) {
+      var unsafe = new PaymentProvider.HostedSession(original, address, NOW.plusSeconds(50));
+      doReturn(Mono.just(unsafe)).when(fake).hostedSession(merchant, "test-only");
+      assertEquals(statusOnly, f.as("getCheckout", api.get(get)).block(WAIT));
+    }
     doReturn(Mono.empty()).when(fake).hostedSession(merchant, "test-only");
     assertEquals(statusOnly, f.as("getCheckout", api.get(get)).block(WAIT));
     assertEquals(2, mapped.get(), "GET never re-registers the payment");
@@ -216,6 +222,35 @@ class PaymentAttemptIntegrationTest {
             as(api.create(command.toBuilder().setInvoiceId(UUID.randomUUID().toString()).build())));
     verify(fake, times(1)).createCheckout(any(), any(), any(), any());
     assertEquals(3, mapped.get(), "only the extra replay restores the existing mapping");
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.NullSource
+  @org.junit.jupiter.params.provider.EnumSource(
+      value = CommercialBuyerType.class, names = "COMMERCIAL_BUYER_UNSPECIFIED")
+  void incompleteBuyerSnapshotRejectsNewCheckoutAndPreservesSavedStatus(CommercialBuyerType buyer) {
+    var api = hosted(buyer);
+    var error = assertThrows(DomainException.class, () -> as(api.create(command())));
+    assertEquals(ru.taska.exception.DomainStatus.FAILED_PRECONDITION, error.getStatus());
+    assertEquals("INVALID_STATE", error.getMessage());
+    assertEquals(0, count("payment_attempts"));
+
+    // Seed a legacy attempt through the real ledger without reopening the immutable invoice.
+    var legacy = new PaymentAttemptStore.Request(
+        A, invoice.invoiceId(), "stripe", "historical", merchant.accountId(), merchant.environment(),
+        "{\"kind\":\"HOSTED\",\"owner\":\"" + OWNER_A + "\",\"target\":\"BILLING\"}");
+    var accepted = as(store.accept(legacy, operation("historical").id(), invoice));
+    var claimed = as(store.claim(accepted));
+    var pending = as(store.mark(claimed, PaymentAttemptStore.State.PENDING, "historical-session"));
+    var query = GetCheckoutRpcRequest.newBuilder()
+        .setTenantId(A.toString()).setCheckoutId(pending.id().toString()).build();
+    assertEquals(Checkout.newBuilder()
+            .setId(pending.id().toString()).setInvoiceId(invoice.invoiceId().toString())
+            .setState(Checkout.StateValue.STATE_PENDING).build(),
+        f.as("getCheckout", api.get(query)).block(WAIT));
+    assertEquals(pending, as(store.find(A, pending.id())));
+    assertEquals(1, count("payment_attempts"));
+    verifyNoInteractions(fake);
   }
 
   @Test

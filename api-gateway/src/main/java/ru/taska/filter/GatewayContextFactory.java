@@ -148,7 +148,7 @@ public class GatewayContextFactory {
     if (path.contains("/billing/")) {
       var ownerRoute =
           java.util.regex.Pattern.compile(
-                  "^/api/v1/tenants/([^/]+)/billing/(periods|plan-changes|renewal-cancellation|autopay|invoices(?:/[^/]+)?)$")
+                  "^/api/v1/tenants/([^/]+)/billing/(periods|plan-changes|renewal-cancellation|autopay|invoices(?:/[^/]+(?:/checkout)?)?|checkout/[^/]+)$")
               .matcher(path);
       if (ownerRoute.matches()) {
         String route = ownerRoute.group(2).replaceFirst("^(invoices|checkout)/[^/]+", "$1/{}");
@@ -162,6 +162,8 @@ public class GatewayContextFactory {
               case "GET invoices" -> "listInvoices";
               case "POST invoices" -> "createInvoice";
               case "GET invoices/{}" -> "getInvoice";
+              case "GET checkout/{}" -> "getCheckout";
+              case "POST invoices/{}/checkout" -> "createCheckout";
               default -> null;
             };
         if (action != null) return new TenantTarget(canonicalTenantId(ownerRoute.group(1)), action);
@@ -344,6 +346,9 @@ public class GatewayContextFactory {
                         && (!binding.hasTenantId()
                             || !sameTenant(binding.getTenantId(), target.id())))
                       return Mono.error(denied("TENANT_MISMATCH"));
+                    if (target != null
+                        && AdministrativeAccess.rejectsCheckoutTarget(target.action(), binding))
+                      return Mono.error(denied("SCOPE_DENIED"));
                     if (target != null
                         && !binding
                             .getScopesList()

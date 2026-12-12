@@ -185,6 +185,10 @@ class GatewayCredentialResolverIntegrationTest {
             .signWith(pair.getPrivate(), io.jsonwebtoken.Jwts.SIG.EdDSA)
             .compact();
     var resolved = resolver.resolve(narrow).block(WAIT);
+    assertEquals(resolved.getBinding(),
+        resolver.resolve(narrow, a.toString(), "getCheckout").block(WAIT).getBinding());
+    assertEquals("SCOPE_DENIED",
+        denied(resolver.resolve(narrow, a.toString(), "createCheckout")).getMessage());
     assertEquals(List.of("read"), resolved.getBinding().getScopesList());
     var now = Instant.now();
     var request =
@@ -263,6 +267,20 @@ class GatewayCredentialResolverIntegrationTest {
   }
 
   @Test
+  void checkoutRequiresTheSignedTenantSessionAndCurrentMembership() {
+    var token = issuer.issue(sessionA);
+    for (var action : List.of("getCheckout", "createCheckout")) {
+      assertEquals(resolve(sessionA).getBinding(),
+          resolver.resolve(token, a.toString(), action).block(WAIT).getBinding());
+      assertEquals("TENANT_MISMATCH", denied(resolver.resolve(token, b.toString(), action)).getMessage());
+    }
+    sql("UPDATE fixture_memberships SET generation=generation+1 WHERE tenant_id='" + a + "'");
+    for (var action : List.of("getCheckout", "createCheckout"))
+      assertEquals(DomainStatus.UNAUTHENTICATED,
+          denied(resolver.resolve(token, a.toString(), action)).getStatus());
+  }
+
+  @Test
   void globalTargetBindingRequiresSelectionScopeCurrentAdminAndEmailMfa() {
     String token = issuer.issue(global);
     var nonAdmin = denied(resolver.resolve(token, b.toString(), "getTenant"));
@@ -290,6 +308,9 @@ class GatewayCredentialResolverIntegrationTest {
     assertEquals(AdminScope.KindValue.KIND_TENANT_SET, read.getAdministrativeScope().getKind());
     assertEquals(List.of(b.toString()), read.getAdministrativeScope().getTenantIdsList());
     assertEquals(AdminGrant.LevelValue.LEVEL_READ, read.getAdministrativeLevel());
+
+    for (var action : List.of("getCheckout", "createCheckout"))
+      assertEquals("SCOPE_DENIED", denied(resolver.resolve(token, b.toString(), action)).getMessage());
 
     var deletionStatus =
         resolver.resolve(token, b.toString(), "getProjectDeletion").block(WAIT).getBinding();
@@ -485,6 +506,8 @@ class GatewayCredentialResolverIntegrationTest {
     sql("UPDATE taska.personal_access_tokens SET scopes=ARRAY['read','write'] WHERE id='" + token + "'");
     assertEquals(DomainStatus.UNAUTHENTICATED, denied(resolver.mcpTenantPat(secret)).getStatus());
     sql("UPDATE taska.integration_grants SET access_level='MODIFY',expires_at=now()+interval '1 hour' WHERE id='" + grant + "'");
+    for (var action : List.of("getCheckout", "createCheckout"))
+      assertEquals("SCOPE_DENIED", denied(resolver.resolve(secret, a.toString(), action)).getMessage());
     var writable = resolver.mcpTenantPat(secret).block(WAIT);
     assertTrue(writable.getTokenExpiresAt().getSeconds() < mcp.getTokenExpiresAt().getSeconds());
     assertEquals(List.of("read", "write"), writable.getScopesList());

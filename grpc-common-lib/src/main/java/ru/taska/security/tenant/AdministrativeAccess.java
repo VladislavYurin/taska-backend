@@ -20,9 +20,22 @@ public final class AdministrativeAccess {
 
   public static boolean readOnlyTarget(String action) {
     return Set.of("getTenant", "getTenantQuotas", "getProjectDeletion", "listSubscriptionPeriods", "listInvoices",
-            "getInvoice", "getBillingProfile", "getRefund", "listRefunds", "listDisputes",
+            "getInvoice", "getCheckout", "getBillingProfile", "getRefund", "listRefunds", "listDisputes",
             "downloadInvoiceDocument", "getTenantExport", "downloadTenantExport")
         .contains(action);
+  }
+
+  /** Checkout is reserved to a member session. Billing checks the current owner independently. */
+  public static boolean rejectsCheckoutTarget(String action, TrustedTenantContext c) {
+    return ("getCheckout".equals(action) || "createCheckout".equals(action))
+        && (c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_TENANT
+            || c.getSessionId().isBlank()
+            || c.getMembershipGeneration().isBlank()
+            || c.hasAdministrativeScope()
+            || c.hasAdministrativeLevel()
+            || c.hasGrantId()
+            || c.hasGrantGeneration()
+            || c.getManageGlobalAccounts());
   }
 
   /** For verified tenant operations only. Never substitutes for an MFA-required web session. */

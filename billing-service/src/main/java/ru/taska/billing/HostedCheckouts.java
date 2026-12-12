@@ -230,6 +230,8 @@ final class HostedCheckouts {
                       AND pricing_snapshot #>> '{commercialTerms,grossMinor}'=total_minor::text
                       AND pricing_snapshot #>> '{commercialTerms,selection,currency}'='COMMERCIAL_CURRENCY_'||currency
                       AND pricing_snapshot #>> '{commercialTerms,selection,method}'='COMMERCIAL_METHOD_PSP'
+                      AND pricing_snapshot #>> '{commercialTerms,selection,buyerType}'
+                        IN ('COMMERCIAL_BUYER_BUSINESS','COMMERCIAL_BUYER_CONSUMER')
                     """)
                 .bind("tenant", tenant)
                 .bind("id", id)
