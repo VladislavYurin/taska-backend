@@ -30,3 +30,9 @@ python3 scripts/harness/wire_receipts_e2e.py
 ```
 
 Компонентные тесты используют PostgreSQL 16, RLS и настоящий mTLS/JWS с локальной проверкой идентификации. Изолированный E2E проверяет глобальный доступ, фактическое решение Auth и регистрацию неизвестного назначения через gateway. Он не подтверждает подключение банка, живые деньги или активацию реальной компании.
+
+### Вызовы Root
+
+После проверки выбранной компании billing запрашивает состояние Root до захвата блокировок и доставляет решение после коммита. Для managed-режима нужны отдельные mTLS/JWS права SERVICE, BOUND, purpose billing. Два направления от billing-service к tenant-service используют scope write для TenantPaymentStateService/GetTenantPaymentState и TenantCreationLifecycleService/ApplyTenantInitialPaymentDecision. Обратный вызов tenant-service к billing-service использует read для PaymentSettlementService/GetInitialPaymentDecision. Запрашивается свежая идентичность соответствующего сервиса. Сессия администратора не заменяет её.
+
+Проверка подписанной цепочки и повторного чтения решения выполняется в TenantProvisioningRpcIntegrationTest. В этом сценарии финансовое решение подготовлено контролируемой платёжной фикстурой.
