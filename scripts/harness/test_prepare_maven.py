@@ -88,6 +88,21 @@ class MavenPreparationTest(unittest.TestCase):
         self.assertEqual(workflow.count(verify), 1)
         self.assertLess(workflow.index(prepare), workflow.index(verify))
 
+    def test_only_the_transfer_probe_and_single_module_check_use_retry_options(self):
+        workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/pr-check.yml').read_text()
+        options = workflow.split('  MAVEN_TRANSFER_ARGS: >-\n', 1)[1].split('\n\n', 1)[0].split()
+        self.assertCountEqual(options, ['-Daether.connector.http.retryHandler.' + value for value in (
+            'serviceUnavailable=429', 'count=3', 'interval=10000', 'intervalMax=60000')])
+        binding = 'MAVEN_ARGS: ${{ env.MAVEN_TRANSFER_ARGS }}'
+        self.assertEqual(workflow.count(binding), 2)
+        prepare, modules = workflow.split('  java-build:', 1)
+        self.assertIn(binding + '\n        run: python3 -B scripts/harness/check_maven_transfer.py', prepare)
+        self.assertLess(prepare.index('prepare_maven.py'), prepare.index('check_maven_transfer.py'))
+        check = 'run: python3 scripts/harness.py check --module ${{ matrix.mod.module }}'
+        self.assertIn(binding + '\n        ' + check + '\n', modules)
+        self.assertEqual(modules.count('check --module'), 1)
+        self.assertNotIn('continue-on-error', modules.split('      - name: Upload surefire reports')[0])
+
     def test_only_the_shared_job_downloads_and_modules_reuse_its_distribution(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/pr-check.yml').read_text()
         prepare, modules = workflow.split('  java-build:', 1)

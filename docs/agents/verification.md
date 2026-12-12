@@ -142,6 +142,21 @@ PGADMIN_CONTAINER_TEST=1 python3 -m unittest discover -s infra/pgadmin -p 'test_
 
 До запуска матрицы PR CI один раз в задании `harness` запускает `python3 -B scripts/harness/prepare_maven.py`. Команда вызывает `./mvnw --version`. Если загрузчик Wrapper сообщает об ошибке получения архива через wget или curl, выполняются ещё две попытки с задержками 5 и 15 секунд из `ciMavenBootstrap` в manifest. На весь шаг отводится пять минут. Подготовленный дистрибутив передаётся только в задания текущего запуска. В артефакт попадает отдельный каталог Wrapper без файла адреса загрузки, настроек Maven и локального репозитория. Каждое задание восстанавливает право запуска `bin/mvn` и проверяет версию перед тестами. Любая другая ошибка останавливает подготовку сразу. Команда `check --module` выполняется один раз. Локальная диагностика `doctor` остаётся без сетевой загрузки.
 
+При загрузке зависимостей [PR CI](../../.github/workflows/pr-check.yml) передаёт параметры
+`MAVEN_TRANSFER_ARGS` в `MAVEN_ARGS` для проверки модуля. Из ответов HTTP
+[Resolver](https://maven.apache.org/resolver-archives/resolver-1.9.27/configuration.html)
+повторяет только запросы с кодом 429, максимум три раза. Без `Retry-After` паузы
+составляют 10, 20 и 30 секунд. При подсказке сервера свыше 60 секунд попытки
+прекращаются. Исчерпание лимита, другие ошибки HTTP, сбои компиляции и тестов
+остаются ошибками. Повторных запусков `verify` или IT нет.
+
+До старта матрицы [проверка переноса](../../scripts/harness/check_maven_transfer.py)
+запускает подготовленный Maven с теми же настройками на временном HTTP-репозитории
+на 127.0.0.1. Каждый сценарий получает отдельный кэш. Для локального повторения
+задайте `JAVA_HOME`, `MAVEN_USER_HOME` с одним подготовленным дистрибутивом
+и `MAVEN_ARGS` со значением `MAVEN_TRANSFER_ARGS` из workflow, затем выполните
+`python3 -B scripts/harness/check_maven_transfer.py`.
+
 Также CI проверяет синтаксис Promtail в local/stage через Docker; точный image и mounts брать из workflow. Не объявлять весь CI воспроизведённым после одних Node/Python тестов. Docker images PR собираются по label `docker`; skip этой job не доказывает сборку runtime image.
 
 ## E2E после ревью
