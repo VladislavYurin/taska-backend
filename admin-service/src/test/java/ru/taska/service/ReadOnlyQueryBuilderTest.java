@@ -527,7 +527,8 @@ class ReadOnlyQueryBuilderTest {
                 ).isInstanceOf(DomainException.class)
                 .hasFieldOrPropertyWithValue("status", DomainStatus.INVALID_ARGUMENT)
                 .hasMessageContaining("Invalid date format")
-                .hasMessageContaining("created_at");
+                .hasMessageContaining("created_at")
+                .hasMessageNotContaining("not_a_date");
     }
 
     @Test

@@ -34,6 +34,17 @@ public class AuditLog {
     @Column("request_id")
     private String requestId;
 
+    @Column("tenant_id")
+    private UUID tenantId;
+    @Column("grant_id")
+    private UUID grantId;
+    @Column("operation_id")
+    private UUID operationId = UUID.randomUUID();
+    @Column("actor_auth_version")
+    private Long actorAuthVersion = 0L;
+    @Column("channel")
+    private String channel = "LEGACY";
+
     /**
      * Идентификатор пользователя, выполнившего действие.
      */

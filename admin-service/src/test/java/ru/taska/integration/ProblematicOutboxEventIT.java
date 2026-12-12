@@ -169,18 +169,21 @@ class ProblematicOutboxEventIT extends AbstractIT {
     @Test
     void shouldMaskSensitiveJsonFieldsInPayload() throws Exception {
         OffsetDateTime longAgo = OffsetDateTime.now(ZoneOffset.UTC).minusHours(1);
-        // auth-сервис имеет sensitive-json-fields: outbox_events.payload.email -> MASK_PARTIAL
+        // TAS-395: classic Data displays email, but invitation material is never returned.
         insertEventWithPayload(SERVICE_AUTH, "FAILED", longAgo,
-                "{\"email\": \"alice@example.com\", \"name\": \"Alice\"}");
+                """
+                {"email": "alice@example.com", "name": "Alice",
+                 "rawInviteToken": "private-root", "nested": [{"rawInviteToken": "private-nested"}]}
+                """);
 
         StepVerifier.create(problematicOutboxEventService.getProblematicOutboxEventsSummary(
                         SERVICE_AUTH, REQUEST_ID, NODE_ID))
                 .assertNext(response -> {
                     Assertions.assertThat(response.events()).hasSize(1);
                     String payload = response.events().get(0).payload();
-                    // email должен быть замаскирован (MASK_PARTIAL), name — нет
-                    Assertions.assertThat(payload).doesNotContain("alice@example.com");
-                    Assertions.assertThat(payload).contains("Alice");
+                    Assertions.assertThat(payload)
+                            .contains("alice@example.com", "Alice")
+                            .doesNotContain("rawInviteToken", "private-root", "private-nested");
                 })
                 .verifyComplete();
     }

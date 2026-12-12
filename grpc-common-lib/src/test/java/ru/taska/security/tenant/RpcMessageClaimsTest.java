@@ -117,6 +117,7 @@ class RpcMessageClaimsTest {
             .setHeader(c.getHeader())
             .setBody(
                 RetryOutboxEventRequestBody.newBuilder()
+                    .setServiceKey("auth")
                     .setActorUserId(c.getContext().getActorUserId()))
             .build();
     assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(request, rpc, c));
@@ -124,6 +125,9 @@ class RpcMessageClaimsTest {
         c.toBuilder()
             .setContext(
                 c.getContext().toBuilder()
+                    .setCredentialKind(CredentialKind.CREDENTIAL_KIND_ADMIN_PAT)
+                    .setCredentialId(UUID.randomUUID().toString())
+                    .clearTenantId().clearMembershipGeneration()
                     .setGrantId(UUID.randomUUID().toString())
                     .setGrantGeneration("1")
                     .setAdministrativeScope(
@@ -138,6 +142,9 @@ class RpcMessageClaimsTest {
                     .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY))
             .build();
     assertDoesNotThrow(() -> RpcMessageClaims.validate(request, rpc, modify));
+    var ordinary = modify.toBuilder().setContext(modify.getContext().toBuilder()
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_USER_PAT)).build();
+    assertThrows(StatusRuntimeException.class, () -> RpcMessageClaims.validate(request, rpc, ordinary));
     var foreign =
         modify.toBuilder()
             .setContext(

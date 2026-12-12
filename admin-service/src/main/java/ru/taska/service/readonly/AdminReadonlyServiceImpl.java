@@ -22,6 +22,9 @@ import ru.taska.repository.AuditLogRepository;
 import ru.taska.repository.ReadOnlyRepository;
 import ru.taska.service.AdminReadonlyService;
 import ru.taska.service.MetadataService;
+import ru.taska.security.tenant.AdminAuditAccess;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.VerifiedTenantContext;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -50,13 +53,15 @@ public class AdminReadonlyServiceImpl implements AdminReadonlyService {
 
     @Override
     public Mono<ListTableRowsResponseDto> listTableRows(ListTableRowsRequestDto requestDto, String requestId, String nodeId) {
-        return Mono.defer(() -> {
+        return Mono.deferContextual(context -> {
+            var scope = AdminReadScope.from(context);
             log.debug("listTableRows request: service='{}', table='{}', page={}, pageSize={}, sort='{}', order='{}'",
                     requestDto.serviceKey(), requestDto.tableName(), requestDto.page(),
                     requestDto.pageSize(), requestDto.sort(), requestDto.order());
 
             String serviceKey = requestDto.serviceKey();
             String tableName = requestDto.tableName();
+            scope.requireTable(serviceKey, tableName);
             String schema = resolveSchema(serviceKey);
 
             int page = normalizePage(requestDto.page());
@@ -72,11 +77,13 @@ public class AdminReadonlyServiceImpl implements AdminReadonlyService {
                 Map<String, DbColumnType> columnTypes = tuple.getT1();
                 String primaryKeyColumn = tuple.getT2();
 
-                PageableListQueries safeQuery = queryBuilder.buildSafePageableListQueries(
-                        serviceKey, schema, tableName, page, pageSize, sort, order, filters, columnTypes, primaryKeyColumn
-                );
+                PageableListQueries safeQuery = scope.trusted()
+                        ? queryBuilder.buildSafePageableListQueries(serviceKey, schema, tableName, page, pageSize,
+                                sort, order, filters, columnTypes, primaryKeyColumn, scope)
+                        : queryBuilder.buildSafePageableListQueries(serviceKey, schema, tableName, page, pageSize,
+                                sort, order, filters, columnTypes, primaryKeyColumn);
 
-                List<String> columnNames = List.copyOf(columnTypes.keySet());
+                List<String> columnNames = List.copyOf(scope.columns(serviceKey, tableName, columnTypes).keySet());
 
                 return readOnlyRepository.executeQuery(serviceKey, safeQuery.selectQuery().parameterizedQuery(), safeQuery.selectQuery().params())
                         .collectList()
@@ -98,27 +105,28 @@ public class AdminReadonlyServiceImpl implements AdminReadonlyService {
 
     @Override
     public Mono<GetTableRowByIdResponseDto> getTableRowById(GetTableRowByIdRequestDto requestDto, String requestId, String nodeId) {
-        return Mono.defer(() -> {
+        return Mono.deferContextual(context -> {
+            var scope = AdminReadScope.from(context);
             String serviceKey = requestDto.serviceKey();
             String tableName = requestDto.tableName();
+            scope.requireTable(serviceKey, tableName);
             String schema = resolveSchema(serviceKey);
             String id = requestDto.id();
 
             log.debug("getTableRowById request: service='{}', table='{}', id='{}'", serviceKey, tableName, id);
 
             return metadataService.getPrimaryKeyColumn(serviceKey, tableName)
-                    .flatMap(pkColumn -> {
-                        SqlQuery safeQuery = queryBuilder.buildSafeGetByIdQuery(
-                                serviceKey, schema, tableName, pkColumn, id
-                        );
-
+                    .flatMap(pkColumn -> scope.trusted()
+                            ? metadataService.getTableColumns(serviceKey, tableName)
+                                    .map(columns -> queryBuilder.buildSafeGetByIdQuery(
+                                            serviceKey, schema, tableName, pkColumn, id, columns, scope))
+                            : Mono.just(queryBuilder.buildSafeGetByIdQuery(serviceKey, schema, tableName, pkColumn, id)))
+                    .flatMap(safeQuery -> {
                         return readOnlyRepository.executeQuery(serviceKey, safeQuery.parameterizedQuery(), safeQuery.params())
                                 .next()
                                 .switchIfEmpty(Mono.defer(() -> {
-                                    log.warn("Row not found: {}.{} = {}", tableName, pkColumn, id);
                                     return Mono.error(new DomainException(
-                                            DomainStatus.NOT_FOUND,
-                                            "Row not found: " + tableName + "." + pkColumn + " = " + id));
+                                            DomainStatus.NOT_FOUND, "Row not found: " + tableName));
                                 }))
                                 .map(row -> {
                                     Map<String, Object> maskedRow = maskService.maskSensitiveData(
@@ -132,22 +140,21 @@ public class AdminReadonlyServiceImpl implements AdminReadonlyService {
 
     @Override
     public Mono<PageResult<AuditEntriesResponseDto>> listAuditEntries(FilterAuditDTO filterAuditDTO, Integer page, Integer pageSize) {
+        return Mono.deferContextual(context -> {
+            boolean trusted = context.hasKey(VerifiedTenantContext.class);
+            if (trusted && !AdminAuditAccess.permits(
+                    RpcContextBridge.details(VerifiedTenantContext.require(context)).getContext(),
+                    AdminAuditAccess.LIST, false)) return Mono.error(AdminReadScope.denied());
+            return auditPage(filterAuditDTO, page, pageSize, trusted);
+        });
+    }
+
+    private Mono<PageResult<AuditEntriesResponseDto>> auditPage(FilterAuditDTO filterAuditDTO, Integer page,
+                                                               Integer pageSize, boolean trusted) {
         int resolvedPage = normalizePage(page);
         int resolvedPageSize = normalizePageSize(pageSize);
         long resolvedOffset = (long) resolvedPage * resolvedPageSize;
         FilterAuditDTO safeFilter = filterAuditDTO != null ? filterAuditDTO : FilterAuditDTO.builder().build();
-
-        log.debug("Fetching audit entries with filters - actor: {}, action: {}, target: {}/{}/{}, requestId: {}, from: {}, to: {}, page: {}, size: {}",
-                safeFilter.actorUserId(),
-                safeFilter.action(),
-                safeFilter.targetService(),
-                safeFilter.targetTable(),
-                safeFilter.targetId(),
-                safeFilter.requestId(),
-                safeFilter.createdAtFrom(),
-                safeFilter.createdAtTo(),
-                resolvedPage,
-                resolvedPageSize);
 
         return Mono.zip(
                         auditLogRepository.findByFilter(safeFilter, resolvedPageSize, resolvedOffset)
@@ -159,13 +166,44 @@ public class AdminReadonlyServiceImpl implements AdminReadonlyService {
                     Long count = tuple.getT2();
 
                     List<AuditEntriesResponseDto> maskedLogs = auditLogs.stream()
-                            .map(this::maskAndMapAuditLog)
+                            .map(entry -> trusted ? platformEntry(entry) : maskAndMapAuditLog(entry))
                             .toList();
 
                     log.debug("Found {} audit entries out of {} total", maskedLogs.size(), count);
                     return new PageResult<>(maskedLogs, count, resolvedPage, resolvedPageSize);
                 })
-                .doOnError(ex -> log.error("Error fetching audit entries", ex));
+                .doOnError(ex -> log.error("Error fetching audit entries"));
+    }
+
+    private AuditEntriesResponseDto platformEntry(AuditLog entry) {
+        // Historical rows may contain arbitrary text or provider data. Only return typed retry facts.
+        var dto = auditLogMapper.toResponseDto(entry);
+        var next = objectMapper.createObjectNode().put("scope", entry.getTenantId() == null ? "PLATFORM" : "TENANT");
+        if (entry.getTenantId() != null) next.put("tenantId", entry.getTenantId().toString());
+        next.put("operationId", entry.getOperationId().toString());
+        String result = "LEGACY";
+        JsonNode old = null;
+        if (!"LEGACY".equals(entry.getChannel()) && java.util.Set.of("RETRY_OUTBOX_REQUESTED",
+                "RETRY_OUTBOX_EVENT").contains(entry.getAction())) {
+            if (java.util.Set.of("REQUESTED", "NOT_FOUND", "REJECTED", "UNKNOWN", "SUCCEEDED")
+                    .contains(entry.getReason())) result = entry.getReason();
+            old = retryFacts(entry.getOldValue());
+            next.setAll(retryFacts(entry.getNewValue()));
+        }
+        next.put("result", result);
+        return new AuditEntriesResponseDto(dto.id(), dto.actorUserId(), dto.actorDisplayName(), dto.actorEmail(),
+                dto.action(), dto.targetService(), dto.targetTable(), dto.targetId(), old, next, result,
+                dto.requestId(), dto.createdAt());
+    }
+
+    private tools.jackson.databind.node.ObjectNode retryFacts(JsonNode json) {
+        var facts = objectMapper.createObjectNode();
+        if (json != null) {
+            if (json.path("attempts").isIntegralNumber()) facts.put("attempts", json.path("attempts").asInt());
+            var status = json.path("status").asString("");
+            if (java.util.Set.of("FAILED", "PROCESSING", "NEW", "PUBLISHED").contains(status)) facts.put("status", status);
+        }
+        return facts;
     }
 
     /**
