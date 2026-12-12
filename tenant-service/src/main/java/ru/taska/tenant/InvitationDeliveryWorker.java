@@ -66,12 +66,15 @@ final class InvitationDeliveryWorker {
                                           ? updateDeliveryState(reads, event)
                                           : enqueue(reads, event))
                                       .timeout(java.time.Duration.ofSeconds(25))
-                                      .flatMap(result -> ack(lease, event, result, null))
-                                      .onErrorResume(
-                                          error -> {
+                                      .switchIfEmpty(Mono.error(new IllegalStateException("Missing delivery receipt")))
+                                      .materialize()
+                                      .flatMap(
+                                          signal -> {
+                                            // A failed commit is not a second transport failure.
+                                            var error = signal.getThrowable();
                                             if (error instanceof TenantWorkScheduler.LeaseLost)
                                               return Mono.error(error);
-                                            return ack(lease, event, null, error);
+                                            return ack(lease, event, signal.get(), error);
                                           }))
                           .then(next(lease)))
               .then()
@@ -136,26 +139,29 @@ final class InvitationDeliveryWorker {
               case INVALID_ARGUMENT, PERMISSION_DENIED, FAILED_PRECONDITION, NOT_FOUND -> true;
               default -> false;
             };
-    int failures = failed ? event.attempts() + 1 : 0;
+    int failures = failed && !refusal ? event.attempts() + 1 : 0;
     var update =
         db.sql(
                 """
                 UPDATE taska.invitation_private_dispatch SET
                  enqueued_at=CASE WHEN :failed THEN enqueued_at ELSE COALESCE(enqueued_at,clock_timestamp()) END,
                  delivery_finished_at=CASE WHEN :finished THEN clock_timestamp() ELSE NULL END,
-                 sent_at=:sent, technical_failures=:failures,
+                 sent_at=:sent, technical_failures=CASE WHEN :refusal THEN technical_failures
+                      WHEN :failed THEN technical_failures+1 ELSE 0 END,
                  work_failure=CASE WHEN :refusal THEN 'PERMANENT' WHEN :failures>=10 THEN 'QUARANTINED' ELSE NULL END,
                  next_attempt_at=clock_timestamp()+:delay*interval '1 millisecond'
-                WHERE tenant_id=:tenant AND event_id=:event AND work_epoch=:version AND delivery_finished_at IS NULL
+                WHERE tenant_id=:tenant AND event_id=:event AND work_epoch=:version
+                  AND technical_failures=:observed AND work_failure IS NULL AND delivery_finished_at IS NULL
                 """)
             .bind("tenant", lease.tenantId())
             .bind("event", event.event())
             .bind("version", lease.version())
             .bind("failed", failed)
             .bind("finished", result != null && result.finished())
+            .bind("observed", event.attempts())
             .bind("failures", failures)
             .bind("refusal", refusal)
-            .bind("delay", failed ? TenantWorkScheduler.backoff(failures).toMillis() : 20000L);
+            .bind("delay", failures > 0 ? TenantWorkScheduler.backoff(failures).toMillis() : 20000L);
     var complete =
         result == null || result.sentAt() == null
             ? update.bindNull("sent", OffsetDateTime.class)

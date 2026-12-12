@@ -184,6 +184,35 @@ class TenantWorkSchedulerIntegrationTest {
   }
 
   @Test
+  void workerFailurePreservesItsChosenDeadlineAndConcurrentWakeup() {
+    add(A, 1).block(WAIT);
+    Instant scheduled = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).plusSeconds(120);
+    assertThrows(
+        IllegalStateException.class,
+        () -> queue.run(1, lease -> {
+          lease.next(scheduled);
+          return Mono.error(new IllegalStateException("after scheduling"));
+        }).block(WAIT));
+    assertEquals(
+        scheduled,
+        db.sql("SELECT due_at FROM taska.tenant_work_signals WHERE tenant_id=:a")
+            .bind("a", A)
+            .map((r, m) -> r.get("due_at", OffsetDateTime.class).toInstant())
+            .one()
+            .block(WAIT));
+    assertTrue(queue.claim(1, null).block(WAIT).isEmpty());
+
+    add(A, 1).block(WAIT);
+    assertThrows(
+        IllegalStateException.class,
+        () -> queue.run(1, lease -> {
+          lease.next(scheduled);
+          return add(A, 1).then(Mono.error(new IllegalStateException("after another arrival")));
+        }).block(WAIT));
+    assertEquals(A, take().tenantId());
+  }
+
+  @Test
   void limitsAndTimingAreBounded() {
     assertThrows(IllegalArgumentException.class, () -> queue.claim(101, null).block(WAIT));
     for (int failure = 1; failure <= 30; failure++) {
