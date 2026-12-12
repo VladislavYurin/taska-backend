@@ -61,6 +61,8 @@ class DirectoryMembershipAccessTest {
         for (var item : List.of(absent.toBuilder().setMembership(snapshot).build(),
                 absent.toBuilder().setMembership(MembershipSnapshot.getDefaultInstance()).build(),
                 present.toBuilder().clearMembership().build(),
+                present.toBuilder().setMembership(snapshot.toBuilder().clearTenantMembershipVersion()).build(),
+                present.toBuilder().setMembership(snapshot.toBuilder().setTenantMembershipVersion("2")).build(),
                 present.toBuilder().setMembership(MembershipSnapshot.getDefaultInstance()).build())) {
             var invalid = batch.setItems(0, item).build();
             var error = assertThrows(DomainException.class,
