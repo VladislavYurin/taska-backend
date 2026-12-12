@@ -27,10 +27,48 @@ public final class ProviderWebhookRegistry {
     }
   }
 
-  /** Null payment represents an authenticated unsupported event, never unverified input. */
+  /**
+   * Produced exclusively by a registered signature verifier. CLOSED is not a terminal business
+   * outcome.
+   */
+  public record VerifiedDispute(
+      PaymentProvider.Merchant merchant,
+      String paymentId,
+      java.util.UUID invoice,
+      String externalId,
+      PaymentProvider.Money amount,
+      java.time.Instant occurredAt,
+      String outcome) {
+    public VerifiedDispute {
+      Objects.requireNonNull(merchant);
+      Objects.requireNonNull(invoice);
+      Objects.requireNonNull(amount);
+      Objects.requireNonNull(occurredAt);
+      text(paymentId, 200);
+      text(externalId, 200);
+      if (!Set.of(
+              "OPEN",
+              "WON",
+              "WITHDRAWN_CONFIRMED",
+              "LOST_FULL_REFUND",
+              "LOST_PARTIAL_COVERAGE_REVOKED")
+          .contains(outcome)) throw failure(DomainStatus.INVALID_ARGUMENT, "VALIDATION_FAILED");
+    }
+  }
+
+  /** No typed observation means an authenticated but unsupported event. */
   public record Observation(
-      String eventId, String eventType, PaymentProvider.VerifiedEvent payment) {
+      String eventId,
+      String eventType,
+      PaymentProvider.VerifiedEvent payment,
+      VerifiedDispute dispute) {
+    public Observation(String eventId, String eventType, PaymentProvider.VerifiedEvent payment) {
+      this(eventId, eventType, payment, null);
+    }
+
     public Observation {
+      if (payment != null && dispute != null)
+        throw failure(DomainStatus.INVALID_ARGUMENT, "VALIDATION_FAILED");
       text(eventId, 200);
       text(eventType, 100);
     }
@@ -105,6 +143,9 @@ public final class ProviderWebhookRegistry {
                       if (o.payment() != null
                           && (!identity.merchant().equals(o.payment().merchant())
                               || !o.eventId().equals(o.payment().providerEventId())))
+                        throw failure(DomainStatus.UNAUTHENTICATED, "INVALID_WEBHOOK");
+                      if (o.dispute() != null
+                          && !identity.merchant().equals(o.dispute().merchant()))
                         throw failure(DomainStatus.UNAUTHENTICATED, "INVALID_WEBHOOK");
                       if (o.payment() != null) text(o.payment().providerPaymentId(), 200);
                       return o;

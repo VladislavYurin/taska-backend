@@ -33,6 +33,8 @@ class ProviderInboxIntegrationTest {
   @Container static final PostgreSQLContainer<?> database = SubscriptionIntegrationTest.pg;
   final PaymentSettlementIntegrationTest base = new PaymentSettlementIntegrationTest();
   ProviderInboxStore store;
+  PaymentDisputes disputes;
+  FinancialLedger ledger;
   ProviderInbox inbox;
   ProviderWebhookRegistry registry;
   FakePaymentProvider fake;
@@ -64,14 +66,21 @@ class ProviderInboxIntegrationTest {
             List.of(
                 new ProviderWebhookRegistry.Registration(
                     identity, Set.of("v1"), List.of(ProviderWebhookRegistry.adapter(fake)))));
+    disputes =
+        new PaymentDisputes(
+            base.f.f.store,
+            new PeriodCursor(
+                java.util.Base64.getEncoder().encodeToString(new byte[32]), base.f.f.clock),
+            base.f.f.clock);
     store =
         new ProviderInboxStore(
             db,
             tx,
             base.f.f.transactions,
             new InboxCipher("k1", Map.of("k1", new byte[32]), new SecureRandom()),
-            base.f.f.clock);
-    var ledger =
+            base.f.f.clock,
+            disputes);
+    ledger =
         new FinancialLedger(
             base.f.f.transactions,
             base.f.f.readers,
@@ -177,6 +186,262 @@ class ProviderInboxIntegrationTest {
                     && d.getStatus() == status
                     && d.getMessage().equals(code))
         .verify(WAIT);
+  }
+
+  private void settled() {
+    bind();
+    var first = receive(webhook).block(WAIT);
+    assertEquals("APPLIED", process(first.id()).block(WAIT).state());
+  }
+
+  private void observe(String event, String outcome) {
+    var signed =
+        fake.confirmPayment(
+            identity.merchant(),
+            payment.providerPaymentId(),
+            PaymentProvider.State.SUCCEEDED,
+            event);
+    ProviderWebhookRegistry.Verifier verifier =
+        (merchant, body, signature) ->
+            fake.verifyWebhook(merchant, body, signature)
+                .map(
+                    e ->
+                        new ProviderWebhookRegistry.Observation(
+                            e.providerEventId(),
+                            "verified-dispute",
+                            null,
+                            new ProviderWebhookRegistry.VerifiedDispute(
+                                e.merchant(),
+                                e.providerPaymentId(),
+                                e.invoiceId(),
+                                "owned-dispute",
+                                e.amount(),
+                                e.occurredAt(),
+                                outcome)));
+    var incoming =
+        new ProviderInbox(
+            store,
+            new ProviderWebhookRegistry(
+                List.of(
+                    new ProviderWebhookRegistry.Registration(
+                        identity, Set.of("v1"), List.of(verifier)))),
+            (t, e) ->
+                Mono.error(new AssertionError("Dispute was passed back into payment settlement")),
+            1024,
+            120);
+    var ack =
+        RegistryTestContext.withClaims(
+                worker(null, "observeProviderWebhook", "payment-adapter", "inbox:ingest"),
+                incoming.receive(identity, signed.rawBody(), signed.signature()))
+            .block(WAIT);
+    assertEquals("APPLIED", process(ack.id()).block(WAIT).state());
+  }
+
+  private Dispute dispute() {
+    var list =
+        base.f
+            .as(
+                "listDisputes",
+                disputes.list(
+                    ListDisputesRpcRequest.newBuilder()
+                        .setTenantId(A.toString())
+                        .setInvoiceId(base.invoice.toString())
+                        .build()))
+            .block(WAIT);
+    assertEquals(1, list.getItemsCount());
+    return list.getItems(0);
+  }
+
+  private String coverage() {
+    return operator
+        .sql(
+            "SELECT coverage_state FROM taska.entitlement_snapshots WHERE tenant_id=:t ORDER BY"
+                + " version DESC LIMIT 1")
+        .bind("t", A)
+        .map((r, m) -> r.get("coverage_state", String.class))
+        .one()
+        .block(WAIT);
+  }
+
+  private RecordDisputeOutcomeRpcRequest decision(
+      Dispute d, String outcome, String event, UUID fact) {
+    var payload =
+        DisputeOutcomeRequest.newBuilder()
+            .setConfirmed(true)
+            .setEvidenceReference(event)
+            .setExternalReference("owned-dispute")
+            .setOutcome(FinalDisputeOutcome.valueOf("FINAL_DISPUTE_OUTCOME_" + outcome));
+    if (fact != null) payload.setConfirmedMoneyFactId(fact.toString());
+    return RecordDisputeOutcomeRpcRequest.newBuilder()
+        .setTenantId(A.toString())
+        .setDisputeId(d.getId())
+        .setPayload(payload)
+        .setMutation(
+            MutationOptions.newBuilder()
+                .setIdempotencyKey(UUID.randomUUID().toString())
+                .setExpectedVersion(d.getVersion()))
+        .build();
+  }
+
+  private Dispute record(RecordDisputeOutcomeRpcRequest request) {
+    var actor = base.f.f.human(ADMIN, A, "recordDisputeOutcome");
+    var scoped =
+        actor.toBuilder()
+            .clearMembershipGeneration()
+            .setCredentialId(actor.getSessionId())
+            .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL)
+            .setAdministrativeScope(
+                AdminScope.newBuilder()
+                    .setKind(AdminScope.KindValue.KIND_TENANT_SET)
+                    .addTenantIds(A.toString()))
+            .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY)
+            .clearScopes()
+            .addScopes("read")
+            .addScopes("write")
+            .build();
+    return RegistryTestContext.withClaims(scoped, disputes.record(request)).block(WAIT);
+  }
+
+  private UUID chargeback(Dispute dispute, long amount) {
+    var debit =
+        new FinancialLedgerDependencies.Movement(
+            A,
+            new FinancialLedgerDependencies.Source(
+                "TEST_PSP",
+                "test-account",
+                FinancialLedgerDependencies.Environment.SANDBOX,
+                "debit",
+                FinancialLedgerDependencies.Method.PSP),
+            FinancialLedgerDependencies.Kind.CHARGEBACK,
+            UUID.fromString(dispute.getPaymentId()),
+            UUID.fromString(base.column("payment_allocations", "id")),
+            amount,
+            FinancialLedgerDependencies.Currency.EUR,
+            new FinancialLedgerDependencies.Occurrence(
+                FinancialLedgerDependencies.Precision.EXACT, NOW, null, null),
+            NOW,
+            NOW,
+            null,
+            null,
+            "external-proof",
+            "ab".repeat(32));
+    return RegistryTestContext.withClaims(
+            base.worker(),
+            base.f.f.transactions.execute(db -> ledger.recordConfirmed(db, A, debit)))
+        .block(WAIT)
+        .id();
+  }
+
+  @Test
+  void disputeRequiresVerifiedProofAndCannotExtendOrReopenThePaidPeriod() {
+    settled();
+    sql("UPDATE taska.subscriptions SET autopay_state='CONSENTED' WHERE tenant_id='" + A + "'");
+    var end = base.instantColumn("ends_at");
+    observe("open-1", "OPEN");
+    observe("open-2", "OPEN");
+    var first = dispute();
+    assertTrue(first.getAffectsCurrentCoverage());
+    assertThrows(
+        DomainException.class,
+        () -> RefundPrincipal.lockForSubmission(operator, A, base.invoice).block(WAIT));
+    assertEquals("2000", first.getAmount().getAmountMinor());
+    assertEquals("DISABLED", base.column("subscriptions", "autopay_state"));
+    assertEquals("DISPUTED", coverage());
+    assertThrows(DomainException.class, () -> record(decision(first, "WON", "claim-only", null)));
+    assertThrows(DomainException.class, () -> observe("closed", "CLOSED"));
+    observe("won", "WON");
+    var cmd = decision(first, "WON", "won", null);
+    rejects(
+        DomainStatus.PERMISSION_DENIED,
+        "SCOPE_DENIED",
+        base.f.as("recordDisputeOutcome", disputes.record(cmd)));
+    var parallel = java.util.concurrent.CompletableFuture.supplyAsync(() -> record(cmd));
+    var won = record(cmd);
+    assertEquals(won, parallel.orTimeout(20, java.util.concurrent.TimeUnit.SECONDS).join());
+    assertEquals(Dispute.StateValue.STATE_WON, won.getState());
+    assertEquals(won, record(cmd));
+    assertEquals(won, record(decision(first, "WON", "won", null)));
+    observe("late-open", "OPEN");
+    observe("contradiction", "WITHDRAWN_CONFIRMED");
+    assertThrows(
+        DomainException.class,
+        () -> record(decision(won, "WITHDRAWN_CONFIRMED", "contradiction", null)));
+    assertEquals(won, dispute());
+    assertEquals("PAID", coverage());
+    assertEquals("DISABLED", base.column("subscriptions", "autopay_state"));
+    assertEquals(end, base.instantColumn("ends_at"));
+    assertEquals(1, count("payment_facts"));
+    assertEquals(1, applied.get());
+  }
+
+  @Test
+  void aWinCannotRestoreAnOutstandingDebit() {
+    settled();
+    observe("open", "OPEN");
+    chargeback(dispute(), 2000);
+    observe("won", "WON");
+    var open = dispute();
+    assertThrows(DomainException.class, () -> record(decision(open, "WON", "won", null)));
+    assertEquals(open, dispute());
+    assertEquals("DISPUTED", coverage());
+    assertEquals(2, count("payment_facts"));
+    assertEquals(0, count("dispute_commands"));
+  }
+
+  @Test
+  void partialLossUsesOnlyAnExistingConfirmedDebit() {
+    settled();
+    observe("open", "OPEN");
+    var fact = chargeback(dispute(), 400);
+    var review = dispute();
+    assertEquals(Dispute.StateValue.STATE_NEEDS_REVIEW, review.getState());
+    assertEquals("400", review.getChargebackAmount().getAmountMinor());
+    observe("loss", "LOST_PARTIAL_COVERAGE_REVOKED");
+    assertThrows(
+        DomainException.class,
+        () -> record(decision(review, "LOST_PARTIAL_COVERAGE_REVOKED", "loss", UUID.randomUUID())));
+    assertEquals("GRANTED", base.column("subscription_periods", "status"));
+    var q = decision(review, "LOST_PARTIAL_COVERAGE_REVOKED", "loss", fact);
+    var lost = record(q);
+    assertEquals(lost, record(q));
+    assertEquals(Dispute.StateValue.STATE_LOST, lost.getState());
+    assertEquals("REVOKED", base.column("subscription_periods", "status"));
+    assertEquals("LOST", base.column("settlement_cases", "dispute_state"));
+    assertEquals(2, count("payment_facts"));
+    assertEquals(0, count("invoice_refund_requests"));
+    assertEquals(0, count("refunds"));
+  }
+
+  @Test
+  void confirmedWithdrawalDoesNotRenewAnExpiredPeriod() {
+    settled();
+    observe("open", "OPEN");
+    var end = base.instantColumn("ends_at");
+    base.f.f.time.set(end.plusSeconds(5));
+    observe("withdrawal", "WITHDRAWN_CONFIRMED");
+    var done = record(decision(dispute(), "WITHDRAWN_CONFIRMED", "withdrawal", null));
+    assertEquals(Dispute.StateValue.STATE_WITHDRAWN, done.getState());
+    assertEquals(end, base.instantColumn("ends_at"));
+    assertFalse(done.getAffectsCurrentCoverage());
+    assertEquals("UNPAID", coverage());
+  }
+
+  @Test
+  void priorPeriodLossLeavesAnIndependentPaymentCurrent() {
+    settled();
+    observe("open", "OPEN");
+    var fact = chargeback(dispute(), 2000);
+    var f = base.f.f;
+    f.time.set(NOW.plusSeconds(3600));
+    var other = f.proof(A, f.time.get(), java.time.Instant.parse("2026-02-28T13:34:56Z"));
+    var current = f.grant(A, other, "second-payment").block(WAIT);
+    observe("full", "LOST_FULL_REFUND");
+    var lost = record(decision(dispute(), "LOST_FULL_REFUND", "full", fact));
+    assertEquals(Dispute.StateValue.STATE_LOST, lost.getState());
+    assertEquals(current.getCurrentPeriodId(), f.get(OWNER_A, A).getCurrentPeriodId());
+    assertEquals("PAID", coverage());
+    assertEquals(2, count("payment_facts"));
+    assertEquals(0, count("invoice_refund_requests"));
   }
 
   @Test

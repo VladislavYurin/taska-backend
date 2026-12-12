@@ -455,7 +455,7 @@ final class SubscriptionRefunds {
     reference(payload.getEvidenceReference());
     if (r.getState() != STATE_APPROVED || r.getRequestedBy().equals(c.actor().toString()))
       throw conflict();
-    return RefundPrincipal.lock(db, c.tenant(), id(r.getInvoiceId()))
+    return RefundPrincipal.lockForSubmission(db, c.tenant(), id(r.getInvoiceId()))
         .flatMap(
             parts -> {
               var source = parts.getFirst();

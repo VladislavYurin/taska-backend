@@ -34,6 +34,7 @@ public final class ProviderInboxStore {
   private final TenantTransactionExecutor tenants;
   private final InboxCipher cipher;
   private final Clock clock;
+  private final ru.taska.billing.PaymentDisputes disputes;
   private final JsonMapper json = JsonMapper.builder().build();
 
   public ProviderInboxStore(
@@ -42,6 +43,17 @@ public final class ProviderInboxStore {
       TenantTransactionExecutor tenants,
       InboxCipher cipher,
       Clock clock) {
+    this(db, globalTx, tenants, cipher, clock, null);
+  }
+
+  public ProviderInboxStore(
+      DatabaseClient db,
+      TransactionalOperator globalTx,
+      TenantTransactionExecutor tenants,
+      InboxCipher cipher,
+      Clock clock,
+      ru.taska.billing.PaymentDisputes disputes) {
+    this.disputes = disputes;
     this.db = db;
     this.globalTx = globalTx;
     this.tenants = tenants;
@@ -98,7 +110,19 @@ public final class ProviderInboxStore {
           body.put("type", observation.eventType());
           var event = observation.payment();
           String state = "IGNORED", reason = "UNSUPPORTED_EVENT";
-          if (event != null) {
+          if (observation.dispute() != null) {
+            var d = observation.dispute();
+            body.put("paymentId", d.paymentId());
+            body.put("invoiceId", d.invoice().toString());
+            body.put("amount", d.amount().amountMinor());
+            body.put("currency", d.amount().currency());
+            body.put("occurredAt", d.occurredAt().truncatedTo(ChronoUnit.MICROS).toString());
+            body.put("kind", "DISPUTE");
+            body.put("externalId", d.externalId());
+            body.put("outcome", d.outcome());
+            state = "RECEIVED";
+            reason = "AWAITING_MAPPING";
+          } else if (event != null) {
             body.put("paymentId", event.providerPaymentId());
             body.put("invoiceId", event.invoiceId().toString());
             body.put("amount", event.amount().amountMinor());
@@ -292,6 +316,44 @@ public final class ProviderInboxStore {
                                       "PAYMENT_CURRENCY_MISMATCH",
                                       null);
                                 UUID evidence = proofId(i, payment);
+                                if ("DISPUTE".equals(event.path("kind").asText())) {
+                                  if (disputes == null)
+                                    return Mono.error(
+                                        failure(
+                                            DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
+                                  return disputes
+                                      .ingest(
+                                          tx,
+                                          tenant,
+                                          id,
+                                          evidence,
+                                          row.get("event_id").toString(),
+                                          event.path("externalId").asText(),
+                                          event.path("outcome").asText(),
+                                          occurred,
+                                          amount)
+                                      .then(
+                                          mark(
+                                              tx,
+                                              id,
+                                              tenant,
+                                              "VERIFIED",
+                                              "DISPUTE_VERIFIED",
+                                              evidence))
+                                      .then(
+                                          tx.sql(
+                                                  """
+                                                  UPDATE taska.provider_inbox SET state='APPLIED',reason_code='DISPUTE_OBSERVED',
+                                                    processed_at=:now,version=version+1
+                                                   WHERE id=:id AND assigned_tenant_id=:tenant AND state='VERIFIED' RETURNING *
+                                                  """)
+                                              .bind("now", offset(now()))
+                                              .bind("id", id)
+                                              .bind("tenant", tenant)
+                                              .fetch()
+                                              .one()
+                                              .map(ProviderInboxStore::receipt));
+                                }
                                 String digest =
                                     proofDigest(
                                         i, payment, tenant, binding, amount, currency, occurred);

@@ -34,6 +34,24 @@ final class RefundPrincipal {
     return fail(DomainStatus.FAILED_PRECONDITION, "INVALID_STATE");
   }
 
+  static Mono<List<Part>> lockForSubmission(DatabaseClient db, UUID tenant, UUID invoice) {
+    return lock(db, tenant, invoice)
+        .flatMap(
+            parts ->
+                db.sql(
+                        """
+                        SELECT EXISTS (
+                          SELECT 1 FROM taska.disputes
+                          WHERE tenant_id=:t AND invoice_id=:i AND final_outcome IS NULL
+                        ) disputed
+                        """)
+                    .bind("t", tenant)
+                    .bind("i", invoice)
+                    .map((r, m) -> r.get("disputed", Boolean.class))
+                    .one()
+                    .flatMap(disputed -> disputed ? Mono.error(conflict()) : Mono.just(parts)));
+  }
+
   static Mono<List<Part>> lock(DatabaseClient db, UUID tenant, UUID invoice) {
     return db.sql(
             """
@@ -170,6 +188,22 @@ final class RefundPrincipal {
 
   private Mono<Void> revoke(DatabaseClient db, UUID tenant, Refund r, Instant now) {
     var invoice = UUID.fromString(r.getInvoiceId());
+    return revokeLinked(
+        db,
+        tenant,
+        invoice,
+        subscriptions,
+        now,
+        Map.of("invoiceId", r.getInvoiceId(), "refundId", r.getId()));
+  }
+
+  static Mono<Void> revokeLinked(
+      DatabaseClient db,
+      UUID tenant,
+      UUID invoice,
+      SubscriptionStore subscriptions,
+      Instant now,
+      Map<String, String> facts) {
     return db.sql(
             """
             UPDATE taska.subscription_periods SET status='REVOKED'
@@ -192,7 +226,12 @@ final class RefundPrincipal {
               var consent =
                   active.contains(true)
                       ? AutopayStore.revokeAt(
-                              db, tenant, "SUBSCRIPTION_REFUNDED", now.atOffset(ZoneOffset.UTC))
+                              db,
+                              tenant,
+                              facts.containsKey("disputeId")
+                                  ? "PAYMENT_DISPUTE_LOST"
+                                  : "SUBSCRIPTION_REFUNDED",
+                              now.atOffset(ZoneOffset.UTC))
                           .then()
                       : Mono.<Void>empty();
               return consent
@@ -211,11 +250,7 @@ final class RefundPrincipal {
                   .flatMap(
                       version ->
                           subscriptions.event(
-                              db,
-                              tenant,
-                              version,
-                              "SubscriptionCoverageRevoked",
-                              Map.of("refundId", r.getId(), "invoiceId", r.getInvoiceId())));
+                              db, tenant, version, "SubscriptionCoverageRevoked", facts));
             });
   }
 }

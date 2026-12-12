@@ -63,6 +63,50 @@ class TenantManagementHttpTest {
   }
 
   @Test
+  void disputeRequiresTerminalEvidenceAndFactOnlyOnLoss() {
+    var path="/api/v1/tenants/"+tenant+"/billing/disputes";
+    var dispute=UUID.randomUUID();
+    var invoice=UUID.randomUUID();
+    var key=UUID.randomUUID().toString();
+    var fact=UUID.randomUUID().toString();
+    var amount=Money.newBuilder().setAmountMinor("1200").setCurrencyValue(1).setExponent(2);
+    var open=Dispute.newBuilder().setId(dispute.toString()).setTenantId(tenant.toString())
+        .setInvoiceId(invoice.toString()).setPaymentId(UUID.randomUUID().toString()).setAmount(amount)
+        .setChargebackAmount(amount).setAffectsCurrentCoverage(true).setStateValue(5).setVersion("2").build();
+    when(client.listDisputes(eq(tenant),eq(invoice),any(),any()))
+        .thenReturn(Mono.just(DisputePage.newBuilder().addItems(open).build()));
+    http.get().uri(path+"?invoiceId="+invoice).exchange().expectStatus().isOk()
+        .expectHeader().valueEquals("Cache-Control","private, no-store").expectBody()
+        .jsonPath("$.items[0].state").isEqualTo("NEEDS_REVIEW")
+        .jsonPath("$.items[0].affectsCurrentCoverage").isEqualTo(true)
+        .jsonPath("$.items[0].externalReference").doesNotExist();
+    path="/api/v1/admin/tenants/"+tenant+"/disputes/"+dispute+"/outcome";
+    var fields=new java.util.HashMap<String,Object>();
+    fields.put("confirmed",true);
+    fields.put("externalReference","psp-dispute");
+    fields.put("evidenceReference","psp-event");
+    for(var invalid:java.util.List.of("CLOSED","PARTIAL_MANUAL_REVIEW","LOST_PARTIAL_COVERAGE_REVOKED")) {
+      fields.put("outcome",invalid);
+      http.post().uri(path).header("Idempotency-Key",key).header("If-Match","\"2\"")
+          .contentType(MediaType.APPLICATION_JSON).bodyValue(fields).exchange().expectStatus().isBadRequest();
+    }
+    fields.put("confirmedMoneyFactId",fact);
+    var body=DisputeOutcomeRequest.newBuilder().setConfirmed(true).setConfirmedMoneyFactId(fact)
+        .setExternalReference("psp-dispute").setEvidenceReference("psp-event").setOutcomeValue(4).build();
+    var lost=open.toBuilder().setAffectsCurrentCoverage(false).setStateValue(3).setVersion("3")
+        .setConfirmedMoneyFactId(fact).setFinalOutcome(body.getOutcome()).build();
+    when(client.recordDisputeOutcome(eq(tenant),eq(dispute),eq(body),any(),any())).thenReturn(Mono.just(lost));
+    http.post().uri(path).header("Idempotency-Key",key).header("If-Match","\"2\"")
+        .contentType(MediaType.APPLICATION_JSON).bodyValue(fields).exchange().expectStatus().isOk()
+        .expectBody().jsonPath("$.finalOutcome").isEqualTo("LOST_PARTIAL_COVERAGE_REVOKED")
+        .jsonPath("$.confirmedMoneyFactId").isEqualTo(fact);
+    fields.put("outcome","WON");
+    http.post().uri(path).header("Idempotency-Key",key).header("If-Match","\"2\"")
+        .contentType(MediaType.APPLICATION_JSON).bodyValue(fields).exchange().expectStatus().isBadRequest();
+    verify(client,times(1)).recordDisputeOutcome(any(),any(),any(),any(),any());
+  }
+
+  @Test
   void ownerRequestsFullRefundByInvoiceWithoutChoosingAmountOrProvider() {
     var path="/api/v1/tenants/"+tenant+"/billing/refunds";
     var invoice=UUID.randomUUID().toString();

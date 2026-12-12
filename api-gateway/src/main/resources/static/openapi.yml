@@ -7114,6 +7114,112 @@ paths:
           default: 50
       x-pat-scope: read
 
+  "/api/v1/tenants/{tenantId}/billing/disputes":
+    get:
+      operationId: listDisputes
+      summary: Споры по оплате картой в порядке убывания даты открытия и ID
+      tags: [Tenant Management]
+      x-policy: OWNER_OR_ADMIN_READ
+      x-implementation-tas: [TAS-490]
+      x-pat-scope: read
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: invoiceId
+          in: query
+          schema: {type: string, format: uuid}
+        - name: cursor
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputePageDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+  "/api/v1/admin/tenants/{tenantId}/disputes/{disputeId}/outcome":
+    post:
+      operationId: recordDisputeOutcome
+      summary: Записать подтверждённый окончательный исход спора
+      tags: [Tenant Management]
+      x-pat-scope: session
+      x-policy: ADMIN_TARGET_WRITE
+      x-implementation-tas: [TAS-490]
+      description: Требуется действующая административная веб-сессия с правом изменения выбранной компании. Повтор с исходным ключом не создаёт вторую операцию.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: disputeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string, pattern: '^"[1-9][0-9]{0,18}"$'}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DisputeOutcomeDto'
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DisputeDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
   "/api/v1/tenants/{tenantId}/billing/refunds":
     get:
       operationId: listRefunds
@@ -8833,6 +8939,61 @@ components:
       properties:
         buyer:
           $ref: '#/components/schemas/BuyerDetailsDto'
+    DisputePageDto:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DisputeDto'
+        nextCursor: {type: string}
+    DisputeDto:
+      type: object
+      additionalProperties: false
+      required: [id, tenantId, paymentId, invoiceId, amount, chargebackAmount, affectsCurrentCoverage, state, openedAt, version]
+      description: >-
+        Сумма спора и размер подтверждённых списаний с учётом отмен разделены.
+        Открытый спор по действующему покрытию добавляет причину ограничения доступа.
+        Разрешение спора не продлевает период и не включает автоматические платежи.
+      properties:
+        id: {type: string, format: uuid}
+        tenantId: {type: string, format: uuid}
+        paymentId: {type: string, format: uuid}
+        invoiceId: {type: string, format: uuid}
+        amount:
+          $ref: '#/components/schemas/MoneyDto'
+        chargebackAmount:
+          $ref: '#/components/schemas/MoneyDto'
+        affectsCurrentCoverage: {type: boolean}
+        state: {type: string, enum: [OPEN, NEEDS_REVIEW, WON, WITHDRAWN, LOST]}
+        openedAt: {type: string, format: date-time}
+        resolvedAt: {type: string, format: date-time}
+        version: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+        finalOutcome: {type: string, enum: [WON, WITHDRAWN_CONFIRMED, LOST_FULL_REFUND, LOST_PARTIAL_COVERAGE_REVOKED]}
+        confirmedMoneyFactId: {type: string, format: uuid}
+    DisputeOutcomeDto:
+      type: object
+      additionalProperties: false
+      required: [outcome, externalReference, evidenceReference, confirmed]
+      description: >-
+        externalReference указывает спор PSP, evidenceReference указывает идентификатор проверенного события PSP.
+        При проигрыше нужна ссылка на уже учтённое списание по тому же платежу. Нового возврата не будет.
+      properties:
+        outcome: {type: string, enum: [WON, WITHDRAWN_CONFIRMED, LOST_FULL_REFUND, LOST_PARTIAL_COVERAGE_REVOKED]}
+        externalReference: {type: string, minLength: 1, maxLength: 200}
+        evidenceReference: {type: string, minLength: 1, maxLength: 200}
+        confirmed: {type: boolean, enum: [true]}
+        confirmedMoneyFactId: {type: string, format: uuid}
+      oneOf:
+        - properties:
+            outcome: {enum: [WON, WITHDRAWN_CONFIRMED]}
+          not:
+            required: [confirmedMoneyFactId]
+        - properties:
+            outcome: {enum: [LOST_FULL_REFUND, LOST_PARTIAL_COVERAGE_REVOKED]}
+          required: [confirmedMoneyFactId]
     RefundReasonCodeDto:
       type: string
       enum: [BILLING_ERROR, SERVICE_FAILURE, MANDATORY]

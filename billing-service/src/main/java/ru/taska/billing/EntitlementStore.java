@@ -201,7 +201,10 @@ SELECT s.*,c.kind selected_kind,s.selected_terms_snapshot::text selected_terms,
   p.id effective_period_id,p.plan_version_id effective_plan_id,
   EXISTS(SELECT 1 FROM taska.settlement_cases d WHERE d.tenant_id=s.tenant_id
     AND d.invoice_id=p.invoice_id AND d.payment_fact_id=p.source_financial_fact_id
-    AND d.dispute_state='NEEDS_REVIEW' AND p.ends_at>:now) AS case_dispute,
+    AND d.dispute_state='NEEDS_REVIEW' AND p.ends_at>:now)
+   OR EXISTS(SELECT 1 FROM taska.disputes d WHERE d.tenant_id=s.tenant_id
+      AND d.invoice_id=p.invoice_id AND d.payment_id=p.source_financial_fact_id
+      AND d.final_outcome IS NULL AND p.starts_at<=:now AND p.ends_at>:now) AS case_dispute,
   p.starts_at effective_start,p.ends_at effective_end,p.terms_snapshot::text period_terms,
   applied.id applied_plan_id,applied.snapshot applied_terms,
   (SELECT min(n.effective_at) FROM taska.change_notices n
