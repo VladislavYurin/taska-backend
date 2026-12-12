@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import ru.taska.avatar.AvatarAdminAccess.Operator;
 import ru.taska.entity.UserAvatar;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
@@ -26,34 +27,47 @@ public final class AvatarManifestStore {
     private final DatabaseClient db;
     private final TransactionalOperator transactions;
     private final UserAvatarRepository avatars;
+    private final AvatarAdminAccess adminAccess;
 
     public AvatarManifestStore(DatabaseClient db, @Qualifier("transactionalOperator") TransactionalOperator transactions,
-                               UserAvatarRepository avatars) {
+                               UserAvatarRepository avatars, AvatarAdminAccess adminAccess) {
         this.db = db;
         this.transactions = transactions;
         this.avatars = avatars;
+        this.adminAccess = adminAccess;
     }
 
-    public Mono<Intent> reserve(UUID user, String mime, long size, Instant putUntil, Instant expires) {
+    Mono<Intent> reserve(UUID user, String mime, long size, Instant putUntil, Instant expires, Operator operator) {
         return Mono.defer(() -> {
             UUID id = UUID.randomUUID();
             String key = "global/users/" + user + "/avatars/" + id;
-            return db.sql("""
+            var statement = db.sql("""
                     INSERT INTO taska.avatar_object_manifest
-                        (id,user_id,staging_key,object_key,expected_bytes,content_type,generation,put_until,expires_at)
-                    SELECT :id,:user,:staging,:key,:size,:mime,avatar_generation,:putUntil,:expires
+                        (id,user_id,staging_key,object_key,expected_bytes,content_type,generation,put_until,expires_at,
+                         admin_actor_id,admin_session_id)
+                    SELECT :id,:user,:staging,:key,:size,:mime,avatar_generation,:putUntil,:expires,:actor,:session
                     FROM taska.users WHERE id=:user AND status='ACTIVE'
                     RETURNING *
                     """).bind("id", id).bind("user", user).bind("staging", key + "/staging")
                     .bind("key", key + "/object").bind("mime", mime).bind("size", size)
-                    .bind("putUntil", putUntil).bind("expires", expires).map((r, m) -> intent(r)).one()
+                    .bind("putUntil", putUntil).bind("expires", expires);
+            return bindOperator(statement, operator).map((r, m) -> intent(r)).one()
                     .switchIfEmpty(Mono.error(missing()));
         });
     }
 
-    public Mono<Intent> find(UUID user, String staging) {
-        return db.sql("SELECT * FROM taska.avatar_object_manifest WHERE user_id=:user AND staging_key=:key")
-                .bind("user", user).bind("key", staging).map((r, m) -> intent(r)).one();
+    Mono<Intent> find(UUID user, String staging, Operator operator) {
+        var statement = db.sql("""
+                SELECT * FROM taska.avatar_object_manifest WHERE user_id=:user AND staging_key=:key
+                AND admin_actor_id IS NOT DISTINCT FROM :actor AND admin_session_id IS NOT DISTINCT FROM :session
+                """).bind("user", user).bind("key", staging);
+        return bindOperator(statement, operator).map((r, m) -> intent(r)).one();
+    }
+
+    private static DatabaseClient.GenericExecuteSpec bindOperator(DatabaseClient.GenericExecuteSpec statement,
+                                                                  Operator operator) {
+        return operator == null ? statement.bindNull("actor", UUID.class).bindNull("session", UUID.class)
+                : statement.bind("actor", operator.actorId()).bind("session", operator.sessionId());
     }
 
     /** Право копирования получает только запрос, сохранивший исходную версию первым. */
@@ -64,9 +78,11 @@ public final class AvatarManifestStore {
                 """).bind("id", intent.id()).bind("version", version).fetch().rowsUpdated().map(n -> n == 1);
     }
 
-    public Mono<UserAvatar> publish(Intent upload, String version, String filename, long bytes) {
-        return lock(upload.userId())
-                .flatMap(generation -> find(upload.userId(), upload.stagingKey()).switchIfEmpty(Mono.error(missing()))
+    Mono<UserAvatar> publish(Intent upload, String version, String filename, long bytes, Operator operator) {
+        return lock(upload.userId(), false)
+                .flatMap(generation -> (operator == null ? Mono.<Void>empty() : adminAccess.requireCurrent(operator))
+                        .then(Mono.defer(() -> find(upload.userId(), upload.stagingKey(), operator)))
+                        .switchIfEmpty(Mono.error(missing()))
                         .flatMap(current -> {
                             if (current.confirmedAt() != null) return published(current);
                             if (generation != current.generation()
@@ -75,9 +91,19 @@ public final class AvatarManifestStore {
                             return accept(current)
                                     .then(retire(upload.userId()))
                                     .then(insert(upload, version, filename, bytes))
-                                    .flatMap(avatar -> advance(upload.userId()).thenReturn(avatar));
+                                    .flatMap(avatar -> advance(upload.userId())
+                                            .then(recordAdminChange(current, operator)).thenReturn(avatar));
                         }))
                 .as(transactions::transactional);
+    }
+
+    private Mono<Void> recordAdminChange(Intent upload, Operator operator) {
+        if (operator == null) return Mono.empty();
+        return db.sql("""
+                INSERT INTO taska.avatar_admin_audit(intent_id,actor_id,target_account_id,request_id)
+                VALUES (:id,:actor,:target,:request)
+                """).bind("id", upload.id()).bind("actor", operator.actorId())
+                .bind("target", upload.userId()).bind("request", operator.requestId()).fetch().rowsUpdated().then();
     }
 
     public Mono<UserAvatar> published(Intent upload) {
@@ -86,7 +112,8 @@ public final class AvatarManifestStore {
     }
 
     public Mono<Void> delete(UUID user) {
-        return lock(user).then(retire(user)).then(advance(user)).as(transactions::transactional);
+        // Classic оставляет ранее открытую сессию действительной во время блокировки входа.
+        return lock(user, true).then(retire(user)).then(advance(user)).as(transactions::transactional);
     }
 
     /** Истёкшие записи больше не подтверждаются. Очистка регистрируется в той же транзакции. */
@@ -139,9 +166,12 @@ public final class AvatarManifestStore {
                 .bind("key", task.key()).bind("lease", task.leaseId()).fetch().rowsUpdated().then();
     }
 
-    private Mono<Long> lock(UUID user) {
-        return db.sql("SELECT avatar_generation FROM taska.users WHERE id=:user AND status='ACTIVE' FOR UPDATE")
-                .bind("user", user).map((r, m) -> r.get("avatar_generation", Long.class)).one()
+    private Mono<Long> lock(UUID user, boolean allowLoginLock) {
+        return db.sql("""
+                SELECT avatar_generation FROM taska.users
+                WHERE id=:user AND (status='ACTIVE' OR (:allowLoginLock AND status='LOCKED')) FOR UPDATE
+                """).bind("user", user).bind("allowLoginLock", allowLoginLock)
+                .map((r, m) -> r.get("avatar_generation", Long.class)).one()
                 .switchIfEmpty(Mono.error(missing()));
     }
 

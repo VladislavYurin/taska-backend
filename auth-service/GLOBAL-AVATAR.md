@@ -54,6 +54,31 @@ Classic сохраняет `taska.rpc.context.enabled=false` в Gateway и auth-
 Выключенный флаг отклоняет выдачу URL, confirm и его повтор. Сохраняются действующий аватар и исходный
 срок временной загрузки. Удаление активного аватара из собственной web-сессии не зависит от флага.
 
+## Административная замена
+
+`POST /api/v1/admin/users/{userId}/avatar/upload-url` выдаёт временную PUT-ссылку на аватар целевого
+аккаунта. После PUT оператор выполняет `POST /api/v1/admin/users/{userId}/avatar/confirm` и получает 204.
+Auth-service сверяет текущие роль `GLOBAL_ADMIN`, активную глобальную веб-сессию и `ADMIN_EMAIL_MFA`
+перед выдачей ссылки, перед подтверждением и внутри транзакции публикации. Подтверждение использует
+ту же сессию, оператора и цель. Административная замена разрешена при выключенном `AVATAR_UPLOAD`;
+недоступность Root возвращает 503. PAT, OAuth и legacy-сессии не дают права на этот маршрут.
+
+Доверенному gateway нужны два точных разрешения к `auth-service` на
+`ru.taska.profile.v1.ProfileService/CreateAdminAvatarUploadUrl` с action `createAdminAvatarUploadUrl`
+и `ru.taska.profile.v1.ProfileService/ConfirmAdminAvatarUpload` с action `confirmAdminAvatarUpload`.
+Для обоих разрешений нужны kind `WEB_GLOBAL`, scope `account:write` и tenantMode `NONE`.
+В classic это правило не активирует доверенный административный маршрут и не меняет чтение Root.
+Обычная веб-сессия пользователя без роли администратора получает 403 `PERMISSION_DENIED`.
+Для администратора без второго фактора проверка сессии возвращает 403 с `details.code=MFA_REQUIRED`.
+Сценарий `scripts/harness/admin_email_mfa_e2e.py` проверяет выдачу сессии по коду из тестовой почты.
+Сценарий `scripts/harness/account_avatar_e2e.py` использует отдельную MFA-фикстуру для проверки
+привязки загрузки к сессии, роли и целевому аккаунту.
+Сквозной сценарий `scripts/harness/admin_avatar_login_e2e.py` использует сессию, выданную
+после ввода пароля и кода из локальной тестовой почты. Оператор заменяет аватар при выключенном
+флаге, владелец видит загруженный файл, повтор сохраняет единственную запись аудита.
+Запись `taska.avatar_admin_audit` с оператором, целевым аккаунтом, intent, request ID и временем
+фиксируется вместе с новым аватаром. Повтор подтверждения текущего аватара не дублирует запись.
+
 ## Хранение и восстановление
 
 Auth-service сохраняет upload intent до выдачи PUT URL, срок которого не превышает пяти минут.
@@ -66,10 +91,11 @@ Auth-service сохраняет upload intent до выдачи PUT URL, сро�
 готовится до commit. Фоновые задачи очищают временные и устаревшие ключи по сохранённому заданию,
 в том числе после перезапуска. Физическая очистка начинается после завершения PUT-окна.
 
-Локальная приёмка classic и native с общим Root, PostgreSQL и S3:
+Локальная приёмка classic, native и административной замены с общим Root, PostgreSQL и S3:
 
 ```sh
 python3 scripts/harness/account_avatar_e2e.py
+python3 scripts/harness/admin_avatar_login_e2e.py
 ```
 
 Для прерванного запуска используйте тот же скрипт с `--cleanup` и выданным им путём `state.json`.

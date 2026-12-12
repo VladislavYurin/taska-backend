@@ -19,6 +19,29 @@ service ProfileService {
   rpc ConfirmAvatarUpload(ConfirmAvatarUploadRequest) returns (ConfirmAvatarUploadResponse);
   rpc DeleteMyAvatar(DeleteMyAvatarRequest) returns (google.protobuf.Empty);
   rpc GetUserDetailsByIds(GetUserDetailsByIdsRequest) returns (GetUserDetailsByIdsResponse);
+  rpc CreateAdminAvatarUploadUrl(CreateAdminAvatarUploadUrlRequest) returns (CreateAvatarUploadUrlResponse);
+  rpc ConfirmAdminAvatarUpload(ConfirmAdminAvatarUploadRequest) returns (google.protobuf.Empty);
+}
+
+// Создание загрузки для целевого аккаунта из глобальной веб-сессии администратора.
+message CreateAdminAvatarUploadUrlRequest {
+  ru.taska.common.v1.Header header = 1;
+  string actor_user_id = 2;
+  string target_account_id = 3;
+  string content_type = 4;
+  int64 size_bytes = 5;
+  ru.taska.b2b.v1.RequestContext context = 100;
+}
+
+// Подтверждение той же загрузки инициировавшим её администратором.
+message ConfirmAdminAvatarUploadRequest {
+  ru.taska.common.v1.Header header = 1;
+  string actor_user_id = 2;
+  string target_account_id = 3;
+  string object_key = 4;
+  string file_name = 5;
+  string content_type = 6;
+  ru.taska.b2b.v1.RequestContext context = 100;
 }
 
 /**

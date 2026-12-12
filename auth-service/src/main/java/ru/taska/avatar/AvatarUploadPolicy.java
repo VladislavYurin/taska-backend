@@ -47,6 +47,10 @@ public final class AvatarUploadPolicy {
                 .onErrorReturn(new Availability(false, List.of(), true));
     }
 
+    Mono<Void> requireSource() {
+        return current().then();
+    }
+
     private Mono<Boolean> current() {
         return cache.resolve(PlatformConfigurationSnapshotCache.Use.ADMISSION)
                 .timeout(Duration.ofMillis(1200))

@@ -400,6 +400,12 @@ on после expiry не оживляет intent. Отдельно провер
 и отсутствие override у TENANT_ADMIN/неподтверждённой роли. Общие флаги стенда не переключать
 ради этих сценариев. Docs-only TAS-550 не является доказательством выполнения этой приёмки.
 
+**Административная замена (TAS-554).** В собственном контуре и при выключенном флаге получить PUT-ссылку
+из глобальной веб-сессии `GLOBAL_ADMIN` с MFA, загрузить файл, подтвердить для целевого RUN-аккаунта.
+Проверить отказ для PAT/OAuth, обычной сессии, отозванной роли, другой сессии и другого целевого аккаунта.
+При отказе записи аудита прежний аватар остаётся видимым. После успешного повтора целевой аккаунт
+читает новый файл, а аудит содержит одну запись с оператором, целью и request ID.
+
 **Очистка:** удалить только загруженные RUN файлы/аватар через публичный API. Не заменять/удалять существующий чужой аватар; при недоступном внешнем S3 позитивный upload/download остаётся непроверенным.
 
 ## E2E-23. Удаление задач и архив проекта
@@ -823,6 +829,8 @@ on после expiry не оживляет intent. Отдельно провер
 | `POST /api/v1/admin/users/{userId}/reset-lockout` | `resetCredentialLockout` | E2E-26 | 200 |
 | `POST /api/v1/users/me/avatar/upload-url` | `createAvatarUploadUrl` | E2E-22 | 200 |
 | `POST /api/v1/users/me/avatar/confirm` | `confirmAvatarUpload` | E2E-22 | 200 |
+| `POST /api/v1/admin/users/{userId}/avatar/upload-url` | `createAdminAvatarUploadUrl` | E2E-22 | 200 |
+| `POST /api/v1/admin/users/{userId}/avatar/confirm` | `confirmAdminAvatarUpload` | E2E-22 | 204 |
 | `DELETE /api/v1/users/me/avatar` | `deleteMyAvatar` | E2E-22 | 204 |
 | `GET /api/v1/users/{userId}/avatar` | `getAvatarDownloadUrl` | E2E-22 | 200 |
 | `GET /api/v1/meta` | `getMeta` | E2E-01 | 200, 304 |

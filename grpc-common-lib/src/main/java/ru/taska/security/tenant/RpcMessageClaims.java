@@ -25,7 +25,9 @@ final class RpcMessageClaims {
     var c = context.getContext();
     if (!route.action().equals(c.getAction()) || !route.audience().equals(c.getAudienceService()))
       throw Status.PERMISSION_DENIED.asRuntimeException();
-    if (route.scope().equals("GLOBAL_TENANT_LIST")
+    boolean globalAdminAvatar = route.scope().equals(RpcRoutePolicies.GLOBAL_ADMIN_AVATAR_WEB);
+    // Глобальная сессия для аватара приходит без tenant и grant. Право проверяет auth-service.
+    if ((route.scope().equals("GLOBAL_TENANT_LIST") || globalAdminAvatar)
         && (c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
             || c.hasTenantId()
             || c.hasGrantId()
@@ -122,15 +124,18 @@ final class RpcMessageClaims {
           .withDescription("Требуется web-сессия аккаунта")
           .asRuntimeException(GrpcErrorDetails.encode(Map.of("reason", "SESSION_REQUIRED")));
     String scope =
-        route.scope().equals("OPERATOR_ADMIN_EMAIL")
-            ? (c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
-                ? "account:write"
-                : "admin-email:recover")
-            : route.scope().equals("TENANT_STORAGE_ADMISSION")
-                ? storageAdmissionScope(request)
-                : route.scope().equals("GLOBAL_TENANT_LIST")
-                    ? "tenants:select"
-                    : route.mutation() ? "write" : "read";
+        switch (route.scope()) {
+          case "OPERATOR_ADMIN_EMAIL" ->
+              c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL
+                  ? "account:write"
+                  : "admin-email:recover";
+          case RpcRoutePolicies.GLOBAL_ADMIN_AVATAR_WEB -> "account:write";
+          case "TENANT_STORAGE_ADMISSION" -> storageAdmissionScope(request);
+          case "GLOBAL_TENANT_LIST" -> "tenants:select";
+          default -> route.mutation() ? "write" : "read";
+        };
+    if (globalAdminAvatar && c.getScopesCount() != 1)
+      throw Status.PERMISSION_DENIED.asRuntimeException();
     if (!c.getScopesList().contains(scope)
         && !(route.scope().equals("GLOBAL_SELF_SESSION_FOR_MUTATION")
             && c.getScopesList().contains(route.mutation() ? "account:write" : "account:read")))
