@@ -19,12 +19,6 @@ class VersionedHttp(KeyedHttp):
 
 
 class IssueCapabilitiesLocal(AttachmentUploadLocal):
-    def prepare_extra_databases(self):
-        super().prepare_extra_databases()
-        self.edge('issue-service', 'auth-service', 'ru.taska.b2b.v1.ProjectDirectoryService/Profiles',
-                  'readProjectProfiles', ['SERVICE'], ['memberships:read', 'profiles:read'], 'membership')
-        self.refresh()
-
     def domain_state(self, tenant):
         tables = ('issues', 'issue_history', 'outbox_events', 'issue_comments', 'issue_worklogs',
                   'issue_labels', 'issue_watchers', 'issue_links', 'attachment_uploads', 'issue_attachments')
