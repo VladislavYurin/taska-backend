@@ -66,9 +66,21 @@ class TenantDeletionLocal(AccountDeletionLocal):
                            "WHERE purpose='DELETE_TENANT';").strip() == '1':
             e.require(time.monotonic() < deadline, 'Missing private tenant delivery')
             time.sleep(1)
-        self.probe('runAccount', 'notification-service', purpose='NOTIFICATION_DELIVERY')
+        deadline = time.monotonic() + 130
+        while True:
+            state = self.sql('notification_db', "SELECT status,attempts,coalesce(last_error,'NONE'),"
+                             "next_attempt_at<=clock_timestamp() FROM taska.account_private_deliveries "
+                             "WHERE purpose='DELETE_TENANT';").strip()
+            status, attempts, error, due = state.split('|')
+            if status == 'DELIVERED':
+                break
+            e.require(status in ('PENDING','ACCEPTED') and time.monotonic() < deadline,
+                      'Private delivery ended with %s after %s attempts (%s)' % (status, attempts, error))
+            if due == 't':
+                self.probe('runAccount', 'notification-service', purpose='NOTIFICATION_DELIVERY')
+            time.sleep(1)
         messages = [m for m in self.mailbox() if 'удаления компании' in m['subject']]
-        e.require(len(messages) == 1, 'Expected one deletion notification')
+        e.require(len(messages) == 1, 'Expected one deletion notification, received %s messages' % len(messages))
         codes = re.findall(r'(?<!\d)\d{8}(?!\d)', messages[0]['body'])
         e.require(len(codes) == 1, 'Expected one confirmation')
         code = codes[0]
