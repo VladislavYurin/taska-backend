@@ -100,12 +100,20 @@ storage-lib `S3StorageClientIT` по-прежнему запускается я�
 
 | MODULE | CLASSES |
 |---|---|
+| `storage-lib` | `S3StorageClientIT` |
+| `notification-service` | `NotificationHandlerIT` |
+| `tenant-service` | `RetentionControlIT` |
 | `mcp-server` | `McpClientSecurityIT` |
-| `admin-service` | `OutboxRetryServiceIT,OutboxRetryRepositoryIT` |
+| `admin-service` | `OutboxRetryServiceIT,OutboxRetryRepositoryIT,AdminReadOnlyServiceIT,AuditLogRepositoryIT,MetadataSchemaRepositoryIT,ProblematicOutboxEventIT,ReadonlyDatasourceHealthIT,RetentionAuditIT,UuidFilterIT` |
 | `issue-service` | `ListIssuesForBoardIT,IssueTypeMoveIT,WorkflowBindingMigrationIT` |
 | `project-service` | `IssueTypeDeletionIT,IssueTypeCreationIT,UpdateProjectIT,UpdateProjectGrpcServerIT` |
 | `workflow-service` | `IssueTypeWorkflowReservationIT,WorkflowBindingChangeIT,WorkflowCreatedTypeBindingIT,WorkflowScopeCheckIT,WorkflowCreationIT,WorkflowEditIT,WorkflowServiceIT` |
 | `auth-service` | `InvitedUnblockIT,PersonalAccessTokenIT` |
+
+Для вложенных тестов JUnit сверять также элементы testcase в свежем XML.
+У NotificationHandlerIT счётчик внешнего класса может быть нулевым. Harness учитывает
+дочерние проверки один раз, сохраняет ошибки из обоих источников и проверяет
+обязательные сценарии адресатов и дедупликации. Для storage-lib нужен Docker с RustFS.
 
 Источник: [verification.json](../../scripts/harness/verification.json). [PR CI](../../.github/workflows/pr-check.yml) получает все 16 модулей из manifest и вызывает тот же `check --module`. `storage-lib` и `metrics-starter` теперь имеют отдельные matrix jobs. Для `kafka-lib` и `metrics-starter` явно указано отсутствие default Surefire test sources; появление таких тестов требует обновить ожидания manifest. CI проверяет документацию и Python/Node-тесты harness отдельной job.
 
