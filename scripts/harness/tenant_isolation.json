@@ -115,7 +115,10 @@
   "issue": {
     "suites": [
       "TenantIssueStorageIntegrationTest",
-      "TenantIssueQueryIntegrationTest"
+      "TenantIssueQueryIntegrationTest",
+      "InitialIssueStatusIT",
+      "IdempotencyKeyIT",
+      "IssuePatchIT"
     ],
     "operations": [
       "REST_OPENAPI createIssue",
