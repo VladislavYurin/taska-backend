@@ -256,6 +256,7 @@ public final class PaymentSettlement {
     return db.sql(
 """
 SELECT i.*,i.pricing_snapshot::text pricing_document,billed.plan_code AS invoice_plan_code,
+ EXISTS(SELECT 1 FROM taska.wire_confirmations q WHERE q.invoice_id=i.id) wire_match,
  EXISTS(SELECT 1 FROM taska.change_notices n
    JOIN taska.catalog_plan_versions announced ON announced.id=n.new_plan_version_id
    WHERE n.tenant_id=i.tenant_id AND announced.plan_code=billed.plan_code
@@ -307,12 +308,29 @@ WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
       Map<String, Object> i,
       FinancialLedger.Fact fact,
       String reason) {
+    var allocation =
+        ledger
+            .matchConfirmed(db, tenant, fact.id(), (UUID) i.get("id"))
+            .flatMap(match -> ledger.allocateConfirmed(db, tenant, match))
+            .then();
+    return complete(db, tenant, c, state, subscription, i, fact, reason, allocation);
+  }
+
+  // The actual sum comes from locked matches. The evidence fact retains its original amount.
+  Mono<PaymentSettlementResult> complete(
+      DatabaseClient db,
+      UUID tenant,
+      VerifiedTenantContext c,
+      TenantPaymentState state,
+      Map<String, Object> subscription,
+      Map<String, Object> i,
+      FinancialLedger.Fact fact,
+      String reason,
+      Mono<Void> allocation) {
     return coverage(db, tenant, subscription, i, fact)
         .flatMap(
             coverage ->
-                ledger
-                    .matchConfirmed(db, tenant, fact.id(), (UUID) i.get("id"))
-                    .flatMap(match -> ledger.allocateConfirmed(db, tenant, match))
+                allocation
                     .then(
                         db.sql(
                                 "UPDATE taska.invoices SET"
@@ -343,9 +361,19 @@ WHERE i.tenant_id=:t AND i.id=:id AND i.state<>'DRAFT' FOR UPDATE OF i
         || m.confirmedAt().isAfter(now)
         || m.observedAt() == null
         || m.observedAt().isAfter(now)) throw invalid();
+    if (Boolean.TRUE.equals(i.get("wire_match")) && !"PAID".equals(i.get("state")))
+      return "FULL_PAYMENT_REQUIRED";
     long total = ((Number) i.get("total_minor")).longValue();
     if (m.amountMinor() < total || (!reviewed && m.amountMinor() != total))
       return "FULL_PAYMENT_REQUIRED";
+    return eligibility(state, s, i, m);
+  }
+
+  String eligibility(
+      TenantPaymentState state,
+      Map<String, Object> s,
+      Map<String, Object> i,
+      FinancialLedgerDependencies.Movement m) {
     if (!Set.of("OPEN", "PARTIALLY_PAID").contains(i.get("state"))) return "INVOICE_ALREADY_CLOSED";
     if (m.occurrence().precision() != Precision.EXACT) return "PRECISE_PAYMENT_TIME_REQUIRED";
     Instant occurred = m.occurrence().at();

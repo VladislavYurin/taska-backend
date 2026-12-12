@@ -246,7 +246,10 @@ final class SettlementCases {
 
   private Mono<Receipt> execute(
       DatabaseClient db, Command c, TenantPaymentState root, Map<String, Object> sub) {
-    return db.sql("SELECT * FROM taska.settlement_cases WHERE tenant_id=:t AND id=:case FOR UPDATE")
+    return db.sql(
+            "SELECT c.*,EXISTS(SELECT 1 FROM taska.wire_receipt_entries e WHERE"
+                + " e.id=c.payment_fact_id) wire_receipt FROM taska.settlement_cases c WHERE"
+                + " tenant_id=:t AND id=:case FOR UPDATE")
         .bind("t", c.tenant())
         .bind("case", c.id())
         .fetch()
@@ -308,6 +311,9 @@ final class SettlementCases {
     var q = c.request();
     var state = (String) row.get("state");
     boolean open = Set.of("OPEN", "WAITING_EVIDENCE").contains(state);
+    if (Boolean.TRUE.equals(row.get("wire_receipt"))
+        && Set.of(VERIFY_INVOICE, APPLY_INVOICE).contains(q.getAction()))
+      throw fail(DomainStatus.FAILED_PRECONDITION, "WIRE_CONFIRMATION_REQUIRED");
     if (q.getAction() == CLAIM) return Mono.just(Transition.state(state));
     if (q.getAction() == REQUEST_EVIDENCE) {
       if (!open
@@ -461,9 +467,11 @@ final class SettlementCases {
         .then(
             db.sql(
                     """
-                    UPDATE taska.subscription_periods SET status='REVOKED'
-                     WHERE tenant_id=:t AND invoice_id=:invoice AND source_financial_fact_id=:payment
-                      AND status='GRANTED' AND ends_at>:now
+                                  UPDATE taska.subscription_periods SET status='REVOKED'
+                                   WHERE tenant_id=:t AND invoice_id=:invoice AND (source_financial_fact_id=:payment
+                    OR EXISTS(SELECT 1 FROM taska.wire_assessments w JOIN taska.payment_settlements j ON j.id=w.decision_id
+                      WHERE w.payment_id=:payment AND j.tenant_id=:t AND j.coverage_id=taska.subscription_periods.id))
+                                    AND status='GRANTED' AND ends_at>:now
                     """)
                 .bind("t", c.tenant())
                 .bind("invoice", row.get("invoice_id"))

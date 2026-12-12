@@ -1,0 +1,356 @@
+package ru.taska.billing;
+
+import static ru.taska.billing.CatalogErrors.*;
+import static ru.taska.billing.SettlementCases.*;
+import static ru.taska.billing.WireBook.*;
+
+import java.time.*;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.function.Function;
+import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.reactive.TransactionalOperator;
+import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.*;
+import ru.taska.billing.FinancialLedgerDependencies.Environment;
+import ru.taska.exception.DomainStatus;
+import ru.taska.security.tenant.*;
+
+final class WireReceipts {
+  private final WireAccess access;
+  private final FinancialLedger ledger;
+  private final PaymentSettlement settlement;
+  private final WireSettlement wires;
+  private final PaymentSettlementDependencies.TenantAuthority tenants;
+  private final SubscriptionStore subscriptions;
+  private final DatabaseClient global;
+  private final TransactionalOperator transactions;
+  private final Clock clock;
+  private final String account;
+  private final String environment;
+
+  WireReceipts(
+      WireAccess access,
+      FinancialLedger ledger,
+      SubscriptionStore subscriptions,
+      PaymentSettlement settlement,
+      PaymentSettlementDependencies.TenantAuthority tenants,
+      DatabaseClient global,
+      TransactionalOperator transactions,
+      Clock clock,
+      String account,
+      String environment) {
+    this.access = access;
+    this.ledger = ledger;
+    this.subscriptions = subscriptions;
+    this.settlement = settlement;
+    this.tenants = tenants;
+    this.global = global;
+    this.transactions = transactions;
+    this.clock = clock;
+    this.account = account;
+    this.environment = environment;
+    this.wires = new WireSettlement(settlement, ledger);
+  }
+
+  private Instant now() {
+    return clock.instant().truncatedTo(ChronoUnit.MICROS);
+  }
+
+  private Environment configured(String ref) {
+    if (account.isBlank() || !Set.of("LIVE", "SANDBOX").contains(environment))
+      throw fail(DomainStatus.FAILED_PRECONDITION, "POLICY_NOT_CONFIGURED");
+    if (!account.equals(ref))
+      throw fail(DomainStatus.FAILED_PRECONDITION, "PAYMENT_BINDING_MISMATCH");
+    return Environment.valueOf(environment);
+  }
+
+  Mono<PaymentFactPage> list(ListWireReceiptsRpcRequest request) {
+    return access
+        .current("listWireReceipts", false)
+        .flatMap(actor -> rows(global, request.getPage(), false))
+        .map(
+            rows -> {
+              int max = limit(request.getPage());
+              var page = PaymentFactPage.newBuilder();
+              rows.stream().limit(max).map(WireBook::view).forEach(page::addItems);
+              if (rows.size() > max) page.setNextCursor(page.getItems(max - 1).getId());
+              return page.build();
+            });
+  }
+
+  Mono<UnmatchedWireReceiptPage> unmatched(ListUnmatchedWireReceiptsRpcRequest request) {
+    return access
+        .current("listUnmatchedWireReceipts", false)
+        .flatMap(actor -> rows(global, request.getPage(), true))
+        .map(
+            rows -> {
+              int max = limit(request.getPage());
+              var page = UnmatchedWireReceiptPage.newBuilder();
+              rows.stream().limit(max).map(WireBook::unmatched).forEach(page::addItems);
+              if (rows.size() > max) page.setNextCursor(page.getItems(max - 1).getId());
+              return page.build();
+            });
+  }
+
+  Mono<PaymentFact> record(RecordWireReceiptRpcRequest request) {
+    return access
+        .current("recordWireReceipt", true)
+        .flatMap(
+            actor -> {
+              var q = request.getPayload();
+              var env = configured(q.getProviderAccountId());
+              if (!q.hasInvoiceId())
+                return transactions.transactional(
+                    command(
+                        global,
+                        actor,
+                        request.getMutation(),
+                        q,
+                        PaymentFact.parser(),
+                        PaymentFact::getId,
+                        () -> WireBook.record(global, q, actor, null, env, ledger, now())));
+              var invoice = uuid(q.getInvoiceId());
+              return global
+                  .sql("SELECT company_id FROM taska.wire_invoice_routes WHERE invoice_id=:invoice")
+                  .bind("invoice", invoice)
+                  .map((r, m) -> r.get("company_id", UUID.class))
+                  .one()
+                  .switchIfEmpty(Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")))
+                  .flatMap(
+                      tenant ->
+                          access
+                              .selected(actor, tenant)
+                              .flatMap(
+                                  selected ->
+                                      within(
+                                          selected,
+                                          db ->
+                                              command(
+                                                  db,
+                                                  actor,
+                                                  request.getMutation(),
+                                                  q,
+                                                  PaymentFact.parser(),
+                                                  PaymentFact::getId,
+                                                  () ->
+                                                      settlement
+                                                          .lockSubscription(db, tenant)
+                                                          .then(
+                                                              settlement.lockInvoice(
+                                                                  db, tenant, invoice))
+                                                          .flatMap(
+                                                              i -> {
+                                                                if (!"EUR"
+                                                                    .equals(i.get("currency")))
+                                                                  throw conflict();
+                                                                return WireBook.record(
+                                                                        db, q, actor, tenant, env,
+                                                                        ledger, now())
+                                                                    .flatMap(
+                                                                        payment ->
+                                                                            bindCase(
+                                                                                    db, payment,
+                                                                                    tenant, invoice)
+                                                                                .thenReturn(
+                                                                                    payment));
+                                                              })))));
+            });
+  }
+
+  private Mono<Void> bindCase(DatabaseClient db, PaymentFact payment, UUID tenant, UUID invoice) {
+    return db.sql(
+            """
+             INSERT INTO taska.settlement_cases(tenant_id,payment_fact_id,source_fact_id,invoice_id,kind,state)
+              VALUES(:t,:payment,:payment,:invoice,'REVIEW',:state) ON CONFLICT(tenant_id,source_fact_id) DO NOTHING
+            """)
+        .bind("t", tenant)
+        .bind("payment", uuid(payment.getId()))
+        .bind("invoice", invoice)
+        .bind("state", payment.hasOccurredAt() ? "OPEN" : "WAITING_EVIDENCE")
+        .fetch()
+        .rowsUpdated()
+        .then();
+  }
+
+  private <T> Mono<T> within(
+      VerifiedTenantContext selected, Function<DatabaseClient, Mono<T>> work) {
+    return RpcContextBridge.install(subscriptions.transactions().execute(work), selected);
+  }
+
+  Mono<FinancialEvidenceRefinement> refine(AppendWireEvidenceRefinementRpcRequest request) {
+    return access
+        .current("appendWireEvidenceRefinement", true)
+        .flatMap(
+            actor -> {
+              var payment = uuid(request.getPaymentId());
+              var q = request.getPayload();
+              if (!q.getConfirmed()
+                  || q.getOccurredPrecision() != OccurrencePrecision.OCCURRENCE_PRECISION_EXACT
+                  || q.hasOccurredBefore()
+                  || q.hasOccurredNotBefore()) throw invalid();
+              var at = instant(q.getOccurredAt());
+              var proof = opaque(q.getEvidenceRef(), 300);
+              var payer = opaque(q.getPayerRef(), 200);
+              var digest = digest(q.getDigest());
+              Function<DatabaseClient, Mono<FinancialEvidenceRefinement>> work =
+                  db ->
+                      command(
+                          db,
+                          actor,
+                          request.getMutation(),
+                          request.toBuilder().clearContext().build(),
+                          FinancialEvidenceRefinement.parser(),
+                          FinancialEvidenceRefinement::getSourceFactId,
+                          () ->
+                              lock(db, "wire-evidence:" + payment)
+                                  .then(entry(db, payment))
+                                  .flatMap(
+                                      r -> {
+                                        var now = now();
+                                        if (at.isAfter(now)
+                                            || !payer.equals(r.get("payer_ref"))
+                                            || (r.get("occurred_at") != null
+                                                ? !at.equals(at(r, "occurred_at"))
+                                                : at.isBefore(at(r, "occurred_not_before"))
+                                                    || !at.isBefore(at(r, "occurred_before"))))
+                                          throw conflict();
+                                        var id = UUID.randomUUID();
+                                        return db.sql(
+                                                """
+                                                INSERT INTO taska.wire_evidence_refinements(id,payment_id,evidence_ref,digest,payer_ref,occurred_at,verified_by,verified_at)
+                                                VALUES(:id,:payment,:proof,:digest,:payer,:instant,:actor,:now)
+                                                ON CONFLICT(payment_id,digest) DO NOTHING
+                                                """)
+                                            .bind("id", id)
+                                            .bind("payment", payment)
+                                            .bind("proof", proof)
+                                            .bind("digest", digest)
+                                            .bind("payer", payer)
+                                            .bind("instant", offset(at))
+                                            .bind("actor", actor.id())
+                                            .bind("now", offset(now))
+                                            .fetch()
+                                            .rowsUpdated()
+                                            .flatMap(
+                                                n ->
+                                                    n == 1
+                                                        ? Mono.just(
+                                                            FinancialEvidenceRefinement.newBuilder()
+                                                                .setEvidenceId(id.toString())
+                                                                .setSourceFactId(payment.toString())
+                                                                .setEvidenceRef(proof)
+                                                                .setDigest(q.getDigest())
+                                                                .setPayerRef(payer)
+                                                                .setOccurredPrecision(
+                                                                    q.getOccurredPrecision())
+                                                                .setOccurredAt(at.toString())
+                                                                .setVerifiedBy(
+                                                                    actor.id().toString())
+                                                                .setVerifiedAt(now.toString())
+                                                                .build())
+                                                        : Mono.error(conflict()));
+                                      }));
+              return entry(global, payment)
+                  .flatMap(
+                      r ->
+                          r.get("company_id") == null
+                              ? transactions.transactional(work.apply(global))
+                              : access
+                                  .selected(actor, (UUID) r.get("company_id"))
+                                  .flatMap(selected -> within(selected, work)));
+            });
+  }
+
+  Mono<WireReconciliationResult> confirm(ConfirmWireReceiptRpcRequest request) {
+    return access
+        .current("confirmWireReceipt", true)
+        .flatMap(
+            actor -> {
+              var payment = uuid(request.getPaymentId());
+              return entry(global, payment)
+                  .flatMap(
+                      r -> {
+                        var tenant = (UUID) r.get("company_id");
+                        var invoice = (UUID) r.get("invoice_id");
+                        if (tenant == null || invoice == null) throw conflict();
+                        return access
+                            .selected(actor, tenant)
+                            .flatMap(
+                                selected -> {
+                                  var body = request.toBuilder().clearContext().build();
+                                  var existing =
+                                      replay(
+                                          global,
+                                          actor,
+                                          request.getMutation(),
+                                          body,
+                                          WireReconciliationResult.parser());
+                                  var next =
+                                      Mono.defer(
+                                          () -> {
+                                            if (!configured((String) r.get("account_ref"))
+                                                .name()
+                                                .equals(r.get("environment"))) throw conflict();
+                                            return tenants
+                                                .current(tenant)
+                                                .timeout(Duration.ofSeconds(5))
+                                                .filter(
+                                                    state ->
+                                                        tenant
+                                                                .toString()
+                                                                .equals(state.getTenantId())
+                                                            && !state.getVersion().isBlank())
+                                                .switchIfEmpty(
+                                                    Mono.error(
+                                                        fail(
+                                                            DomainStatus.UNAVAILABLE,
+                                                            "DEPENDENCY_UNAVAILABLE")))
+                                                .flatMap(
+                                                    state ->
+                                                        subscriptions
+                                                            .transactions()
+                                                            .execute(
+                                                                db ->
+                                                                    command(
+                                                                        db,
+                                                                        actor,
+                                                                        request.getMutation(),
+                                                                        body,
+                                                                        WireReconciliationResult
+                                                                            .parser(),
+                                                                        v -> v.getPayment().getId(),
+                                                                        () ->
+                                                                            wires.confirm(
+                                                                                db,
+                                                                                new WireSettlement
+                                                                                    .Scope(
+                                                                                    tenant,
+                                                                                    invoice,
+                                                                                    payment,
+                                                                                    selected,
+                                                                                    state,
+                                                                                    now(),
+                                                                                    request
+                                                                                        .getPayload())))));
+                                          });
+                                  return RpcContextBridge.install(
+                                      existing
+                                          .switchIfEmpty(next)
+                                          .flatMap(
+                                              v ->
+                                                  v.hasPeriodId()
+                                                      ? subscriptions
+                                                          .transactions()
+                                                          .execute(
+                                                              db -> wires.decision(db, payment))
+                                                          .switchIfEmpty(Mono.error(conflict()))
+                                                          .flatMap(settlement::afterCommit)
+                                                          .thenReturn(v)
+                                                      : Mono.just(v)),
+                                      selected);
+                                });
+                      });
+            });
+  }
+}

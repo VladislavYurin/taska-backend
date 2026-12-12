@@ -51,7 +51,9 @@ final class SettlementDisputes {
                           version=version+1,updated_at=now()
                          WHERE s.tenant_id=:t AND EXISTS(
                           SELECT 1 FROM taska.settlement_cases c JOIN taska.subscription_periods p ON p.tenant_id=c.tenant_id
-                           AND p.invoice_id=c.invoice_id AND p.source_financial_fact_id=c.payment_fact_id
+                           AND p.invoice_id=c.invoice_id AND (p.source_financial_fact_id=c.payment_fact_id
+                            OR EXISTS(SELECT 1 FROM taska.wire_assessments w JOIN taska.payment_settlements d ON d.id=w.decision_id
+                              WHERE w.payment_id=c.payment_fact_id AND d.tenant_id=p.tenant_id AND d.coverage_id=p.id))
                           WHERE c.tenant_id=:t AND c.id=:case AND p.status='GRANTED' AND p.ends_at>:now)
                         """)
                     .bind("t", tenant)

@@ -63,6 +63,9 @@ public final class AdministrativeAccess {
             java.util.Map.entry("BillingService/GetInvoice", "getInvoice"),
             java.util.Map.entry("BillingService/ListInvoices", "listInvoices"),
             java.util.Map.entry("BillingService/CreateInvoice", "createInvoice"),
+            java.util.Map.entry("WireReceiptService/RecordWireReceipt", "recordWireReceipt"),
+            java.util.Map.entry("WireReceiptService/ConfirmWireReceipt", "confirmWireReceipt"),
+            java.util.Map.entry("WireReceiptService/AppendWireEvidenceRefinement", "appendWireEvidenceRefinement"),
             java.util.Map.entry("SettlementCasesService/ListSettlementCases", "listSettlementCases"),
             java.util.Map.entry("SettlementCasesService/ManageSettlementCase", "manageSettlementCase"),
             java.util.Map.entry("BillingService/GetEntitlement", "getEntitlement"),
@@ -102,6 +105,7 @@ public final class AdministrativeAccess {
 
   public static boolean nativeWrite(String rpc) {
     return Set.of(
+            "RecordWireReceipt", "ConfirmWireReceipt", "AppendWireEvidenceRefinement",
             "ManageSettlementCase",
             "PutBillingProfile", "CreateInvoice", "ReserveQuota",
             "Cancel", "Open", "Ensure", "Activate",

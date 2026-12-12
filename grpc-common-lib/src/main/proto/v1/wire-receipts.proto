@@ -1,0 +1,129 @@
+syntax = "proto3";
+package ru.taska.b2b.v1;
+import "v1/tenant-context.proto";
+import "v1/tenant-registry.proto";
+import "v1/billing-catalog.proto";
+option java_multiple_files = true;
+option java_package = "ru.taska.api.b2b.v1";
+option java_outer_classname = "WireReceiptsProto";
+
+// Administrative statements only. Never accept browser confirmations or raw bank credentials.
+enum OccurrencePrecision { OCCURRENCE_PRECISION_UNSPECIFIED = 0; OCCURRENCE_PRECISION_EXACT = 1; OCCURRENCE_PRECISION_DAY = 2; }
+message PaymentFact {
+  enum SourceValue { SOURCE_UNSPECIFIED = 0; SOURCE_PSP = 1; SOURCE_WIRE = 2; }
+  enum StateValue { STATE_UNSPECIFIED = 0; STATE_OBSERVED = 1; STATE_CONFIRMED = 2; STATE_REJECTED = 3; STATE_MANUAL_REVIEW = 4; }
+  string id = 1;
+  SourceValue source = 2;
+  string source_reference = 3;
+  Money amount = 4;
+  reserved 5;
+  reserved "received_at";
+  string observed_at = 6;
+  optional string confirmed_at = 7;
+  optional string confirmed_by = 8;
+  StateValue state = 9;
+  optional string invoice_id = 10;
+  Money unallocated = 11;
+  OccurrencePrecision occurred_precision = 12;
+  optional string occurred_at = 13;
+  optional string occurred_not_before = 14;
+  optional string occurred_before = 15;
+  optional string payer_ref = 16;
+  Money matched_unallocated = 17;
+  string provider_account_id = 18;
+}
+
+message PaymentFactPage {
+  repeated PaymentFact items = 1;
+  optional string next_cursor = 2;
+}
+
+message RecordWireReceiptRequest {
+  string bank_reference = 1;
+  Money amount = 2;
+  reserved 3;
+  reserved "received_at";
+  optional string invoice_id = 4;
+  string evidence_reference = 5;
+  OccurrencePrecision occurred_precision = 6;
+  optional string occurred_at = 7;
+  optional string occurred_not_before = 8;
+  optional string occurred_before = 9;
+  string payer_ref = 10;
+  string provider_account_id = 11;
+}
+
+message ConfirmWireReceiptRequest {
+  bool confirmed = 1;
+  optional string expected_invoice_id = 2;
+  string evidence_reference = 3;
+  optional string evidence_id = 4;
+}
+
+message WireReconciliationResult {
+  enum OutcomeValue { OUTCOME_UNSPECIFIED = 0; OUTCOME_PARTIAL_WAITING = 1; OUTCOME_PAID = 2; OUTCOME_EXCESS_REFUND_REQUIRED = 3; OUTCOME_LATE_INITIAL_REFUND_AND_REINVOICE = 4; OUTCOME_LATE_RENEWAL_NEW_PERIOD = 5; OUTCOME_CLOSED_CREATION_REFUND_REQUIRED = 6; OUTCOME_MANUAL_REVIEW = 7; }
+  PaymentFact payment = 1;
+  OutcomeValue outcome = 2;
+  optional string invoice_id = 3;
+  optional string period_id = 4;
+  optional string refund_id = 5;
+  optional string replacement_invoice_id = 6;
+}
+message ListWireReceiptsRpcRequest {
+  RequestContext context = 1;
+  PageRequest page = 2;
+}
+
+message RecordWireReceiptRpcRequest {
+  RequestContext context = 1;
+  RecordWireReceiptRequest payload = 2;
+  MutationOptions mutation = 3;
+}
+
+message ConfirmWireReceiptRpcRequest {
+  RequestContext context = 1;
+  string payment_id = 2;
+  ConfirmWireReceiptRequest payload = 3;
+  MutationOptions mutation = 4;
+}
+message FinancialEvidenceRefinementRequest {
+ string evidence_ref = 1;
+ string digest = 2;
+ OccurrencePrecision occurred_precision = 3;
+ optional string occurred_at = 4;
+ optional string occurred_not_before = 5;
+ optional string occurred_before = 6;
+ string payer_ref = 7;
+ bool confirmed = 8;
+}
+message FinancialEvidenceRefinement {
+ string evidence_id = 1;
+ string source_fact_id = 2;
+ string evidence_ref = 3;
+ string digest = 4;
+ OccurrencePrecision occurred_precision = 5;
+ optional string occurred_at = 6;
+ optional string occurred_not_before = 7;
+ optional string occurred_before = 8;
+ string payer_ref = 9;
+ string verified_by = 10;
+ string verified_at = 11;
+}
+message AppendWireEvidenceRefinementRpcRequest { RequestContext context = 1; string payment_id = 2; FinancialEvidenceRefinementRequest payload = 3; MutationOptions mutation = 4; }
+message UnmatchedWireReceipt {
+ enum StateValue { STATE_UNSPECIFIED = 0; STATE_UNMATCHED = 1; STATE_ASSIGNED = 2; STATE_RETURN_PENDING = 3; STATE_RETURNED = 4; STATE_POLICY_HOLD = 5; }
+ string id = 1; StateValue state = 2; string bank_reference = 3; string provider_account_id = 4;
+ Money amount = 5; string evidence_reference = 6; string evidence_digest = 7;
+ OccurrencePrecision occurred_precision = 8; optional string occurred_at = 9;
+ optional string occurred_not_before = 10; optional string occurred_before = 11;
+ optional string payer_ref = 12; string observed_at = 13; optional string assigned_tenant_id = 14; optional string payment_fact_id = 15;
+}
+message UnmatchedWireReceiptPage { repeated UnmatchedWireReceipt items = 1; optional string next_cursor = 2; }
+message ListUnmatchedWireReceiptsRpcRequest { RequestContext context = 1; PageRequest page = 2; }
+service WireReceiptService {
+ rpc ListWireReceipts(ListWireReceiptsRpcRequest) returns (PaymentFactPage);
+ rpc RecordWireReceipt(RecordWireReceiptRpcRequest) returns (PaymentFact);
+ rpc ConfirmWireReceipt(ConfirmWireReceiptRpcRequest) returns (WireReconciliationResult);
+ rpc AppendWireEvidenceRefinement(AppendWireEvidenceRefinementRpcRequest) returns (FinancialEvidenceRefinement);
+ rpc ListUnmatchedWireReceipts(ListUnmatchedWireReceiptsRpcRequest) returns (UnmatchedWireReceiptPage);
+}

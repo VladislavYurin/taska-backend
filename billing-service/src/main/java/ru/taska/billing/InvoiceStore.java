@@ -716,7 +716,7 @@ public final class InvoiceStore {
             .max(BigDecimal.ZERO)
             .longValueExact();
     return original.toBuilder()
-        .setState(Invoice.StateValue.valueOf("STATE_" + row.get("state")))
+        .setState(matched>0 && "WIRE".equals(row.get("method")) && "OPEN".equals(row.get("state")) ? Invoice.StateValue.STATE_PARTIALLY_PAID : Invoice.StateValue.valueOf("STATE_" + row.get("state")))
         .setAllocated(original.getTotal().toBuilder().setAmountMinor(Long.toString(allocated)))
         .setMatchedUnallocated(
             original.getTotal().toBuilder().setAmountMinor(Long.toString(matched)))

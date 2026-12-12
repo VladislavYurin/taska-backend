@@ -7065,6 +7065,281 @@ paths:
           format: uuid
       x-pat-scope: session
 
+  /api/v1/admin/billing/wire-receipts:
+    get:
+      operationId: listWireReceipts
+      summary: Получить банковские поступления
+      tags:
+      - Wire receipts
+      x-policy: ADMIN_PLATFORM_READ
+      x-implementation-tas:
+      - TAS-357
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentFactPageDto'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      x-pat-scope: session
+    post:
+      operationId: recordWireReceipt
+      summary: Зарегистрировать поступление по выписке
+      tags:
+      - Wire receipts
+      x-policy: ADMIN_PLATFORM_WRITE
+      x-implementation-tas:
+      - TAS-357
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentFactDto'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordWireReceiptRequestDto'
+      x-pat-scope: session
+  /api/v1/admin/billing/wire-receipts/{paymentId}/confirm:
+    post:
+      operationId: confirmWireReceipt
+      summary: Подтвердить зачисление по счёту
+      description: Idempotent reconciliation of an immutable receipt, without If-Match. Under ordered source-payment
+        and invoice locks, recheck verified evidence, eligibility and current allocation/coverage state
+        before applying one financial effect. PaymentFact has no mutable entity version; schema_version
+        is never a concurrency token.
+      tags:
+      - Wire receipts
+      x-policy: ADMIN_TARGET_WRITE
+      x-implementation-tas:
+      - TAS-357
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WireReconciliationResultDto'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: paymentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmWireReceiptRequestDto'
+      x-pat-scope: session
+  /api/v1/admin/billing/wire-receipts/{paymentId}/evidence-refinements:
+    post:
+      operationId: appendWireEvidenceRefinement
+      summary: Добавить подтверждённое уточнение выписки
+      tags:
+      - Wire receipts
+      x-policy: ADMIN_TARGET_WRITE
+      x-implementation-tas:
+      - TAS-357
+      responses:
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+        '201':
+          description: Immutable verified evidence attached to original payment fact; no monetary effect
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinancialEvidenceRefinementDto'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: paymentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinancialEvidenceRefinementRequestDto'
+      description: Current GLOBAL_ADMIN confirms evidence explicitly. Source fact stays immutable. Scope
+        checks invoice tenant; unmatched fact requires PLATFORM. No extra OTP (D248).
+      x-pat-scope: session
+  /api/v1/admin/billing/unmatched-wire-receipts:
+    get:
+      operationId: listUnmatchedWireReceipts
+      summary: Получить поступления без назначения
+      tags:
+      - Wire receipts
+      x-policy: ADMIN_PLATFORM_READ
+      x-implementation-tas:
+      - TAS-357
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnmatchedWireReceiptPageDto'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      x-pat-scope: session
   "/api/v1/billing/plans":
     get:
       operationId: listBillingPlans
@@ -8408,6 +8683,378 @@ components:
       - REAUTHENTICATION_REQUIRED
       - ACCOUNT_DELETING
       x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+    PaymentFactDto:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        source:
+          type: string
+          enum:
+          - PSP
+          - WIRE
+        sourceReference:
+          type: string
+          minLength: 1
+          maxLength: 200
+        amount:
+          $ref: '#/components/schemas/MoneyDto'
+        observedAt:
+          type: string
+          format: date-time
+        confirmedAt:
+          type: string
+          format: date-time
+        confirmedBy:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum:
+          - OBSERVED
+          - CONFIRMED
+          - REJECTED
+          - MANUAL_REVIEW
+        invoiceId:
+          type: string
+          format: uuid
+        unallocated:
+          $ref: '#/components/schemas/MoneyDto'
+          description: Total amount not finally allocated, including matchedUnallocated; pending matching
+            is not coverage.
+        occurredPrecision:
+          $ref: '#/components/schemas/OccurrencePrecisionDto'
+        occurredAt:
+          type: string
+          format: date-time
+          nullable: true
+        occurredNotBefore:
+          type: string
+          format: date-time
+        occurredBefore:
+          type: string
+          format: date-time
+        payerRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+        matchedUnallocated:
+          $ref: '#/components/schemas/MoneyDto'
+        providerAccountId:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - id
+      - source
+      - sourceReference
+      - amount
+      - observedAt
+      - state
+      - unallocated
+      - occurredPrecision
+      - matchedUnallocated
+      - providerAccountId
+      description: EXACT has verified occurredAt and no range. DAY has occurredAt absent/null and verified
+        half-open [occurredNotBefore,occurredBefore), never fabricated exact midnight; before>notBefore is
+        a domain invariant. Boundary overlap stays MANUAL_REVIEW. payerRef is verified opaque payer identity,
+        never bank credentials/raw statement.
+    PaymentFactPageDto:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentFactDto'
+          maxItems: 100
+        nextCursor:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      required:
+      - items
+    RecordWireReceiptRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        bankReference:
+          type: string
+          minLength: 1
+          maxLength: 200
+        amount:
+          $ref: '#/components/schemas/MoneyDto'
+        invoiceId:
+          type: string
+          format: uuid
+        evidenceReference:
+          type: string
+          minLength: 1
+          maxLength: 300
+        occurredPrecision:
+          $ref: '#/components/schemas/OccurrencePrecisionDto'
+        occurredAt:
+          type: string
+          format: date-time
+          nullable: true
+        occurredNotBefore:
+          type: string
+          format: date-time
+        occurredBefore:
+          type: string
+          format: date-time
+        payerRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+        providerAccountId:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - bankReference
+      - amount
+      - evidenceReference
+      - occurredPrecision
+      - payerRef
+      - providerAccountId
+      description: EXACT has verified occurredAt and no range. DAY has occurredAt absent/null and verified
+        half-open [occurredNotBefore,occurredBefore), never fabricated exact midnight; before>notBefore is
+        a domain invariant. Boundary overlap stays MANUAL_REVIEW. payerRef is verified opaque payer identity,
+        never bank credentials/raw statement.
+    ConfirmWireReceiptRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        confirmed:
+          type: boolean
+          enum:
+          - true
+        expectedInvoiceId:
+          type: string
+          format: uuid
+        evidenceReference:
+          type: string
+          minLength: 1
+          maxLength: 300
+        evidenceId:
+          type: string
+          format: uuid
+      required:
+      - confirmed
+      - evidenceReference
+      description: Optional evidenceId selects an already-verified immutable refinement of this payment fact.
+        Original fact/time remains unchanged. If uncertainty overlaps deadline, no automatic paid/late classification.
+    WireReconciliationResultDto:
+      type: object
+      additionalProperties: false
+      properties:
+        payment:
+          $ref: '#/components/schemas/PaymentFactDto'
+        outcome:
+          type: string
+          enum:
+          - PARTIAL_WAITING
+          - PAID
+          - EXCESS_REFUND_REQUIRED
+          - LATE_INITIAL_REFUND_AND_REINVOICE
+          - LATE_RENEWAL_NEW_PERIOD
+          - CLOSED_CREATION_REFUND_REQUIRED
+          - MANUAL_REVIEW
+        invoiceId:
+          type: string
+          format: uuid
+        periodId:
+          type: string
+          format: uuid
+        refundId:
+          type: string
+          format: uuid
+        replacementInvoiceId:
+          type: string
+          format: uuid
+      required:
+      - payment
+      - outcome
+    OccurrencePrecisionDto:
+      type: string
+      enum:
+      - EXACT
+      - DAY
+    FinancialEvidenceRefinementDto:
+      type: object
+      additionalProperties: false
+      properties:
+        occurredPrecision:
+          $ref: '#/components/schemas/OccurrencePrecisionDto'
+        occurredAt:
+          type: string
+          format: date-time
+          nullable: true
+        occurredNotBefore:
+          type: string
+          format: date-time
+        occurredBefore:
+          type: string
+          format: date-time
+        payerRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+        evidenceRef:
+          type: string
+          minLength: 1
+          maxLength: 300
+        digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        evidenceId:
+          type: string
+          format: uuid
+        sourceFactId:
+          type: string
+          format: uuid
+        verifiedBy:
+          type: string
+          format: uuid
+        verifiedAt:
+          type: string
+          format: date-time
+      required:
+      - evidenceId
+      - sourceFactId
+      - evidenceRef
+      - digest
+      - occurredPrecision
+      - payerRef
+      - verifiedBy
+      - verifiedAt
+      description: EXACT requires occurredAt and no range. DAY requires a verified half-open date range without
+        an exact timestamp.
+    FinancialEvidenceRefinementRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        occurredPrecision:
+          $ref: '#/components/schemas/OccurrencePrecisionDto'
+        occurredAt:
+          type: string
+          format: date-time
+          nullable: true
+        occurredNotBefore:
+          type: string
+          format: date-time
+        occurredBefore:
+          type: string
+          format: date-time
+        payerRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+        evidenceRef:
+          type: string
+          minLength: 1
+          maxLength: 300
+        digest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        confirmed:
+          type: boolean
+          enum:
+          - true
+      required:
+      - evidenceRef
+      - digest
+      - occurredPrecision
+      - payerRef
+      - confirmed
+      description: Append-only stronger evidence for existing payment fact. No amount or new monetary fact.
+        Actor/time/source fact derive from verified admin context and route.
+    UnmatchedWireReceiptDto:
+      type: object
+      additionalProperties: false
+      properties:
+        bankReference:
+          type: string
+          minLength: 1
+          maxLength: 200
+        amount:
+          $ref: '#/components/schemas/MoneyDto'
+        evidenceReference:
+          type: string
+          minLength: 1
+          maxLength: 300
+        occurredPrecision:
+          $ref: '#/components/schemas/OccurrencePrecisionDto'
+        occurredAt:
+          type: string
+          format: date-time
+          nullable: true
+        occurredNotBefore:
+          type: string
+          format: date-time
+        occurredBefore:
+          type: string
+          format: date-time
+        providerAccountId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        payerRef:
+          type: string
+          minLength: 1
+          maxLength: 200
+        evidenceDigest:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        id:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum:
+          - UNMATCHED
+          - ASSIGNED
+          - RETURN_PENDING
+          - RETURNED
+          - POLICY_HOLD
+        observedAt:
+          type: string
+          format: date-time
+        assignedTenantId:
+          type: string
+          format: uuid
+        paymentFactId:
+          type: string
+          format: uuid
+      required:
+      - id
+      - state
+      - bankReference
+      - providerAccountId
+      - amount
+      - evidenceReference
+      - evidenceDigest
+      - occurredPrecision
+      - observedAt
+      description: EXACT requires occurredAt and no range. DAY requires a verified half-open date range without
+        an exact timestamp.
+    UnmatchedWireReceiptPageDto:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/UnmatchedWireReceiptDto'
+        nextCursor:
+          type: string
+          maxLength: 2048
+      required:
+      - items
     MoneyDto:
       type: object
       additionalProperties: false

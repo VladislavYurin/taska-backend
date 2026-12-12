@@ -15,13 +15,15 @@ final class SettlementQueue {
 
   private static final String VIEW =
       """
-       SELECT c.*,b.unallocated_remaining,p.currency,p.source_method,p.occurred_precision,
+       SELECT c.*, CASE WHEN c.kind='PARTIAL' AND c.state='OPEN' AND i.payable_until<:now
+          THEN 'RETURN_REQUIRED' ELSE c.state END AS effective_state,b.unallocated_remaining,p.currency,p.source_method,p.occurred_precision,
          r.id refund_id,r.state refund_state,(r.principal_minor-r.offset_minor) principal_minor,r.evidence_completed_at,r.decision_due_at,
          r.send_due_at,r.decision_at,r.submitted_at,r.confirmed_at,r.fee_bearer,r.sla_policy_version,
          r.business_calendar_id,r.calendar_version,encode(r.calendar_hash,'hex') calendar_hash,r.tzdb_version,encode(r.sla_snapshot_hash,'hex') sla_snapshot_hash,
          coalesce(coalesce(r.decision_at,:now)>r.decision_due_at OR
           (r.state<>'REJECTED' AND coalesce(r.submitted_at,:now)>r.send_due_at),false) breached
        FROM taska.settlement_cases c
+       LEFT JOIN taska.invoices i ON i.id=c.invoice_id AND i.tenant_id=c.tenant_id
        JOIN taska.payment_facts p ON p.tenant_id=c.tenant_id AND p.id=c.payment_fact_id
        JOIN taska.financial_balances b ON b.tenant_id=c.tenant_id AND b.id=c.payment_fact_id
        LEFT JOIN taska.refunds r ON r.tenant_id=c.tenant_id AND r.case_id=c.id
@@ -81,7 +83,7 @@ final class SettlementQueue {
             .setCaseId(value(r, "id"))
             .setTenantId(value(r, "tenant_id"))
             .setKind(value(r, "kind"))
-            .setState(value(r, "state"))
+            .setState(value(r, "effective_state"))
             .setPaymentFactId(value(r, "payment_fact_id"))
             .setSourceFactId(value(r, "source_fact_id"))
             .setInvoiceId(value(r, "invoice_id"))

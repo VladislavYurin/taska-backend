@@ -19,6 +19,21 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.AppendWireEvidenceRefinementRpcRequest;
+import ru.taska.api.b2b.v1.ConfirmWireReceiptRequest;
+import ru.taska.api.b2b.v1.ConfirmWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.FinancialEvidenceRefinement;
+import ru.taska.api.b2b.v1.FinancialEvidenceRefinementRequest;
+import ru.taska.api.b2b.v1.ListUnmatchedWireReceiptsRpcRequest;
+import ru.taska.api.b2b.v1.ListWireReceiptsRpcRequest;
+import ru.taska.api.b2b.v1.PaymentFact;
+import ru.taska.api.b2b.v1.PaymentFactPage;
+import ru.taska.api.b2b.v1.ReactorWireReceiptServiceGrpc;
+import ru.taska.api.b2b.v1.RecordWireReceiptRequest;
+import ru.taska.api.b2b.v1.RecordWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.UnmatchedWireReceiptPage;
+import ru.taska.api.b2b.v1.WireReceiptServiceGrpc;
+import ru.taska.api.b2b.v1.WireReconciliationResult;
 import ru.taska.api.b2b.v1.AccessSession;
 import ru.taska.api.b2b.v1.AccountEmailChangeServiceGrpc;
 import ru.taska.api.b2b.v1.AuthSessionServiceGrpc;
@@ -598,6 +613,66 @@ public class TenantManagementClient implements AutoCloseable {
                       .withInterceptors(a)
                       .getProjectTaskQuota(q));
         });
+  }
+
+  public Mono<PaymentFactPage> listWireReceipts(PageRequest pageRequest, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "listWireReceipts",
+          WireReceiptServiceGrpc.getListWireReceiptsMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, false,
+          ctx -> ListWireReceiptsRpcRequest.newBuilder().setContext(ctx).setPage(pageRequest).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).listWireReceipts(q));
+    });
+  }
+
+  public Mono<UnmatchedWireReceiptPage> listUnmatchedWireReceipts(PageRequest pageRequest, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "listUnmatchedWireReceipts",
+          WireReceiptServiceGrpc.getListUnmatchedWireReceiptsMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, false,
+          ctx -> ListUnmatchedWireReceiptsRpcRequest.newBuilder().setContext(ctx).setPage(pageRequest).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).listUnmatchedWireReceipts(q));
+    });
+  }
+
+  public Mono<PaymentFact> recordWireReceipt(RecordWireReceiptRequest payload, MutationOptions key, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "recordWireReceipt",
+          WireReceiptServiceGrpc.getRecordWireReceiptMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, true,
+          ctx -> RecordWireReceiptRpcRequest.newBuilder().setContext(ctx).setPayload(payload).setMutation(key).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).recordWireReceipt(q));
+    });
+  }
+
+  public Mono<WireReconciliationResult> confirmWireReceipt(UUID payment, ConfirmWireReceiptRequest payload, MutationOptions key, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "confirmWireReceipt",
+          WireReceiptServiceGrpc.getConfirmWireReceiptMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, true,
+          ctx -> ConfirmWireReceiptRpcRequest.newBuilder().setContext(ctx).setPaymentId(payment.toString()).setPayload(payload).setMutation(key).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).confirmWireReceipt(q));
+    });
+  }
+
+  public Mono<FinancialEvidenceRefinement> appendWireEvidenceRefinement(UUID payment, FinancialEvidenceRefinementRequest payload, MutationOptions key, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "appendWireEvidenceRefinement",
+          WireReceiptServiceGrpc.getAppendWireEvidenceRefinementMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, true,
+          ctx -> AppendWireEvidenceRefinementRpcRequest.newBuilder().setContext(ctx).setPaymentId(payment.toString()).setPayload(payload).setMutation(key).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).appendWireEvidenceRefinement(q));
+    });
   }
 
   public Mono<BillingProfile> billingProfile(UUID id, GatewayContext c) {

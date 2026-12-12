@@ -1,0 +1,70 @@
+"""TAS-357. Административная очередь WIRE в локальном режиме SANDBOX без обращения в банк."""
+import uuid
+
+import e2e as e
+import trusted_rpc_e2e as t
+from billing_profile_e2e import BillingProfileLocal
+
+
+class WireLocal(BillingProfileLocal):
+    def configure_service(self, name, env, props):
+        super().configure_service(name, env, props)
+        if name == 'billing-service':
+            env['BILLING_WIRE_ACCOUNT_REFERENCE'] = 'owned-statement'
+            env['BILLING_WIRE_ENVIRONMENT'] = 'SANDBOX'
+
+    def prepare_extra_databases(self):
+        super().prepare_extra_databases()
+        service = 'ru.taska.b2b.v1.WireReceiptService/'
+        for rpc in ('ListWireReceipts', 'RecordWireReceipt', 'ListUnmatchedWireReceipts',
+                    'AppendWireEvidenceRefinement', 'ConfirmWireReceipt'):
+            action = rpc[:1].lower() + rpc[1:]
+            self.edge('api-gateway', 'billing-service', service + rpc, action, ['WEB_GLOBAL'],
+                      ['tenants:select'], mode='NONE')
+            if not rpc.startswith('List'):
+                self.edge('api-gateway', 'billing-service', service + rpc, action, ['WEB_GLOBAL'],
+                          ['read', 'write'])
+        self.refresh()
+
+    def scenarios(self):
+        owner, _ = self.seed()
+        ordinary = self.web_client(owner)
+        admin_id = self.user('wire-admin@harness.invalid', 'GLOBAL_ADMIN')
+        admin = self.web_client(admin_id, assurance='ADMIN_EMAIL_MFA')
+        path = '/api/v1/admin/billing/wire-receipts'
+        queue = '/api/v1/admin/billing/unmatched-wire-receipts'
+        t.wait_protected_read(admin, path, 200)
+        ordinary.expect('GET', path, 403)
+        ordinary.expect('GET', queue, 403)
+        e.require(not self.uncached(admin.expect('GET', path, 200))['items'], 'Nonempty isolated register')
+        body = {'bankReference': 'entry-' + str(uuid.uuid4()), 'providerAccountId': 'owned-statement',
+                'amount': {'amountMinor': '2000', 'currency': 'EUR', 'exponent': 2},
+                'occurredPrecision': 'DAY', 'occurredNotBefore': '2025-03-10T00:00:00Z',
+                'occurredBefore': '2025-03-11T00:00:00Z', 'payerRef': 'owned-payer',
+                'evidenceReference': 'owned-document'}
+        key = {'Idempotency-Key': str(uuid.uuid4())}
+        ordinary.expect('POST', path, 403, body, key)
+        admin.expect('POST', path, 400, body)
+        first = self.uncached(admin.expect('POST', path, 201, body, key))
+        e.require(first['state'] == 'MANUAL_REVIEW' and first['unallocated'] == body['amount']
+                  and 'occurredAt' not in first, 'Unidentified transfer became confirmed')
+        repeated = self.uncached(admin.expect('POST', path, 201, body, key))
+        e.require(repeated == first, 'A repeated receipt created extra principal')
+        admin.expect('POST', path, 409, dict(body, bankReference='another-entry'), key)
+        refinement = {'confirmed': True, 'occurredPrecision': 'EXACT', 'occurredAt': '2025-03-10T12:15:00Z',
+                      'payerRef': 'owned-payer', 'digest': 'a' * 64, 'evidenceRef': 'owned-refinement'}
+        proof = self.uncached(admin.expect('POST', path + '/' + first['id'] + '/evidence-refinements',
+                                           201, refinement, {'Idempotency-Key': str(uuid.uuid4())}))
+        e.require(proof['sourceFactId'] == first['id'], 'Wrong refinement source')
+        items = self.uncached(admin.expect('GET', queue, 200))['items']
+        e.require(len(items) == 1 and items[0]['id'] == first['id']
+                  and items[0]['state'] == 'UNMATCHED', 'Unassigned balance missing')
+        e.require(self.sql('billing_db', 'SELECT count(*) FROM taska.payment_allocations;').strip() == '0',
+                  'Unassigned transfer created an allocation')
+        self.sql('auth_db', "UPDATE taska.users SET global_role='USER' WHERE id='%s';" % admin_id)
+        admin.expect('GET', queue, 403)
+        return {'wireRegisterAccess': 'PASS', 'wireUnmatchedReceipt': 'PASS', 'wireRefinement': 'PASS'}
+
+
+if __name__ == '__main__':
+    t.main(description=__doc__, scenario='wire-receipts', local_cls=WireLocal)

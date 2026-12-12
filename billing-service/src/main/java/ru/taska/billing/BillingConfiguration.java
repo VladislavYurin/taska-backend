@@ -504,6 +504,22 @@ public class BillingConfiguration {
   }
 
   @Bean
+  WireReceipts wireReceipts(
+      SubscriptionStore subscriptions, PaymentSettlement settlement, FinancialLedger ledger,
+      PaymentSettlementDependencies.TenantAuthority tenants, ConnectionFactory factory,
+      ObjectProvider<ru.taska.security.tenant.RpcControlClient> authority,
+      ObjectProvider<RpcContextSecurity> guard,
+      @Value("${BILLING_WIRE_ACCOUNT_REFERENCE:}") String account,
+      @Value("${BILLING_WIRE_ENVIRONMENT:}") String environment) {
+    return new WireReceipts(
+        new WireAccess(authority.getIfAvailable(), guard.getIfAvailable()),
+        ledger,subscriptions,settlement,tenants,DatabaseClient.create(factory),
+        org.springframework.transaction.reactive.TransactionalOperator.create(
+            new org.springframework.r2dbc.connection.R2dbcTransactionManager(factory)),
+        Clock.systemUTC(),account,environment);
+  }
+
+  @Bean
   SettlementCases settlementCases(
       SubscriptionStore subscriptions,
       PaymentSettlement settlement,
@@ -564,6 +580,26 @@ public class BillingConfiguration {
                   ru.taska.api.b2b.v1.ProviderInboxServiceGrpc.getProcessProviderWebhookMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getListWireReceiptsMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, false)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getListUnmatchedWireReceiptsMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, false)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getRecordWireReceiptMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getConfirmWireReceiptMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getAppendWireEvidenceRefinementMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
               Map.entry(
                   ru.taska.api.b2b.v1.SettlementCasesServiceGrpc.getListSettlementCasesMethod()
                       .getFullMethodName(),

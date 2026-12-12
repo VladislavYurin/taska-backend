@@ -654,6 +654,21 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "billing-wire-receipts-0018",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0018-wire-receipts.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }
