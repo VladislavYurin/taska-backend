@@ -288,6 +288,7 @@
           "TenantOAuthGrantStoreIntegrationTest",
           "TenantOAuthGrantBoundaryTest",
           "GatewayCredentialResolverIntegrationTest",
+          "UserInitializerTest",
           "AuthRpcTrustIntegrationTest",
           "RpcTrustControlBoundaryTest",
           "PasswordRecoveryStoreIntegrationTest",

@@ -254,3 +254,7 @@ TAS-335 требует сборки Gateway, Root, auth, project и notification
 Выполнить `tenant-service.verify` с `PlatformFlagsIntegrationTest` и `SeatQuotaIntegrationTest`,
 а также [E2E-51](../testing/backend-e2e-scenarios.md#e2e-51-выпуск-приглашения-и-резерв-места-в-компании-tas-335)
 с собственным SMTP. После замечаний повторить затронутые проверки на финальной версии.
+
+### TAS-369
+
+`python3 scripts/harness/clean_start_e2e.py` независимо проверяет SQL шести native tenant-схем под прикладными ролями PostgreSQL, повторные A/B и отказ на NULL и чужую связь. Использовать вместе с UserInitializerTest, GatewayCredentialResolverIntegrationTest и [инструкцией чистого запуска](../../scripts/harness/CLEAN-START.md).
