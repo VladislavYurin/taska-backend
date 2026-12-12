@@ -292,7 +292,7 @@ class ProfileServiceImplTest {
                 List<UUID> distinctIds = userIds.stream().distinct().toList();
 
                 var batch = MembershipValidationBatch.newBuilder()
-                        .setTenantId(tenantId.toString());
+                        .setTenantId(tenantId.toString()).setTenantMembershipVersion("1");
 
                 for (UUID userId : distinctIds) {
                     batch.addItems(
@@ -301,7 +301,7 @@ class ProfileServiceImplTest {
                                     .setFound(true)
                                     .setMembership(
                                             MembershipSnapshot.newBuilder()
-                                                    .setTenantId(tenantId.toString())
+                                                    .setTenantId(tenantId.toString()).setTenantMembershipVersion("1")
                                                     .setUserId(userId.toString())
                                                     .setState(
                                                             Membership.StateValue.STATE_ACTIVE

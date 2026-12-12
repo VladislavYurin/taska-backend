@@ -60,13 +60,14 @@ public class DirectoryMembershipAccess {
     /** BatchValidateMemberships возвращает по одной записи в порядке запроса. */
     public static MembershipValidationBatch checkedBatch(
             String tenantId, List<UUID> requested, MembershipValidationBatch batch) {
-        if (!batch.getTenantId().equals(tenantId) || batch.getItemsCount() != requested.size()) {
+        if (!batch.getTenantId().equals(tenantId) || batch.getItemsCount() != requested.size()
+                || batch.getTenantMembershipVersion().isBlank()) {
             throw invalidDirectoryResponse();
         }
         for (int i = 0; i < requested.size(); i++) {
             var item = batch.getItems(i);
             String expected = requested.get(i).toString();
-            if (!expected.equals(item.getUserId())) {
+            if (!expected.equals(item.getUserId()) || item.getFound() != item.hasMembership()) {
                 throw invalidDirectoryResponse();
             }
             if (item.getFound()) {
