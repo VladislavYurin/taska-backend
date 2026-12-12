@@ -265,8 +265,7 @@ final class TenantInvitations {
       int limit = request.getPage().getLimit() == 0 ? 50 : request.getPage().getLimit();
       if (limit < 1 || limit > 100) return Mono.error(invalid());
       String binding = "invitations/v1:" + actor.tenant() + ":" + actor.user() + ":" + actor.version();
-      String scope = actor.administrative() ? "admin:" + binding : binding;
-      var after = request.getPage().hasCursor() ? cursors.decode(request.getPage().getCursor(), scope) : null;
+      var after = request.getPage().hasCursor() ? cursors.decode(request.getPage().getCursor(), binding) : null;
       var issued = after == null ? Instant.EPOCH : after.joinedAt();
       var id = after == null ? new UUID(0, 0) : after.userId();
       return tx.execute(db -> admin(db, actor, false).then(db.sql(ITEMS + """
@@ -278,7 +277,7 @@ final class TenantInvitations {
         var page = InvitationPage.newBuilder().addAllItems(items.subList(0, Math.min(limit, items.size())));
         if (items.size() > limit) {
           var last = items.get(limit - 1);
-          page.setNextCursor(cursors.encode(scope, actor.version(), Instant.parse(last.getIssuedAt()),
+          page.setNextCursor(cursors.encode(binding, actor.version(), Instant.parse(last.getIssuedAt()),
               UUID.fromString(last.getId())));
         }
         return page.build();

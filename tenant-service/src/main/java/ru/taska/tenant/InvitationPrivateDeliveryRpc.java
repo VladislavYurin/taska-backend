@@ -61,8 +61,7 @@ public class InvitationPrivateDeliveryRpc
           var receipt = PreparedPrivateDelivery.newBuilder().setTenantId(tenant.toString())
               .setDeliveryId(q.getDeliveryId()).setIdentityId(q.getIdentityId()).setEventId(q.getEventId())
               .setSecretRef(q.getSecretRef()).setPurpose(q.getPurpose());
-          return inviters.current(tenant, invite).filter(Boolean::booleanValue)
-              .flatMap(active -> transactions.execute(db -> db.sql("""
+          return transactions.execute(db -> db.sql("""
                   SELECT i.email_canonical,i.token_hash,i.expires_at FROM taska.tenant_invitations i
                   JOIN taska.invitation_private_dispatch d ON d.invitation_id=i.id AND d.tenant_id=i.tenant_id
                   LEFT JOIN taska.tenant_memberships m ON m.tenant_id=i.tenant_id AND m.user_id=i.inviter_id
@@ -92,7 +91,9 @@ public class InvitationPrivateDeliveryRpc
                 return receipt.setActive(true).setEmail(row.get("email_canonical", String.class))
                     .setSecret(token).setValidUntil((lease.isBefore(expires) ? lease : expires).toString())
                     .setExpiresAt(expires.toString()).build();
-              }).one()))
+              }).one())
+              .transformDeferred(load -> inviters.current(tenant, invite)
+                  .filter(Boolean::booleanValue).flatMap(active -> load))
               .defaultIfEmpty(receipt.build());
         }))).onErrorMap(DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
