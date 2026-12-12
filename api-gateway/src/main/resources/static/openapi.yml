@@ -1702,8 +1702,17 @@ paths:
     get:
       x-pat-scope: read
       summary: Возвращает проекты текущего пользователя
-      description: Доступные неархивные проекты по createdAt по возрастанию, затем по id по возрастанию.
+      description: >-
+        Доступные проекты отсортированы по createdAt и id по возрастанию. По умолчанию архивы скрыты.
+        В режиме компаний незавершённые удаления видны инициатору с текущим доступом и администраторам
+        компании в deletions независимо от includeArchived. Удаляемые проекты исключены из items.
+        Если сервис не подтвердил поддержку includeArchived=true, запрос завершается с 503.
       operationId: listMyProjects
+      parameters:
+        - name: includeArchived
+          in: query
+          description: Включить доступные архивные проекты с archivedAt и version. Требует поддержки режима компаний.
+          schema: { type: boolean, default: false }
       tags:
         - project
       security:
@@ -6981,9 +6990,18 @@ paths:
     post:
       tags: [Project Deletion]
       operationId: deleteProjectIrreversibly
+      x-policy: project.delete
       x-pat-scope: write
       summary: Подтвердить безвозвратное удаление проекта
-      description: Отдельная операция PROJECT_DELETE. Содержимое закрывается для новых изменений; квоты освобождаются после подтверждённой очистки владельцев. Архивирование прежним DELETE не изменяется. Повтор actor-bound ключа возвращает ту же операцию; другой ключ для удаляемого проекта получает 409. JSON подтверждения ограничен 16 KiB; превышение даёт 400 VALIDATION_FAILED без создания операции.
+      description: >-
+        Операция PROJECT_DELETE возвращает tenantId, resourceId проекта и состояние RUNNING,
+        MANUAL_REVIEW или SUCCEEDED. В RUNNING поле failureCode означает повтор обращения к зависимости.
+        После 202 проект отсутствует в items списка, чтения проекта отвечают 404. Квоты освобождаются
+        после подтверждения очистки. Прежний DELETE архивирует проект.
+        Повтор от того же инициатора с тем же Idempotency-Key требует исходный If-Match, подтверждение
+        и точный текст ключа проекта. Пока проект существует, права проверяются повторно.
+        Конфликты 409 имеют коды IDEMPOTENCY_CONFLICT, PROJECT_DELETING или ISSUE_TYPE_OPERATION_PENDING.
+        Ошибки подтверждения дают 422 CONFIRMATION_REQUIRED. JSON свыше 16 KiB даёт 400 VALIDATION_FAILED.
       security:
         - bearerAuth: []
       parameters:
@@ -6992,9 +7010,9 @@ paths:
         - { name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }
         - name: If-Match
           in: header
-          description: Сильная quoted decimal версия проекта; отсутствие даёт 428, stale версия — 412.
-          required: false
-          schema: { type: string }
+          description: Сильная версия проекта в двойных кавычках. Отсутствие даёт 428, устаревшая версия даёт 412.
+          required: true
+          schema: { type: string, pattern: '^"(0|[1-9][0-9]{0,9})"$' }
       requestBody:
         required: true
         content:
@@ -7007,22 +7025,33 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ProjectDeletionOperationDto'
-        '400': { description: Некорректный запрос }
-        '401': { description: Требуется аутентификация }
-        '403': { description: Недостаточно прав или capability }
-        '404': { description: Проект недоступен }
-        '409': { description: Конфликт ключа или проект уже удаляется }
-        '412': { description: Устаревшая версия }
-        '422': { description: Требуется подтверждение ключа проекта }
-        '428': { description: Отсутствует If-Match }
-        '503': { description: Primary authority временно недоступна }
+                $ref: '#/components/schemas/OperationDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
   "/api/v1/tenants/{tenantId}/operations/{operationId}":
     get:
       operationId: getTenantOperation
       x-tas-536-ready-contract: >-
         Tenant provisioning читает исходный actor с WEB_GLOBAL/WEB_TENANT. PROJECT_DELETE сохраняет project ACL, tenant PAT/OAuth и отдельную current admin/MFA проверку для WEB_GLOBAL; global роль сама по себе не даёт tenant authority.
-      summary: getTenantOperation
+      summary: Получить состояние операции компании или удаления проекта
       tags:
       - Tenant Management
       x-policy: OPERATION_ACTOR_OR_ADMIN
@@ -7063,9 +7092,11 @@ paths:
           type: string
           format: uuid
       x-pat-scope: read
-      description: Операции компании и PROJECT_DELETE. WEB_GLOBAL читает собственную
-        операцию создания; чтение удаления проекта сохраняет actor/admin authority.
-        Ошибка зависимости не маскируется поиском у другого владельца.
+      description: >-
+        Для PROJECT_DELETE доступны RUNNING, MANUAL_REVIEW и SUCCEEDED. Незнакомый или чужой идентификатор
+        операции удаления возвращает 404 RESOURCE_NOT_FOUND. В RUNNING код failureCode указывает причину повтора.
+        WEB_GLOBAL читает собственную операцию создания. Чтение удаления проекта сохраняет права
+        инициатора или администратора. Ошибка зависимости не маскируется поиском у другого владельца.
 
   "/api/v1/auth/web-sessions":
     post:
@@ -9163,6 +9194,8 @@ components:
       - ADMIN_GRANT_REQUIRED
       - ADMIN_SCOPE_DENIED
       - RESOURCE_NOT_FOUND
+      - PROJECT_DELETING
+      - ISSUE_TYPE_OPERATION_PENDING
       - VERSION_CONFLICT
       - IDEMPOTENCY_CONFLICT
       - QUOTA_EXCEEDED
@@ -9792,6 +9825,8 @@ components:
         - ADMIN_GRANT_REQUIRED
         - ADMIN_SCOPE_DENIED
         - RESOURCE_NOT_FOUND
+        - PROJECT_DELETING
+        - ISSUE_TYPE_OPERATION_PENDING
         - VERSION_CONFLICT
         - IDEMPOTENCY_CONFLICT
         - QUOTA_EXCEEDED
@@ -11643,18 +11678,20 @@ components:
       properties:
         confirmed: { type: boolean }
         confirmedProjectKey: { type: string, minLength: 1, maxLength: 64 }
-    ProjectDeletionOperationDto:
+    ProjectDeletionSummaryDto:
       type: object
-      required: [id, type, state, tenantId, resourceId, createdAt, updatedAt]
+      required: [projectId, projectKey, operationId, state]
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
       properties:
-        id: { type: string, format: uuid }
-        type: { type: string, enum: [PROJECT_DELETE] }
-        state: { type: string, enum: [PENDING, RUNNING, SUCCEEDED, FAILED, MANUAL_REVIEW] }
-        tenantId: { type: string, format: uuid }
-        resourceId: { type: string, format: uuid }
-        createdAt: { type: string, format: date-time }
-        updatedAt: { type: string, format: date-time }
-        failureCode: { type: string }
+        projectId: { type: string, format: uuid }
+        projectKey: { type: string }
+        name:
+          type: string
+          description: Доступно до физической очистки проекта.
+        operationId: { type: string, format: uuid }
+        state: { type: string, enum: [RUNNING, MANUAL_REVIEW] }
+        failureCode:
+          $ref: '#/components/schemas/ErrorCodeDto'
     ProjectResponseDto:
       type: object
       properties:
@@ -11750,7 +11787,12 @@ components:
 
     ListMyProjectResponseDto:
       type: object
+      required: [items, deletions]
       properties:
+        deletions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectDeletionSummaryDto'
         items:
           type: array
           items:

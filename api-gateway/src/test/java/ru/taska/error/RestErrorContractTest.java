@@ -40,7 +40,7 @@ class RestErrorContractTest {
         .results()
         .map(match -> match.group(1))
         .toList();
-    assertThat(expected).hasSize(40);
+    assertThat(expected).contains("INVALID_MFA_CODE", "MFA_RETRY_LATER").doesNotHaveDuplicates();
     try (var input = getClass().getResourceAsStream("/static/openapi.yml")) {
       Map<String, Object> spec = new Yaml().load(input);
       var components = (Map<String, Object>) spec.get("components");

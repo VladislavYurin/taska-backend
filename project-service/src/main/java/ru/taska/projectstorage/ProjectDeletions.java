@@ -11,6 +11,7 @@ import ru.taska.api.b2b.v1.DeleteProjectRpcRequest;
 import ru.taska.api.b2b.v1.ErrorCode;
 import ru.taska.api.b2b.v1.Operation;
 import ru.taska.api.b2b.v1.ProjectDeletionProof;
+import ru.taska.api.project.v1.ProjectDeletionSummary;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.quota.ProjectDeletionAuthority;
@@ -202,7 +203,7 @@ public final class ProjectDeletions {
                                 .one()
                                 .switchIfEmpty(
                                     Mono.error(
-                                        problem(DomainStatus.NOT_FOUND, "OPERATION_NOT_FOUND"))))
+                                        problem(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND"))))
                     .flatMap(p -> get(p, id)));
   }
 
@@ -220,7 +221,7 @@ public final class ProjectDeletions {
                                           .actorId()
                                           .equals(row.get("actor_id").toString()))
                                     return Mono.error(
-                                        problem(DomainStatus.NOT_FOUND, "OPERATION_NOT_FOUND"));
+                                        problem(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND"));
                                   return Mono.just(operation(row));
                                 })));
   }
@@ -242,6 +243,37 @@ public final class ProjectDeletions {
                                         List.of("RESOURCES_DELETED", "DELETED", "SUCCEEDED")
                                             .contains(row.get("state")))
                                     .build())));
+  }
+
+  /** Тот же доступ и состояние, что у GetDeletion. Имя исчезает вместе с проектом. */
+  static Mono<List<ProjectDeletionSummary>> list(
+      DatabaseClient db, UUID tenant, UUID actor, boolean admin) {
+    return db.sql(
+            """
+            SELECT d.tenant_id,d.id,d.project_id,d.confirmed_key,d.created_at,d.updated_at,
+                   d.state,d.manual_review,d.last_code,p.name
+              FROM taska.project_deletion_operations d
+              LEFT JOIN taska.projects p ON p.tenant_id=d.tenant_id AND p.id=d.project_id
+             WHERE d.tenant_id=:t AND d.state<>'SUCCEEDED' AND (d.actor_id=:a OR :admin)
+             ORDER BY d.created_at,d.id
+            """)
+        .bind("t", tenant)
+        .bind("a", actor)
+        .bind("admin", admin)
+        .fetch()
+        .all()
+        .map(row -> {
+          var op = operation(row);
+          var summary = ProjectDeletionSummary.newBuilder()
+              .setProjectId(op.getResourceId())
+              .setProjectKey(row.get("confirmed_key").toString())
+              .setOperationId(op.getId())
+              .setState(op.getState());
+          if (row.get("name") != null) summary.setName(row.get("name").toString());
+          if (op.hasFailureCode()) summary.setFailureCode(op.getFailureCode());
+          return summary.build();
+        })
+        .collectList();
   }
 
   public Mono<List<UUID>> pending() {
@@ -279,7 +311,7 @@ public final class ProjectDeletions {
                                     .switchIfEmpty(
                                         Mono.error(
                                             problem(
-                                                DomainStatus.NOT_FOUND, "OPERATION_NOT_FOUND"))))))
+                                                DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND"))))))
         .flatMap(
             row -> {
               UUID t = (UUID) row.get("tenant_id"), p = (UUID) row.get("project_id");
@@ -391,7 +423,7 @@ public final class ProjectDeletions {
         .bind("id", id)
         .fetch()
         .one()
-        .switchIfEmpty(Mono.error(problem(DomainStatus.NOT_FOUND, "OPERATION_NOT_FOUND")));
+        .switchIfEmpty(Mono.error(problem(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));
   }
 
   static Mono<Void> lock(DatabaseClient db, UUID t, String suffix) {
