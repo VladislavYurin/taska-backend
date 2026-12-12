@@ -908,11 +908,23 @@ class SeatQuotaIntegrationTest {
     assertTrue(as(A, live.current(A, invitation)).block(WAIT));
     active.set(false);
     assertFalse(as(A, live.current(A, invitation)).block(WAIT));
-    assertEquals("1", usage(A).getReserved());
+    // The membership change above invalidated the original quota reader too.
+    assertEquals(DomainStatus.PERMISSION_DENIED,
+        assertThrows(DomainException.class, () -> usage(A)).getStatus());
+    String session = UUID.randomUUID().toString();
+    var owner = TrustedTenantContext.newBuilder()
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+        .setActorUserId(OWNER.toString()).setTenantId(A.toString())
+        .setSessionId(session).setCredentialId(session).setMembershipGeneration("2")
+        .setAction("getTenantQuotas").addScopes("read").build();
+    var request = GetTenantQuotasRpcRequest.newBuilder().setTenantId(A.toString()).build();
+    java.util.function.Supplier<String> reserved = () ->
+        RegistryTestContext.withClaims(owner, store.get(request)).block(WAIT).getQuotas(0).getReserved();
+    assertEquals("1", reserved.get());
     assertEquals(1L, as(A, tx.execute(db -> PendingInvitations.revoke(db, A, invitation))).block(WAIT));
     assertEquals(0L, as(A, tx.execute(db -> PendingInvitations.revoke(db, A, invitation))).block(WAIT));
     assertFalse(as(A, inviters.current(A, invitation)).block(WAIT));
-    assertEquals("0", usage(A).getReserved());
+    assertEquals("0", reserved.get());
   }
 
   private AdministrativeInviters authority(AtomicBoolean active) {
