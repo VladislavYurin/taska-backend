@@ -20,8 +20,10 @@ import java.time.Duration;
  * retry через {@link DefaultErrorHandler}. Параметры retry задаются через
  * {@code kafka.consumer.retry.max-attempts} и {@code kafka.consumer.retry.interval}.</p>
  *
- * <p>После исчерпания попыток сообщение отправляется в DLT-топик
- * (например, {@code issue.events.DLT}) </p>
+ * <p>После исчерпания повторов обработчик ждёт подтверждения публикации в
+ * {@code <source-topic>-dlt} (например, {@code issue.events-dlt}). Только после
+ * этого он фиксирует {@code offset + 1} исходной партиции. Сбой между публикацией
+ * и фиксацией позиции допускает повторную доставку в DLT.</p>
  */
 @Configuration
 public class KafkaConsumerConfig {
@@ -44,7 +46,9 @@ public class KafkaConsumerConfig {
             KafkaTemplate<String, String> kafkaTemplate) {
 
         var recoverer = new DeadLetterPublishingRecoverer(kafkaTemplate);
+        recoverer.setFailIfSendResultIsError(true);
         var errorHandler = new DefaultErrorHandler(recoverer, new FixedBackOff(retryInterval.toMillis(), maxAttempts));
+        errorHandler.setCommitRecovered(true);
 
         var factory = new ConcurrentKafkaListenerContainerFactory<String, String>();
         factory.setConsumerFactory(consumerFactory);
