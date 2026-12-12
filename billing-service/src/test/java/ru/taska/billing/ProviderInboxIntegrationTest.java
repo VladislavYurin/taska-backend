@@ -34,6 +34,7 @@ class ProviderInboxIntegrationTest {
   final PaymentSettlementIntegrationTest base = new PaymentSettlementIntegrationTest();
   ProviderInboxStore store;
   PaymentDisputes disputes;
+  PaymentSettlement verifiedPayments;
   FinancialLedger ledger;
   ProviderInbox inbox;
   ProviderWebhookRegistry registry;
@@ -56,6 +57,7 @@ class ProviderInboxIntegrationTest {
   @BeforeEach
   void reset() {
     base.reset();
+    verifiedPayments = base.settlement;
     applied = new AtomicInteger();
     fake = new FakePaymentProvider(new byte[32], base.f.f.clock);
     identity =
@@ -424,6 +426,72 @@ class ProviderInboxIntegrationTest {
     assertEquals(end, base.instantColumn("ends_at"));
     assertFalse(done.getAffectsCurrentCoverage());
     assertEquals("UNPAID", coverage());
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.EnumSource(FinancialLedgerDependencies.Method.class)
+  void newMonthAfterVerifiedPartialLossStartsAtTheNewPayment(
+      FinancialLedgerDependencies.Method method) {
+    settled();
+    observe("open", "OPEN");
+    UUID money = chargeback(dispute(), 400);
+    observe("loss", "LOST_PARTIAL_COVERAGE_REVOKED");
+    var command = decision(dispute(), "LOST_PARTIAL_COVERAGE_REVOKED", "loss", money);
+    var receipt = record(command);
+    assertEquals("REVOKED", coverage());
+    assertEquals(
+        List.of(RestrictionCode.RESTRICTION_CODE_PAYMENT_EXPIRED),
+        base.f.f.rights().getRestrictionsList());
+    assertEquals("REVOKED", base.column("subscription_periods", "status"));
+    assertEquals(2, count("payment_facts"));
+    assertEquals(0, count("invoice_refund_requests"));
+    assertEquals(0, count("refunds"));
+    var f = base.f;
+    var start = NOW.plusSeconds(5 * 86400);
+    var confirmed = start.plusSeconds(3600);
+    var expected = method == FinancialLedgerDependencies.Method.PSP ? start : confirmed;
+    f.f.time.set(start);
+    base.root.set(
+        base.root.get().toBuilder().setLifecycle(Tenant.LifecycleValue.LIFECYCLE_ACTIVE).build());
+    var term = SubscriptionCalendar.initial(start);
+    f.obligation.set(
+        new InvoiceDependencies.Obligation(
+            A,
+            UUID.randomUUID(),
+            PAID,
+            Invoice.PurposeValue.PURPOSE_RENEWAL,
+            "new-month",
+            term.startsAt(),
+            term.endsAt(),
+            null,
+            null));
+    var req =
+        base.payloadFor(method).toBuilder()
+            .setPurpose(CreateInvoiceRequest.PurposeValue.PURPOSE_RENEWAL)
+            .build();
+    base.invoice =
+        UUID.fromString(
+            f.as("createInvoice", f.invoices.create(f.request("resume", req))).block(WAIT).getId());
+    f.f.time.set(confirmed);
+    var payment = base.proof(base.movement(2000, "paid-after-loss", method, start, confirmed));
+    var applied =
+        RegistryTestContext.withClaims(base.worker(), verifiedPayments.apply(A, payment))
+            .block(WAIT);
+    assertEquals(PaymentSettlementResult.Outcome.OUTCOME_APPLIED, applied.getOutcome());
+    assertEquals(
+        applied,
+        RegistryTestContext.withClaims(base.worker(), verifiedPayments.apply(A, payment))
+            .block(WAIT));
+    observe("late-open", "OPEN");
+    assertEquals(receipt, record(command));
+    assertEquals(expected, base.instantColumn("starts_at"));
+    assertEquals(SubscriptionCalendar.initial(expected).endsAt(), base.instantColumn("ends_at"));
+    assertEquals("PAID", coverage());
+    assertEquals("DISABLED", base.column("subscriptions", "autopay_state"));
+    assertEquals(2, count("subscription_periods"));
+    assertEquals(3, count("payment_facts"));
+    assertEquals(0, count("refunds"));
+    assertEquals(0, count("invoice_refund_requests"));
   }
 
   @Test

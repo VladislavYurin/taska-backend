@@ -50,8 +50,7 @@ class PaymentSettlementIntegrationTest {
     prepare(Method.PSP);
   }
 
-  void prepare(Method method) {
-    f.resetInvoices();
+  CreateInvoiceRequest payloadFor(Method method) {
     var payload = f.payload();
     if (method == Method.WIRE) {
       var q = f.quote.get();
@@ -74,6 +73,12 @@ class PaymentSettlementIntegrationTest {
               .setPaymentMethod(CreateInvoiceRequest.PaymentMethodValue.PAYMENT_METHOD_WIRE)
               .build();
     }
+    return payload;
+  }
+
+  void prepare(Method method) {
+    f.resetInvoices();
+    var payload = payloadFor(method);
     invoice =
         UUID.fromString(
             f.as("createInvoice", f.invoices.create(f.request("settlement-invoice", payload)))
