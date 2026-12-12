@@ -59,7 +59,7 @@ class NativeMcpLocal(NativeMcpTokens, IssueSubresourcesLocal):
             path.unlink(missing_ok=True)
         e.require(report.is_file() and report.stat().st_mtime_ns != previous, 'No fresh SDK report')
         suite = ET.parse(report).getroot()
-        e.require(int(suite.get('tests', '0')) > 0 and
+        e.require(suite.tag == 'testsuite' and int(suite.get('tests', '0')) > 0 and
                   all(suite.get(field) == '0' for field in ('errors', 'failures', 'skipped')), 'Incomplete SDK suite')
 
     def scenarios(self):

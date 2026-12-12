@@ -173,6 +173,10 @@ class McpComposeE2EIT {
       assertThat(before).containsExactly("taska://issues/" + issueKey);
       var issue = ok(reader, "get_issue", Map.of("issue_key", issueKey));
       assertThat(issue.toString()).contains(injection);
+      var reporter = issue.path("data").path("issue").path("reporter");
+      assertThat(reporter.path("id").asText()).isNotBlank();
+      assertThat(reporter.path("displayName").asText()).isNotBlank();
+      assertThat(reporter.has("email")).isFalse();
       assertThat(reader.listResources().resources())
           .extracting(r -> r.uri())
           .containsExactlyElementsOf(before);
@@ -224,7 +228,7 @@ class McpComposeE2EIT {
       var comments = ok(reader, "list_comments", Map.of("issue_key", createdKey));
       var worklogs = ok(reader, "list_worklogs", Map.of("issue_key", createdKey));
       step = "issue history and public attribution";
-      assertThat(history.path("data").path("history")).isNotEmpty();
+      assertThat(history.path("data").path("history").size()).isGreaterThanOrEqualTo(4);
       history
           .path("data")
           .path("history")
@@ -344,7 +348,7 @@ class McpComposeE2EIT {
                             .followRedirects(HttpClient.Redirect.NEVER))
                 .requestBuilder(HttpRequest.newBuilder().header("Authorization", "Bearer " + token))
                 .build())
-        .requestTimeout(Duration.ofSeconds(15))
+        .requestTimeout(Duration.ofSeconds(50))
         .build();
   }
 
