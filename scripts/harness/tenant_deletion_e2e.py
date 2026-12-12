@@ -42,7 +42,14 @@ class TenantDeletionLocal(AccountDeletionLocal):
             self.sql('billing_db', "INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,"
                      "selected_terms_snapshot,mode) SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p "
                      "WHERE id='00000000-0000-8000-8000-000000000001';" % company)
-            t.wait_protected_read(client, '/api/v1/tenants/' + company, 200)
+            # No mutations are retried. Cold mTLS on the multi-service fixture can take several probes.
+            for probe in range(3):
+                try:
+                    t.wait_protected_read(client, '/api/v1/tenants/' + company, 200)
+                    break
+                except e.Blocked as exc:
+                    if probe == 2 or 'readiness deadline exceeded' not in str(exc):
+                        raise
         root = '/api/v1/tenants/' + tenant
         request = {'channel': 'EMAIL'}
         key = {'Idempotency-Key': str(uuid.uuid4())}
