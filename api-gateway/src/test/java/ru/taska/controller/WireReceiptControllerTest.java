@@ -68,6 +68,54 @@ class WireReceiptControllerTest {
   }
 
   @Test
+  void excessIsBoundToOnePaymentWithNoClientAmountOrBeneficiary() {
+    var id = UUID.randomUUID().toString();
+    var path = "/api/v1/admin/billing/unallocated-returns";
+    var result =
+        Refund.newBuilder()
+            .setId(UUID.randomUUID().toString())
+            .setKind(Refund.KindValue.KIND_UNALLOCATED_RETURN)
+            .setPaymentId(id)
+            .setReasonCode(RefundReasonCode.REFUND_REASON_CODE_EXCESS)
+            .setSourceMethod(Refund.SourceMethodValue.SOURCE_METHOD_WIRE)
+            .setState(Refund.StateValue.STATE_REQUESTED)
+            .build();
+    when(client.returnUnallocatedReceipt(any(), any(), any())).thenReturn(Mono.just(result));
+    var payload = new java.util.HashMap<String, Object>();
+    payload.put("paymentFactId", id);
+    payload.put("reasonCode", "EXCESS");
+    payload.put("confirmed", true);
+    http.post()
+        .uri(path)
+        .header("Idempotency-Key", UUID.randomUUID().toString())
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(payload)
+        .exchange()
+        .expectStatus()
+        .isCreated()
+        .expectHeader()
+        .valueMatches("Cache-Control", ".*no-store.*")
+        .expectBody()
+        .jsonPath("$.kind")
+        .isEqualTo("UNALLOCATED_RETURN")
+        .jsonPath("$.paymentId")
+        .isEqualTo(id);
+    for (String key : java.util.List.of("amount", "payerRef")) {
+      var invalid = new java.util.HashMap<>(payload);
+      invalid.put(key, "foreign");
+      http.post()
+          .uri(path)
+          .header("Idempotency-Key", UUID.randomUUID().toString())
+          .contentType(MediaType.APPLICATION_JSON)
+          .bodyValue(invalid)
+          .exchange()
+          .expectStatus()
+          .isBadRequest();
+    }
+    verify(client).returnUnallocatedReceipt(any(), any(), any());
+  }
+
+  @Test
   void strictDocumentAndNoStore() {
     when(client.recordWireReceipt(any(), any(), any())).thenReturn(Mono.just(fact()));
     http.post()

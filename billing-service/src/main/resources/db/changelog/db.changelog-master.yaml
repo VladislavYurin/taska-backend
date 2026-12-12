@@ -706,6 +706,21 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "billing-excess-returns-0021",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0021-excess-return.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

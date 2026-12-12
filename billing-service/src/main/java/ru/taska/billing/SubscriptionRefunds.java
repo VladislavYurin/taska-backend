@@ -31,6 +31,7 @@ final class SubscriptionRefunds {
   private final PaymentProviderRegistry providers;
   private final PeriodCursor cursors;
   private final Clock clock;
+  private final ExcessRefunds excess;
 
   SubscriptionRefunds(
       TenantTransactionExecutor transactions,
@@ -40,7 +41,9 @@ final class SubscriptionRefunds {
       ConfigurationSource configurations,
       PaymentProviderRegistry providers,
       PeriodCursor cursors,
-      Clock clock) {
+      Clock clock,
+      ExcessRefunds excess) {
+    this.excess = excess;
     this.transactions = transactions;
     this.access = new FinancialAccess(readers);
     this.principal = new RefundPrincipal(ledger, subscriptions);
@@ -118,10 +121,23 @@ final class SubscriptionRefunds {
                   db -> {
                     var q =
                         db.sql(
-                                "SELECT snapshot FROM taska.invoice_refund_requests WHERE tenant_id=:tenant"
+                                """
+                                SELECT page.snapshot,excess.* FROM (
+                                  SELECT * FROM (
+                                    SELECT id,tenant_id,invoice_id,requested_at,snapshot FROM taska.invoice_refund_requests
+                                    UNION ALL
+                                    SELECT id,tenant_id,invoice_id,evidence_completed_at,NULL::bytea FROM taska.excess_return_details
+                                  ) source WHERE tenant_id=:tenant
+                                """
                                     + (invoice == null ? "" : " AND invoice_id=:invoice")
                                     + (after == null ? "" : " AND (requested_at,id)<(:at,:id)")
-                                    + " ORDER BY requested_at DESC,id DESC LIMIT :n")
+                                    + " "
+                                    + """
+                                    ORDER BY requested_at DESC,id DESC LIMIT :n
+                                    ) page LEFT JOIN taska.excess_return_details excess ON page.tenant_id=excess.tenant_id
+                                    AND page.id=excess.id AND page.snapshot IS NULL
+                                    ORDER BY page.requested_at DESC,page.id DESC
+                                    """)
                             .bind("tenant", tenant)
                             .bind("n", limit + 1);
                     if (invoice != null) q = q.bind("invoice", invoice);
@@ -129,8 +145,14 @@ final class SubscriptionRefunds {
                       q =
                           q.bind("at", after.createdAt().atOffset(ZoneOffset.UTC))
                               .bind("id", after.periodId());
-                    return q.map((row, m) -> view(parse(row.get("snapshot", byte[].class))))
+                    return q.fetch()
                         .all()
+                        .map(
+                            row ->
+                                view(
+                                    row.get("snapshot") == null
+                                        ? ExcessRefunds.project(row)
+                                        : parse(ExcessRefunds.bytes(row.get("snapshot")))))
                         .collectList()
                         .map(
                             rows -> {
@@ -368,6 +390,22 @@ final class SubscriptionRefunds {
       MerchantConfigurationSnapshot profile) {
     confirmed(p.getConfirmed());
     text(p.getReason());
+    if (ExcessRefunds.excess(r)) {
+      if (r.getState() != STATE_REQUESTED
+          || p.hasEvidenceReference()
+          || (p.hasReasonCode() && p.getReasonCode() != r.getReasonCode())) throw conflict();
+      var decision = ManageSettlementCaseRequest.newBuilder();
+      switch (p.getDecision()) {
+        case DECISION_APPROVE ->
+            decision.setAction(ManageSettlementCaseRequest.Action.APPROVE_RETURN);
+        case DECISION_REJECT ->
+            decision
+                .setAction(ManageSettlementCaseRequest.Action.REJECT_RETURN)
+                .setReasonCode(p.getReason());
+        default -> throw invalid();
+      }
+      return excess.change(db, r, decision);
+    }
     if (r.getState() != STATE_REQUESTED || r.getRequestedBy().equals(c.actor().toString()))
       throw conflict();
     if (p.hasReasonCode() && p.getReasonCode() != r.getReasonCode()) throw invalid();
@@ -453,6 +491,19 @@ final class SubscriptionRefunds {
     confirmed(payload.getConfirmed());
     reference(payload.getExternalReference());
     reference(payload.getEvidenceReference());
+    if (ExcessRefunds.excess(r)) {
+      if (r.getState() != STATE_APPROVED) throw conflict();
+      return excess
+          .change(
+              db,
+              r,
+              ManageSettlementCaseRequest.newBuilder()
+                  .setAction(ManageSettlementCaseRequest.Action.RECORD_SUBMISSION)
+                  .setSubmissionReferenceSha256(digest(payload.getExternalReference())))
+          .map(this::view)
+          .flatMap(receipt -> audit(db, c, receipt))
+          .map(receipt -> new Submission(receipt, null));
+    }
     if (r.getState() != STATE_APPROVED || r.getRequestedBy().equals(c.actor().toString()))
       throw conflict();
     return RefundPrincipal.lock(db, c.tenant(), id(r.getInvoiceId()))
@@ -576,6 +627,10 @@ final class SubscriptionRefunds {
   private Mono<Check> checkConfirmation(
       DatabaseClient db, Command c, Stored row, RefundConfirmationRequest p) {
     var r = row.refund();
+    if (ExcessRefunds.excess(r)) {
+      if (r.getState() != STATE_SUBMITTING) throw conflict();
+      return Mono.just(new Check(row, null));
+    }
     if ((r.getState() != STATE_SUBMITTING && r.getState() != STATE_UNKNOWN)
         || r.getRequestedBy().equals(c.actor().toString())
         || row.reference() != null && !p.getExternalReference().equals(row.reference()))
@@ -617,6 +672,7 @@ final class SubscriptionRefunds {
     if (occurrence.getNano() % 1000 != 0
         || occurrence.isAfter(at)
         || occurrence.isBefore(Instant.parse(r.getSubmittedAt()))) throw invalid();
+    if (ExcessRefunds.excess(r)) return excess.confirm(db, r, p, c.actor(), occurrence, at);
     var result = next(r, STATE_CONFIRMED).setConfirmedAt(occurrence.toString()).build();
     return RefundPrincipal.lock(db, c.tenant(), id(r.getInvoiceId()))
         .flatMap(

@@ -37,6 +37,29 @@ public final class WireReceiptController {
         .map(body -> ResponseEntity.status(status).body(body));
   }
 
+  @PostMapping("/unallocated-returns")
+  public Mono<ResponseEntity<Object>> returnUnallocatedReceipt(ServerWebExchange e) {
+    return response(
+        e,
+        201,
+        c -> {
+          var key = mutation(e, false);
+          return body(e, Set.of("paymentFactId", "reasonCode"), Set.of("confirmed"))
+              .flatMap(
+                  b -> {
+                    if (!"EXCESS".equals(text(b, "reasonCode", 30))) throw invalid("reasonCode");
+                    var request =
+                        UnallocatedReturnRequest.newBuilder()
+                            .setPaymentFactId(
+                                uuid(text(b, "paymentFactId", 36), "paymentFactId").toString())
+                            .setReasonCode(RefundReasonCode.REFUND_REASON_CODE_EXCESS)
+                            .setConfirmed(b.has("confirmed") && confirmed(b))
+                            .build();
+                    return client.returnUnallocatedReceipt(request, key, c);
+                  });
+        });
+  }
+
   @GetMapping("/wire-receipts")
   public Mono<ResponseEntity<Object>> list(
       @RequestParam(required = false) String cursor,

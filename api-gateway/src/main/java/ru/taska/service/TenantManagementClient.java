@@ -92,6 +92,8 @@ import ru.taska.api.b2b.v1.DecideRefundRpcRequest;
 import ru.taska.api.b2b.v1.GetRefundRpcRequest;
 import ru.taska.api.b2b.v1.ListRefundsRpcRequest;
 import ru.taska.api.b2b.v1.Refund;
+import ru.taska.api.b2b.v1.ReturnUnallocatedReceiptRpcRequest;
+import ru.taska.api.b2b.v1.UnallocatedReturnRequest;
 import ru.taska.api.b2b.v1.RefundConfirmationRequest;
 import ru.taska.api.b2b.v1.RefundDecisionRequest;
 import ru.taska.api.b2b.v1.RefundPage;
@@ -625,6 +627,20 @@ public class TenantManagementClient implements AutoCloseable {
                       .withInterceptors(a)
                       .getProjectTaskQuota(q));
         });
+  }
+
+  public Mono<Refund> returnUnallocatedReceipt(UnallocatedReturnRequest payload,
+      MutationOptions key, GatewayContext c) {
+    return Mono.defer(() -> {
+      global(c);
+      return call(c, "billing-service", "returnUnallocatedReceipt",
+          WireReceiptServiceGrpc.getReturnUnallocatedReceiptMethod().getFullMethodName(),
+          Set.of("tenants:select"), false, true,
+          ctx -> ReturnUnallocatedReceiptRpcRequest.newBuilder().setContext(ctx)
+              .setPayload(payload).setMutation(key).build(),
+          (q, auth) -> ReactorWireReceiptServiceGrpc.newReactorStub(channel("billing-service"))
+             .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).returnUnallocatedReceipt(q));
+    });
   }
 
   public Mono<PaymentFactPage> listWireReceipts(PageRequest pageRequest, GatewayContext c) {

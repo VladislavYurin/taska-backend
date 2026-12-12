@@ -32,6 +32,7 @@ class WireReceiptIntegrationTest {
   final AtomicBoolean admin = new AtomicBoolean(true);
   final AtomicBoolean mfa = new AtomicBoolean(true);
   WireReceipts wires;
+  SubscriptionRefunds refunds;
   FinancialLedger ledger;
   RpcTrustBackend primary;
   RpcContextSecurity guard;
@@ -98,6 +99,28 @@ class WireReceiptIntegrationTest {
                             rpc, request.getContext().getAction(), policy.mutation())
                         && AdministrativeAccess.nativeWrite(rpc)
                         && request.getContext().getTenantId().equals(A.toString())));
+    String policy =
+        "WIRE_RETURN_ES_V1|SANDBOX|WIRE_RETURN_ES_V1|test-v1|2026-01-01|2027-12-31|2026-02-02";
+    var cases =
+        new SettlementCases(
+            p.f.f.store,
+            p.settlement,
+            ledger,
+            t -> Mono.just(p.root.get()),
+            new WireReturnCalendar(policy, WireBook.hash(policy)),
+            p.f.f.clock);
+    var excess = new ExcessRefunds(cases, ledger);
+    refunds =
+        new SubscriptionRefunds(
+            p.f.f.transactions,
+            p.f.f.readers,
+            ledger,
+            p.f.f.store,
+            null,
+            null,
+            new PeriodCursor(Base64.getEncoder().encodeToString(new byte[32]), p.f.f.clock),
+            p.f.f.clock,
+            excess);
     wires =
         new WireReceipts(
             new WireAccess(primary, guard),
@@ -110,7 +133,8 @@ class WireReceiptIntegrationTest {
                 new org.springframework.r2dbc.connection.R2dbcTransactionManager(pool)),
             p.f.f.clock,
             "merchant-sandbox",
-            "SANDBOX");
+            "SANDBOX",
+            excess);
   }
 
   TrustedTenantContext actor(String action) {
@@ -246,6 +270,149 @@ class WireReceiptIntegrationTest {
     assertEquals(1, p.count("payment_allocations"));
     assertEquals(1, p.count("payment_facts"));
     assertEquals(2, p.deliveries.get());
+  }
+
+  private <R> R operatorAction(String action, Mono<R> work) {
+    var v =
+        actor(action).toBuilder()
+            .setTenantId(A.toString())
+            .setAdministrativeScope(
+                AdminScope.newBuilder()
+                    .setKind(AdminScope.KindValue.KIND_TENANT_SET)
+                    .addTenantIds(A.toString()))
+            .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY)
+            .clearScopes()
+            .addScopes("read")
+            .addScopes("write")
+            .build();
+    return RegistryTestContext.withClaims(v, work).block(WAIT);
+  }
+
+  private ReturnUnallocatedReceiptRpcRequest excess(PaymentFact payment) {
+    return ReturnUnallocatedReceiptRpcRequest.newBuilder()
+        .setMutation(key())
+        .setPayload(
+            UnallocatedReturnRequest.newBuilder()
+                .setConfirmed(true)
+                .setPaymentFactId(payment.getId())
+                .setReasonCode(RefundReasonCode.REFUND_REASON_CODE_EXCESS))
+        .build();
+  }
+
+  @Test
+  void excessIsOneReturnOfExactlyFiveAndPreservesPaidCoverage() {
+    var payment = record(2500, "owned-excess");
+    var q = excess(payment);
+    assertThrows(
+        DomainException.class,
+        () -> as("returnUnallocatedReceipt", wires.returnExcess(q)).block(WAIT));
+    confirm(confirmation(payment).build()).block(WAIT);
+    var before = p.f.f.get(OWNER_A, A);
+    mfa.set(false);
+    assertThrows(
+        DomainException.class,
+        () -> as("returnUnallocatedReceipt", wires.returnExcess(q)).block(WAIT));
+    mfa.set(true);
+    var race =
+        Flux.range(0, 4)
+            .flatMap(
+                i ->
+                    as(
+                            "returnUnallocatedReceipt",
+                            wires.returnExcess(i % 2 == 0 ? q : excess(payment)))
+                        .subscribeOn(Schedulers.parallel()))
+            .collectList()
+            .block(WAIT);
+    assertEquals(1, new HashSet<>(race).size());
+    var first = race.getFirst();
+    assertEquals(Refund.KindValue.KIND_UNALLOCATED_RETURN, first.getKind());
+    assertEquals("500", first.getAmount().getAmountMinor());
+    assertEquals("2026-02-09T12:34:56Z", first.getDecisionDueAt());
+    assertEquals(first.getDecisionDueAt(), first.getSendDueAt());
+    assertEquals(1, p.count("refunds"));
+    var approved =
+        operatorAction(
+            "decideRefund",
+            refunds.decideRefund(
+                DecideRefundRpcRequest.newBuilder()
+                    .setTenantId(A.toString())
+                    .setRefundId(first.getId())
+                    .setMutation(key().toBuilder().setExpectedVersion(first.getVersion()))
+                    .setPayload(
+                        RefundDecisionRequest.newBuilder()
+                            .setConfirmed(true)
+                            .setReason("Verified")
+                            .setDecision(RefundDecisionRequest.DecisionValue.DECISION_APPROVE))
+                    .build()));
+    var sent =
+        operatorAction(
+            "submitRefund",
+            refunds.submitRefund(
+                SubmitRefundRpcRequest.newBuilder()
+                    .setTenantId(A.toString())
+                    .setRefundId(first.getId())
+                    .setMutation(key().toBuilder().setExpectedVersion(approved.getVersion()))
+                    .setPayload(
+                        RefundSubmissionRequest.newBuilder()
+                            .setConfirmed(true)
+                            .setExternalReference("return-five")
+                            .setEvidenceReference("submission"))
+                    .build()));
+    assertEquals(Refund.StateValue.STATE_SUBMITTING, sent.getState());
+    assertEquals(1, p.count("payment_facts"));
+    var confirmation =
+        ConfirmRefundRpcRequest.newBuilder()
+            .setTenantId(A.toString())
+            .setRefundId(first.getId())
+            .setMutation(key().toBuilder().setExpectedVersion(sent.getVersion()))
+            .setPayload(
+                RefundConfirmationRequest.newBuilder()
+                    .setConfirmed(true)
+                    .setExternalReference("return-five")
+                    .setEvidenceReference("confirmed")
+                    .setConfirmedAt(p.f.f.clock.instant().toString()))
+            .build();
+    assertThrows(
+        DomainException.class,
+        () ->
+            operatorAction(
+                "confirmRefund",
+                refunds.confirmRefund(
+                    confirmation.toBuilder()
+                        .setPayload(
+                            confirmation.getPayload().toBuilder().setExternalReference("other"))
+                        .build())));
+    var done = operatorAction("confirmRefund", refunds.confirmRefund(confirmation));
+    assertEquals(done, operatorAction("confirmRefund", refunds.confirmRefund(confirmation)));
+    assertEquals(Refund.StateValue.STATE_CONFIRMED, done.getState());
+    assertEquals(first.getSendDueAt(), done.getSendDueAt());
+    assertEquals(first, as("returnUnallocatedReceipt", wires.returnExcess(q)).block(WAIT));
+    assertEquals(2, p.count("payment_facts"));
+    assertEquals("2000", p.column("payment_allocations", "amount_minor"));
+    assertEquals("0", p.column("financial_balances", "unallocated_remaining"));
+    assertEquals(before, p.f.f.get(OWNER_A, A));
+    var page =
+        p.f
+            .as(
+                "listRefunds",
+                refunds.listRefunds(
+                    ListRefundsRpcRequest.newBuilder()
+                        .setTenantId(A.toString())
+                        .setInvoiceId(p.invoice.toString())
+                        .build()))
+            .block(WAIT);
+    assertEquals(List.of(done), page.getItemsList());
+  }
+
+  @Test
+  void fullyAllocatedTransferCannotBeReturnedAsExcess() {
+    var payment = record(2000, "paid-in-full");
+    confirm(confirmation(payment).build()).block(WAIT);
+    assertThrows(
+        DomainException.class,
+        () -> as("returnUnallocatedReceipt", wires.returnExcess(excess(payment))).block(WAIT));
+    assertEquals(0, p.count("refunds"));
+    assertEquals("GRANTED", p.column("subscription_periods", "status"));
   }
 
   @Test

@@ -18,6 +18,7 @@ import ru.taska.security.tenant.*;
 
 final class WireReceipts {
   private final WireAccess access;
+  private final ExcessRefunds excess;
   private final FinancialLedger ledger;
   private final PaymentSettlement settlement;
   private final WireSettlement wires;
@@ -39,7 +40,9 @@ final class WireReceipts {
       TransactionalOperator transactions,
       Clock clock,
       String account,
-      String environment) {
+      String environment,
+      ExcessRefunds excess) {
+    this.excess = excess;
     this.access = access;
     this.ledger = ledger;
     this.subscriptions = subscriptions;
@@ -259,6 +262,49 @@ final class WireReceipts {
                               : access
                                   .selected(actor, (UUID) r.get("company_id"))
                                   .flatMap(selected -> within(selected, work)));
+            });
+  }
+
+  Mono<Refund> returnExcess(ReturnUnallocatedReceiptRpcRequest request) {
+    return access
+        .current("returnUnallocatedReceipt", true)
+        .flatMap(
+            actor -> {
+              var p = request.getPayload();
+              if (!p.getConfirmed())
+                throw fail(DomainStatus.FAILED_PRECONDITION, "CONFIRMATION_REQUIRED");
+              if (p.getReasonCode() != RefundReasonCode.REFUND_REASON_CODE_EXCESS
+                  || !p.getUnknownFields().asMap().isEmpty()) throw invalid();
+              var payment = uuid(p.getPaymentFactId());
+              uuid(request.getMutation().getIdempotencyKey());
+              return entry(global, payment)
+                  .flatMap(
+                      entry -> {
+                        var tenant = (UUID) entry.get("company_id");
+                        if (tenant == null) throw conflict();
+                        return access
+                            .selected(actor, tenant)
+                            .flatMap(
+                                selected ->
+                                    within(
+                                        selected,
+                                        db ->
+                                            command(
+                                                db,
+                                                actor,
+                                                request.getMutation(),
+                                                request.toBuilder().clearContext().build(),
+                                                Refund.parser(),
+                                                Refund::getPaymentId,
+                                                () -> {
+                                                  if (!configured((String) entry.get("account_ref"))
+                                                      .name()
+                                                      .equals(entry.get("environment")))
+                                                    throw conflict();
+                                                  return excess.reserve(
+                                                      db, tenant, payment, selected);
+                                                })));
+                      });
             });
   }
 

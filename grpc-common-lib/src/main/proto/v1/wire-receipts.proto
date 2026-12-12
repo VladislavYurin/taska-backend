@@ -120,7 +120,18 @@ message UnmatchedWireReceipt {
 }
 message UnmatchedWireReceiptPage { repeated UnmatchedWireReceipt items = 1; optional string next_cursor = 2; }
 message ListUnmatchedWireReceiptsRpcRequest { RequestContext context = 1; PageRequest page = 2; }
+message UnallocatedReturnRequest {
+  string payment_fact_id = 1;
+  bool confirmed = 2;
+  RefundReasonCode reason_code = 3;
+}
+message ReturnUnallocatedReceiptRpcRequest {
+  RequestContext context = 1;
+  UnallocatedReturnRequest payload = 2;
+  MutationOptions mutation = 3;
+}
 service WireReceiptService {
+  rpc ReturnUnallocatedReceipt(ReturnUnallocatedReceiptRpcRequest) returns (Refund);
  rpc ListWireReceipts(ListWireReceiptsRpcRequest) returns (PaymentFactPage);
  rpc RecordWireReceipt(RecordWireReceiptRpcRequest) returns (PaymentFact);
  rpc ConfirmWireReceipt(ConfirmWireReceiptRpcRequest) returns (WireReconciliationResult);

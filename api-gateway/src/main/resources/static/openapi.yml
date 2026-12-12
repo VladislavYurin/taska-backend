@@ -7065,6 +7065,58 @@ paths:
           format: uuid
       x-pat-scope: session
 
+  /api/v1/admin/billing/unallocated-returns:
+    post:
+      operationId: returnUnallocatedReceipt
+      summary: Зарезервировать переплату первого счёта для возврата плательщику
+      tags:
+      - Wire receipts
+      x-policy: ADMIN_TARGET_WRITE
+      x-implementation-tas:
+      - TAS-486
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundDto'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnallocatedReturnRequestDto'
+      x-pat-scope: session
   /api/v1/admin/billing/wire-receipts:
     get:
       operationId: listWireReceipts
@@ -9483,6 +9535,14 @@ components:
     RefundReasonCodeDto:
       type: string
       enum: [BILLING_ERROR, SERVICE_FAILURE, MANDATORY]
+    UnallocatedReturnRequestDto:
+      type: object
+      additionalProperties: false
+      required: [paymentFactId, reasonCode, confirmed]
+      properties:
+        paymentFactId: {type: string, format: uuid}
+        reasonCode: {type: string, enum: [EXCESS]}
+        confirmed: {type: boolean, enum: [true]}
     RefundRequestDto:
       type: object
       additionalProperties: false
@@ -9558,7 +9618,7 @@ components:
         paymentIds:
           type: array
           items: {type: string, format: uuid}
-        kind: {type: string, enum: [SUBSCRIPTION_FULL]}
+        kind: {type: string, enum: [SUBSCRIPTION_FULL, UNALLOCATED_RETURN]}
         state: {type: string, enum: [REQUESTED, APPROVED, SUBMITTING, UNKNOWN, CONFIRMED, FAILED, REJECTED]}
         amount:
           $ref: '#/components/schemas/MoneyDto'
@@ -9566,7 +9626,8 @@ components:
         sourceMethod: {type: string, enum: [WIRE, PSP]}
         requestedBy: {type: string, format: uuid}
         reasonCode:
-          $ref: '#/components/schemas/RefundReasonCodeDto'
+          type: string
+          enum: [BILLING_ERROR, SERVICE_FAILURE, MANDATORY, EXCESS]
         reason: {type: string}
         requestedAt: {type: string, format: date-time}
         decidedAt: {type: string, format: date-time}

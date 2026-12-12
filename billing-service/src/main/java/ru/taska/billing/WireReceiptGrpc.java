@@ -33,6 +33,11 @@ public final class WireReceiptGrpc
   }
 
   @Override
+  public Mono<Refund> returnUnallocatedReceipt(Mono<ReturnUnallocatedReceiptRpcRequest> request) {
+    return inbound(request.flatMap(wires::returnExcess));
+  }
+
+  @Override
   public Mono<WireReconciliationResult> confirmWireReceipt(
       Mono<ConfirmWireReceiptRpcRequest> request) {
     return inbound(request.flatMap(wires::confirm));

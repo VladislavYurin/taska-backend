@@ -329,14 +329,14 @@ public class BillingConfiguration {
 
   @Bean
   @DependsOn("safeRuntimeRole")
-  SubscriptionRefunds subscriptionRefunds(ConnectionFactory factory, FinancialReadAuthority readers,
+  SubscriptionRefunds subscriptionRefunds(ExcessRefunds excess, ConnectionFactory factory, FinancialReadAuthority readers,
       FinancialLedger ledger, SubscriptionStore subscriptions,
       ru.taska.billing.commercial.CommercialDependencies.ConfigurationSource commercial,
       ObjectProvider<ru.taska.billing.payment.PaymentProviderRegistry> providers,
       @Value("${BILLING_CATALOG_CURSOR_KEY:}") String key) {
     var clock = Clock.systemUTC();
     return new SubscriptionRefunds(new TenantTransactionExecutor(factory),readers,ledger,subscriptions,
-        commercial,providers.getIfAvailable(),new PeriodCursor(key,clock),clock);
+        commercial,providers.getIfAvailable(),new PeriodCursor(key,clock),clock,excess);
   }
 
   @Bean
@@ -522,7 +522,12 @@ public class BillingConfiguration {
   }
 
   @Bean
-  WireReceipts wireReceipts(
+  ExcessRefunds excessRefunds(SettlementCases cases, FinancialLedger ledger) {
+    return new ExcessRefunds(cases, ledger);
+  }
+
+  @Bean
+  WireReceipts wireReceipts(ExcessRefunds excess,
       SubscriptionStore subscriptions, PaymentSettlement settlement, FinancialLedger ledger,
       PaymentSettlementDependencies.TenantAuthority tenants, ConnectionFactory factory,
       ObjectProvider<ru.taska.security.tenant.RpcControlClient> authority,
@@ -534,7 +539,7 @@ public class BillingConfiguration {
         ledger,subscriptions,settlement,tenants,DatabaseClient.create(factory),
         org.springframework.transaction.reactive.TransactionalOperator.create(
             new org.springframework.r2dbc.connection.R2dbcTransactionManager(factory)),
-        Clock.systemUTC(),account,environment);
+        Clock.systemUTC(),account,environment,excess);
   }
 
   @Bean
@@ -608,6 +613,10 @@ public class BillingConfiguration {
                   new RpcContextSecurity.Policy(false, false)),
               Map.entry(
                   ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getRecordWireReceiptMethod()
+                      .getFullMethodName(),
+                  new RpcContextSecurity.Policy(false, true)),
+              Map.entry(
+                  ru.taska.api.b2b.v1.WireReceiptServiceGrpc.getReturnUnallocatedReceiptMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(false, true)),
               Map.entry(

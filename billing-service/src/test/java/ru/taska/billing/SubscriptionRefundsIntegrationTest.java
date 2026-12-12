@@ -83,7 +83,8 @@ class SubscriptionRefundsIntegrationTest {
             calendar,
             registry,
             new PeriodCursor(Base64.getEncoder().encodeToString(new byte[32]), f.clock),
-            f.clock);
+            f.clock,
+            null);
     if (method == Method.WIRE) {
       splitWireInvoice();
       return;

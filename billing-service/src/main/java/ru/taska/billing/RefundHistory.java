@@ -45,7 +45,8 @@ final class RefundHistory {
 
   static Mono<Stored> get(DatabaseClient db, UUID tenant, UUID refund) {
     return db.sql(
-            "SELECT snapshot,external_reference FROM taska.invoice_refund_requests WHERE tenant_id=:t AND id=:id")
+            "SELECT snapshot,external_reference FROM taska.invoice_refund_requests WHERE"
+                + " tenant_id=:t AND id=:id")
         .bind("t", tenant)
         .bind("id", refund)
         .map(
@@ -54,6 +55,8 @@ final class RefundHistory {
                     parse(row.get("snapshot", byte[].class)),
                     row.get("external_reference", String.class)))
         .one()
+        .switchIfEmpty(
+            Mono.defer(() -> ExcessRefunds.find(db, tenant, refund).map(r -> new Stored(r, null))))
         .switchIfEmpty(Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));
   }
 
@@ -78,13 +81,14 @@ final class RefundHistory {
   static Mono<Refund> audit(DatabaseClient db, Command c, Refund r) {
     return db.sql(
             """
-            INSERT INTO taska.refund_commands(tenant_id,actor_id,key,refund_id,action,request_hash,decision_reason,evidence_reference,response)
-            VALUES(:t,:actor,:key,:refund,:action,:hash,NULLIF(:reason,''),NULLIF(:evidence,''),:response)
+            INSERT INTO taska.refund_commands(tenant_id,actor_id,key,refund_id,excess_id,action,request_hash,decision_reason,evidence_reference,response)
+            VALUES(:t,:actor,:key,CASE WHEN NOT :excess THEN :refund END,CASE WHEN :excess THEN :refund END,:action,:hash,NULLIF(:reason,''),NULLIF(:evidence,''),:response)
             """)
         .bind("t", c.tenant())
         .bind("actor", c.actor())
         .bind("key", c.key())
         .bind("refund", id(r.getId()))
+        .bind("excess", ExcessRefunds.excess(r))
         .bind("action", c.action())
         .bind("hash", c.hash())
         .bind("reason", c.reason())

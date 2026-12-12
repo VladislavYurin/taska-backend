@@ -180,6 +180,48 @@ final class SettlementCases {
             });
   }
 
+  /**
+   * Already authorized operator. Caller holds the tenant subscription lock and records the public
+   * receipt.
+   */
+  Mono<Long> returnAction(
+      DatabaseClient db,
+      VerifiedTenantContext actor,
+      UUID caseId,
+      long version,
+      ManageSettlementCaseRequest.Builder action) {
+    var claims = RpcContextBridge.details(actor).getContext();
+    if (!AdministrativeAccess.selectedWeb(claims)
+        || claims.getAdministrativeLevel() != AdminGrant.LevelValue.LEVEL_MODIFY
+        || !actor.scopes().contains("write")
+        || !Set.of("returnUnallocatedReceipt", "decideRefund", "submitRefund", "confirmRefund")
+            .contains(actor.action())) throw fail(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED");
+    if (!Set.of(CLAIM, REQUEST_RETURN, APPROVE_RETURN, REJECT_RETURN, RECORD_SUBMISSION, RECONCILE)
+        .contains(action.getAction())) throw invalid();
+    UUID operation = UUID.randomUUID();
+    var body =
+        action
+            .setTenantId(actor.tenantId())
+            .setCaseId(caseId.toString())
+            .setOperationId(operation.toString())
+            .setExpectedVersion(version)
+            .build();
+    validate(body);
+    var cmd =
+        new Command(
+            uuid(actor.tenantId()),
+            caseId,
+            operation,
+            uuid(actor.actorId()),
+            actor,
+            body,
+            WireReturnCalendar.sha(
+                actor.actorId() + "|" + Base64.getEncoder().encodeToString(body.toByteArray())),
+            clock.instant().truncatedTo(ChronoUnit.MICROS));
+    return execute(db, cmd, TenantPaymentState.getDefaultInstance(), Map.of())
+        .map(receipt -> receipt.view().getVersion());
+  }
+
   private static void validate(ManageSettlementCaseRequest q) {
     if (q.getExpectedVersion() <= 0
         || q.getSerializedSize() > 2048
