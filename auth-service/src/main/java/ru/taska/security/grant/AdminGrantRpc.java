@@ -13,7 +13,7 @@ import ru.taska.security.tenant.*;
 
 @GrpcService
 @ConditionalOnProperty(name = "taska.rpc.context.enabled", havingValue = "true")
-public final class AdminGrantRpc
+public class AdminGrantRpc
     extends ReactorAdminIntegrationGrantServiceGrpc.AdminIntegrationGrantServiceImplBase {
   private final AdminGrantStore grants;
 
