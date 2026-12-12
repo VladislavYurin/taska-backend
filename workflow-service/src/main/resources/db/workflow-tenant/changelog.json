@@ -536,6 +536,22 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "workflow-tenant-closure-0474",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "tenant-cleanup.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

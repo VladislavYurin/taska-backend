@@ -33,6 +33,9 @@ class TenantDeletionLocal(AccountDeletionLocal):
                       ['SERVICE'], ['tenant:close'], 'TENANT_CLEANUP')
         self.refresh()
 
+    def before_closure(self, actor, clients):
+        pass
+
     def scenarios(self):
         actor, clients = self.seed()
         tenant, owner = clients[0]
@@ -43,6 +46,7 @@ class TenantDeletionLocal(AccountDeletionLocal):
                      "selected_terms_snapshot,mode) SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p "
                      "WHERE id='00000000-0000-8000-8000-000000000001';" % company)
             t.wait_protected_read(client, '/api/v1/tenants/' + company, 200)
+        self.before_closure(actor, clients)
         root = '/api/v1/tenants/' + tenant
         request = {'channel': 'EMAIL'}
         key = {'Idempotency-Key': str(uuid.uuid4())}

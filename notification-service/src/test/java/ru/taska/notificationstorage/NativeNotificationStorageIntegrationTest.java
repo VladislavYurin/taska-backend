@@ -107,7 +107,7 @@ class NativeNotificationStorageIntegrationTest {
   void reset() {
     sql(
         "TRUNCATE"
-            + " taska.email_delivery_attempts,taska.invitation_email_deliveries,taska.account_private_deliveries,taska.notification_channel_throttle,taska.notifications,taska.processed_events,taska.notification_preferences,taska.notification_delivery_requests,taska.account_notification_settings,taska.account_processed_events,taska.account_notifications,taska.account_message_deliveries,taska.telegram_link_requests,taska.telegram_updates"
+            + " taska.tenant_cleanup_receipts,taska.email_delivery_attempts,taska.invitation_email_deliveries,taska.account_private_deliveries,taska.notification_channel_throttle,taska.notifications,taska.processed_events,taska.notification_preferences,taska.notification_delivery_requests,taska.account_notification_settings,taska.account_processed_events,taska.account_notifications,taska.account_message_deliveries,taska.telegram_link_requests,taska.telegram_updates"
             + " CASCADE");
   }
 
@@ -196,7 +196,7 @@ class NativeNotificationStorageIntegrationTest {
                 .safeNotificationRuntime(pool, false)
                 .afterPropertiesSet());
     assertEquals(
-        6L,
+        7L,
         operator
             .sql(
                 "SELECT count(*) n FROM pg_class WHERE relnamespace='taska'::regnamespace AND"
@@ -512,4 +512,22 @@ class NativeNotificationStorageIntegrationTest {
     assertEquals(2, rows("tenant_id='" + A + "' AND status='CANCELLED'"));
     assertEquals(1, rows("tenant_id='" + A + "' AND status='PENDING'"));
   }
+
+
+  @Test void closedTenantRejectsLateDeliveriesAndKeepsTheOtherInbox() {
+    var event=UUID.randomUUID();
+    as(A,USER,admit(A,event,"issue-service",true)).block(WAIT);
+    as(B,USER,admit(B,event,"issue-service",true)).block(WAIT);
+    var readers=new org.springframework.beans.factory.support.StaticListableBeanFactory()
+        .getBeanProvider(ru.taska.capability.ManagedDomainReads.class);
+    var cleanup=new NotificationTenantCleanup(readers,pool);
+    var operation=UUID.randomUUID();
+    assertThrows(Exception.class,()->as(B,USER,cleanup.clean(A,operation,USER)).block(WAIT));
+    assertTrue(as(A,USER,cleanup.clean(A,operation,USER)).block(WAIT));
+    assertTrue(as(A,USER,cleanup.clean(A,operation,USER)).block(WAIT));
+    assertThrows(Exception.class,()->as(A,USER,admit(A,UUID.randomUUID(),"issue-service",true)).block(WAIT));
+    assertEquals(1L,as(B,USER,store.list(principal(B,true),Set.of(PROJECT),false,10,0)).block(WAIT).unreadCount());
+    assertEquals(0L,as(A,USER,store.list(principal(A,true),Set.of(PROJECT),false,10,0)).block(WAIT).unreadCount());
+  }
+
 }

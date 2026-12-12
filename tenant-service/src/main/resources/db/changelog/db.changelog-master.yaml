@@ -803,6 +803,22 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "tenant-cleanup-0035",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0035-tenant-cleanup.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }
