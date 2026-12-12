@@ -293,6 +293,13 @@ message CreateInvoiceRpcRequest {
   MutationOptions mutation = 4;
 }
 
+message DownloadInvoiceDocumentRpcRequest {
+  RequestContext context = 1;
+  string tenant_id = 2;
+  string invoice_id = 3;
+}
+message DownloadChunk { bytes data = 1; string content_type = 2; optional int64 total_bytes = 3; }
+
 message GetInvoiceRpcRequest {
   RequestContext context = 1;
   string tenant_id = 2;
@@ -371,6 +378,7 @@ service BillingService {
  rpc ListInvoices(ListInvoicesRpcRequest) returns (InvoicePage);
  rpc CreateInvoice(CreateInvoiceRpcRequest) returns (Invoice);
  rpc GetInvoice(GetInvoiceRpcRequest) returns (Invoice);
+ rpc DownloadInvoiceDocument(DownloadInvoiceDocumentRpcRequest) returns (stream DownloadChunk);
  rpc GetSubscription(GetSubscriptionRpcRequest) returns (Subscription);
  rpc ListSubscriptionPeriods(ListSubscriptionPeriodsRpcRequest) returns (SubscriptionPeriodPage);
  rpc ResolvePublishedPlan(ResolvePublishedPlanRpcRequest) returns (PlanVersion);

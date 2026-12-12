@@ -137,6 +137,12 @@ public class GatewayContextFactory {
   }
 
   private static TenantTarget tenantTarget(String path, String method) {
+    if ("GET".equals(method) || "HEAD".equals(method)) {
+      var document = java.util.regex.Pattern.compile(
+          "^/api/v1/tenants/([^/]+)/billing/invoices/[^/]+/document$").matcher(path);
+      if (document.matches())
+        return new TenantTarget(canonicalTenantId(document.group(1)), "downloadInvoiceDocument");
+    }
     if ("GET".equals(method) || "HEAD".equals(method) || "PUT".equals(method)) {
       var profile =
           java.util.regex.Pattern.compile("^/api/v1/tenants/([^/]+)/billing/profile$").matcher(path);

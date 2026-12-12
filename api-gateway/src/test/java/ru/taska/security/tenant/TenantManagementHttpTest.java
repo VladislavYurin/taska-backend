@@ -31,6 +31,21 @@ class TenantManagementHttpTest {
   WebTestClient http;
 
   @Test
+  void invoicePdfIsAttachedAndNeverCached() {
+    UUID invoice = UUID.randomUUID();
+    var path = "/api/v1/tenants/" + tenant + "/billing/invoices/" + invoice + "/document";
+    var pdf="%PDF-1.6 test only".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    when(client.invoiceDocument(eq(tenant),eq(invoice),any())).thenReturn(Mono.just(pdf))
+        .thenReturn(Mono.error(Status.PERMISSION_DENIED.asRuntimeException()));
+    http.get().uri(path).exchange().expectStatus().isOk()
+        .expectHeader().valueEquals("Cache-Control", "private, no-store")
+        .expectHeader().valueEquals("Content-Disposition","attachment; filename=invoice-"+invoice+".pdf")
+        .expectHeader().contentType(MediaType.APPLICATION_PDF)
+        .expectBody(byte[].class).isEqualTo(pdf);
+    http.get().uri(path).exchange().expectStatus().isForbidden();
+  }
+
+  @Test
   void billingProfileIsVersionedStrictAndNeverCached() {
     var path = "/api/v1/tenants/" + tenant + "/billing/profile";
     var key = UUID.randomUUID().toString();

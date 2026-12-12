@@ -27,6 +27,12 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
   private final AutopayStore autopay;
   private final BillingProfiles profiles;
 
+  @Override
+  public reactor.core.publisher.Flux<ru.taska.api.b2b.v1.DownloadChunk> downloadInvoiceDocument(
+      Mono<ru.taska.api.b2b.v1.DownloadInvoiceDocumentRpcRequest> request) {
+    return inbound(request.flatMap(q -> invoices.documents.download(q))).flatMapMany(InvoiceDocuments::chunks);
+  }
+
   public BillingCatalogRpc(
       BillingCatalog catalog, SubscriptionStore subscriptions, InvoiceStore invoices) {
     this(catalog, subscriptions, invoices, null);

@@ -184,7 +184,7 @@ public class TenantManagementClient implements AutoCloseable {
     return p.scopes().contains("read") ? Set.of("read", "write") : Set.of("write");
   }
 
-  private <Q extends Message, R extends Message> Mono<R> call(
+  private <Q extends Message, R> Mono<R> call(
       GatewayContext c,
       String audience,
       String action,
@@ -206,7 +206,7 @@ public class TenantManagementClient implements AutoCloseable {
         .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
   }
 
-  private <Q extends Message, R extends Message> Mono<R> signed(
+  private <Q extends Message, R> Mono<R> signed(
       RpcContextSecurity g,
       VerifiedTenantContext p,
       Q q,
@@ -598,6 +598,21 @@ public class TenantManagementClient implements AutoCloseable {
                       .withInterceptors(a)
                       .getProjectTaskQuota(q));
         });
+  }
+
+  public Mono<byte[]> invoiceDocument(UUID id, UUID invoice, GatewayContext c) {
+    return Mono.defer(() -> {
+      tenant(c, id, false);
+      return call(c, "billing-service", "downloadInvoiceDocument",
+          BillingServiceGrpc.getDownloadInvoiceDocumentMethod().getFullMethodName(),
+          Set.of("read"), true, false,
+          ctx -> ru.taska.api.b2b.v1.DownloadInvoiceDocumentRpcRequest.newBuilder()
+              .setTenantId(id.toString()).setInvoiceId(invoice.toString()).setContext(ctx).build(),
+          (q, auth) -> ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+              .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth)
+              .downloadInvoiceDocument(q).reduce(new InvoiceStream(), InvoiceStream::append)
+              .map(InvoiceStream::finish));
+    });
   }
 
   public Mono<BillingProfile> billingProfile(UUID id, GatewayContext c) {

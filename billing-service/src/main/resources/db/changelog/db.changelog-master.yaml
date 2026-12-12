@@ -573,6 +573,37 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "invoice-documents-0024",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0024-invoice-documents.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_billing_migrator; SELECT set_config('taska.guard_service','billing',true),set_config('taska.guard_schema','taska',true),set_config('taska.guard_table','invoice_documents',true),set_config('taska.guard_column','tenant_id',true),set_config('taska.guard_app_access','read_write',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/protect-table.sql",
+              "splitStatements": false
+            }
+          },
+          {
+            "sql": {
+              "sql": "REVOKE INSERT,DELETE,UPDATE ON taska.invoice_documents FROM taska_billing_app;\nGRANT INSERT(tenant_id,invoice_id),UPDATE(content) ON taska.invoice_documents TO taska_billing_app;\nREVOKE ALL ON taska.invoice_documents FROM taska_billing_admin;\nCREATE POLICY archive_document_by_id ON taska.invoice_documents FOR SELECT TO taska_billing_migrator USING (\n tenant_id=NULLIF(current_setting('app.archive_tenant_id',true),'')::uuid AND\n invoice_id=NULLIF(current_setting('app.archive_invoice_id',true),'')::uuid);"
+            }
+          }
+        ]
+      }
     }
   ]
 }

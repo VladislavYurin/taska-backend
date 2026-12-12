@@ -122,6 +122,7 @@ public class BillingConfiguration {
         case "getSubscription" -> BillingServiceGrpc.getGetSubscriptionMethod();
         case "getBillingProfile" -> BillingServiceGrpc.getGetBillingProfileMethod();
         case "putBillingProfile" -> BillingServiceGrpc.getPutBillingProfileMethod();
+        case "downloadInvoiceDocument" -> BillingServiceGrpc.getDownloadInvoiceDocumentMethod();
         case "getInvoice" -> BillingServiceGrpc.getGetInvoiceMethod();
         case "listInvoices" -> BillingServiceGrpc.getListInvoicesMethod();
         case "createInvoice" -> BillingServiceGrpc.getCreateInvoiceMethod();
@@ -363,6 +364,7 @@ public class BillingConfiguration {
       InvoiceDependencies.CommercialPolicy commercial,
       BillingCatalog catalog,
       @Value("${BILLING_CATALOG_CURSOR_KEY:}") String key,
+      @Value("${billing.documents.live-seller-template:}") String approval,
       InvoiceDependencies.RenewalAuthority renewalAuthority) {
     var clock = Clock.systemUTC();
     return new InvoiceStore(
@@ -373,7 +375,7 @@ public class BillingConfiguration {
         catalog,
         clock,
         new PeriodCursor(key, clock),
-        renewalAuthority);
+        renewalAuthority, new InvoicePdf(approval));
   }
 
   @Bean
@@ -576,6 +578,9 @@ public class BillingConfiguration {
                   new RpcContextSecurity.Policy(true, true)),
               Map.entry(
                   BillingServiceGrpc.getListInvoicesMethod().getFullMethodName(),
+                  new RpcContextSecurity.Policy(true, false)),
+              Map.entry(
+                  BillingServiceGrpc.getDownloadInvoiceDocumentMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),
               Map.entry(
                   BillingServiceGrpc.getGetInvoiceMethod().getFullMethodName(),

@@ -244,6 +244,8 @@
           "PasswordRecoveryHttpTest",
           "AccountEmailChangeHttpTest",
           "AccountDeletionHttpTest",
+          "InvoiceStreamTest",
+          "TenantManagementHttpTest",
           "AccountDeletionClientTest"
         ],
         "noTestsReason": null
@@ -518,7 +520,9 @@
       "reports": {
         "directory": "admin-service/target/surefire-reports",
         "selectors": [
-          "*"
+          "*",
+          "ArchiveCaseIntegrationTest",
+          "PlatformAuditReceiptIntegrationTest"
         ],
         "noTestsReason": null
       },

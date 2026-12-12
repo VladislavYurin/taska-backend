@@ -47,6 +47,7 @@ public final class InvoiceStore {
 
   private final TenantTransactionExecutor transactions;
   private final FinancialAccess access;
+  final InvoiceDocuments documents;
   private final ObligationAuthority obligations;
   private final CommercialPolicy commercial;
   private final BillingCatalog catalog;
@@ -84,7 +85,21 @@ public final class InvoiceStore {
       Clock clock,
       PeriodCursor cursors,
       InvoiceDependencies.RenewalAuthority renewalAuthority) {
+    this(transactions, readers, obligations, commercial, catalog, clock, cursors, renewalAuthority, new InvoicePdf(""));
+  }
+
+  InvoiceStore(
+      TenantTransactionExecutor transactions,
+      FinancialReadAuthority readers,
+      ObligationAuthority obligations,
+      CommercialPolicy commercial,
+      BillingCatalog catalog,
+      Clock clock,
+      PeriodCursor cursors,
+      InvoiceDependencies.RenewalAuthority renewalAuthority,
+      InvoiceDocuments.Renderer renderer) {
     this.renewalAuthority = renewalAuthority;
+    this.documents = new InvoiceDocuments(transactions, new FinancialAccess(readers), renderer);
     this.transactions = transactions;
     this.access = new FinancialAccess(readers);
     this.obligations = obligations;
@@ -94,7 +109,7 @@ public final class InvoiceStore {
     this.cursors = cursors;
   }
 
-  private static UUID uuid(String value) {
+  static UUID uuid(String value) {
     try {
       UUID id = UUID.fromString(value);
       if (!id.toString().equals(value)) throw invalid();
@@ -116,7 +131,7 @@ public final class InvoiceStore {
     return Base64.getEncoder().encodeToString(value.toByteArray());
   }
 
-  private static Invoice parsed(String value) {
+  static Invoice parsed(String value) {
     try {
       return Invoice.parseFrom(Base64.getDecoder().decode(value));
     } catch (com.google.protobuf.InvalidProtocolBufferException | IllegalArgumentException e) {
@@ -674,6 +689,7 @@ public final class InvoiceStore {
                 .bind("id", id)
                 .fetch()
                 .rowsUpdated())
+        .then(Mono.defer(() -> documents.issue(db, invoice, json.writeValueAsString(commercialTerms(q)))))
         .then(
             db.sql(
                     "INSERT INTO"
