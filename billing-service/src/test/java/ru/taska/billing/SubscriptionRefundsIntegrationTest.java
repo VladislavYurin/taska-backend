@@ -325,7 +325,7 @@ class SubscriptionRefundsIntegrationTest {
         create(
             req.toBuilder().setPayload(req.getPayload().toBuilder().setReason("Other")).build()));
     assertEquals(first, create(request()).block(WAIT));
-    assertEquals(1, pay.count("refunds"));
+    assertEquals(1, pay.count("invoice_refund_requests"));
     pay.f.rejects(
         DomainStatus.PERMISSION_DENIED,
         "SCOPE_DENIED",

@@ -45,7 +45,7 @@ final class RefundHistory {
 
   static Mono<Stored> get(DatabaseClient db, UUID tenant, UUID refund) {
     return db.sql(
-            "SELECT snapshot,external_reference FROM taska.refunds WHERE tenant_id=:t AND id=:id")
+            "SELECT snapshot,external_reference FROM taska.invoice_refund_requests WHERE tenant_id=:t AND id=:id")
         .bind("t", tenant)
         .bind("id", refund)
         .map(
@@ -97,7 +97,7 @@ final class RefundHistory {
   static Mono<Refund> insert(DatabaseClient db, Refund r) {
     return db.sql(
             """
-            INSERT INTO taska.refunds(id,tenant_id,invoice_id,payment_id,requested_by,requested_at,source_method,
+            INSERT INTO taska.invoice_refund_requests(id,tenant_id,invoice_id,payment_id,requested_by,requested_at,source_method,
               amount_minor,currency,state,version,snapshot)
             VALUES(:id,:t,:invoice,:payment,:actor,:at,:method,:amount,:currency,'REQUESTED',1,:snapshot)
             ON CONFLICT DO NOTHING
@@ -121,7 +121,7 @@ final class RefundHistory {
     var q =
         db.sql(
                 """
-                UPDATE taska.refunds SET version=version+1,state=:state,snapshot=:snapshot,
+                UPDATE taska.invoice_refund_requests SET version=version+1,state=:state,snapshot=:snapshot,
                    external_reference=coalesce(external_reference,NULLIF(:reference,'')),
                    evidence_completed_at=:evidence,decision_due_at=:due,send_due_at=:due,
                    decided_at=:decision,submitted_at=:submission,confirmed_at=:confirmation

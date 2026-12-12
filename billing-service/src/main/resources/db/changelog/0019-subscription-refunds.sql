@@ -13,7 +13,7 @@ CREATE TABLE taska.wire_refund_calendars (
 );
 GRANT SELECT ON taska.wire_refund_calendars TO taska_billing_app;
 
-CREATE TABLE taska.refunds (
+CREATE TABLE taska.invoice_refund_requests (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL,
   invoice_id uuid NOT NULL,
@@ -42,18 +42,18 @@ CREATE TABLE taska.refunds (
   CHECK(source_method<>'WIRE' OR state IN ('REQUESTED','REJECTED') OR evidence_completed_at IS NOT NULL),
   CHECK((state='CONFIRMED')=(confirmed_at IS NOT NULL))
 );
-CREATE UNIQUE INDEX one_subscription_refund ON taska.refunds(tenant_id,invoice_id)
+CREATE UNIQUE INDEX one_subscription_refund ON taska.invoice_refund_requests(tenant_id,invoice_id)
  WHERE state NOT IN ('REJECTED','FAILED');
-CREATE UNIQUE INDEX wire_refund_reference ON taska.refunds(external_reference)
+CREATE UNIQUE INDEX wire_refund_reference ON taska.invoice_refund_requests(external_reference)
  WHERE external_reference IS NOT NULL AND source_method='WIRE';
-CREATE INDEX refund_history ON taska.refunds(tenant_id,requested_at DESC,id DESC);
-CREATE INDEX wire_refund_overdue ON taska.refunds(tenant_id,send_due_at)
+CREATE INDEX refund_history ON taska.invoice_refund_requests(tenant_id,requested_at DESC,id DESC);
+CREATE INDEX wire_refund_overdue ON taska.invoice_refund_requests(tenant_id,send_due_at)
  WHERE submitted_at IS NULL AND state IN ('REQUESTED','APPROVED');
 
 -- A late decision or bank return stays actionable. This tenant-scoped queue carries no buyer data.
 CREATE VIEW taska.overdue_wire_refunds WITH (security_invoker=true) AS
  SELECT tenant_id,id AS refund_id,state,decision_due_at,send_due_at
- FROM taska.refunds
+ FROM taska.invoice_refund_requests
  WHERE source_method='WIRE' AND state IN ('REQUESTED','APPROVED')
    AND submitted_at IS NULL AND send_due_at < statement_timestamp();
 GRANT SELECT ON taska.overdue_wire_refunds TO taska_billing_app;
@@ -70,11 +70,11 @@ CREATE TABLE taska.refund_commands (
   response bytea NOT NULL,
   recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY(tenant_id,actor_id,key),
-  FOREIGN KEY(tenant_id,refund_id) REFERENCES taska.refunds(tenant_id,id)
+  FOREIGN KEY(tenant_id,refund_id) REFERENCES taska.invoice_refund_requests(tenant_id,id)
 );
 CREATE FUNCTION taska.guard_refund_history() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 BEGIN
- IF TG_OP='DELETE' OR TG_TABLE_NAME<>'refunds' THEN
+ IF TG_OP='DELETE' OR TG_TABLE_NAME<>'invoice_refund_requests' THEN
    RAISE EXCEPTION 'Immutable refund history' USING ERRCODE='23514';
  END IF;
  IF (NEW.id,NEW.tenant_id,NEW.invoice_id,NEW.payment_id,NEW.requested_by,NEW.requested_at,NEW.amount_minor,NEW.currency,NEW.source_method)
@@ -92,7 +92,7 @@ BEGIN
  THEN RAISE EXCEPTION 'Invalid refund transition' USING ERRCODE='23514'; END IF;
  RETURN NEW;
 END $$;
-CREATE TRIGGER refund_history BEFORE UPDATE OR DELETE ON taska.refunds
+CREATE TRIGGER refund_history BEFORE UPDATE OR DELETE ON taska.invoice_refund_requests
  FOR EACH ROW EXECUTE FUNCTION taska.guard_refund_history();
 CREATE TRIGGER immutable_refund_command BEFORE UPDATE OR DELETE ON taska.refund_commands
  FOR EACH ROW EXECUTE FUNCTION taska.guard_refund_history();

@@ -118,7 +118,7 @@ final class SubscriptionRefunds {
                   db -> {
                     var q =
                         db.sql(
-                                "SELECT snapshot FROM taska.refunds WHERE tenant_id=:tenant"
+                                "SELECT snapshot FROM taska.invoice_refund_requests WHERE tenant_id=:tenant"
                                     + (invoice == null ? "" : " AND invoice_id=:invoice")
                                     + (after == null ? "" : " AND (requested_at,id)<(:at,:id)")
                                     + " ORDER BY requested_at DESC,id DESC LIMIT :n")
@@ -260,7 +260,7 @@ final class SubscriptionRefunds {
                               invoice ->
                                   db.sql(
                                           """
-                                          SELECT snapshot FROM taska.refunds WHERE tenant_id=:t AND invoice_id=:invoice
+                                          SELECT snapshot FROM taska.invoice_refund_requests WHERE tenant_id=:t AND invoice_id=:invoice
                                             AND state NOT IN ('FAILED','REJECTED','CONFIRMED')
                                           """)
                                       .bind("t", cmd.tenant())
