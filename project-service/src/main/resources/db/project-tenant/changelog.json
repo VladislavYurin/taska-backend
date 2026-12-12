@@ -536,6 +536,25 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "project-work-monitoring-0091",
+        "author": "taska",
+        "changes": [
+          {
+            "sql": {
+              "sql": "SET LOCAL ROLE taska_project_migrator; SELECT set_config('taska.work_service','project',true),set_config('taska.work_native','true',true);"
+            }
+          },
+          {
+            "sqlFile": {
+              "path": "db/tenant/0091-work-monitoring.sql",
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

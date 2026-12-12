@@ -13,6 +13,10 @@
     <artifactId>common-lib</artifactId>
 
     <dependencies>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+        </dependency>
         <!-- Spring -->
         <dependency>
             <groupId>org.springframework.data</groupId>

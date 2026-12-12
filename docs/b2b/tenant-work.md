@@ -47,3 +47,5 @@
 `TenantWorkSchedulerIntegrationTest` проверяет 350 заданий одной компании и одно задание другой, аренду после перезапуска, сохранение сигнала, совместимость с таблицей экспорта, повтор и карантин. `TenantProjectStorageIntegrationTest` проверяет реальные роли PostgreSQL. `NativeDeliveryIntegrationTest` проверяет почту и защиту от повторной отправки. `PaymentReconciliationIntegrationTest` проверяет сохранение исходной операции. Сквозной сценарий `python3 scripts/harness/tenant_work_e2e.py` использует собственные PostgreSQL, Kafka, gateway, auth-service и tenant-service.
 
 При откате остановить планирование, дождаться окончания активных аренд и сохранить очереди, маркеры неизвестной отправки и квитанции. Старый обработчик не должен повторно отправить письмо с неопределённым исходом.
+
+[Сигналы, поиск сбоя и проверка повтора TAS-492](tenant-work-operations.md).

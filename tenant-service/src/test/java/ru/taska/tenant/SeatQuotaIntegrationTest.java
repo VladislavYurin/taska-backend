@@ -126,7 +126,7 @@ class SeatQuotaIntegrationTest {
     sql(
         "TRUNCATE"
             + " taska.invitation_private_dispatch,taska.invitation_project_grants,taska.tenant_invitations,"
-            + " taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.idempotency_records,taska.outbox_events");
+            + " taska.quota_observed_counters,taska.quota_observed_active, taska.quota_effects,taska.quota_reservations,taska.quota_counters,taska.tenant_creation_receipts,taska.tenant_provisioning_dispatch,taska.tenant_operations,taska.free_admission_subjects,taska.free_plan_admissions,taska.tenant_restrictions,taska.tenant_restriction_audit,taska.tenants,taska.tenant_memberships,taska.idempotency_records,taska.outbox_events");
     Mono<Void> fixtures =
         Flux.fromIterable(List.of(A, B))
             .concatMap(
@@ -177,6 +177,33 @@ class SeatQuotaIntegrationTest {
                     projectUsage().toBuilder()
                         .setKind(QuotaUsage.KindValue.KIND_STORAGE_BYTES)
                         .build()));
+  }
+
+  @Test
+  void quotaObservationShowsDriftAndRecoveryButOnlyAggregatesAreAccessible() {
+    var registry=new io.micrometer.prometheusmetrics.PrometheusMeterRegistry(
+        io.micrometer.prometheusmetrics.PrometheusConfig.DEFAULT);
+    try {
+      var sampler=new QuotaObservation(raw,registry);
+      reserve(A,UUID.randomUUID());
+      sampler.poll().block(WAIT);
+      var drift=registry.get("taska.quota.drift").tag("resource","SEAT").gauge();
+      assertEquals(0.0,drift.value());
+      assertEquals(1.0,registry.get("taska.policy.ready").gauge().value());
+      assertTrue(registry.get("taska.quota.sample.timestamp.seconds").gauge().value()>0);
+      assertThrows(RuntimeException.class,()->raw.sql("SELECT * FROM taska.quota_observed_active").fetch().all().collectList().block(WAIT));
+      assertThrows(RuntimeException.class,()->raw.sql("SELECT * FROM taska.work_quarantine_markers").fetch().all().collectList().block(WAIT));
+      sql("UPDATE taska.quota_counters SET reserved=reserved+1 WHERE resource='SEAT'");
+      sampler.poll().block(WAIT);
+      assertEquals(1.0,drift.value());
+      var text=registry.scrape();
+      assertTrue(text.contains("taska_quota_drift{resource=\"SEAT\"} 1.0"));
+      assertFalse(text.contains(A.toString()));
+      assertFalse(text.contains(OWNER.toString()));
+      sql("UPDATE taska.quota_counters SET reserved=reserved-1 WHERE resource='SEAT'");
+      sampler.poll().block(WAIT);
+      assertEquals(0.0,drift.value());
+    } finally {registry.close();}
   }
 
   SeatQuotaStore withTasks(ru.taska.entitlement.TenantTaskQuotaSource source) {

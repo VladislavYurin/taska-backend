@@ -18,9 +18,17 @@ public final class TenantWorkScheduler {
   private static final Set<String> PURPOSES = Set.of("OUTBOX", "EMAIL", "INVITATION", "EXPORT");
   private final DatabaseClient db;
   private final String purpose;
+  private final TenantWorkMetrics.Lane lane;
+  private final TenantWorkMetrics metrics;
 
   public TenantWorkScheduler(DatabaseClient db, String purpose) {
+    this(db, purpose, TenantWorkMetrics.current());
+  }
+
+  TenantWorkScheduler(DatabaseClient db, String purpose, TenantWorkMetrics metrics) {
     this.db = Objects.requireNonNull(db);
+    this.metrics = Objects.requireNonNull(metrics);
+    this.lane = TenantWorkMetrics.Lane.valueOf(purpose);
     if (!PURPOSES.contains(purpose)) throw new IllegalArgumentException("Invalid work purpose");
     this.purpose = purpose;
   }
@@ -83,6 +91,12 @@ public final class TenantWorkScheduler {
     private final long version, observed;
     private final String owner;
     private volatile Instant due;
+    private volatile boolean failed;
+
+    public void failure(TenantWorkMetrics.Failure reason, UUID operation) {
+      failed = true;
+      metrics.failed(lane, reason, tenant, operation);
+    }
 
     private Lease(UUID tenant, long version, long observed, String owner) {
       this.tenant = tenant;
@@ -198,7 +212,10 @@ public final class TenantWorkScheduler {
 
   public Mono<Integer> run(
       int concurrency, List<UUID> allowlist, Function<Lease, Mono<Void>> worker) {
-    return claim(concurrency, allowlist)
+    return metrics
+        .sample(db, lane)
+        .then(claim(concurrency, allowlist))
+        .doOnError(e -> metrics.failed(lane, TenantWorkMetrics.Failure.UNAVAILABLE, null, null))
         .flatMapMany(Flux::fromIterable)
         .flatMapDelayError(
             lease -> process(lease, worker).thenReturn(1),
@@ -208,6 +225,7 @@ public final class TenantWorkScheduler {
   }
 
   private Mono<Void> process(Lease lease, Function<Lease, Mono<Void>> worker) {
+    long started = System.nanoTime();
     var heartbeat =
         Flux.interval(HEARTBEAT)
             .concatMap(tick -> lease.renew().timeout(Duration.ofSeconds(10)))
@@ -222,6 +240,19 @@ public final class TenantWorkScheduler {
               lease.next(Instant.now().plusSeconds(5));
               return lease.release().then(Mono.error(error));
             })
-        .then(lease.release());
+        .then(lease.release())
+        .doOnError(
+            error ->
+                lease.failure(
+                    error instanceof LeaseLost
+                        ? TenantWorkMetrics.Failure.LEASE_LOST
+                        : TenantWorkMetrics.Failure.UNAVAILABLE,
+                    null))
+        .doFinally(
+            signal ->
+                metrics.latency(
+                    lane,
+                    !lease.failed && signal == reactor.core.publisher.SignalType.ON_COMPLETE,
+                    Duration.ofNanos(System.nanoTime() - started)));
   }
 }

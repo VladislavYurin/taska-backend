@@ -1,5 +1,8 @@
 package ru.taska.notificationstorage;
 
+import ru.taska.jobs.TenantWorkMetrics;
+import ru.taska.jobs.TenantWorkMetrics.Lane;
+import ru.taska.jobs.TenantWorkMetrics.Failure;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import java.net.URI;
@@ -143,6 +146,8 @@ public class NativeDeliveryWorker {
                                                           // Keep sending_at for reconciliation;
                                                           // never blindly retry an unknown SMTP
                                                           // result.
+                                                          TenantWorkMetrics.current().failed(
+                                                              Lane.EMAIL, Failure.AMBIGUOUS, j.tenant(), j.id());
                                                           return Mono.empty();
                                                         }
                                                         return Mono.error(error);

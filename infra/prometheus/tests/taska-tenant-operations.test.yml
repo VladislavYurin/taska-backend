@@ -1,0 +1,50 @@
+rule_files:
+  - ../alerts/taska-tenant-operations.yml
+evaluation_interval: 1m
+tests:
+  - name: a single first failure links to a private entry then recovers
+    interval: 1m
+    input_series:
+      - series: 'taska_work_failure_reference{job="tenant-service",purpose="OUTBOX",reason="QUARANTINED"}'
+        values: '0 123456789012345+0x9'
+      - series: 'taska_work_failure_timestamp_seconds{job="tenant-service",purpose="OUTBOX",reason="QUARANTINED"}'
+        values: '0 60+0x9'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: TaskaTenantJobFailure
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: TaskaTenantJobFailure
+        exp_alerts:
+          - exp_labels:
+              job: tenant-service
+              purpose: OUTBOX
+              reason: QUARANTINED
+              severity: warning
+            exp_annotations:
+              summary: Tenant work failed in OUTBOX
+              correlation_id: '123456789012345'
+              description: 'Find the reference in the private operations log. Check scope, receipt and current permissions before retry.'
+      - eval_time: 7m
+        alertname: TaskaTenantJobFailure
+        exp_alerts: []
+  - name: persistent drift is visible until repaired
+    interval: 1m
+    input_series:
+      - series: 'taska_quota_drift{resource="SEAT"}'
+        values: '0 1 1 1 1 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: TaskaTenantQuotaDrift
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: TaskaTenantQuotaDrift
+        exp_alerts:
+          - exp_labels:
+              resource: SEAT
+              severity: warning
+            exp_annotations:
+              summary: Reserved quota and active reservations disagree
+      - eval_time: 5m
+        alertname: TaskaTenantQuotaDrift
+        exp_alerts: []

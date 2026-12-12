@@ -956,7 +956,7 @@ class NativeDeliveryIntegrationTest {
                 .createStatement()
                 .executeQuery("SELECT count(*) FROM notification_liquibase.databasechangelog")) {
           assertTrue(result.next());
-          assertEquals(6, result.getInt(1));
+          assertEquals(7, result.getInt(1));
         }
       }
 

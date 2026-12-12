@@ -42,7 +42,9 @@ class TenantWorkSchedulerIntegrationTest {
     tx = TransactionalOperator.create(new R2dbcTransactionManager(factory));
     queue = new TenantWorkScheduler(db, "OUTBOX");
     try (var input =
-        TenantWorkScheduler.class.getResourceAsStream("/db/tenant/0090-tenant-work.sql")) {
+            TenantWorkScheduler.class.getResourceAsStream("/db/tenant/0090-tenant-work.sql");
+        var metrics =
+            TenantWorkScheduler.class.getResourceAsStream("/db/tenant/0091-work-monitoring.sql")) {
       String install =
           """
           BEGIN;
@@ -53,6 +55,7 @@ class TenantWorkSchedulerIntegrationTest {
           SELECT set_config('taska.work_service','project',true),set_config('taska.work_native','false',true);
           """
               + new String(input.readAllBytes(), StandardCharsets.UTF_8)
+              + new String(metrics.readAllBytes(), StandardCharsets.UTF_8)
               + """
 
                 CREATE TABLE taska.tenant_export_dispatch(tenant_id uuid NOT NULL,id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -80,7 +83,8 @@ class TenantWorkSchedulerIntegrationTest {
   @BeforeEach
   void clean() {
     db.sql(
-            "TRUNCATE taska.outbox_events, taska.tenant_export_dispatch,"
+            "TRUNCATE taska.work_quarantine_markers,taska.outbox_events,"
+                + " taska.tenant_export_dispatch,"
                 + " taska.tenant_work_signals,taska.tenant_work_partitions")
         .then()
         .block(WAIT);
@@ -290,6 +294,80 @@ class TenantWorkSchedulerIntegrationTest {
             .map((r, m) -> r.get("last_error_message", String.class))
             .one()
             .block(WAIT));
+  }
+
+  @Test
+  void operatorCanFindASanitizedFailureAndWatchTheQueueRecover() {
+    add(A, 1).block(WAIT);
+    db.sql("UPDATE taska.tenant_work_signals SET due_at=now()-interval '10 minutes'")
+        .then()
+        .block(WAIT);
+    var registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+    try {
+      var log = new ArrayList<String>();
+      var observed =
+          new TenantWorkScheduler(db, "OUTBOX", new TenantWorkMetrics(registry, log::add));
+      assertThrows(
+          IllegalStateException.class,
+          () ->
+              observed
+                  .run(
+                      1,
+                      job ->
+                          Mono.error(
+                              new IllegalStateException(
+                                  "private bearer test@example.invalid raw bank payload")))
+                  .block(WAIT));
+      assertEquals(1, log.size());
+      var ref = registry.get("taska.work.failure.reference").gauge().value();
+      assertTrue(log.getFirst().contains("\"correlation_id\":\"" + (long) ref + "\""));
+      assertTrue(log.getFirst().contains(A.toString()));
+      assertFalse(log.getFirst().contains("private"));
+      assertFalse(log.getFirst().contains("@"));
+      assertTrue(registry.get("taska.work.oldest.seconds").gauge().value() >= 600);
+      assertEquals(1.0, registry.get("taska.work.failures").counter().count());
+      db.sql("UPDATE taska.outbox_events SET status='FAILED',last_error_message='QUARANTINED'")
+          .then()
+          .block(WAIT);
+      assertEquals(1L, depth());
+      db.sql("UPDATE taska.outbox_events SET status='NEW',last_error_message=NULL")
+          .then()
+          .block(WAIT);
+      assertEquals(0L, depth());
+      assertEquals(1, observed.run(1, lease -> Mono.empty()).block(WAIT));
+    } finally {
+      registry.close();
+    }
+  }
+
+  static long depth() {
+    return db.sql("SELECT coalesce(sum(depth),0)::bigint n FROM taska.work_quarantine_depth")
+        .map((r, m) -> r.get("n", Long.class))
+        .one()
+        .block(WAIT);
+  }
+
+  @Test
+  void metricCardinalityDoesNotGrowWithTenantAndOperationIds() {
+    var registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+    try {
+      var metrics = new TenantWorkMetrics(registry, value -> {});
+      var lane = TenantWorkMetrics.Lane.EMAIL;
+      metrics.failed(lane, TenantWorkMetrics.Failure.AMBIGUOUS, A, UUID.randomUUID());
+      int fixed = registry.getMeters().size();
+      for (int i = 0; i < 1000; i++)
+        metrics.failed(
+            lane, TenantWorkMetrics.Failure.AMBIGUOUS, UUID.randomUUID(), UUID.randomUUID());
+      assertEquals(fixed, registry.getMeters().size());
+      assertEquals(1001.0, registry.get("taska.work.failures").counter().count());
+      for (var meter : registry.getMeters())
+        for (var tag : meter.getId().getTags()) {
+          assertTrue(Set.of("purpose", "reason").contains(tag.getKey()));
+          assertTrue(Set.of("EMAIL", "AMBIGUOUS").contains(tag.getValue()));
+        }
+    } finally {
+      registry.close();
+    }
   }
 
   static long count(String status) {
