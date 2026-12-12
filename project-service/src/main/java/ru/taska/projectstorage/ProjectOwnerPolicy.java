@@ -11,6 +11,7 @@ import ru.taska.capability.ManagedDomainReads;
 import ru.taska.capability.TenantDecisionFacts;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
+import ru.taska.security.tenant.AdminIntegrationAccess;
 import ru.taska.security.tenant.RpcContextBridge;
 import ru.taska.security.tenant.RpcContextSecurity;
 import ru.taska.security.tenant.VerifiedTenantContext;
@@ -68,6 +69,13 @@ public final class ProjectOwnerPolicy implements ProjectQuotaOwner.Policy {
           .authorize(RpcContextBridge.details(c), binding.rpc(), binding.policy())
           .then(bound(c, operation, project, false))
           .then(use == ProjectQuotaOwner.Use.OPEN ? activeCompany(c, operation) : Mono.empty());
+    }
+    if (use == ProjectQuotaOwner.Use.INVENTORY
+        && AdminIntegrationAccess.integration(claim)
+        && c.scopes().equals(Set.of("read"))) {
+      if (operation != null || project != null || !AdminIntegrationAccess.quotaInventory(claim))
+        return Mono.error(denied());
+      return facts.quotaGrant(c);
     }
     if (!c.scopes().contains("write") && !c.scopes().contains("read")) return Mono.error(denied());
     return Mono.zip(facts.actor(c), (ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claim)

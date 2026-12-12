@@ -90,6 +90,15 @@ class AdminGrantActionTest {
       assertFalse(allow(read.clone().setAction("getTenant"), rpc, false));
       assertFalse(allow(read.clone().clearScopes().addScopes("write"), rpc, false));
       assertFalse(allow(read.clone().clearGrantGeneration(), rpc, false));
+      var inventory = read.clone().setIssuerService("tenant-service")
+          .setAudienceService("project-service").setAction("projectQuotaInventory");
+      String internal = "ProjectQuotaOwnerService/Inventory";
+      assertTrue(allow(inventory, internal, false));
+      assertFalse(allow(inventory.clone().setIssuerService("api-gateway"), internal, false));
+      assertFalse(allow(inventory.clone().setAudienceService("tenant-service"), internal, false));
+      assertFalse(allow(inventory.clone().setAction("getTenantQuotas"), internal, false));
+      assertFalse(allow(inventory, internal, true));
+      assertFalse(allow(inventory.clone().clearGrantGeneration(), internal, false));
     }
   }
 

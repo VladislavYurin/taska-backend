@@ -22,6 +22,11 @@ class AdminQuotaLocal(TenantManagementLocal):
         self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest', kinds, ['read', 'write'])
         self.edge('api-gateway', 'tenant-service', base + 'TenantService/GetTenantQuotas',
                   'getTenantQuotas', kinds, ['read'])
+        self.edge('tenant-service', 'project-service', base + 'ProjectQuotaOwnerService/Inventory',
+                  'projectQuotaInventory', kinds, ['read'])
+        self.edge('tenant-service', 'issue-service',
+                  'ru.taska.issue.attachment.v1.AttachmentAdmissionService/CheckAdmission',
+                  'checkAttachmentAdmission', kinds, ['read'])
         self.refresh()
 
     def quota_state(self):

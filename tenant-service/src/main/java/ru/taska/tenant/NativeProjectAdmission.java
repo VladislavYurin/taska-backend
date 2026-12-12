@@ -15,6 +15,7 @@ import ru.taska.capability.TenantDecisionFacts;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
 import ru.taska.r2dbc.TenantTransactionExecutor;
+import ru.taska.security.tenant.AdminIntegrationAccess;
 import ru.taska.security.tenant.RpcContextBridge;
 import ru.taska.security.tenant.RpcContextSecurity;
 import ru.taska.security.tenant.RpcTrustBackend;
@@ -95,6 +96,11 @@ public final class NativeProjectAdmission implements ProjectQuotaStore.Policy {
           .authorize(RpcContextBridge.details(c), binding.rpc(), binding.policy())
           .then(accepted(c, operation, false, command == ProjectQuotaStore.Command.COMMIT))
           .thenReturn(grant(false));
+    }
+    if (command == ProjectQuotaStore.Command.READ && AdminIntegrationAccess.integration(claim)) {
+      if (operation != null || !AdminIntegrationAccess.quotaRead(claim))
+        return Mono.error(denied());
+      return facts.quotaGrant(c).thenReturn(grant(false));
     }
     if (command == ProjectQuotaStore.Command.RESERVE_NEW)
       return facts
