@@ -801,9 +801,15 @@ class AccountDeletionStoreIntegrationTest {
     var c=rpc.issue(user,UUID.randomUUID(),tenant,q,actor,version).block(WAIT);
     var prepare=PreparePrivateDeliveryRequest.newBuilder().setEventId(c.get("event_id").toString())
        .setIdentityId(c.get("secret_ref").toString()).setSecretRef(c.get("secret_ref").toString())
+       .setDeliveryId(UUID.randomUUID().toString())
        .setPurpose(PrivateDeliveryPurpose.DELETE_TENANT).build();
     assertFalse(rpc.prepare(prepare.toBuilder().setPurpose(PrivateDeliveryPurpose.DELETE_ACCOUNT).build()).block(WAIT).getActive());
     var delivery=rpc.prepare(prepare).block(WAIT);
+    assertEquals(prepare.getDeliveryId(),delivery.getDeliveryId());
+    assertEquals(prepare.getIdentityId(),delivery.getIdentityId());
+    assertEquals(prepare.getEventId(),delivery.getEventId());
+    assertEquals(prepare.getSecretRef(),delivery.getSecretRef());
+    assertEquals(prepare.getPurpose(),delivery.getPurpose());
     assertTrue(delivery.getActive());
     assertTrue(delivery.getSecret().matches("[0-9]{8}"));
     var channels=AccountDeletionChannels.newBuilder().setEmailDeliveryReady(true)
@@ -815,7 +821,10 @@ class AccountDeletionStoreIntegrationTest {
     assertFalse(rpc.consume(c,actor,wrong,channels).block(WAIT));
     assertEquals(1,count("SELECT attempts FROM taska.confirmation_challenges WHERE purpose='DELETE_TENANT'"));
     assertTrue(rpc.consume(c,actor,proof,channels).block(WAIT));
-    assertFalse(rpc.prepare(prepare).block(WAIT).getActive());
+    var consumed=rpc.prepare(prepare).block(WAIT);
+    assertFalse(consumed.getActive());
+    assertEquals(prepare.getDeliveryId(),consumed.getDeliveryId());
+    assertTrue(consumed.getSecret().isEmpty());
     var used=db.sql("SELECT * FROM taska.confirmation_challenges WHERE id=:id")
        .bind("id",c.get("id")).fetch().one().block(WAIT);
     assertTrue(rpc.consume(used,actor,proof,channels).block(WAIT));
