@@ -29,3 +29,22 @@ class CandidateHistoryTest(unittest.TestCase):
             with self.subTest(history=bad):
                 with self.assertRaises(ValueError):
                     candidate.compare_history('tenant', original, bad)
+
+    def test_rest_operation_cannot_be_duplicated_moved_or_lost(self):
+        def spec(name, method='get'):
+            return {method: {'operationId': name}}
+        before = candidate.operations({'paths': {'/tenant': spec('tenant')}})
+        with self.assertRaises(ValueError):
+            candidate.operations({'paths': {'/tenant': spec('tenant'), '/other': spec('tenant')}})
+        for changed in ({}, {'/other': spec('tenant')}, {'/tenant': spec('tenant', 'post')}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                candidate.check_catalog('rest', candidate.operations({'paths': changed}), before)
+
+    def test_rpc_must_preserve_source_policy_and_audience(self):
+        route = dict(rpc='Tenant/Read', audience='tenant-service', tenantRequired=True)
+        previous = candidate.policies(json.dumps({'routes': [route]}))
+        with self.assertRaises(ValueError):
+            candidate.policies(json.dumps({'routes': [route, route]}))
+        for changed in (dict(route, tenantRequired=False), dict(route, audience='other')):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                candidate.check_catalog('rpc', {route['rpc']: changed}, previous)

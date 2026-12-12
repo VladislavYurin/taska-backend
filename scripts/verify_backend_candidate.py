@@ -1,5 +1,6 @@
-"""TAS-572. Read-only source ancestry and native migration checks for one candidate checkout."""
+"""TAS-572. Read-only source ancestry, contract and native migration checks for one candidate checkout."""
 from pathlib import Path
+import argparse
 import json
 import re
 import subprocess
@@ -35,6 +36,58 @@ def compare_history(path, source, candidate):
         require(current[name] == value, 'Change rewritten in ' + path + ' ' + name[0])
 
 
+def operations(spec):
+    result = {}
+    for path, methods in spec['paths'].items():
+        for method, operation in methods.items():
+            if method not in ('get', 'put', 'post', 'delete', 'patch', 'options', 'head', 'trace'):
+                continue
+            name = operation.get('operationId')
+            require(name and name not in result, f'Missing or duplicate operationId for {method} {path}')
+            result[name] = (method, path)
+    return result
+
+
+def policies(text):
+    result = {}
+    for route in json.loads(text)['routes']:
+        rpc = route['rpc']
+        require(rpc not in result, 'Duplicate RPC ' + rpc)
+        result[rpc] = route
+    return result
+
+
+def check_catalog(path, current, previous):
+    for name, value in previous.items():
+        require(current.get(name) == value, 'Missing or changed route in ' + path + ' ' + name)
+
+
+def contracts(refs):
+    # PyYAML is an optional dependency of the separate contract checks.
+    import yaml
+
+    class UniqueLoader(getattr(yaml, 'CSafeLoader', yaml.SafeLoader)):
+        def construct_mapping(self, node, deep=False):
+            mapping = super().construct_mapping(node, deep=deep)
+            require(len(mapping) == len(node.value), 'Duplicate YAML key at ' + str(node.start_mark))
+            return mapping
+
+    def rest(text):
+        return operations(yaml.load(text, Loader=UniqueLoader))
+
+    result = {}
+    for path, parser in (
+            ('api-gateway/src/main/resources/static/openapi.yml', rest),
+            ('docs/b2b/contracts/b2b-openapi.yaml', rest),
+            ('grpc-common-lib/src/main/resources/security/rpc-route-policies.json', policies)):
+        current = parser(git('show', 'HEAD:' + path))
+        blobs = {git('rev-parse', ref + ':' + path) for ref in refs}
+        for blob in sorted(blobs):
+            check_catalog(path, current, parser(git('cat-file', 'blob', blob)))
+        result[path] = dict(versions=len(blobs), routes=len(current))
+    return result
+
+
 def verify(document):
     refs = document['pullRequests']
     require(refs and len({r['number'] for r in refs}) == len(refs), 'Missing or duplicate PR')
@@ -63,4 +116,11 @@ def verify(document):
 
 
 if __name__ == '__main__':
-    print(json.dumps(verify(json.loads(SOURCES.read_text()))))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--contracts', action='store_true', help='Compare REST and RPC routes (needs PyYAML)')
+    options = parser.parse_args()
+    sources = json.loads(SOURCES.read_text())
+    result = verify(sources)
+    if options.contracts:
+        result['contracts'] = contracts([p['commit'] for p in sources['pullRequests']])
+    print(json.dumps(result))
