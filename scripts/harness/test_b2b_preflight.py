@@ -21,27 +21,28 @@ def keys(scope):
                 revoked=[], trusted=[active, previous])
 
 
-def fixture():
+def fixture(environment='SANDBOX'):
+    namespace = environment.lower()
     services = {}
     for domain in cfg.SERVICES:
         secret_names = (['TENANT_PLATFORM_FLAGS_CURSOR_KEY', 'TENANT_INVITATION_SECRET',
                          'TENANT_MEMBERSHIP_CURSOR_KEY'] if domain == 'tenant' else ['BILLING_CATALOG_CURSOR_KEY'])
         secret_names += [domain.upper() + '_SPRING_R2DBC_PASSWORD', domain.upper() + '_SPRING_LIQUIBASE_PASSWORD',
                          'trust.json', *cfg.MOUNTS]
-        refs = {name: dict(ref='secret://sandbox/' + domain + '/' + name, resolved=True) for name in secret_names}
+        refs = {name: dict(ref='secret://' + namespace + '/' + domain + '/' + name, resolved=True) for name in secret_names}
         roles = {role: dict(name='taska_' + domain + '_' + role, login=role != 'migrator', bypassRls=False,
                            superuser=False, canCreateRole=False, canCreateDb=False, replication=False, inherit=False,
                            memberships=['taska_' + domain + '_migrator'] if role == 'deployer' else [])
                  for role in ('app', 'deployer', 'migrator')}
         services[domain] = dict(image='owned/' + domain + '@sha256:' + 'a' * 64, roles=roles,
-                                identity='spiffe://taska/sandbox/' + domain + '-service',
+                                identity='spiffe://taska/' + namespace + '/' + domain + '-service',
                                 secretRefs=refs, kafka=dict(producer=[domain + '.events'], consumer=[], wildcard=False),
-                                privatePrefix='private/sandbox/' + domain + '/', mtls=True,
+                                privatePrefix='private/' + namespace + '/' + domain + '/', mtls=True,
                                 publicRpc=False, rawLogging=False, demoCredentials=False)
-    return dict(version=1, environment='SANDBOX', observedAt=NOW, services=services, privateNetwork=True,
+    return dict(version=1, environment=environment, observedAt=NOW, services=services, privateNetwork=True,
                 storagePublic=False, policies=dict.fromkeys(cfg.POLICIES, 1),
-                merchant=dict(environment='SANDBOX', callbackEnvironment='SANDBOX', callbackVerified=True,
-                              providerReady=True, commercialReady=True, testKeys=True),
+                merchant=dict(environment=environment, callbackEnvironment=environment, callbackVerified=True,
+                              providerReady=True, commercialReady=True, testKeys=environment == 'SANDBOX'),
                 keys={'rpc': keys('rpc'), 'auth': keys('auth')})
 
 
@@ -95,6 +96,15 @@ class DeploymentCheck(unittest.TestCase):
         d = fixture()
         d['storagePublic'] = True
         self.assert_rejected(d)
+
+    def test_live_requires_verified_live_callback_and_explicit_non_test_keys(self):
+        cfg.validate(fixture('LIVE'), NOW, 'LIVE')
+        for field, wrong in [('testKeys', True), ('testKeys', 0), ('callbackVerified', False),
+                             ('callbackEnvironment', 'SANDBOX'), ('environment', 'SANDBOX')]:
+            with self.subTest(field=field, wrong=wrong), self.assertRaises(ValueError):
+                document = fixture('LIVE')
+                document['merchant'][field] = wrong
+                cfg.validate(document, NOW, 'LIVE')
 
     def test_only_confirmed_signers_and_verifiers_may_switch(self):
         for field, value in (('stoppedAt', NOW), ('switchedAt', NOW - 70), ('active', 'auth-next')):
