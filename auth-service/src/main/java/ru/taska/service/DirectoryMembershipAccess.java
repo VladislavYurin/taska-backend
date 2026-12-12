@@ -67,15 +67,24 @@ public class DirectoryMembershipAccess {
         for (int i = 0; i < requested.size(); i++) {
             var item = batch.getItems(i);
             String expected = requested.get(i).toString();
-            if (!expected.equals(item.getUserId()) || item.getFound() != item.hasMembership()) {
+            if (!expected.equals(item.getUserId())) {
                 throw invalidDirectoryResponse();
             }
-            if (item.getFound()) {
-                var member = item.getMembership();
-                if (!member.getTenantId().equals(tenantId) || !expected.equals(member.getUserId())
-                        || !batch.getTenantMembershipVersion().equals(member.getTenantMembershipVersion())) {
+            // TenantMembershipService.read выставляет membership только для найденной строки.
+            // Даже явно переданное пустое message нарушает контракт отрицательного ответа.
+            if (!item.getFound()) {
+                if (item.hasMembership()) {
                     throw invalidDirectoryResponse();
                 }
+                continue;
+            }
+            if (!item.hasMembership()) {
+                throw invalidDirectoryResponse();
+            }
+            var member = item.getMembership();
+            if (!member.getTenantId().equals(tenantId) || !expected.equals(member.getUserId())
+                    || !batch.getTenantMembershipVersion().equals(member.getTenantMembershipVersion())) {
+                throw invalidDirectoryResponse();
             }
         }
         return batch;
