@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+umask 077
+case "${1-}" in
+  plan|verify|deliver) ;;
+  *) echo "archive-case plan|verify|deliver" >&2; exit 64 ;;
+esac
+test "$#" -eq 1
+jar=${ARCHIVE_CLI_JAR:-"$(dirname "$0")/../admin-service/target/admin-service-1.0-SNAPSHOT.jar"}
+exec java -Dloader.main=ru.taska.archive.ArchiveCaseCli -cp "$jar" org.springframework.boot.loader.launch.PropertiesLauncher "$1"

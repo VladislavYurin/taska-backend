@@ -2,6 +2,9 @@ package ru.taska.repository;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.r2dbc.connection.R2dbcTransactionManager;
+import org.springframework.transaction.reactive.TransactionalOperator;
+import ru.taska.domain.ScopedRetryResult;
 import org.springframework.stereotype.Repository;
 import reactor.core.publisher.Mono;
 import ru.taska.domain.OutboxEventSnapshot;
@@ -59,6 +62,47 @@ public class OutboxRetryRepositoryImpl implements OutboxRetryRepository {
                     )
                   )
             """;
+
+    // FOR UPDATE serializes competing retries. Both sides include the original key, also under RLS.
+    private static final String SCOPED_RETRY = """
+            WITH candidate AS MATERIALIZED (
+                SELECT id, status, attempts
+                FROM taska.outbox_events
+                WHERE id = :eventId %s
+                FOR UPDATE
+            ), changed AS (
+                UPDATE taska.outbox_events AS event
+                SET status = 'NEW', last_error_message = NULL, processing_started_at = NULL
+                FROM candidate
+                WHERE event.id = candidate.id %s
+                  AND (event.status = 'FAILED' OR (
+                    event.status = 'PROCESSING' AND event.processing_started_at < :stuckBefore))
+                RETURNING event.id
+            )
+            SELECT candidate.status, candidate.attempts, changed.id IS NOT NULL AS updated
+            FROM candidate LEFT JOIN changed ON candidate.id = changed.id
+            """;
+
+    @Override
+    public Mono<ScopedRetryResult> retryScoped(String service, UUID eventId, UUID tenant, UUID actor,
+                                                Instant stuckBefore) {
+        if (tenant == null ? !"auth".equals(service) : !java.util.Set.of("project", "issue").contains(service))
+            return Mono.error(new DomainException(DomainStatus.PERMISSION_DENIED, "Administrative scope denied"));
+        var client = getDatabaseClient(service);
+        var sql = SCOPED_RETRY.formatted(tenant == null ? "" : "AND tenant_id = :target",
+                tenant == null ? "" : "AND event.tenant_id = :target");
+        var query = client.sql(sql).bind("eventId", eventId).bind("stuckBefore", stuckBefore);
+        if (tenant != null) query = query.bind("target", tenant);
+        var result = query.map((row, metadata) -> new ScopedRetryResult(
+                        parseStatus(row.get("status", String.class)), row.get("attempts", Integer.class),
+                        Boolean.TRUE.equals(row.get("updated", Boolean.class))))
+                .one();
+        if (tenant == null) return result;
+        var tx = TransactionalOperator.create(new R2dbcTransactionManager(client.getConnectionFactory()));
+        return client.sql("SELECT set_config('app.tenant_id', :tenant, true), set_config('app.actor_id', :actor, true)")
+                .bind("tenant", tenant.toString()).bind("actor", actor.toString())
+                .fetch().all().then(result).as(tx::transactional);
+    }
 
     private final Map<String, DatabaseClient> outboxWriteDatabaseClients;
     private final ObjectMapper objectMapper;

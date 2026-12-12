@@ -102,7 +102,7 @@ class AuthRpcTrustIntegrationTest {
             + "',2,now(),now()+interval '1 hour')");
     fixture =
         new ManagedTrustFixture(
-            directory, List.of("auth-service", "api-gateway", "project-service", "tenant-service"));
+            directory, List.of("auth-service", "api-gateway", "project-service", "tenant-service", "admin-service"));
     fixture.userEdge("api-gateway", "project-service", RPC, ACTION);
     fixture.edges.add(
         new ManagedRpcTrust.Edge(
@@ -273,6 +273,69 @@ class AuthRpcTrustIntegrationTest {
                 .setAssertionId(UUID.randomUUID().toString())
                 .setContextVersion(1))
         .build();
+  }
+
+  @Test
+  void genericReadsValidateCurrentRoleMfaAndBoundSession() throws Exception {
+    String rpc = "ru.taska.admin.v1.AdminService/GetCatalog";
+    var read = new RpcContextSecurity.Policy(false, false);
+    for (String mode : List.of("NONE", "BOUND")) {
+      fixture.edges.add(new ManagedRpcTrust.Edge("api-gateway", "admin-service", rpc, "getCatalog",
+          Set.of("NONE".equals(mode) ? "WEB_GLOBAL" : "WEB_TENANT"), Set.of("read"),
+          "USER", Set.of(), mode, Set.of()));
+    }
+    fixture.write();
+    backend = backend();
+    var source = webAdminTargetContext("admin-service", "getCatalog", AdminGrant.LevelValue.LEVEL_READ, "read");
+    var global = source.toBuilder().setContext(source.getContext().toBuilder().clearTenantId()
+        .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_PLATFORM))).build();
+    var selected = source.toBuilder().setContext(source.getContext().toBuilder()
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+        .setSessionId(session.toString()).setCredentialId(session.toString())).build();
+    assertFalse(backend.allowed(global, rpc, read).block(WAIT));
+    sql("UPDATE taska.users SET global_role='GLOBAL_ADMIN'");
+    assertFalse(backend.allowed(global, rpc, read).block(WAIT));
+    sql("UPDATE taska.web_sessions SET assurance='ADMIN_EMAIL_MFA'");
+    assertTrue(backend.allowed(global, rpc, read).block(WAIT));
+    assertFalse(backend.allowed(source, rpc, read).block(WAIT));
+    assertFalse(backend.allowed(selected, rpc, read).block(WAIT));
+    sql("UPDATE taska.tenant_sessions SET administrative=true,membership_version=0");
+    assertTrue(backend.allowed(selected, rpc, read).block(WAIT));
+    sql("UPDATE taska.users SET global_role='USER'");
+    assertFalse(backend.allowed(global, rpc, read).block(WAIT));
+    assertFalse(backend.allowed(selected, rpc, read).block(WAIT));
+  }
+
+  @Test
+  void auditReadAndRetryAreIndependentAndStillRequireOnlineMfa() throws Exception {
+    var journal = "ru.taska.admin.v1.AdminService/ListAuditEntries";
+    var retry = "ru.taska.admin.v1.AdminService/RetryOutboxEvent";
+    for (String rpc : List.of(journal, retry)) {
+      fixture.edges.add(new ManagedRpcTrust.Edge("api-gateway", "admin-service", rpc,
+          rpc.equals(journal) ? "listAuditEntries" : "retryOutboxEvent",
+          Set.of("WEB_GLOBAL"), Set.of("read", "write"), "USER", Set.of(), "NONE", Set.of()));
+    }
+    fixture.write();
+    backend = backend();
+    var source = webAdminTargetContext("admin-service", "listAuditEntries", AdminGrant.LevelValue.LEVEL_READ, "read");
+    var global = source.toBuilder().setContext(source.getContext().toBuilder().clearTenantId()
+        .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_PLATFORM))).build();
+    var read = new RpcContextSecurity.Policy(false, false);
+    var write = new RpcContextSecurity.Policy(false, true);
+    var weak = global.toBuilder().setContext(global.getContext().toBuilder().setAction("retryOutboxEvent")
+        .clearScopes().addScopes("write")).build();
+    var modify = weak.toBuilder().setContext(weak.getContext().toBuilder()
+        .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY)).build();
+    sql("UPDATE taska.users SET global_role='GLOBAL_ADMIN'");
+    assertFalse(backend.allowed(modify, retry, write).block(WAIT));
+    sql("UPDATE taska.web_sessions SET assurance='ADMIN_EMAIL_MFA'");
+    assertTrue(backend.allowed(global, journal, read).block(WAIT));
+    assertFalse(backend.allowed(weak, retry, write).block(WAIT));
+    assertTrue(backend.allowed(modify, retry, write).block(WAIT));
+    assertFalse(backend.allowed(modify, journal, read).block(WAIT));
+    sql("UPDATE taska.users SET auth_version=auth_version+1");
+    assertFalse(backend.allowed(modify, retry, write).block(WAIT));
+    assertFalse(backend.allowed(global, journal, read).block(WAIT));
   }
 
   @Test

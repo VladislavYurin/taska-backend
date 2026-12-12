@@ -363,6 +363,19 @@ public class TenantManagementController {
     });
   }
 
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/invoices/{invoiceId}/document")
+  public Mono<ResponseEntity<byte[]>> downloadInvoiceDocument(
+      @PathVariable UUID tenantId, @PathVariable UUID invoiceId, ServerWebExchange e) {
+    e.getResponse().getHeaders().setCacheControl("private, no-store");
+    return executor.execute(e, EndpointSecurity.PROTECTED,
+            c -> client.invoiceDocument(tenantId, invoiceId, c))
+        .map(pdf -> ResponseEntity.ok()
+            .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+            .header("Content-Disposition", "attachment; filename=invoice-" + invoiceId + ".pdf")
+            .header("X-Content-Type-Options", "nosniff")
+            .contentLength(pdf.length).body(pdf));
+  }
+
   @GetMapping("/api/v1/tenants/{tenantId}/billing/profile")
   public Mono<ResponseEntity<Object>> billingProfile(@PathVariable UUID tenantId, ServerWebExchange e) {
     return response(e, 200, EndpointSecurity.PROTECTED, c -> client.billingProfile(tenantId, c));

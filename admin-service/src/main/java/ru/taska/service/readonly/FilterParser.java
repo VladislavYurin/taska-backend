@@ -36,9 +36,6 @@ public class FilterParser {
      * Парсит сырую map фильтров в структурированную map с FilterOperatorsDto.
      */
     public Map<String, FilterOperatorsDto> parse(Map<String, String> rawFilters) {
-
-        log.debug("Parsing filters: {}", rawFilters);
-
         if (rawFilters == null || rawFilters.isEmpty()) {
             return Collections.emptyMap();
         }

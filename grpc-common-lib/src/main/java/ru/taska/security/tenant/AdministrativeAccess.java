@@ -19,7 +19,7 @@ public final class AdministrativeAccess {
           "TENANT");
 
   public static boolean readOnlyTarget(String action) {
-    return Set.of("getTenant", "getProjectDeletion", "getBillingProfile", "getRefund", "listRefunds", "listDisputes")
+    return Set.of("getTenant", "getProjectDeletion", "getBillingProfile", "getRefund", "listRefunds", "listDisputes", "downloadInvoiceDocument")
         .contains(action);
   }
 
@@ -74,6 +74,7 @@ public final class AdministrativeAccess {
             java.util.Map.entry("BillingService/GetBillingProfile", "getBillingProfile"),
             java.util.Map.entry("BillingService/PutBillingProfile", "putBillingProfile"),
             java.util.Map.entry("BillingService/GetInvoice", "getInvoice"),
+            java.util.Map.entry("BillingService/DownloadInvoiceDocument", "downloadInvoiceDocument"),
             java.util.Map.entry("BillingService/ListInvoices", "listInvoices"),
             java.util.Map.entry("BillingService/CreateInvoice", "createInvoice"),
             java.util.Map.entry("WireReceiptService/AssignUnmatchedWireReceipt", "assignUnmatchedWireReceipt"),

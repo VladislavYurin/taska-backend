@@ -93,6 +93,117 @@ class InvoiceIntegrationTest {
   }
 
   @Test
+  void archivedInvoicesAreImmutableScopedAndRetryableAfterRendererFailure() throws Exception {
+    var profiles = profiles();
+    as("putBillingProfile", profiles.put(profile("Primer comprador", "0"))).block(WAIT);
+    var invoice =
+        as(
+                "createInvoice",
+                invoices.create(
+                    request(
+                        "pdf",
+                        payload().toBuilder()
+                            .clearBuyer()
+                            .setPaymentMethod(
+                                CreateInvoiceRequest.PaymentMethodValue.PAYMENT_METHOD_WIRE)
+                            .build())))
+            .block(WAIT);
+    var request =
+        DownloadInvoiceDocumentRpcRequest.newBuilder()
+            .setTenantId(A.toString())
+            .setInvoiceId(invoice.getId())
+            .build();
+    String action = "downloadInvoiceDocument";
+    assertEquals(1, count("invoice_documents"));
+    assertEquals(0, count("invoice_documents WHERE state='READY'"));
+    rejects(
+        DomainStatus.UNAVAILABLE,
+        "DEPENDENCY_UNAVAILABLE",
+        as(action, invoices.documents.download(request)));
+    as("putBillingProfile", profiles.put(profile("Otro comprador", "1"))).block(WAIT);
+    var documents =
+        new InvoiceDocuments(
+            f.transactions, new FinancialAccess(f.readers), new InvoicePdf("seller-v1/doc-v1"));
+    var pair =
+        Flux.range(0, 2)
+            .flatMap(
+                n -> as(action, documents.download(request)).subscribeOn(Schedulers.parallel()))
+            .collectList()
+            .block(WAIT);
+    assertArrayEquals(pair.get(0), pair.get(1));
+    assertArrayEquals(pair.get(0), as(action, invoices.documents.download(request)).block(WAIT));
+    try (var parsed = org.apache.pdfbox.Loader.loadPDF(pair.get(0))) {
+      String text = new org.apache.pdfbox.text.PDFTextStripper().getText(parsed);
+      assertTrue(
+          text.contains("Primer comprador")
+              && text.contains("20.00 EUR")
+              && text.contains("TEST ONLY seller"));
+      assertTrue(text.contains("21%") && text.contains("3.47 EUR") && text.contains("doc-v1"));
+      assertFalse(
+          text.contains("Otro comprador")
+              || text.contains("secret://")
+              || text.contains("invoice@example.test")
+              || text.contains(invoice.getWireInstructions().getIban()));
+    }
+    assertEquals(1, count("invoice_documents WHERE state='READY'"));
+    var doc = UUID.fromString(invoice.getId());
+    assertArrayEquals(
+        pair.get(0),
+        operator
+            .sql("SELECT content FROM taska.archive_invoice(:t,:i,1)")
+            .bind("t", A)
+            .bind("i", doc)
+            .map((r, m) -> r.get("content", byte[].class))
+            .one()
+            .block(WAIT));
+    assertNull(
+        operator
+            .sql("SELECT content FROM taska.archive_invoice(:t,:i,1)")
+            .bind("t", B)
+            .bind("i", doc)
+            .map((r, m) -> r.get("content", byte[].class))
+            .one()
+            .block(WAIT));
+    assertFalse(
+        as(
+                action,
+                f.transactions.execute(
+                    db ->
+                        db.sql(
+                                """
+                                SELECT has_function_privilege(current_user,'taska.archive_invoice(uuid,uuid,bigint)','EXECUTE') permitted
+                                """)
+                            .map((r, m) -> r.get("permitted", Boolean.class))
+                            .one()))
+            .block(WAIT));
+    assertThrows(Exception.class, () -> sql("UPDATE taska.invoice_documents SET content=NULL"));
+    assertEquals(1, count("invoice_documents WHERE state='READY'"));
+    rejects(
+        DomainStatus.NOT_FOUND,
+        "RESOURCE_NOT_FOUND",
+        as(
+            action,
+            documents.download(
+                request.toBuilder().setInvoiceId(UUID.randomUUID().toString()).build())));
+    rejects(
+        DomainStatus.PERMISSION_DENIED,
+        "TENANT_MISMATCH",
+        as(action, documents.download(request.toBuilder().setTenantId(B.toString()).build())));
+    var count = new java.util.concurrent.atomic.AtomicInteger();
+    var revoked =
+        new InvoiceDocuments(
+            f.transactions,
+            new FinancialAccess(v -> Mono.just(count.incrementAndGet() == 1)),
+            new InvoicePdf(""));
+    rejects(
+        DomainStatus.PERMISSION_DENIED, "OWNER_REQUIRED", as(action, revoked.download(request)));
+    assertEquals(2, count.get());
+    f.owners.put(A.toString(), OTHER.toString());
+    rejects(
+        DomainStatus.PERMISSION_DENIED, "OWNER_REQUIRED", as(action, documents.download(request)));
+  }
+
+  @Test
   void freshInvoicesOnlyUseCurrentProfileAndPublishedSellerTerms() {
     var profiles = profiles();
     var create = profile("Buyer one", "0");
@@ -654,6 +765,7 @@ class InvoiceIntegrationTest {
                 invoiceCommercialPolicy(),
                 catalog,
                 Base64.getEncoder().encodeToString(new byte[32]),
+                "",
                 new BillingConfiguration().renewalAuthority());
     rejects(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE", create("offline"));
     assertEquals(0, count("invoices"));
