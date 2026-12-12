@@ -191,7 +191,7 @@ class MerchantConfigurationIntegrationTest {
   void reset() {
     sql(
         "TRUNCATE"
-            + " taska.platform_configuration_receipts,taska.platform_configuration_versions,taska.global_outbox_events");
+            + " taska.retention_holds,taska.platform_configuration_receipts,taska.platform_configuration_versions,taska.global_outbox_events");
     sql(
         "INSERT INTO taska.platform_configuration_versions SELECT"
             + " key,1,value_type,default_value,now(),NULL,now() FROM"

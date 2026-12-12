@@ -93,6 +93,8 @@ public class ReadOnlyQueryBuilder {
         String whereClause = conditionsAndParams.conditions().isEmpty()
                 ? ""
                 : " WHERE " + String.join(" AND ", conditionsAndParams.conditions());
+        if (deletedProfilesExcluded(serviceKey, tableName))
+            whereClause += (whereClause.isEmpty() ? " WHERE " : " AND ") + "account_deleted_at IS NULL";
         List<Object> params = conditionsAndParams.params();
 
         String qualifiedTable = qualifyTable(schema, tableName);
@@ -133,6 +135,7 @@ public class ReadOnlyQueryBuilder {
 
         String selectSql = "SELECT * FROM " + qualifyTable(schema, tableName) + " WHERE \"" + pkColumn + "\"::text = $1";
 
+        if (deletedProfilesExcluded(serviceKey, tableName)) selectSql += " AND account_deleted_at IS NULL";
         log.debug("Built getById query: {}", selectSql);
 
         return new SqlQuery(selectSql, List.of(id));
@@ -148,8 +151,13 @@ public class ReadOnlyQueryBuilder {
         var key = parseUuidValue(pkColumn, id);
         String select = "SELECT " + projection(columns) + " FROM " + qualifyTable(schema, tableName);
         return scope.tenant() == null
-                ? new SqlQuery(select + " WHERE id = $1", List.of(key))
+                ? new SqlQuery(select + " WHERE id = $1"
+                        + (deletedProfilesExcluded(serviceKey, tableName) ? " AND account_deleted_at IS NULL" : ""), List.of(key))
                 : new SqlQuery(select + " WHERE tenant_id = $1 AND id = $2", List.of(scope.tenant(), key));
+    }
+
+    private static boolean deletedProfilesExcluded(String service, String table) {
+        return ("auth".equals(service) || "auth-service".equals(service)) && "users".equals(table);
     }
 
     private String projection(Map<String, DbColumnType> columns) {
