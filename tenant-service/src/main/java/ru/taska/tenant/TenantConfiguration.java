@@ -547,9 +547,10 @@ public class TenantConfiguration {
       ObjectProvider<ru.taska.capability.ManagedDomainReads> reads,
       MembershipCursor cursor,
       InvitationTokens tokens,
+      AdministrativeInviters inviters,
       jakarta.validation.Validator validator) {
     return new TenantInvitations(transactions, seats, new GrpcInvitationSources(reads),
-        cursor, tokens, validator, Clock.systemUTC());
+        cursor, tokens, validator, Clock.systemUTC(), inviters);
   }
 
   @Bean

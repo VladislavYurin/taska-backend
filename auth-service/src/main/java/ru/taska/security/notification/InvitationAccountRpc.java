@@ -7,6 +7,8 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.grpc.server.service.GrpcService;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.AdministrativeInviterState;
+import ru.taska.api.b2b.v1.CheckAdministrativeInviterRequest;
 import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.FindInvitationAccountRequest;
 import ru.taska.api.b2b.v1.FindInvitationAccountResponse;
@@ -27,6 +29,39 @@ public class InvitationAccountRpc
   public InvitationAccountRpc(DatabaseClient db, DirectoryInput input) {
     this.db = db;
     this.input = input;
+  }
+
+  @Override
+  public Mono<AdministrativeInviterState> checkAdministrativeInviter(
+      Mono<CheckAdministrativeInviterRequest> request) {
+    return RpcContextBridge.inbound(request.flatMap(q -> VerifiedTenantContext.current()
+        .flatMap(c -> {
+          var claim = RpcContextBridge.details(c).getContext();
+          if (c.actorId() != null || c.tenantId() == null
+              || !"checkAdministrativeInviter".equals(c.action())
+              || !Set.of("invitation:issuer").equals(c.scopes())
+              || claim.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_SERVICE
+              || !"tenant-service".equals(claim.getIssuerService())
+              || !"tenant-service".equals(claim.getServiceIdentity())
+              || !"membership".equals(claim.getServicePurpose()))
+            return Mono.error(new DomainException(DomainStatus.PERMISSION_DENIED,
+                "INVITATION_AUTHORITY_REQUIRED"));
+          UUID inviter;
+          try {
+            inviter = UUID.fromString(q.getInviterId());
+            if (!inviter.toString().equals(q.getInviterId()) || q.getAccountGeneration() < 1)
+              throw new IllegalArgumentException();
+          } catch (IllegalArgumentException error) {
+            return Mono.error(new DomainException(DomainStatus.INVALID_ARGUMENT, "INVALID_INVITER"));
+          }
+          return db.sql("""
+              SELECT EXISTS (SELECT 1 FROM taska.users WHERE id=:actor AND auth_version=:generation
+                AND status='ACTIVE' AND global_role='GLOBAL_ADMIN' AND account_deleted_at IS NULL) AS active
+              """).bind("actor", inviter).bind("generation", q.getAccountGeneration())
+              .map((r, m) -> AdministrativeInviterState.newBuilder()
+                  .setActive(r.get("active", Boolean.class)).build()).one();
+        }))).onErrorMap(DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
+        .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
   }
 
   @Override

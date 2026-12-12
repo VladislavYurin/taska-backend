@@ -27,8 +27,11 @@ public class InvitationPrivateDeliveryRpc
   private static final Logger LOG = LoggerFactory.getLogger(InvitationPrivateDeliveryRpc.class);
   private final TenantTransactionExecutor transactions;
   private final InvitationTokens tokens;
+  private final AdministrativeInviters inviters;
 
-  public InvitationPrivateDeliveryRpc(TenantTransactionExecutor transactions, InvitationTokens tokens) {
+  public InvitationPrivateDeliveryRpc(TenantTransactionExecutor transactions, InvitationTokens tokens,
+      AdministrativeInviters inviters) {
+    this.inviters = inviters;
     this.transactions = transactions;
     this.tokens = tokens;
   }
@@ -58,16 +61,18 @@ public class InvitationPrivateDeliveryRpc
           var receipt = PreparedPrivateDelivery.newBuilder().setTenantId(tenant.toString())
               .setDeliveryId(q.getDeliveryId()).setIdentityId(q.getIdentityId()).setEventId(q.getEventId())
               .setSecretRef(q.getSecretRef()).setPurpose(q.getPurpose());
-          return transactions.execute(db -> db.sql("""
+          return inviters.current(tenant, invite).filter(Boolean::booleanValue)
+              .flatMap(active -> transactions.execute(db -> db.sql("""
                   SELECT i.email_canonical,i.token_hash,i.expires_at FROM taska.tenant_invitations i
                   JOIN taska.invitation_private_dispatch d ON d.invitation_id=i.id AND d.tenant_id=i.tenant_id
-                  JOIN taska.tenant_memberships m ON m.tenant_id=i.tenant_id AND m.user_id=i.inviter_id
+                  LEFT JOIN taska.tenant_memberships m ON m.tenant_id=i.tenant_id AND m.user_id=i.inviter_id
                   JOIN taska.quota_reservations s ON s.id=i.reservation_id AND s.tenant_id=i.tenant_id
                   JOIN taska.tenants t ON t.id=i.tenant_id
                   WHERE i.tenant_id=:tenant AND i.id=:invite AND i.state='PENDING'
                     AND i.expires_at>clock_timestamp() AND i.secret_ref=:ref
                     AND d.event_id=:event AND d.secret_ref=:ref AND d.delivery_finished_at IS NULL
-                    AND m.status='ACTIVE' AND m.role='TENANT_ADMIN' AND m.version=i.inviter_version
+                    AND (i.administrative_inviter OR
+                        (m.status='ACTIVE' AND m.role='TENANT_ADMIN' AND m.version=i.inviter_version))
                     AND NOT taska.account_admission_closed(i.inviter_id)
                     AND s.resource='SEAT' AND s.resource_id=i.id AND s.state='ACTIVE' AND s.expires_at>clock_timestamp()
                     AND t.lifecycle='ACTIVE'
@@ -87,7 +92,8 @@ public class InvitationPrivateDeliveryRpc
                 return receipt.setActive(true).setEmail(row.get("email_canonical", String.class))
                     .setSecret(token).setValidUntil((lease.isBefore(expires) ? lease : expires).toString())
                     .setExpiresAt(expires.toString()).build();
-              }).one().defaultIfEmpty(receipt.build()));
+              }).one()))
+              .defaultIfEmpty(receipt.build());
         }))).onErrorMap(DomainException.class, GrpcExceptionMapper::toStatusRuntimeException)
         .onErrorMap(GrpcExceptionMapper::toGrpcStatus);
   }

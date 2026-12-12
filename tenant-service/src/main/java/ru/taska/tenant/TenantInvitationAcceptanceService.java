@@ -44,10 +44,12 @@ class TenantInvitationAcceptanceService {
 
   private final TenantTransactionExecutor transactions;
   private final SeatQuotaStore seats;
+  private final AdministrativeInviters inviters;
   private final ObjectProvider<ManagedDomainReads> reads;
 
   TenantInvitationAcceptanceService(TenantTransactionExecutor transactions, SeatQuotaStore seats,
-      ObjectProvider<ManagedDomainReads> reads) {
+      ObjectProvider<ManagedDomainReads> reads, AdministrativeInviters inviters) {
+    this.inviters = inviters;
     this.transactions = transactions;
     this.seats = seats;
     this.reads = reads;
@@ -55,7 +57,7 @@ class TenantInvitationAcceptanceService {
 
   Mono<TenantInvitationPreview> preview(TenantInvitationAccessRequest request) {
     return target(request.getToken(), "previewTenantInvitation")
-        .flatMap(target -> transactions.execute(db -> load(db, target)))
+        .flatMap(this::verified)
         .flatMap(invitation -> {
           requirePending(invitation);
           return new GrpcInvitationSources(reads).account(invitation.tenant(), invitation.email(),
@@ -69,7 +71,7 @@ class TenantInvitationAcceptanceService {
 
   Mono<InvitationRegistrationGrant> beginRegistration(TenantInvitationAccessRequest request) {
     return target(request.getToken(), "beginTenantInvitationRegistration")
-        .flatMap(target -> transactions.execute(db -> load(db, target)))
+        .flatMap(this::verified)
         .flatMap(invitation -> {
           if ("ACCEPTED".equals(invitation.state()) && invitation.registration() != null)
             return Mono.just(InvitationRegistrationGrant.newBuilder()
@@ -86,7 +88,7 @@ class TenantInvitationAcceptanceService {
       UUID operation = TenantRegistryService.uuid(request.getIdempotencyKey());
       UUID registration = request.hasRegistrationGrantId()
           ? TenantRegistryService.uuid(request.getRegistrationGrantId()) : null;
-      return transactions.execute(db -> load(db, target))
+      return verified(target)
           .flatMap(invitation -> {
             if (!"ACCEPTED".equals(invitation.state())) requireAcceptable(invitation);
             return sources().resolve(target.tenant(), invitation.id(), invitation.ref(),
@@ -102,14 +104,25 @@ class TenantInvitationAcceptanceService {
     });
   }
 
+  private Mono<Admission> verified(Target target) {
+    return transactions.execute(db -> load(db, target))
+        .flatMap(invitation -> verifySender(invitation).thenReturn(invitation));
+  }
+
+  private Mono<Void> verifySender(Admission invitation) {
+    if (!"PENDING".equals(invitation.state())) return Mono.empty();
+    return inviters.current(invitation.tenant(), invitation.id()).flatMap(active ->
+        active ? Mono.empty() : Mono.error(fail(DomainStatus.NOT_FOUND, "RESOURCE_NOT_FOUND")));
+  }
+
   private Mono<Accepted> accept(Target target, Admission firstRead, InvitationInvitee recipient,
       UUID operation, UUID registration) {
     UUID user = TenantRegistryService.uuid(recipient.getUserId());
-    return transactions.execute(db -> AccountAdmission.lock(db, firstRead.inviter(), user)
+    return verifySender(firstRead).then(transactions.execute(db -> AccountAdmission.lock(db, firstRead.inviter(), user)
         .then(AccountAdmission.open(db, user))
         .then(seats.lock(db, target.tenant()))
         .then(load(db, target))
-        .flatMap(invitation -> acceptLocked(db, invitation, recipient, operation, registration)));
+        .flatMap(invitation -> acceptLocked(db, invitation, recipient, operation, registration))));
   }
 
   private Mono<Accepted> acceptLocked(DatabaseClient db, Admission invitation,
@@ -289,9 +302,9 @@ class TenantInvitationAcceptanceService {
                 i.member_role,i.expires_at,i.state,i.accepted_by,i.acceptance_registration_id,
                 coalesce(i.accepted_membership_version,0) AS accepted_membership_version,
                 r.fence,t.name,
-                EXISTS (SELECT 1 FROM taska.tenant_memberships m WHERE m.tenant_id=i.tenant_id
+                (i.administrative_inviter OR EXISTS (SELECT 1 FROM taska.tenant_memberships m WHERE m.tenant_id=i.tenant_id
                     AND m.user_id=i.inviter_id AND m.status='ACTIVE' AND m.role='TENANT_ADMIN'
-                    AND m.version=i.inviter_version)
+                    AND m.version=i.inviter_version))
                     AND NOT taska.account_admission_closed(i.inviter_id) AS inviter_active,
                 t.lifecycle='ACTIVE' AND NOT EXISTS (SELECT 1 FROM taska.tenant_restrictions q
                     WHERE q.tenant_id=t.id AND q.active AND q.kind IN ('OWNER_PAUSE','PLATFORM_BLOCK'))

@@ -736,6 +736,22 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "administrative-inviter-0025",
+        "author": "taska",
+        "runInTransaction": true,
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0025-administrative-inviter.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

@@ -225,8 +225,19 @@ message FindInvitationAccountRequest {
 
 message FindInvitationAccountResponse { optional string user_id = 1; }
 
+message CheckAdministrativeInviterRequest {
+  RequestContext context = 100;
+  string inviter_id = 1;
+  int64 account_generation = 2;
+}
+
+message AdministrativeInviterState {
+  optional bool active = 1;
+}
+
 service InvitationAccountService {
   rpc Find(FindInvitationAccountRequest) returns (FindInvitationAccountResponse);
+  rpc CheckAdministrativeInviter(CheckAdministrativeInviterRequest) returns (AdministrativeInviterState);
 }
 
 // Сверка выбранных проектов у владельца в пределах проверенной компании.

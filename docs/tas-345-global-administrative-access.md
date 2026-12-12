@@ -47,3 +47,31 @@ scenario. Auth/tenant PostgreSQL tests cover durable session selection/rotation/
 role and MFA revocation, forged administrative context, catalog isolation, membership
 integrity and ordinary ACL regressions. Real MFA delivery/enrollment is covered by
 the separate admin-email enrollment scenario from TAS-481.
+
+## Приглашения без членства (TAS-568)
+
+В выбранной административной сессии автором остаётся реальный администратор. Миграция
+`0025-administrative-inviter.sql` добавляет признак `administrative_inviter`. Для прежних
+строк он ложный, `inviter_version` по-прежнему обозначает поколение членства. Для
+административных приглашений хранится поколение аккаунта, подтверждённое при выпуске.
+Выход из браузера не отзывает уже выданное приглашение. Обычные ограничения получателя
+сохраняются, включая запрет приёма при паузе или блокировке компании.
+
+Сначала обновите auth и разрешите управляемое ребро tenant-service → auth-service,
+`ru.taska.b2b.v1.InvitationAccountService/CheckAdministrativeInviter`, action
+`checkAdministrativeInviter`, SERVICE, purpose `membership`, scope `invitation:issuer`,
+BOUND, только чтение. Затем обновите вместе tenant-service и его воркеры. Старый
+воркер сочтёт приглашение отправителя без членства отозванным. При откате прекратите
+новый административный выпуск и завершите ожидающие административные приглашения
+до возврата старого воркера. Сохраните миграцию.
+
+Роль, активность и поколение проверяются у auth до выдачи секрета и вступления.
+Сверка ожидающих приглашений освобождает резерв после снятия роли. До очередной
+сверки в списке ещё может отображаться PENDING. При недоступности auth положительное
+решение не выдаётся, временный сбой не освобождает резерв.
+
+Локальная проверка использует собственные PostgreSQL, mTLS и SMTP.
+
+```sh
+python3 scripts/harness/administrative_invitations_e2e.py
+```
