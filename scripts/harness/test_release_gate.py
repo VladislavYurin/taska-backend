@@ -30,7 +30,9 @@ class ReleaseGateTest(unittest.TestCase):
         return gate.evaluate(self.directory, self.sha, 'isolated', True)
 
     def test_missing_or_invalid_evidence_directory_is_not_an_empty_set(self):
-        for path in (self.directory / 'absent', self.directory / 'auth.json'):
+        link = self.directory / 'redirect'
+        link.symlink_to(self.directory, target_is_directory=True)
+        for path in (self.directory / 'absent', self.directory / 'auth.json', link):
             report = gate.evaluate(path, self.sha, 'isolated', True)
             self.assertEqual(report['goNoGo'], 'NO_GO')
             self.assertEqual(report['checks']['receipts'], 'INVALID')
