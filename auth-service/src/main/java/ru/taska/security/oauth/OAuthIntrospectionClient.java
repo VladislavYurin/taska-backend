@@ -238,10 +238,14 @@ public class OAuthIntrospectionClient {
       if (!expires.isAfter(Instant.now())) throw invalid();
       List<String> scopes = new ArrayList<>();
       for (String scope : node.path("scope").asText("").split(" ")) {
-        if (!List.of("read", "write", "offline_access").contains(scope)) throw invalid();
+        if (!List.of("read", "write", "accounts:manage", "offline_access").contains(scope) || scopes.contains(scope)) throw invalid();
         if (!"offline_access".equals(scope)) scopes.add(scope);
       }
-      if (!scopes.contains("read") || scopes.size() > 2) throw invalid();
+      boolean admin = node.has("admin_grant");
+      if (admin && (!node.path("admin_grant").isBoolean() || !node.path("admin_grant").asBoolean()
+           || node.has("tenant_id"))) throw invalid();
+      if (!scopes.contains("read") || (scopes.contains("accounts:manage")
+           && (!admin || !scopes.contains("write")))) throw invalid();
       UUID subject = UUID.fromString(node.path("sub").asText("")),
           grant = UUID.fromString(node.path("grant_id").asText("")),
           token = UUID.fromString(node.path("jti").asText(""));
@@ -249,7 +253,7 @@ public class OAuthIntrospectionClient {
       int bound = 0;
       for (String claim : List.of("integration_grant_id", "tenant_id", "grant_version"))
         if (node.has(claim)) bound++;
-      if (bound == 0)
+      if (!admin && bound == 0)
         return new OAuthGrantIdentity(subject, grant, token, List.copyOf(scopes), expires);
       JsonNode generation = node.path("grant_version");
       long version =
@@ -258,7 +262,7 @@ public class OAuthIntrospectionClient {
               : Long.parseLong(generation.asText(""));
       // Standard introspection member: the public client the grant was approved for.
       String client = node.path("client_id").asText("");
-      if (bound != 3 || version < 1 || client.isBlank()) throw invalid();
+      if (bound != (admin ? 2 : 3) || version < 1 || client.isBlank()) throw invalid();
       return new OAuthGrantIdentity(
           subject,
           grant,
@@ -266,7 +270,7 @@ public class OAuthIntrospectionClient {
           List.copyOf(scopes),
           expires,
           UUID.fromString(node.path("integration_grant_id").asText("")),
-          UUID.fromString(node.path("tenant_id").asText("")),
+          admin ? null : UUID.fromString(node.path("tenant_id").asText("")),
           version,
           client);
     } catch (IllegalArgumentException error) {

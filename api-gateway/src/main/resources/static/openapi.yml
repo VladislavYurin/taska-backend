@@ -6003,6 +6003,220 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
+  /api/v1/admin/integration-grants:
+    get:
+      operationId: listAdminIntegrationGrants
+      summary: listAdminIntegrationGrants
+      tags:
+      - admin-integration-grants
+      x-pat-scope: session
+      x-policy: ADMIN_WEB_MFA
+      x-implementation-tas:
+      - TAS-499
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminGrantPageDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+    post:
+      operationId: createAdminIntegrationGrant
+      summary: createAdminIntegrationGrant
+      tags:
+      - admin-integration-grants
+      x-pat-scope: session
+      x-policy: ADMIN_WEB_MFA
+      x-implementation-tas:
+      - TAS-499
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminGrantCreatedDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminGrantRequestDto'
+  /api/v1/admin/integration-grants/{grantId}:
+    put:
+      operationId: replaceAdminIntegrationGrant
+      summary: replaceAdminIntegrationGrant
+      tags:
+      - admin-integration-grants
+      x-pat-scope: session
+      x-policy: ADMIN_WEB_MFA
+      x-implementation-tas:
+      - TAS-499
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminGrantDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: grantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          type: string
+          pattern: ^"[0-9]+"$
+        description: Quoted resource version. Missing 428; stale 412.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminGrantRequestDto'
+    delete:
+      operationId: revokeAdminIntegrationGrant
+      summary: revokeAdminIntegrationGrant
+      tags:
+      - admin-integration-grants
+      x-pat-scope: session
+      x-policy: ADMIN_WEB_MFA
+      x-implementation-tas:
+      - TAS-499
+      responses:
+        '204':
+          description: Success
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: grantId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          type: string
+          pattern: ^"[0-9]+"$
+        description: Quoted resource version. Missing 428; stale 412.
+
   /api/v1/account/tenant-tokens:
     post:
       operationId: createTenantPersonalToken
@@ -11106,6 +11320,144 @@ components:
         connectedAt: {type: string, format: date-time, description: 'Минимум времени выдачи authorization code активных grants.'}
         lastUsedAt: {type: string, format: date-time}
         expiresAt: {type: string, format: date-time}
+    AdminScopeDto:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+          - TENANT_SET
+          - PLATFORM
+        tenantIds:
+          type: array
+          x-field-extra-annotation: >-
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+            @com.fasterxml.jackson.annotation.JsonSetter(nulls=com.fasterxml.jackson.annotation.Nulls.FAIL)
+            @tools.jackson.databind.annotation.JsonDeserialize(converter=ru.taska.controller.AdminTenantIds.class)
+          items:
+            type: string
+            format: uuid
+          maxItems: 1000
+      required:
+      - kind
+      description: TENANT_SET requires nonempty unique tenantIds; PLATFORM requires tenantIds absent. Empty never
+        means platform.
+    AdminGrantRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+          - PAT
+          - OAUTH
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        scope:
+          $ref: '#/components/schemas/AdminScopeDto'
+        level:
+          type: string
+          enum:
+          - READ
+          - MODIFY
+        manageGlobalAccounts:
+          type: boolean
+        expiresInDays:
+          type: integer
+          minimum: 1
+          maximum: 90
+        oauthClientId:
+          type: string
+          minLength: 1
+          maxLength: 300
+      required:
+      - kind
+      - name
+      - scope
+      - level
+      - manageGlobalAccounts
+      - expiresInDays
+      description: manageGlobalAccounts=true requires PLATFORM+MODIFY; OAUTH requires oauthClientId. Only complete
+        MFA web session can issue/expand.
+    AdminGrantDto:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+          - PAT
+          - OAUTH
+        actorUserId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        scope:
+          $ref: '#/components/schemas/AdminScopeDto'
+        level:
+          type: string
+          enum:
+          - READ
+          - MODIFY
+        manageGlobalAccounts:
+          type: boolean
+        version:
+          type: string
+          minLength: 1
+          maxLength: 19
+          pattern: ^(0|[1-9][0-9]{0,18})$
+        expiresAt:
+          type: string
+          format: date-time
+        revoked:
+          type: boolean
+      required:
+      - id
+      - kind
+      - actorUserId
+      - name
+      - scope
+      - level
+      - manageGlobalAccounts
+      - version
+      - expiresAt
+      - revoked
+    AdminGrantPageDto:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminGrantDto'
+          maxItems: 100
+        nextCursor:
+          type: string
+          minLength: 1
+          maxLength: 2048
+      required:
+      - items
+    AdminGrantCreatedDto:
+      type: object
+      additionalProperties: false
+      properties:
+        grant:
+          $ref: '#/components/schemas/AdminGrantDto'
+        secret:
+          type: string
+          minLength: 32
+          maxLength: 512
+      required:
+      - grant
     TenantPersonalTokenRequestDto:
       type: object
       additionalProperties: false

@@ -171,11 +171,12 @@ public final class TenantMembershipMutationService {
                       throw TenantRegistryService.fail(
                           DomainStatus.PERMISSION_DENIED, "TENANT_MISMATCH");
                     boolean administrative =
-                        !leave && ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims);
+                        !leave && ru.taska.security.tenant.AdministrativeAccess.selectedTarget(claims);
                     boolean credential =
                         switch (claims.getCredentialKind()) {
                           case CREDENTIAL_KIND_WEB_TENANT ->
                               claims.hasSessionId() && !claims.getSessionId().isBlank();
+                          case CREDENTIAL_KIND_ADMIN_PAT, CREDENTIAL_KIND_ADMIN_OAUTH -> administrative;
                           case CREDENTIAL_KIND_USER_PAT, CREDENTIAL_KIND_USER_OAUTH ->
                               claims.hasCredentialId() && !claims.getCredentialId().isBlank();
                           default -> false;

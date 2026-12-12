@@ -26,7 +26,8 @@ public class OpaqueMcpTokenGenerator implements OAuth2TokenGenerator<OAuth2Token
             context
                 .getClaims()
                 .claim("integration_grant_id", binding.grant().toString())
-                .claim("tenant_id", binding.tenant().toString())
+                .claim(binding.tenant() == null ? "admin_grant" : "tenant_id",
+                    binding.tenant() == null ? Boolean.TRUE : binding.tenant().toString())
                 // String: persisted token metadata only round-trips allowlisted claim types.
                 .claim("grant_version", Long.toString(binding.version()));
         });

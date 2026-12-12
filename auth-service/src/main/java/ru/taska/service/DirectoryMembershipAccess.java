@@ -43,7 +43,7 @@ public class DirectoryMembershipAccess {
                 if (user.getGlobalRole() == ru.taska.domain.GlobalRole.GLOBAL_ADMIN
                         && tenantId.equals(verified.tenantId()) && user.getId().toString().equals(verified.actorId())) {
                     var claims = ru.taska.security.tenant.RpcContextBridge.details(verified).getContext();
-                    if (ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims))
+                    if (ru.taska.security.tenant.AdministrativeAccess.selectedTarget(claims))
                         return grpcMembershipAuthority.administrativeTarget(parseResponseUuid(tenantId), user.getId());
                 }
             }

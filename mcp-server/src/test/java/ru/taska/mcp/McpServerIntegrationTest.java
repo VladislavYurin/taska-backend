@@ -349,6 +349,7 @@ class McpServerIntegrationTest {
                       value -> {
                         AUTH_CALLS.incrementAndGet();
                         assertThat(value.getBody().getAllowPersonalToken()).isTrue();
+                        assertThat(value.getBody().getMcpAdminPat()).isTrue();
                         assertThat(value.getHeader().getNodeId()).isEqualTo("mcp-server");
                         if (REVOKED.get()) {
                           return Mono.error(Status.UNAUTHENTICATED.asRuntimeException());

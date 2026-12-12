@@ -26,6 +26,22 @@ public class OAuthTokenService {
   private final OAuthIntrospectionClient introspection;
   private final UserRepository users;
   private final javax.crypto.SecretKey key;
+  @org.springframework.beans.factory.annotation.Autowired(required=false)
+  private AdminGrantAuthority admins;
+
+  /** The opaque access token has an MCP audience. Only its signed exchange enters the gateway. */
+  public Mono<ru.taska.api.b2b.v1.TrustedTenantContext> administrativeDelegation(String token) {
+    if(admins==null)return Mono.error(OAuthIntrospectionClient.invalid());
+    return Mono.fromCallable(()->decode(token)).flatMap(c->{
+      var grant=c.get("parent_grant",String.class);
+      var jti=c.get("parent_token",String.class);
+      return introspection.validateParent(grant,jti)
+        .filter(p->p.subject().toString().equals(c.getSubject())&&p.grantId().toString().equals(grant)
+           &&p.tokenId().toString().equals(jti)&&Set.copyOf(p.scopes()).equals(new HashSet<>(c.get("scopes",List.class)))
+           &&!c.getExpiration().toInstant().isAfter(p.expiresAt()))
+        .switchIfEmpty(Mono.error(OAuthIntrospectionClient.invalid())).flatMap(admins::oauth);
+    }).onErrorMap(e->e instanceof ru.taska.exception.DomainException?e:OAuthIntrospectionClient.invalid());
+  }
 
   public OAuthTokenService(
       OAuthBridgeProperties properties,
@@ -61,7 +77,8 @@ public class OAuthTokenService {
   public Mono<ExchangeOAuthTokenResponse> exchange(String token) {
     return introspection
         .introspect(token)
-        .flatMap(OAuthTokenService::unbound)
+        .flatMap(i->i.integrationGrant()!=null && i.tenant()==null && admins!=null
+            ? admins.oauth(i).thenReturn(i) : unbound(i))
         .flatMap(
             identity ->
                 context(identity, AccessTokenKind.ACCESS_TOKEN_KIND_OAUTH)

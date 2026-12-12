@@ -294,7 +294,7 @@ final class TenantInvitations {
         throw failure(DomainStatus.PERMISSION_DENIED, "SCOPE_DENIED", "INVITATION_ADMIN_REQUIRED");
       }
       UUID user = UUID.fromString(context.actorId());
-      if (ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims)) {
+      if (ru.taska.security.tenant.AdministrativeAccess.selectedTarget(claims)) {
         try {
           long generation = Long.parseLong(claims.getActorGeneration());
           if (generation > 0) return new Actor(tenant, user, generation, true);
