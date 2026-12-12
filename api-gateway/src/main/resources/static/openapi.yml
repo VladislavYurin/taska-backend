@@ -1387,12 +1387,16 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/OAuthExchangeResponseDto'}
         '401':
-          description: UNAUTHENTICATED with details.reason STATE_INVALID
+          description: >-
+            UNAUTHENTICATED с details.reason STATE_INVALID. При отказе MFA после погашения OAuth-кода
+            details.code содержит AUTHENTICATION_REQUIRED либо INVALID_MFA_CHALLENGE.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '403':
-          description: PERMISSION_DENIED с details.reason ACCOUNT_BLOCKED, ACCOUNT_LOCKED (с details.lockedUntil), SIGNUP_DISABLED.
+          description: >-
+            PERMISSION_DENIED с details.reason ACCOUNT_BLOCKED, ACCOUNT_LOCKED (с details.lockedUntil), SIGNUP_DISABLED.
+            При отсутствии подтверждённой почты администратора details.code содержит MFA_DESTINATION_UNVERIFIED.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
@@ -1404,7 +1408,7 @@ paths:
         '429':
           description: >-
             RESOURCE_EXHAUSTED при исчерпании IP-квоты или при ограничении частоты MFA.
-            При MFA_RETRY_LATER OAuth-код уже погашен.
+            При details.code MFA_RETRY_LATER OAuth-код уже погашен, details.retryAfterSeconds содержит ожидание в секундах.
           headers:
             Retry-After: {schema: {type: string, pattern: '^[1-9][0-9]*$'}, description: Seconds until the next attempt}
           content:
@@ -6790,7 +6794,12 @@ paths:
         '401':
           $ref: '#/components/responses/ErrorResponse'
         '403':
-          $ref: '#/components/responses/ErrorResponse'
+          description: >-
+            ACCOUNT_LOCKED с details.code ACCOUNT_LOCKED и details.lockedUntil в UTC либо
+            MFA_DESTINATION_UNVERIFIED при отсутствии подтверждённого адреса.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '409':
@@ -6798,7 +6807,16 @@ paths:
         '422':
           $ref: '#/components/responses/ErrorResponse'
         '429':
-          $ref: '#/components/responses/ErrorResponse'
+          description: >-
+            MFA_RETRY_LATER. В details.retryAfterSeconds строкой указаны секунды до разрешённой
+            отправки или до истечения запроса, исчерпавшего попытки.
+          headers:
+            Retry-After:
+              description: Ожидание в секундах с округлением вверх. Отсутствует при RESEND_LIMIT.
+              schema: {type: integer, minimum: 1}
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '503':
           $ref: '#/components/responses/ErrorResponse'
       security: []
@@ -6820,7 +6838,9 @@ paths:
     post:
       operationId: verifyAdminMfa
       summary: Подтвердить код входа администратора
-      description: После успешной проверки код погашается. Повтор запроса, включая тот же Idempotency-Key, возвращает 401.
+      description: >-
+        При ошибке ввод нового кода требует нового ключа. Повтор не списывает попытку.
+        Успех погашает запрос и создаёт только одну веб-сессию, в том числе при конкурентной проверке.
       tags:
       - Tenant Management
       x-policy: MFA_CHALLENGE
@@ -6836,13 +6856,24 @@ paths:
         '400':
           $ref: '#/components/responses/ErrorResponse'
         '401':
-          $ref: '#/components/responses/ErrorResponse'
+          description: >-
+            INVALID_MFA_CHALLENGE. details.reason содержит CODE_MISMATCH (только тогда
+            details.attemptsRemaining содержит строкой остаток от 1 до 4), ATTEMPTS_EXHAUSTED
+            с пятой ошибки, EXPIRED, CONSUMED либо STALE для неизвестного или устаревшего запроса.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '409':
-          $ref: '#/components/responses/ErrorResponse'
+          description: >-
+            MFA_ALREADY_VERIFIED при повторе успешного запроса с прежним Idempotency-Key
+            до истечения challenge и при актуальных версиях. Токены повторно не возвращаются.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '422':
           $ref: '#/components/responses/ErrorResponse'
         '429':
@@ -6899,7 +6930,17 @@ paths:
         '422':
           $ref: '#/components/responses/ErrorResponse'
         '429':
-          $ref: '#/components/responses/ErrorResponse'
+          description: >-
+            MFA_RETRY_LATER. В течение 60 секунд после отправки details.retryAfterSeconds содержит
+            строкой оставшиеся секунды. После трёх повторов details.reason равен RESEND_LIMIT,
+            ожидание и Retry-After отсутствуют.
+          headers:
+            Retry-After:
+              description: Ожидание в секундах с округлением вверх. Отсутствует при RESEND_LIMIT.
+              schema: {type: integer, minimum: 1}
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '503':
           $ref: '#/components/responses/ErrorResponse'
       security: []
@@ -6916,6 +6957,39 @@ paths:
         schema:
           type: string
           format: uuid
+
+  /api/v1/auth/web-sessions/current:
+    delete:
+      operationId: revokeWebSession
+      summary: Завершить текущую веб-сессию и все дочерние сессии компаний
+      description: >-
+        Требуется WEB_GLOBAL с tenants:select. Сессия определяется по проверенному bearer.
+        Отзываются и соответствующие refresh-токены. Остальные входы остаются действительными.
+        Повтор с уже отозванным bearer не проходит аутентификацию.
+      tags: [Tenant Management]
+      x-policy: WEB_ACCOUNT
+      x-implementation-tas: [TAS-566]
+      x-pat-scope: session
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      responses:
+        '204':
+          description: Веб-сессия завершена
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
 
   "/api/v1/auth/web-sessions/refresh":
     post:
@@ -7853,6 +7927,10 @@ components:
         retryAfterSeconds:
           type: integer
           minimum: 0
+        resendsRemaining:
+          type: integer
+          minimum: 0
+          maximum: 3
       required:
       - challengeId
       - purpose
@@ -7860,6 +7938,7 @@ components:
       - delivery
       - maskedDestination
       - retryAfterSeconds
+      - resendsRemaining
     LoginResultDto:
       oneOf:
       - $ref: '#/components/schemas/AccessSessionDto'
@@ -8269,6 +8348,8 @@ components:
       - INVALID_MFA_CHALLENGE
       - INVALID_MFA_CODE
       - MFA_RETRY_LATER
+      - ACCOUNT_LOCKED
+      - MFA_ALREADY_VERIFIED
       - TOKEN_REVOKED
       - TENANT_REQUIRED
       - TENANT_MISMATCH
@@ -8704,6 +8785,8 @@ components:
         - INVALID_MFA_CHALLENGE
         - INVALID_MFA_CODE
         - MFA_RETRY_LATER
+        - ACCOUNT_LOCKED
+        - MFA_ALREADY_VERIFIED
         - TOKEN_REVOKED
         - TENANT_REQUIRED
         - TENANT_MISMATCH

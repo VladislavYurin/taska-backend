@@ -78,6 +78,17 @@ public class TenantManagementController {
         .thenReturn(ResponseEntity.noContent().build());
   }
 
+  @DeleteMapping("/api/v1/auth/web-sessions/current")
+  public Mono<ResponseEntity<Void>> revokeWebSession(ServerWebExchange e) {
+    e.getResponse().getHeaders().setCacheControl("private, no-store");
+    return executor
+        .execute(
+            e,
+            EndpointSecurity.PROTECTED,
+            c -> client.revokeWebSession(TenantRestInput.mutation(e, false), c))
+        .thenReturn(ResponseEntity.noContent().build());
+  }
+
   @PostMapping("/api/v1/auth/web-sessions/refresh")
   public Mono<ResponseEntity<Object>> refresh(ServerWebExchange e) {
     return response(

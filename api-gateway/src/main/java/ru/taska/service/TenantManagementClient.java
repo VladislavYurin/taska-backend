@@ -72,6 +72,7 @@ import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.ResendAdminMfaRpcRequest;
 import ru.taska.api.b2b.v1.ResendEmailChangeRequest;
 import ru.taska.api.b2b.v1.RevokeTenantSessionRpcRequest;
+import ru.taska.api.b2b.v1.RevokeWebSessionRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberRoleRpcRequest;
 import ru.taska.api.b2b.v1.SetTenantMemberStateRpcRequest;
 import ru.taska.api.b2b.v1.StartEmailChangeRequest;
@@ -280,6 +281,24 @@ public class TenantManagementClient implements AutoCloseable {
                       .setSessionId(id.toString())
                       .build(),
               (q, a) -> sessions().withInterceptors(a).revokeTenantSession(q));
+        });
+  }
+
+  public Mono<com.google.protobuf.Empty> revokeWebSession(MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(
+        () -> {
+          global(c);
+          return call(
+              c,
+              "auth-service",
+              "revokeWebSession",
+              AuthSessionServiceGrpc.getRevokeWebSessionMethod().getFullMethodName(),
+              Set.of("tenants:select"),
+              false,
+              true,
+              ctx -> RevokeWebSessionRpcRequest.newBuilder()
+                  .setContext(ctx).setMutation(mutation).build(),
+              (q, a) -> sessions().withInterceptors(a).revokeWebSession(q));
         });
   }
 

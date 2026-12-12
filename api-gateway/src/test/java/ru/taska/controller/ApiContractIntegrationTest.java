@@ -34,6 +34,13 @@ class ApiContractIntegrationTest {
         JsonNode contract = mapper.readTree(json);
         assertThat(contract).isEqualTo(mapper.valueToTree(source));
         var schemas = contract.get("components").get("schemas");
+        assertThat(schemas.get("ErrorCodeDto").get("enum").toString())
+                .contains("ACCOUNT_LOCKED", "MFA_ALREADY_VERIFIED");
+        assertThat(schemas.get("MfaChallengeDto").get("required").toString())
+                .contains("resendsRemaining");
+        var logout = contract.get("paths").get("/api/v1/auth/web-sessions/current").get("delete");
+        assertThat(logout.get("x-pat-scope").asString()).isEqualTo("session");
+        assertThat(logout.get("responses").has("204")).isTrue();
         assertThat(schemas.get("IssueResponseDto").get("required").toString()).contains("priority");
         assertThat(schemas.get("IssueResponseDto").get("properties").get("priority").get("$ref").asString())
                 .isEqualTo("#/components/schemas/IssuePriorityDto");

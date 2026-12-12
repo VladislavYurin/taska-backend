@@ -156,6 +156,8 @@ class PersonalTokenSecurityTest {
   @Test
   void undocumentedEndpointsRejectPatButLegacySelfReadHasExplicitPolicy() {
     var factory = factory(AccessTokenKind.ACCESS_TOKEN_KIND_PAT, List.of("read", "write"));
+    denied(factory, HttpMethod.DELETE, "/api/v1/auth/web-sessions/current", EndpointSecurity.PROTECTED,
+        "SESSION_REQUIRED", null);
     for (HttpMethod method : List.of(HttpMethod.GET, HttpMethod.POST, HttpMethod.DELETE)) {
       denied(factory, method, "/api/v1/future-endpoint", EndpointSecurity.PROTECTED, "SESSION_REQUIRED", null);
     }

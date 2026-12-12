@@ -40,7 +40,7 @@ class RestErrorContractTest {
         .results()
         .map(match -> match.group(1))
         .toList();
-    assertThat(expected).hasSize(40);
+    assertThat(expected).contains("INVALID_MFA_CODE", "MFA_RETRY_LATER").doesNotHaveDuplicates();
     try (var input = getClass().getResourceAsStream("/static/openapi.yml")) {
       Map<String, Object> spec = new Yaml().load(input);
       var components = (Map<String, Object>) spec.get("components");
@@ -48,6 +48,14 @@ class RestErrorContractTest {
       assertThat(schemas.get("ErrorCodeDto").get("enum")).isEqualTo(expected);
       assertThat(schemas.get("CapabilityDenialCode").get("enum")).isEqualTo(expected);
     }
+  }
+
+  @Test
+  void webLogoutUsesProblemContractOnlyOnPublishedPath() {
+    var current = MockServerWebExchange.from(MockServerHttpRequest.delete("/api/v1/auth/web-sessions/current"));
+    var other = MockServerWebExchange.from(MockServerHttpRequest.delete("/api/v1/auth/web-sessions/another"));
+    assertThat(RestErrorContract.usesProblemContract(current, Map.of())).isTrue();
+    assertThat(RestErrorContract.usesProblemContract(other, Map.of())).isFalse();
   }
 
   @Test
