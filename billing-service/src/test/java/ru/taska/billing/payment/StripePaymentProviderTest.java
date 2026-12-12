@@ -16,6 +16,8 @@ import java.util.Set;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import reactor.test.StepVerifier;
 import tools.jackson.databind.ObjectMapper;
 
@@ -37,30 +39,60 @@ class StripePaymentProviderTest {
             URI.create("http://attacker.example/ok"), URI.create("https://taska.example/cancel"), Set.of("taska.example"), 300));
   }
 
-  @Test
-  void hostedSessionPerformsOnlyAnOwnedReadAndRedactsTheUrl() {
-    var invoice = java.util.UUID.randomUUID();
+  private static String sessionBody() {
+    return """
+        {"id":"cs_owned","status":"open","payment_status":"unpaid","amount_total":2000,
+        "currency":"eur","metadata":{"invoice_id":"%s","merchant_account":"acct_test"},
+        "url":"https://checkout.stripe.com/test-only","expires_at":%s}
+        """.formatted(INVOICE, NOW.plusSeconds(60).getEpochSecond());
+  }
+
+  private StripePaymentProvider hostedProvider(String body) {
     var web = org.springframework.web.reactive.function.client.WebClient.builder()
         .exchangeFunction(request -> {
           assertEquals(org.springframework.http.HttpMethod.GET, request.method());
           assertEquals("/v1/checkout/sessions/cs_owned", request.url().getPath());
-          var body = """
-              {"id":"cs_owned","status":"open","payment_status":"unpaid","amount_total":2000,
-              "currency":"eur","metadata":{"invoice_id":"%s"},
-              "url":"https://checkout.stripe.com/test-only","expires_at":%s}
-              """.formatted(invoice,NOW.plusSeconds(60).getEpochSecond());
           return reactor.core.publisher.Mono.just(org.springframework.web.reactive.function.client.ClientResponse
               .create(org.springframework.http.HttpStatus.OK).body(body).build());
         });
-    var provider = new StripePaymentProvider(web, configuration("owned"), new ObjectMapper(),
+    return new StripePaymentProvider(web, configuration("owned"), new ObjectMapper(),
         Clock.fixed(NOW, ZoneOffset.UTC));
+  }
+
+  @Test
+  void hostedSessionPerformsOnlyAnOwnedReadAndRedactsTheUrl() {
+    var provider = hostedProvider(sessionBody());
     var merchant = new PaymentProvider.Merchant("acct_test", PaymentProvider.Environment.TEST);
     var session = provider.hostedSession(merchant, "cs_owned").block();
     assertNotNull(session);
-    assertEquals(invoice, session.payment().invoiceId());
+    assertEquals(INVOICE, session.payment().invoiceId());
     assertEquals(new PaymentProvider.Money(2000, "EUR"), session.payment().amount());
     assertEquals(NOW.plusSeconds(60), session.expiresAt());
     assertFalse(session.toString().contains("test-only"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"url", "expires_at", "amount_total", "merchant_account"})
+  void unusableSessionReturnsNoLink(String field) {
+    var body = switch (field) {
+      case "url" -> sessionBody().replace("https://checkout.stripe.com/test-only", " ");
+      case "expires_at" -> sessionBody().replace(
+          Long.toString(NOW.plusSeconds(60).getEpochSecond()), Long.toString(Long.MAX_VALUE));
+      case "amount_total" -> sessionBody().replace("2000,", "2000.9,");
+      case "merchant_account" -> sessionBody().replace("acct_test", "acct_other");
+      default -> throw new AssertionError(field);
+    };
+    var merchant = new PaymentProvider.Merchant("acct_test", PaymentProvider.Environment.TEST);
+    StepVerifier.create(hostedProvider(body).hostedSession(merchant, "cs_owned")).verifyComplete();
+  }
+
+  @Test
+  void unreadableSessionResponseYieldsOnlyProviderFailure() {
+    var merchant = new PaymentProvider.Merchant("acct_test", PaymentProvider.Environment.TEST);
+    StepVerifier.create(hostedProvider("{").hostedSession(merchant, "cs_owned"))
+        .expectErrorMatches(e -> e instanceof ProviderException error &&
+            error.reason() == ProviderException.Reason.UNKNOWN_OUTCOME)
+        .verify();
   }
 
   @Test

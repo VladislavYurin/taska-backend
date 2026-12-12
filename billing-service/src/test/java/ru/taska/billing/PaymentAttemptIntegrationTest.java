@@ -196,6 +196,15 @@ class PaymentAttemptIntegrationTest {
             original, "https://fake.invalid@foreign.invalid/", NOW.plusSeconds(50));
     doReturn(Mono.just(leaked)).when(fake).hostedSession(merchant, "test-only");
     assertFalse(f.as("getCheckout", api.get(get)).block(WAIT).hasRedirectUrl());
+    var statusOnly = created.toBuilder().clearRedirectUrl().clearExpiresAt().build();
+    doReturn(Mono.empty()).when(fake).hostedSession(merchant, "test-only");
+    assertEquals(statusOnly, f.as("getCheckout", api.get(get)).block(WAIT));
+    assertEquals(2, mapped.get(), "GET never re-registers the payment");
+    doReturn(Mono.error(new ProviderException(ProviderException.Reason.UNKNOWN_OUTCOME)))
+        .when(fake).hostedSession(merchant, "test-only");
+    assertEquals(statusOnly, as(api.create(command)));
+    doReturn(Mono.just(session)).when(fake).hostedSession(merchant, "test-only");
+    assertEquals(created, f.as("getCheckout", api.get(get)).block(WAIT));
     assertThrows(
         DomainException.class,
         () ->
@@ -206,7 +215,7 @@ class PaymentAttemptIntegrationTest {
         () ->
             as(api.create(command.toBuilder().setInvoiceId(UUID.randomUUID().toString()).build())));
     verify(fake, times(1)).createCheckout(any(), any(), any(), any());
-    assertEquals(2, mapped.get());
+    assertEquals(3, mapped.get(), "only the extra replay restores the existing mapping");
   }
 
   @Test
