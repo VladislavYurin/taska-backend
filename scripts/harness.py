@@ -145,6 +145,13 @@ def load_manifest(root):
                 selectors = c['reports']['selectors']
                 if not isinstance(selectors, list) or not all(isinstance(s, str) for s in selectors):
                     raise Invalid('Invalid report selectors')
+                required = c['reports'].get('requiredCases', {})
+                if not isinstance(required, dict) or any(
+                        s not in selectors or not isinstance(cases, list) or not cases or
+                        not all(isinstance(method, str) and re.fullmatch(r'[A-Za-z0-9_]+', method)
+                                for method in cases) or len(cases) != len(set(cases))
+                        for s, cases in required.items()):
+                    raise Invalid('Invalid isolation case selection')
                 if not selectors and not c['reports'].get('noTestsReason'):
                     raise Invalid('No-test module requires an explicit reason')
                 if any(not re.fullmatch(r'[A-Za-z0-9_.*]+', s) for s in selectors):
@@ -229,6 +236,8 @@ def test_reports(root, reports, before):
     directory = inside(root, reports['directory'])
     selectors = reports['selectors']
     found = {s: [] for s in selectors}
+    required = reports.get('requiredCases', {})
+    pending = {(suite, case) for suite, cases in required.items() for case in cases}
     try:
         for p in directory.glob('TEST-*.xml'):
             if before.get(str(p)) == fingerprint(p):
@@ -236,6 +245,14 @@ def test_reports(root, reports, before):
             suite = ET.parse(p).getroot()
             # Surefire emits one testsuite per file; only fresh reports count.
             name = suite.attrib.get('name', p.stem[5:]).split('.')[-1]
+            # Match Surefire method names, including parameterized signatures.
+            # Counts alone stay green if an isolation case is silently removed.
+            if name in required:
+                for case in suite.findall('testcase'):
+                    method = re.split(r'[\[(]', case.get('name', ''), maxsplit=1)[0]
+                    # Surefire can use @DisplayName instead of the Java classname on a testcase.
+                    if not any(case.find(tag) is not None for tag in ('failure', 'error', 'skipped')):
+                        pending.discard((name, method))
             for selector in selectors:
                 if fnmatch.fnmatchcase(name, selector):
                     values = {k: int(suite.attrib.get(k, '0')) for k in ('tests', 'failures', 'errors', 'skipped')}
@@ -253,6 +270,9 @@ def test_reports(root, reports, before):
         return {'status': 'FAIL', 'reason': 'Test report contains failures', 'testCounts': counts}
     if any(v['skipped'] for v in counts.values()):
         return {'status': 'PARTIAL', 'reason': 'Selected tests include skipped cases', 'testCounts': counts}
+    if pending:
+        return {'status': 'FAIL', 'reason': 'Missing successful isolation cases',
+                'missingCases': sorted(f'{s}#{c}' for s, c in pending), 'testCounts': counts}
     result = {'status': 'PASS', 'reason': '', 'testCounts': counts}
     if not selectors:
         result['testScope'] = reports['noTestsReason']
