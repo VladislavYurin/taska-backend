@@ -62,6 +62,12 @@ public final class AdministrativeAccess {
             java.util.Map.entry("TenantService/GetTenantOperation", "getTenantOperation"),
             java.util.Map.entry("TenantService/CancelTenantCreation", "cancelTenantCreation"),
             java.util.Map.entry("BillingService/GetSubscription", "getSubscription"),
+            java.util.Map.entry("BillingService/ListRefunds", "listRefunds"),
+            java.util.Map.entry("BillingService/GetRefund", "getRefund"),
+            java.util.Map.entry("BillingService/RequestFullSubscriptionRefund", "requestFullSubscriptionRefund"),
+            java.util.Map.entry("BillingService/DecideRefund", "decideRefund"),
+            java.util.Map.entry("BillingService/SubmitRefund", "submitRefund"),
+            java.util.Map.entry("BillingService/ConfirmRefund", "confirmRefund"),
             java.util.Map.entry("BillingService/GetBillingProfile", "getBillingProfile"),
             java.util.Map.entry("BillingService/PutBillingProfile", "putBillingProfile"),
             java.util.Map.entry("BillingService/GetInvoice", "getInvoice"),
@@ -104,6 +110,7 @@ public final class AdministrativeAccess {
 
   public static boolean nativeWrite(String rpc) {
     return Set.of(
+            "RequestFullSubscriptionRefund","DecideRefund","SubmitRefund","ConfirmRefund",
             "PutBillingProfile", "CreateInvoice", "ReserveQuota",
             "Cancel", "Open", "Ensure", "Activate",
             "CommitQuota",

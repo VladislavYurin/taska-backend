@@ -7114,6 +7114,330 @@ paths:
           default: 50
       x-pat-scope: read
 
+  "/api/v1/tenants/{tenantId}/billing/refunds":
+    get:
+      operationId: listRefunds
+      summary: Список возвратов от новых к старым по времени заявки и ID
+      tags: [Tenant Management]
+      x-policy: OWNER_OR_ADMIN_READ
+      x-implementation-tas: [TAS-358]
+      x-pat-scope: read
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: invoiceId
+          in: query
+          schema: {type: string, format: uuid}
+        - name: cursor
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundPageDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+    post:
+      operationId: requestFullSubscriptionRefund
+      summary: Запросить полный возврат подписки
+      tags: [Tenant Management]
+      x-policy: OWNER_OR_ADMIN_WRITE
+      x-implementation-tas: [TAS-358]
+      x-pat-scope: write
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundRequestDto'
+      responses:
+        '201':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+  "/api/v1/tenants/{tenantId}/billing/refunds/{refundId}":
+    get:
+      operationId: getRefund
+      summary: Получить состояние возврата
+      tags: [Tenant Management]
+      x-policy: OWNER_OR_ADMIN_READ
+      x-implementation-tas: [TAS-358]
+      x-pat-scope: read
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: refundId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+  "/api/v1/admin/tenants/{tenantId}/refunds/{refundId}/decision":
+    post:
+      operationId: decideRefund
+      summary: Принять решение о возврате или зафиксировать комплектность реквизитов
+      tags: [Tenant Management]
+      x-pat-scope: session
+      x-policy: ADMIN_TARGET_WRITE
+      x-implementation-tas: [TAS-358]
+      description: Требуется действующая административная веб-сессия с правом изменения выбранной компании. Повтор с исходным ключом не создаёт вторую операцию.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: refundId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string, pattern: '^"[1-9][0-9]{0,18}"$'}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundDecisionDto'
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+  "/api/v1/admin/tenants/{tenantId}/refunds/{refundId}/submit":
+    post:
+      operationId: submitRefund
+      summary: Отправить возврат и получить квитанцию SUBMITTING
+      tags: [Tenant Management]
+      x-pat-scope: session
+      x-policy: ADMIN_TARGET_WRITE
+      x-implementation-tas: [TAS-358]
+      description: Требуется действующая административная веб-сессия с правом изменения выбранной компании. Повтор с исходным ключом не создаёт вторую операцию.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: refundId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string, pattern: '^"[1-9][0-9]{0,18}"$'}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundSubmissionDto'
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+  "/api/v1/admin/tenants/{tenantId}/refunds/{refundId}/confirm":
+    post:
+      operationId: confirmRefund
+      summary: Подтвердить фактический возврат
+      tags: [Tenant Management]
+      x-pat-scope: session
+      x-policy: ADMIN_TARGET_WRITE
+      x-implementation-tas: [TAS-358]
+      description: Требуется действующая административная веб-сессия с правом изменения выбранной компании. Повтор с исходным ключом не создаёт вторую операцию.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: refundId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string, pattern: '^"[1-9][0-9]{0,18}"$'}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundConfirmationDto'
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundDto'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '428':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
   "/api/v1/tenants/{tenantId}/billing/profile":
     get:
       operationId: getBillingProfile
@@ -8503,6 +8827,137 @@ components:
       properties:
         buyer:
           $ref: '#/components/schemas/BuyerDetailsDto'
+    RefundReasonCodeDto:
+      type: string
+      enum: [BILLING_ERROR, SERVICE_FAILURE, MANDATORY]
+    RefundRequestDto:
+      type: object
+      additionalProperties: false
+      description: Укажите один из invoiceId или paymentId. Сервер возвращает всю сумму по счёту, включая несколько переводов.
+      required: [reason, reasonCode, confirmed]
+      oneOf:
+        - required: [invoiceId]
+        - required: [paymentId]
+      properties:
+        invoiceId: {type: string, format: uuid}
+        paymentId: {type: string, format: uuid}
+        reasonCode:
+          $ref: '#/components/schemas/RefundReasonCodeDto'
+        reason: {type: string, minLength: 1, maxLength: 1000}
+        confirmed: {type: boolean, enum: [true]}
+    RefundDecisionDto:
+      type: object
+      additionalProperties: false
+      required: [decision, reason, confirmed]
+      properties:
+        decision: {type: string, enum: [EVIDENCE_COMPLETE, APPROVE, REJECT]}
+        reason: {type: string, minLength: 1, maxLength: 1000}
+        reasonCode:
+          $ref: '#/components/schemas/RefundReasonCodeDto'
+        evidenceReference:
+          type: string
+          description: Первое подтверждение комплекта WIRE запускает единый срок решения и отправки. Допускается одновременно с APPROVE.
+          pattern: '^[A-Za-z0-9._:/-]{1,200}$'
+        confirmed: {type: boolean, enum: [true]}
+    RefundSubmissionDto:
+      type: object
+      additionalProperties: false
+      required: [externalReference, evidenceReference, confirmed]
+      properties:
+        externalReference: {type: string, pattern: '^[A-Za-z0-9._:/-]{1,200}$'}
+        evidenceReference: {type: string, pattern: '^[A-Za-z0-9._:/-]{1,200}$'}
+        confirmed: {type: boolean, enum: [true]}
+    RefundConfirmationDto:
+      type: object
+      additionalProperties: false
+      required: [externalReference, evidenceReference, confirmedAt, confirmed]
+      properties:
+        externalReference: {type: string, pattern: '^[A-Za-z0-9._:/-]{1,200}$'}
+        evidenceReference: {type: string, pattern: '^[A-Za-z0-9._:/-]{1,200}$'}
+        confirmedAt: {type: string, format: date-time}
+        confirmed: {type: boolean, enum: [true]}
+    RefundSlaSnapshotDto:
+      type: object
+      additionalProperties: false
+      required: [businessDays, feeBearer, countingRule, timezone, calendarDigest, excludeEvidenceDate, dstGapRule, dstOverlapRule]
+      properties:
+        businessDays: {type: integer, enum: [5]}
+        feeBearer: {type: string, enum: [TASKA]}
+        countingRule: {type: string, enum: [T_PLUS_5_BUSINESS_DATES_SAME_LOCAL_TIME]}
+        timezone: {type: string, enum: [Europe/Madrid]}
+        calendarDigest: {type: string, pattern: '^[a-f0-9]{64}$'}
+        excludeEvidenceDate: {type: boolean, enum: [true]}
+        dstGapRule: {type: string, enum: [NEXT_VALID_INSTANT]}
+        dstOverlapRule: {type: string, enum: [LATER_OFFSET]}
+    RefundDto:
+      type: object
+      additionalProperties: false
+      required: [id, tenantId, invoiceId, paymentId, paymentIds, kind, state, amount, version, sourceMethod, requestedAt, requestedBy, reason, reasonCode, overdue, awaitingEvidence]
+      description: >-
+        UNKNOWN означает проверку фактического результата, FAILED означает подтверждённый отказ.
+        Отправка не подтверждает зачисление. Срок внешнего банковского зачисления не установлен.
+        При WIRE до комплектности реквизитов нет сроков, после неё оба срока одинаковы. Комиссию несёт Taska.
+      properties:
+        id: {type: string, format: uuid}
+        tenantId: {type: string, format: uuid}
+        invoiceId: {type: string, format: uuid}
+        paymentId: {type: string, format: uuid, description: Первый платёж по счёту}
+        paymentIds:
+          type: array
+          items: {type: string, format: uuid}
+        kind: {type: string, enum: [SUBSCRIPTION_FULL]}
+        state: {type: string, enum: [REQUESTED, APPROVED, SUBMITTING, UNKNOWN, CONFIRMED, FAILED, REJECTED]}
+        amount:
+          $ref: '#/components/schemas/MoneyDto'
+        version: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+        sourceMethod: {type: string, enum: [WIRE, PSP]}
+        requestedBy: {type: string, format: uuid}
+        reasonCode:
+          $ref: '#/components/schemas/RefundReasonCodeDto'
+        reason: {type: string}
+        requestedAt: {type: string, format: date-time}
+        decidedAt: {type: string, format: date-time}
+        submittedAt: {type: string, format: date-time}
+        confirmedAt: {type: string, format: date-time}
+        evidenceCompletedAt: {type: string, format: date-time}
+        businessCalendarId: {type: string, enum: [WIRE_RETURN_ES_V1]}
+        calendarVersion: {type: string}
+        slaPolicyVersion: {type: string, enum: [WIRE_RETURN_ES_V1]}
+        slaSnapshot:
+          $ref: '#/components/schemas/RefundSlaSnapshotDto'
+        decisionDueAt: {type: string, format: date-time}
+        sendDueAt: {type: string, format: date-time}
+        feeBearer: {type: string, enum: [TASKA]}
+        awaitingEvidence: {type: boolean}
+        overdue: {type: boolean}
+      oneOf:
+        - properties:
+            sourceMethod: {enum: [PSP]}
+          not:
+            anyOf:
+              - required: [feeBearer]
+              - required: [evidenceCompletedAt]
+              - required: [slaSnapshot]
+              - required: [sendDueAt]
+              - required: [decisionDueAt]
+        - properties:
+            sourceMethod: {enum: [WIRE]}
+            state: {enum: [REQUESTED, REJECTED]}
+          required: [feeBearer]
+          not:
+            required: [evidenceCompletedAt]
+        - properties:
+            sourceMethod: {enum: [WIRE]}
+          required: [feeBearer, evidenceCompletedAt, slaSnapshot, businessCalendarId, calendarVersion, slaPolicyVersion, decisionDueAt, sendDueAt]
+    RefundPageDto:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RefundDto'
+        nextCursor: {type: string}
     BillingProfileDto:
       type: object
       additionalProperties: false

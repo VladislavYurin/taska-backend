@@ -72,6 +72,18 @@ import ru.taska.api.b2b.v1.ReactorTenantServiceGrpc;
 import ru.taska.api.b2b.v1.RefreshSessionRequest;
 import ru.taska.api.b2b.v1.RefreshWebSessionRpcRequest;
 import ru.taska.api.b2b.v1.RemoveTenantMemberRpcRequest;
+import ru.taska.api.b2b.v1.ConfirmRefundRpcRequest;
+import ru.taska.api.b2b.v1.DecideRefundRpcRequest;
+import ru.taska.api.b2b.v1.GetRefundRpcRequest;
+import ru.taska.api.b2b.v1.ListRefundsRpcRequest;
+import ru.taska.api.b2b.v1.Refund;
+import ru.taska.api.b2b.v1.RefundConfirmationRequest;
+import ru.taska.api.b2b.v1.RefundDecisionRequest;
+import ru.taska.api.b2b.v1.RefundPage;
+import ru.taska.api.b2b.v1.RefundRequest;
+import ru.taska.api.b2b.v1.RefundSubmissionRequest;
+import ru.taska.api.b2b.v1.RequestFullSubscriptionRefundRpcRequest;
+import ru.taska.api.b2b.v1.SubmitRefundRpcRequest;
 import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.ResendAdminMfaRpcRequest;
 import ru.taska.api.b2b.v1.ResendEmailChangeRequest;
@@ -598,6 +610,84 @@ public class TenantManagementClient implements AutoCloseable {
                       .withInterceptors(a)
                       .getProjectTaskQuota(q));
         });
+  }
+
+  public Mono<RefundPage> listRefunds(UUID id, UUID invoiceId, PageRequest page, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","listRefunds",BillingServiceGrpc.getListRefundsMethod().getFullMethodName(),
+          Set.of("read"),true,false,ctx->{
+            var builder=ListRefundsRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            if(invoiceId!=null) builder.setInvoiceId(invoiceId.toString()); builder.setPage(page);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).listRefunds(q));
+    });
+  }
+
+  public Mono<Refund> getRefund(UUID id, UUID refundId, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","getRefund",BillingServiceGrpc.getGetRefundMethod().getFullMethodName(),
+          Set.of("read"),true,false,ctx->{
+            var builder=GetRefundRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            builder.setRefundId(refundId.toString());
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).getRefund(q));
+    });
+  }
+
+  public Mono<Refund> requestFullSubscriptionRefund(UUID id, RefundRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","requestFullSubscriptionRefund",BillingServiceGrpc.getRequestFullSubscriptionRefundMethod().getFullMethodName(),
+          scopes(c,true,""),true,true,ctx->{
+            var builder=RequestFullSubscriptionRefundRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+             builder.setMutation(mutation).setPayload(payload);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).requestFullSubscriptionRefund(q));
+    });
+  }
+
+  public Mono<Refund> decideRefund(UUID id, UUID refundId, RefundDecisionRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","decideRefund",BillingServiceGrpc.getDecideRefundMethod().getFullMethodName(),
+          scopes(c,true,""),true,true,ctx->{
+            var builder=DecideRefundRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            builder.setRefundId(refundId.toString()); builder.setMutation(mutation).setPayload(payload);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).decideRefund(q));
+    });
+  }
+
+  public Mono<Refund> submitRefund(UUID id, UUID refundId, RefundSubmissionRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","submitRefund",BillingServiceGrpc.getSubmitRefundMethod().getFullMethodName(),
+          scopes(c,true,""),true,true,ctx->{
+            var builder=SubmitRefundRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            builder.setRefundId(refundId.toString()); builder.setMutation(mutation).setPayload(payload);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).submitRefund(q));
+    });
+  }
+
+  public Mono<Refund> confirmRefund(UUID id, UUID refundId, RefundConfirmationRequest payload, MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(()->{
+      tenant(c,id,false);
+      return call(c,"billing-service","confirmRefund",BillingServiceGrpc.getConfirmRefundMethod().getFullMethodName(),
+          scopes(c,true,""),true,true,ctx->{
+            var builder=ConfirmRefundRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString());
+            builder.setRefundId(refundId.toString()); builder.setMutation(mutation).setPayload(payload);
+            return builder.build();
+          },(q,auth)->ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+                .withDeadlineAfter(15,TimeUnit.SECONDS).withInterceptors(auth).confirmRefund(q));
+    });
   }
 
   public Mono<BillingProfile> billingProfile(UUID id, GatewayContext c) {

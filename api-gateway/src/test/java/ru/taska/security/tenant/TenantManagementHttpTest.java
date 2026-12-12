@@ -62,6 +62,43 @@ class TenantManagementHttpTest {
     verify(client,times(1)).putBillingProfile(any(),any(),any(),any());
   }
 
+  @Test
+  void ownerRequestsFullRefundByInvoiceWithoutChoosingAmountOrProvider() {
+    var path="/api/v1/tenants/"+tenant+"/billing/refunds";
+    var invoice=UUID.randomUUID().toString();
+    var key=UUID.randomUUID().toString();
+    var payload=RefundRequest.newBuilder().setInvoiceId(invoice).setReason("Owned outage")
+        .setReasonCodeValue(2).setConfirmed(true).build();
+    var receipt=Refund.newBuilder().setTenantId(tenant.toString()).setId(UUID.randomUUID().toString())
+        .setInvoiceId(invoice).setPaymentId(UUID.randomUUID().toString()).setRequestedBy(user.toString())
+        .setReasonCodeValue(2).setReason(payload.getReason()).setSourceMethodValue(2).setKindValue(1).setStateValue(1)
+        .setFeeBearerValue(1).setAwaitingEvidence(true).setAmount(Money.newBuilder()
+            .setAmountMinor("2000").setCurrencyValue(1).setExponent(2)).setVersion("1").build();
+    when(client.requestFullSubscriptionRefund(eq(tenant),eq(payload),any(),any())).thenReturn(Mono.just(receipt));
+    var fields=new java.util.HashMap<String,Object>();
+    fields.put("reasonCode","SERVICE_FAILURE");
+    fields.put("reason",payload.getReason());
+    fields.put("invoiceId",invoice);
+    http.post().uri(path).header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(fields).exchange().expectStatus().value(status -> assertThat(status).isEqualTo(422))
+        .expectBody().jsonPath("$.code").isEqualTo("CONFIRMATION_REQUIRED");
+    fields.put("confirmed",true);
+    http.post().uri(path).header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(fields).exchange().expectStatus().isCreated()
+        .expectHeader().valueEquals("Cache-Control","private, no-store").expectBody()
+        .jsonPath("$.invoiceId").isEqualTo(invoice).jsonPath("$.state").isEqualTo("REQUESTED")
+        .jsonPath("$.amount.amountMinor").isEqualTo("2000").jsonPath("$.feeBearer").isEqualTo("TASKA")
+        .jsonPath("$.sourceMethod").isEqualTo("WIRE").jsonPath("$.evidenceReference").doesNotExist()
+        .jsonPath("$.sendDueAt").doesNotExist();
+    for(var field:java.util.List.of("amount","paymentId","sourceMethod")){
+      fields.put(field,"forbidden");
+      http.post().uri(path).header("Idempotency-Key",key).contentType(MediaType.APPLICATION_JSON)
+          .bodyValue(fields).exchange().expectStatus().isBadRequest();
+      fields.remove(field);
+    }
+    verify(client,times(1)).requestFullSubscriptionRefund(any(),any(),any(),any());
+  }
+
   String operations() {
     return "/api/v1/tenants/" + tenant + "/operations/" + operation;
   }

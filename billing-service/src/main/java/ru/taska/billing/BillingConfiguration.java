@@ -119,6 +119,12 @@ public class BillingConfiguration {
       var guard = securities.getIfAvailable();
       var reads = sources.getIfAvailable();
       var method = switch (context.action()) {
+        case "listRefunds" -> BillingServiceGrpc.getListRefundsMethod();
+        case "getRefund" -> BillingServiceGrpc.getGetRefundMethod();
+        case "requestFullSubscriptionRefund" -> BillingServiceGrpc.getRequestFullSubscriptionRefundMethod();
+        case "decideRefund" -> BillingServiceGrpc.getDecideRefundMethod();
+        case "submitRefund" -> BillingServiceGrpc.getSubmitRefundMethod();
+        case "confirmRefund" -> BillingServiceGrpc.getConfirmRefundMethod();
         case "getSubscription" -> BillingServiceGrpc.getGetSubscriptionMethod();
         case "getBillingProfile" -> BillingServiceGrpc.getGetBillingProfileMethod();
         case "putBillingProfile" -> BillingServiceGrpc.getPutBillingProfileMethod();
@@ -127,7 +133,7 @@ public class BillingConfiguration {
         case "createInvoice" -> BillingServiceGrpc.getCreateInvoiceMethod();
         default -> null;
       };
-      boolean mutation = "putBillingProfile".equals(context.action()) || "createInvoice".equals(context.action());
+      boolean mutation = java.util.Set.of("putBillingProfile","requestFullSubscriptionRefund","decideRefund","submitRefund","confirmRefund").contains(context.action()) || "createInvoice".equals(context.action());
       if (method == null
           || guard == null
           || reads == null
@@ -319,6 +325,18 @@ public class BillingConfiguration {
                 == ru.taska.api.b2b.v1.CreateInvoiceRequest.PurposeValue.PURPOSE_PLAN_CHANGE
             ? PlanChangeObligations.resolve(db, tenant, request, policy)
             : Mono.error(CatalogErrors.fail(DomainStatus.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE"));
+  }
+
+  @Bean
+  @DependsOn("safeRuntimeRole")
+  SubscriptionRefunds subscriptionRefunds(ConnectionFactory factory, FinancialReadAuthority readers,
+      FinancialLedger ledger, SubscriptionStore subscriptions,
+      ru.taska.billing.commercial.CommercialDependencies.ConfigurationSource commercial,
+      ObjectProvider<ru.taska.billing.payment.PaymentProviderRegistry> providers,
+      @Value("${BILLING_CATALOG_CURSOR_KEY:}") String key) {
+    var clock = Clock.systemUTC();
+    return new SubscriptionRefunds(new TenantTransactionExecutor(factory),readers,ledger,subscriptions,
+        commercial,providers.getIfAvailable(),new PeriodCursor(key,clock),clock);
   }
 
   @Bean
@@ -568,6 +586,12 @@ public class BillingConfiguration {
                       .getInitializeSubscriptionMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getListRefundsMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, false)),
+              Map.entry(BillingServiceGrpc.getGetRefundMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, false)),
+              Map.entry(BillingServiceGrpc.getRequestFullSubscriptionRefundMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getDecideRefundMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getSubmitRefundMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getConfirmRefundMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
               Map.entry(
                   BillingServiceGrpc.getGetBillingProfileMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, false)),

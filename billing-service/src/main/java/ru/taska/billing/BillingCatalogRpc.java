@@ -26,6 +26,7 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
   private final SubscriptionPlanChanges changes;
   private final AutopayStore autopay;
   private final BillingProfiles profiles;
+  private final SubscriptionRefunds refunds;
 
   public BillingCatalogRpc(
       BillingCatalog catalog, SubscriptionStore subscriptions, InvoiceStore invoices) {
@@ -46,7 +47,7 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
       InvoiceStore invoices,
       SubscriptionPlanChanges changes,
       AutopayStore autopay) {
-    this(catalog, subscriptions, invoices, changes, autopay, null);
+    this(catalog, subscriptions, invoices, changes, autopay, null, null);
   }
 
   @org.springframework.beans.factory.annotation.Autowired
@@ -56,13 +57,51 @@ public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingSe
       InvoiceStore invoices,
       SubscriptionPlanChanges changes,
       AutopayStore autopay,
-      BillingProfiles profiles) {
+      BillingProfiles profiles,
+      SubscriptionRefunds refunds) {
+    this.refunds = refunds;
     this.profiles = profiles;
     this.autopay = autopay;
     this.catalog = catalog;
     this.subscriptions = subscriptions;
     this.invoices = invoices;
     this.changes = changes;
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.RefundPage> listRefunds(
+      Mono<ru.taska.api.b2b.v1.ListRefundsRpcRequest> request) {
+    return inbound(request.flatMap(refunds::listRefunds));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.Refund> getRefund(
+      Mono<ru.taska.api.b2b.v1.GetRefundRpcRequest> request) {
+    return inbound(request.flatMap(refunds::getRefund));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.Refund> requestFullSubscriptionRefund(
+      Mono<ru.taska.api.b2b.v1.RequestFullSubscriptionRefundRpcRequest> request) {
+    return inbound(request.flatMap(refunds::requestFullSubscriptionRefund));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.Refund> decideRefund(
+      Mono<ru.taska.api.b2b.v1.DecideRefundRpcRequest> request) {
+    return inbound(request.flatMap(refunds::decideRefund));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.Refund> submitRefund(
+      Mono<ru.taska.api.b2b.v1.SubmitRefundRpcRequest> request) {
+    return inbound(request.flatMap(refunds::submitRefund));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.Refund> confirmRefund(
+      Mono<ru.taska.api.b2b.v1.ConfirmRefundRpcRequest> request) {
+    return inbound(request.flatMap(refunds::confirmRefund));
   }
 
   @Override
