@@ -1,5 +1,8 @@
 """TAS-357. Административная очередь WIRE в локальном режиме SANDBOX без обращения в банк."""
+import hashlib
+import tempfile
 import uuid
+from pathlib import Path
 
 import e2e as e
 import trusted_rpc_e2e as t
@@ -68,5 +71,12 @@ class WireLocal(BillingProfileLocal):
         return {'wireRegisterAccess': 'PASS', 'wireUnmatchedReceipt': 'PASS', 'wireRefinement': 'PASS'}
 
 
+def wire_store(root):
+    # Docker Desktop may skip exporting ignored Maven targets after a clean.
+    checkout = hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
+    directory = Path(tempfile.gettempdir()).resolve() / ('taska-wire-' + checkout)
+    return e.StateStore(root, artifact_directory=directory)
+
+
 if __name__ == '__main__':
-    t.main(description=__doc__, scenario='wire-receipts', local_cls=WireLocal)
+    t.main(description=__doc__, scenario='wire-receipts', local_cls=WireLocal, store_factory=wire_store)
