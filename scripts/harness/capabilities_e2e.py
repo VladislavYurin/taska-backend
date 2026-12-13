@@ -92,6 +92,8 @@ class CapabilitiesLocal(t.TrustedLocal):
         e.require(a['actorUserId'] == actor and b['actorUserId'] == actor, 'Public actor differs from primary')
         e.require(a['flagVersion'] == b['flagVersion'], 'Company overrides were invented')
         e.require(self.action(a, 'tenant.pause')['allowed'], 'Verified owner write scope was lost')
+        e.require(self.action(a, 'export.create')['allowed'] and self.action(b, 'export.create')['allowed'],
+                  'Возможность запуска экспорта потеряна для FREE или при финансовом ограничении')
         for _ in range(3):
             self.refresh()
             self.confirm_delivery()
@@ -105,6 +107,9 @@ class CapabilitiesLocal(t.TrustedLocal):
         reader, _ = self.member_client(first, actor, 1, ['read'])
         read_view = self.capabilities(reader, first)
         e.require(not self.action(read_view, 'tenant.pause')['allowed'] and 'SCOPE_DENIED' in self.action(read_view, 'tenant.pause')['denialCodes'], 'Read-only credential acquired a write capability')
+        export_read = self.action(read_view, 'export.create')
+        e.require(not export_read['allowed'] and 'SCOPE_DENIED' in export_read['denialCodes'],
+                  'Сессия на чтение получила возможность запуска экспорта')
         self.sql('billing_db', "UPDATE taska.subscriptions SET selected_plan_version_id=p.id,selected_terms_snapshot=to_jsonb(p),mode='FREE' FROM taska.catalog_plan_versions p WHERE tenant_id='%s' AND p.id='00000000-0000-8000-8000-000000000001';" % second)
         repriced = self.capabilities(clients[1][1], second)
         e.require(repriced['entitlementVersion'] != b['entitlementVersion'] and 'PAYMENT_EXPIRED' not in self.action(repriced, 'tenant.transfer_ownership')['restrictions'], 'Tariff change reused an expired commercial decision')
@@ -118,10 +123,14 @@ class CapabilitiesLocal(t.TrustedLocal):
         e.require(admin.request('GET', '/api/v1/tenants/' + first + '/capabilities').status in (401, 403), 'Old membership generation reused a warm allow')
         current, session = self.member_client(first, member, 2)
         e.require(not self.action(self.capabilities(current, first), 'membership.role_update')['allowed'], 'Demoted member reused admin capability')
-        self.sql('tenant_db', "INSERT INTO taska.platform_configuration_versions(key,version,value_type,value,effective_at,changed_by,created_at) SELECT key,2,value_type,'false'::jsonb,now(),'%s',now() FROM taska.platform_configuration_definitions WHERE key='OWNER_PAUSE';" % actor)
+        self.sql('tenant_db', "INSERT INTO taska.platform_configuration_versions(key,version,value_type,value,effective_at,changed_by,created_at) SELECT key,2,value_type,'false'::jsonb,now(),'%s',now() FROM taska.platform_configuration_definitions WHERE key IN ('OWNER_PAUSE','EXPORT');" % actor)
         changed = self.capabilities(clients[0][1], first)
         e.require(changed['flagVersion'] != a['flagVersion'], 'Versioned configuration was not rechecked')
         e.require(not self.action(changed, 'tenant.pause')['allowed'] and 'CAPABILITY_DISABLED' in self.action(changed, 'tenant.pause')['denialCodes'], 'Flag off did not deny a new action')
+        export_disabled = self.action(changed, 'export.create')
+        e.require(not export_disabled['allowed'] and 'CAPABILITY_DISABLED' in export_disabled['denialCodes']
+                  and export_disabled['disabledFlags'] == ['EXPORT'],
+                  'Выключенный флаг экспорта не отражён в публичном ответе')
         self.sql('auth_db', "UPDATE taska.tenant_sessions SET revoked_at=now() WHERE id='%s';" % session)
         e.require(current.request('GET', '/api/v1/tenants/' + first + '/capabilities').status in (401, 403), 'Revoked credential reused warm capability')
         self.sql('auth_db', "UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='%s';" % actor)
@@ -131,7 +140,7 @@ class CapabilitiesLocal(t.TrustedLocal):
         clients[0][1].expect('GET', '/api/v1/tenants/' + first + '/capabilities', 503)
         e.require(self.counts() == before, 'Capabilities changed domain/outbox state')
         return {'publicCapabilities': 'PASS', 'primaryRoleMembershipCredential': 'PASS', 'currentFlagsBilling': 'PASS',
-                'foreignDenial': 'PASS', 'warmCacheOutage': 'PASS', 'statePreservation': 'PASS', 'protectedReadinessAttempts': attempts}
+                'foreignDenial': 'PASS', 'exportCreateCapability': 'PASS', 'warmCacheOutage': 'PASS', 'statePreservation': 'PASS', 'protectedReadinessAttempts': attempts}
 
 
 def main():

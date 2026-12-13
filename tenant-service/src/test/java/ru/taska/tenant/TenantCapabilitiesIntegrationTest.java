@@ -315,11 +315,45 @@ class TenantCapabilitiesIntegrationTest {
     assertEquals(ownerA.getFlagVersion(), ownerB.getFlagVersion());
     assertNotEquals(ownerA.getTenantId(), ownerB.getTenantId());
     assertEquals(86400L, ownerA.getDurationsSecondsOrThrow("WIRE_RECONCILIATION_TARGET_SECONDS"));
-    assertEquals(TenantCapabilities.companyActions().size(), ownerA.getItemsCount());
+    assertEquals(TenantCapabilities.companyActions().size() + 1, ownerA.getItemsCount());
     assertTrue(
         item(ownerA, Action.MEMBERSHIP_LEAVE)
             .getDenialCodesList()
             .contains(ErrorCode.ERROR_CODE_OWNER_MEMBERSHIP_PROTECTED));
+  }
+
+  @Test
+  void exportCreateUsesCurrentFlagAndWriteScope() {
+    planKind.set(PlanKind.FREE);
+    assertTrue(item(get(MEMBER, A), Action.EXPORT_CREATE).getAllowed());
+
+    var readOnly = claims(MEMBER, A, "1").toBuilder().clearScopes().addScopes("read").build();
+    var scoped = RegistryTestContext.withClaims(readOnly, capabilities.get(A.toString())).block(WAIT);
+    assertEquals(List.of(ErrorCode.ERROR_CODE_SCOPE_DENIED),
+        item(scoped, Action.EXPORT_CREATE).getDenialCodesList());
+
+    setExportFlag(false);
+    try {
+      var disabled = item(get(MEMBER, A), Action.EXPORT_CREATE);
+      assertFalse(disabled.getAllowed());
+      assertEquals(List.of(ErrorCode.ERROR_CODE_CAPABILITY_DISABLED), disabled.getDenialCodesList());
+      assertEquals(List.of("EXPORT"), disabled.getDisabledFlagsList());
+    } finally {
+      setExportFlag(true);
+    }
+  }
+
+  private static void setExportFlag(boolean enabled) {
+    operator.sql("""
+        INSERT INTO taska.platform_configuration_versions
+        (key, version, value_type, value, effective_at, changed_by, created_at)
+        SELECT 'EXPORT', max(version)+1, 'BOOLEAN', to_jsonb(:enabled::boolean),
+               clock_timestamp(), :actor, clock_timestamp()
+        FROM taska.platform_configuration_versions WHERE key='EXPORT'
+        """)
+        .bind("enabled", enabled)
+        .bind("actor", OWNER)
+        .then().block(WAIT);
   }
 
   @Test

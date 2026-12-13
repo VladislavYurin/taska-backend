@@ -7091,7 +7091,12 @@ paths:
       operationId: getTenantCapabilities
       tags: [tenant-capabilities]
       summary: Текущие доступные действия выбранной компании
-      description: Advisory tenant-level policy; every domain operation independently rechecks current authority. No shared HTTP cache or reusable authorization token.
+      description: >-
+        Подсказка о текущих возможностях выбранной компании. Каждая доменная операция
+        проверяет актуальные полномочия при выполнении. Элемент export.create показывает
+        возможность запустить новый экспорт. Если флаг EXPORT выключен и остальные
+        условия запуска выполнены, действие возвращает CAPABILITY_DISABLED и disabledFlags с EXPORT.
+        Ответ нельзя использовать как разрешение на операцию или сохранять в общем HTTP-кеше.
       x-pat-scope: read
       security:
         - bearerAuth: []

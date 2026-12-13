@@ -316,8 +316,23 @@ public final class TenantCapabilities {
               // invalidation.
               return new CapabilityEvaluator(source, clock)
                   .decisions(companyActions(), target)
-                  .map(
+                  .flatMap(
                       decisions -> {
+                        Frame f = frame.get();
+                        if (f == null) return Mono.error(unavailable());
+                        var claims = RpcContextBridge.details(verified).getContext();
+                        return TenantExports.createCapability(
+                                transactions, target.tenant(), claims, f.actor().getScopesList())
+                            .map(exportCreate -> {
+                              var items = new ArrayList<Capability>(decisions.size() + 1);
+                              decisions.values().forEach(decision -> items.add(decision.capability()));
+                              items.add(exportCreate);
+                              items.sort(Comparator.comparing(Capability::getAction));
+                              return items;
+                            });
+                      })
+                  .map(
+                      items -> {
                         Frame f = frame.get();
                         Instant evaluated = clock.instant();
                         if (f == null || !evaluated.isBefore(f.until())) throw unavailable();
@@ -347,9 +362,7 @@ public final class TenantCapabilities {
                                 .setEvaluatedAt(evaluated.toString())
                                 .setEffectiveAt(effective.toString())
                                 .setExpiresAt(f.until().toString());
-                        decisions.entrySet().stream()
-                            .sorted(Comparator.comparing(e -> e.getKey().wire()))
-                            .forEach(e -> result.addItems(e.getValue().capability()));
+                        result.addAllItems(items);
                         for (String key :
                             List.of(
                                 "UNPAID_CREATION_WINDOW_SECONDS",
