@@ -32,6 +32,7 @@ final class TenantRestInput {
   }
 
   static Mono<JsonNode> body(ServerWebExchange exchange, Set<String> fields, Set<String> optional) {
+    var requiredInOrder = fields.stream().sorted().toList();
     return DataBufferUtils.join(exchange.getRequest().getBody(), 16 * 1024)
         .onErrorMap(
             org.springframework.core.io.buffer.DataBufferLimitException.class,
@@ -55,7 +56,7 @@ final class TenantRestInput {
                 throw invalid("body");
               for (String field : value.propertyNames())
                 if (!fields.contains(field) && !optional.contains(field)) throw invalid(field);
-              for (String field : fields) if (!value.has(field)) throw invalid(field, "REQUIRED");
+              for (String field : requiredInOrder) if (!value.has(field)) throw invalid(field, "REQUIRED");
               return value;
             })
         .switchIfEmpty(Mono.error(invalid("body", "REQUIRED")));

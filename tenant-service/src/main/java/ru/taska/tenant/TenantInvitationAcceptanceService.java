@@ -345,6 +345,7 @@ class TenantInvitationAcceptanceService {
   }
 
   private static List<String> blockedReasons(String lifecycle, String[] raw) {
+    if ("DELETING".equals(lifecycle)) return List.of("TENANT_DELETING");
     if (!"ACTIVE".equals(lifecycle)) return List.of("TENANT_INACTIVE");
     return ru.taska.capability.CapabilityEvaluator.tenantCommandRestrictions(
             ru.taska.capability.Action.INVITATION_ACCEPT, TenantRestrictions.codes(raw))

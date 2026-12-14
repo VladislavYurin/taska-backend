@@ -7502,7 +7502,8 @@ paths:
         означает, что нужно войти в этот аккаунт и повторить приём приглашения.
         При активном членстве возвращается оно и освобождается лишний резерв.
         При SUSPENDED сервер отвечает 409 INVALID_STATE с причиной MEMBERSHIP_SUSPENDED, сохраняя приглашение и резерв.
-        При OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE или TENANT_INACTIVE ответ 403 READ_ONLY перечисляет препятствия в reasons.
+        При OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE, TENANT_DELETING или TENANT_INACTIVE
+        ответ 403 READ_ONLY перечисляет препятствия в reasons.
         Истечение оплаты и превышение квоты не мешают принять уже выпущенное приглашение.
         Повтор тем же получателем допустим с новым ключом. После 503 повторите исходный запрос.
       x-implementation-tas:
@@ -10921,7 +10922,7 @@ components:
           description: Только причины, препятствующие приёму. Пустой список при acceptanceOpen=true.
           items:
             type: string
-            enum: [OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE, TENANT_INACTIVE]
+            enum: [OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE, TENANT_DELETING, TENANT_INACTIVE]
       required:
       - acceptanceBlockedReasons
       - acceptanceOpen

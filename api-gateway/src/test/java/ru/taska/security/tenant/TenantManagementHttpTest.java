@@ -516,6 +516,17 @@ class TenantManagementHttpTest {
   }
 
   @Test
+  void invitationWithMissingFieldsReturnsEmailViolationBeforeDispatch() {
+    http.post().uri("/api/v1/tenants/" + tenant + "/invitations")
+        .header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(Map.of("role", "MEMBER"))
+        .exchange().expectStatus().isBadRequest()
+        .expectBody().jsonPath("$.violations[0].field").isEqualTo("email")
+        .jsonPath("$.violations[0].code").isEqualTo("REQUIRED");
+    verifyNoInteractions(client);
+  }
+
+  @Test
   void tenantInvitationRouteChecksBodyAndPreservesCurrentAuthorityProblem() {
     var project = UUID.randomUUID();
     var key = UUID.randomUUID().toString();

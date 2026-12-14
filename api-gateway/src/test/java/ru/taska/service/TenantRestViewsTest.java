@@ -2,6 +2,7 @@ package ru.taska.service;
 
 import static org.assertj.core.api.Assertions.*;
 
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import ru.taska.api.b2b.v1.*;
@@ -59,6 +60,18 @@ class TenantRestViewsTest {
                         .build())
                     .get("quotas"))
         .isInstanceOf(io.grpc.StatusRuntimeException.class);
+  }
+
+  @Test
+  void invitationPreviewKeepsTheExistingShapeAndTheDeletionReason() {
+    var preview = TenantInvitationPreview.newBuilder()
+        .setTenantName("Удаляемая компания")
+        .setAcceptanceOpen(false)
+        .addAcceptanceBlockedReasons("TENANT_DELETING")
+        .build();
+    assertThat(view(preview))
+        .containsEntry("acceptanceOpen", false)
+        .containsEntry("acceptanceBlockedReasons", List.of("TENANT_DELETING"));
   }
 
   @Test
