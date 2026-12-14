@@ -6,7 +6,6 @@ import java.time.*;
 import java.util.*;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
-import ru.taska.capability.Action;
 import ru.taska.api.b2b.v1.*;
 import ru.taska.exception.*;
 import ru.taska.r2dbc.TenantTransactionExecutor;
@@ -66,36 +65,10 @@ final class TenantExports {
   }
 
   private Mono<Access> access(UUID tenant, TrustedTenantContext c) {
-    return access(tx, tenant, c, "createTenantExport".equals(c.getAction()));
-  }
-
-  static Mono<Capability> createCapability(
-      TenantTransactionExecutor tx, UUID tenant, TrustedTenantContext claims,
-      Collection<String> currentScopes) {
-    if (!claims.getScopesList().contains("write") || !currentScopes.contains("write")) {
-      return Mono.just(createDenial(ErrorCode.ERROR_CODE_SCOPE_DENIED));
-    }
-    return access(tx, tenant, claims, true)
-        .map(scope -> scope.enabled()
-            ? Capability.newBuilder().setAction(Action.EXPORT_CREATE.wire()).setAllowed(true).build()
-            : createDenial(ErrorCode.ERROR_CODE_CAPABILITY_DISABLED).toBuilder()
-                .addDisabledFlags("EXPORT").build())
-        .onErrorResume(DomainException.class, error -> {
-          if (error.getStatus() == DomainStatus.PERMISSION_DENIED)
-            return Mono.just(createDenial(ErrorCode.ERROR_CODE_SCOPE_DENIED));
-          return Mono.error(error);
-        });
-  }
-
-  private static Capability createDenial(ErrorCode code) {
-    return Capability.newBuilder().setAction(Action.EXPORT_CREATE.wire()).addDenialCodes(code).build();
-  }
-
-  private static Mono<Access> access(
-      TenantTransactionExecutor tx, UUID tenant, TrustedTenantContext c, boolean creating) {
-    boolean platform = creating
-        ? TenantRenameService.administrative(c, tenant)
-        : administrativeRead(c, tenant);
+    boolean platform =
+        c.getAction().equals("createTenantExport")
+            ? TenantRenameService.administrative(c, tenant)
+            : administrativeRead(c, tenant);
     if (!platform && (c.hasAdministrativeScope() || !TenantRenameService.ordinary(c)))
       return Mono.error(denied());
     UUID actor = uuid(c.getActorUserId());

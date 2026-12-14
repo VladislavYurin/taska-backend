@@ -316,23 +316,8 @@ public final class TenantCapabilities {
               // invalidation.
               return new CapabilityEvaluator(source, clock)
                   .decisions(companyActions(), target)
-                  .flatMap(
-                      decisions -> {
-                        Frame f = frame.get();
-                        if (f == null) return Mono.error(unavailable());
-                        var claims = RpcContextBridge.details(verified).getContext();
-                        return TenantExports.createCapability(
-                                transactions, target.tenant(), claims, f.actor().getScopesList())
-                            .map(exportCreate -> {
-                              var items = new ArrayList<Capability>(decisions.size() + 1);
-                              decisions.values().forEach(decision -> items.add(decision.capability()));
-                              items.add(exportCreate);
-                              items.sort(Comparator.comparing(Capability::getAction));
-                              return items;
-                            });
-                      })
                   .map(
-                      items -> {
+                      decisions -> {
                         Frame f = frame.get();
                         Instant evaluated = clock.instant();
                         if (f == null || !evaluated.isBefore(f.until())) throw unavailable();
@@ -362,6 +347,11 @@ public final class TenantCapabilities {
                                 .setEvaluatedAt(evaluated.toString())
                                 .setEffectiveAt(effective.toString())
                                 .setExpiresAt(f.until().toString());
+                        var items = new ArrayList<Capability>(decisions.size() + 1);
+                        decisions.values().forEach(decision -> items.add(decision.capability()));
+                        var claims = RpcContextBridge.details(verified).getContext();
+                        items.add(exportCreate(f, target.tenant(), claims));
+                        items.sort(Comparator.comparing(Capability::getAction));
                         result.addAllItems(items);
                         for (String key :
                             List.of(
@@ -387,6 +377,34 @@ public final class TenantCapabilities {
            if (error.getStatus()==DomainStatus.UNAVAILABLE)
              TenantWorkMetrics.current().failed(Lane.PERMISSION,Failure.FAIL_CLOSED,UUID.fromString(tenant),null);
         });
+  }
+
+  // Use the same verified membership, restrictions and flags as the response metadata.
+  // TenantExports independently checks live authority and project ACLs when creating a job.
+  private static Capability exportCreate(Frame frame, UUID tenant, TrustedTenantContext claims) {
+    var result = Capability.newBuilder().setAction(Action.EXPORT_CREATE.wire());
+    var flags = frame.inputs().configuration().flags();
+    var restrictions = frame.access().membership().getIndependentRestrictionsList();
+    boolean restricted =
+        restrictions.contains(RestrictionCode.RESTRICTION_CODE_OWNER_PAUSE)
+            || restrictions.contains(RestrictionCode.RESTRICTION_CODE_PLATFORM_BLOCK);
+    boolean authorized =
+        claims.hasAdministrativeScope()
+            ? TenantRenameService.administrative(claims, tenant)
+            : TenantRenameService.ordinary(claims);
+    if (!authorized
+        || !claims.getScopesList().contains("write")
+        || !frame.actor().getScopesList().contains("write")
+        || frame.access().lifecycle() != Tenant.LifecycleValue.LIFECYCLE_ACTIVE
+        || (restricted && !flags.get(Flag.READ_WHILE_RESTRICTED))) {
+      return result.addDenialCodes(ErrorCode.ERROR_CODE_SCOPE_DENIED).build();
+    }
+    if (!flags.get(Flag.EXPORT)) {
+      return result.addDenialCodes(ErrorCode.ERROR_CODE_CAPABILITY_DISABLED)
+          .addDisabledFlags(Flag.EXPORT.name())
+          .build();
+    }
+    return result.setAllowed(true).build();
   }
 
   public static Set<Action> companyActions() {
