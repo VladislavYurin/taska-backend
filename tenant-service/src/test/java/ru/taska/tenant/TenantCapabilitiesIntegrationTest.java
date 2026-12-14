@@ -300,6 +300,39 @@ class TenantCapabilitiesIntegrationTest {
   }
 
   @Test
+  void adminGrantCannotReplaceWriteScopeForExportHintOrCommand() {
+    administrative.set(true);
+    var admin = claims(UUID.randomUUID(), A, "1").toBuilder()
+        .clearMembershipGeneration().clearSessionId()
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_ADMIN_PAT)
+        .setCredentialId(UUID.randomUUID().toString())
+        .setGrantId(UUID.randomUUID().toString()).setGrantGeneration("1")
+        .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_TENANT_SET)
+            .addTenantIds(A.toString()))
+        .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY).build();
+    var allowed = RegistryTestContext.withClaims(admin, capabilities.get(A.toString())).block(WAIT);
+    assertTrue(item(allowed, Action.EXPORT_CREATE).getAllowed());
+
+    var reader = admin.toBuilder().clearScopes().addScopes("read").build();
+    var view = RegistryTestContext.withClaims(reader, capabilities.get(A.toString())).block(WAIT);
+    var hint = item(view, Action.EXPORT_CREATE);
+    assertFalse(hint.getAllowed());
+    assertEquals(List.of(ErrorCode.ERROR_CODE_SCOPE_DENIED), hint.getDenialCodesList());
+
+    var sources = org.mockito.Mockito.mock(WorkspaceSources.class);
+    var exports = new TenantExports(tx, sources, org.mockito.Mockito.mock(RpcTrustBackend.class));
+    var request = CreateTenantExportRpcRequest.newBuilder().setTenantId(A.toString());
+    request.getMutationBuilder().setIdempotencyKey(UUID.randomUUID().toString());
+    request.getPayloadBuilder().setFormat(ExportRequest.FormatValue.FORMAT_JSON_ZIP);
+    var command = reader.toBuilder().setAction("createTenantExport").build();
+    var error = assertThrows(DomainException.class,
+        () -> RegistryTestContext.withClaims(command, exports.create(request.build())).block(WAIT));
+    assertEquals(DomainStatus.PERMISSION_DENIED, error.getStatus());
+    org.mockito.Mockito.verifyNoInteractions(sources);
+    assertNoExportJobs();
+  }
+
+  @Test
   void primaryTenantRolesAndIndependentCommercialStatesProduceDifferentDecisions() {
     var ownerA = get(OWNER, A);
     var memberA = get(MEMBER, A);
