@@ -1216,7 +1216,8 @@ Owned local: `python3 scripts/harness/password_recovery_e2e.py` (парамет�
    Новый own GetMe показывает passwordSet=true. Пароль аутентифицирует, security
    account delivery создан ровно один раз независимо от ordinary flags.
 4. Два concurrent complete с разными key: один204, один422; generation увеличена
-   один раз. Classic JWT и refresh предыдущего поколения перестают работать.
+   один раз. На native старый login возвращает 403 SESSION_REQUIRED. После входа
+   через web-sessions следующий сброс отзывает доступ к профилю и refresh этой сессии.
 5. PG regression дополняет E2E: expiry/contact/version source fences, common
    password policy, temporary lock, key rotation/replay, IP admission, concurrent
    reset/issuance/rotation. Unit/PG не считаются доказательством внешней доставки.
