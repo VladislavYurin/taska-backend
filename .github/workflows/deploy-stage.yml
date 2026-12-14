@@ -16,7 +16,8 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Резерв на подготовку, сетевые повторы и завершение последнего запроса.
+    timeout-minutes: 60
     # Секреты лежат в environment "stage", куда пускают только ветку develop
     environment: stage
 
@@ -89,7 +90,9 @@ jobs:
           # запись deployment появляется, когда воркер Dokploy её забирает
           DEPLOYMENT_ID=""
           MISSING_POLLS=0
-          for _ in $(seq 1 150); do
+          # Учитываем время запросов и сетевых повторов, а не только паузы.
+          readonly DEADLINE=$((SECONDS + 45 * 60))
+          while (( SECONDS < DEADLINE )); do
             if ! DEPLOYMENTS=$(curl -fsS --max-time 30 \
                 --retry 3 --retry-delay 2 --retry-all-errors \
                 -H "x-api-key: ${DOKPLOY_API_KEY}" \
@@ -138,5 +141,17 @@ jobs:
             sleep 10
           done
 
-          echo "::error::Не дождались завершения деплоя"
+          echo "::error::Истекло время ожидания Dokploy (45 минут). Проверьте статус перед повторным запуском."
           exit 1
+
+  stage-https:
+    name: Verify public stage API
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check HTTPS, deployed OpenAPI and gateway health
+        run: python3 -B scripts/harness/stage_https.py
