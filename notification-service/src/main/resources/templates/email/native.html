@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" xmlns:th="http://www.thymeleaf.org">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title th:text="${letter.title}">Taska</title>
+<!--
+  Colours are DESIGN.md §2.1 tokens only. The card border is the border token
+  composited over the surface token as solid hex (Outlook has no alpha):
+  light 9% of #161620 over #ffffff = #eaeaeb; dark 8% of #ffffff over
+  #141418 = #27272a. brand.accent and brand.accentFg are opaque and
+  theme-independent, so the dark block below never overrides them.
+-->
+<style>
+:root{color-scheme:light dark;supported-color-schemes:light dark;}
+body{margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;}
+table{border-collapse:collapse;}
+a[x-apple-data-detectors]{color:inherit !important;text-decoration:none !important;}
+@media (max-width:480px){.t-pad{padding:22px !important;}}
+@media (prefers-color-scheme:dark){
+.t-bg{background-color:#08080b !important;}
+.t-card{background-color:#141418 !important;border-color:#27272a !important;}
+.t-fg{color:#ededf1 !important;}
+.t-fg2{color:#9c9ca6 !important;}
+.t-fg3{color:#62626d !important;}
+}
+</style>
+</head>
+<body class="t-bg" style="margin:0;padding:0;background-color:#f6f6f8;-webkit-text-size-adjust:100%;">
+<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:#f6f6f8;">
+<span th:text="${letter.title}">Taska</span>
+<span th:text="${letter.footer}">Keep your account secure.</span>
+</div>
+<table role="presentation" class="t-bg" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f6f6f8" style="width:100%;background-color:#f6f6f8;">
+<tr>
+<td align="center" style="padding:34px 16px;">
+<!--[if mso]><table role="presentation" width="560" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:560px;">
+<tr>
+<td>
+<table th:replace="~{fragments.html :: header(${brand})}"></table>
+</td>
+</tr>
+<tr>
+<td>
+<table role="presentation" class="t-card" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%;background-color:#ffffff;border:1px solid #eaeaeb;border-radius:16px;border-collapse:separate;">
+<tr>
+<td class="t-pad" style="padding:26px;font-family:'Hanken Grotesk',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<h1 class="t-fg" style="margin:0;font-size:20px;font-weight:650;line-height:1.3;letter-spacing:-0.02em;color:#17171b;" th:text="${letter.title}">Your sign-in code</h1>
+<p class="t-fg" style="margin:12px 0 0;font-size:15px;line-height:1.55;color:#17171b;overflow-wrap:anywhere;word-break:break-word;" th:text="${letter.intro}">Enter this code in Taska Admin to finish signing in.</p>
+<table th:if="${letter.code != null}" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td style="padding-top:20px;">
+<div class="t-bg t-fg" dir="ltr" style="padding:16px 8px;border-radius:10px;background-color:#f6f6f8;color:#17171b;font:700 26px/1.35 Menlo,Consolas,monospace;text-align:center;letter-spacing:0.08em;word-break:break-all;" th:text="${letter.code}">01234567</div>
+</td></tr>
+</table>
+<table th:if="${letter.url != null}" role="presentation" cellpadding="0" cellspacing="0" border="0">
+<tr><td style="padding-top:20px;">
+<table th:replace="~{fragments.html :: button(${letter.url}, ${letter.label}, ${brand})}"></table>
+</td></tr>
+</table>
+<p th:if="${expiresAt != null}" class="t-fg2" style="margin:16px 0 0;font-size:13px;line-height:1.5;color:#56565f;" th:text="|Expires on ${expiresAt}.|">Expiry</p>
+<p th:if="${letter.url != null}" class="t-fg2" style="margin:13px 0 0;font-size:12px;line-height:1.5;color:#56565f;">If the button doesn’t work, paste this link into your browser:<br>
+<a class="t-fg2" th:href="${letter.url}" th:text="${letter.url}" style="color:#56565f;text-decoration:underline;word-break:break-all;overflow-wrap:anywhere;">Link</a></p>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<td>
+<table th:replace="~{fragments.html :: footer(${letter.footer})}"></table>
+</td>
+</tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td>
+</tr>
+</table>
+</body>
+</html>

@@ -84,6 +84,7 @@ class PasswordRecoveryLocal(NotificationDeliveryLocal):
         self.dispatch()
         messages = [m for m in self.mailbox() if email in m['to']]
         e.require(bool(messages), 'Owned recovery email was not delivered')
+        e.require(messages[-1]['htmlAlternative'], 'Missing HTML email')
         urls = re.findall(r'https://[^\s]+', messages[-1]['body'])
         e.require(len(urls) == 1, 'Expected exactly one owned recovery action link')
         parsed = urlsplit(urls[0])
@@ -143,7 +144,7 @@ class PasswordRecoveryLocal(NotificationDeliveryLocal):
         self.dispatch()
         notices = self.sql('notification_db', "SELECT count(*) FROM taska.account_message_deliveries d JOIN taska.account_notifications n ON n.id=d.notification_id WHERE d.user_id='%s' AND n.notification_type='USER_PASSWORD_CHANGED' AND d.status='DELIVERED';" % user).strip()
         e.require(notices == '1', 'Password security event was missing or duplicated')
-        e.require(any(email in m['to'] and 'Пароль аккаунта Taska изменён' in m['body'] for m in self.mailbox()), 'Security email did not identify password change')
+        e.require(any(email in m['to'] and 'Your Taska password has been changed' in m['body'] for m in self.mailbox()), 'Security email did not identify password change')
         report['passwordChangedSecurityDeliveryExactlyOnce'] = 'PASS'
         # A second recovery uses the ordinary state after the first reset; concurrent keys consume once.
         public.expect('POST', start, 202, {'email': email}, {'Idempotency-Key': str(uuid.uuid4())})

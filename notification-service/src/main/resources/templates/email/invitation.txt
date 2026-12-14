@@ -1,8 +1,8 @@
-Taska[# th:if="${!#strings.isEmpty(brand.workspaceName)}"] · [(${brand.workspaceName})][/]
+[(${brand.productName})][# th:if="${!#strings.isEmpty(brand.workspaceName)}"] · [(${brand.workspaceName})][/]
 
-[# th:if="${#strings.isEmpty(brand.workspaceName)}"]You're invited to Taska[/][# th:unless="${#strings.isEmpty(brand.workspaceName)}"]You're invited to [(${brand.workspaceName})] on Taska[/]
+[# th:if="${#strings.isEmpty(brand.workspaceName)}"]You're invited to [(${brand.productName})][/][# th:unless="${#strings.isEmpty(brand.workspaceName)}"]You're invited to [(${brand.workspaceName})] on [(${brand.productName})][/]
 
-Choose a password to activate your Taska account. After that, sign
+Choose a password to activate your [(${brand.productName})] account. After that, sign
 in with this email and your new password.
 
 Set password:
@@ -12,6 +12,6 @@ This link works once and expires on [(${expiresAt})].
 If you got more than one invitation, use the latest.
 
 ---
-You're getting this because someone invited this address to Taska.
+You're getting this because someone invited this address to [(${brand.productName})].
 If you weren't expecting it, ignore this email — nothing happens
 until a password is set.

@@ -1,8 +1,8 @@
-Taska[# th:if="${!#strings.isEmpty(brand.workspaceName)}"] · [(${brand.workspaceName})][/]
+[(${brand.productName})][# th:if="${!#strings.isEmpty(brand.workspaceName)}"] · [(${brand.workspaceName})][/]
 
 Confirm your email
 
-Confirm this email address and choose a password to finish creating your Taska account.
+Confirm this email address and choose a password to finish creating your [(${brand.productName})] account.
 
 Confirm email:
 [(${acceptUrl})]
@@ -10,4 +10,4 @@ Confirm email:
 This link works once and expires on [(${expiresAt})]. Use the latest link.
 
 ---
-Someone requested a Taska account with this address. If this was not you, ignore this email.
+Someone requested a [(${brand.productName})] account with this address. If this was not you, ignore this email.

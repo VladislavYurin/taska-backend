@@ -281,7 +281,7 @@ class InvitationAdmissionLocal(NotificationDeliveryLocal):
         mailbox = e.Http('http://' + self.compose('port', 'fake-smtp', '8025').strip())
         messages = mailbox.expect('GET', '/messages', 200, headers={'X-Owned-Mailbox-Key': self.mailbox_key}).json()
         name = self.sql('tenant_db', "SELECT name FROM taska.tenants WHERE id='%s';" % tenant).strip()
-        e.require(any(address in msg['to'] and name in msg['body'] and 'Expires at:' in msg['body']
+        e.require(any(address in msg['to'] and msg['htmlAlternative'] and name in msg['body'] and 'Expires at:' in msg['body']
                       and tenant not in msg['body'] for msg in messages), 'Не передано название компании')
         tokens = [match.group(0) for msg in messages if address in msg['to']
                   for match in re.finditer(r'tki_[A-Za-z0-9_-]+', msg['body'])]

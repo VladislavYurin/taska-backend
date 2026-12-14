@@ -35,7 +35,8 @@ class SMTP(socketserver.StreamRequestHandler):
                 # Spring may wrap multipart/alternative inside multipart/related.
                 part = message.get_body(preferencelist=('plain',))
                 body = part.get_content() if part else ''
-                entry = {'messageId': str(message.get('Message-ID', '')), 'tenantMarker': 'Компания:' in body}
+                entry = {'messageId': str(message.get('Message-ID', '')),
+                         'htmlAlternative': message.get_body(preferencelist=('html',)) is not None}
                 with lock:
                     state['attempts'].append(entry)
                     fail = state['fail'] > 0
@@ -45,7 +46,7 @@ class SMTP(socketserver.StreamRequestHandler):
                         if mailbox_key:
                             mailbox.append({'messageId': entry['messageId'], 'to': str(message.get('To', '')),
                                             'subject': str(message.get('Subject', '')),
-                                            'htmlAlternative': message.get_body(preferencelist=('html',)) is not None,
+                                            'htmlAlternative': entry['htmlAlternative'],
                                             'body': body})
                             del mailbox[:-100]
                 self.wfile.write(b'451 temporary owned fixture\r\n' if fail else b'250 accepted\r\n')

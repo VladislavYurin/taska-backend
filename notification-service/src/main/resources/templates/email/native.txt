@@ -1,0 +1,15 @@
+[(${brand.productName})][# th:if="${!#strings.isEmpty(brand.workspaceName)}"] · [(${brand.workspaceName})][/]
+
+[(${letter.title})]
+
+[(${letter.intro})]
+[# th:if="${letter.code != null}"]
+Code: [(${letter.code})]
+[/][# th:if="${letter.url != null}"]
+[(${letter.label})]
+[(${letter.url})]
+[/][# th:if="${expiresAt != null}"]
+Expires at: [(${expiresAt})].
+[/]
+---
+[(${letter.footer})]

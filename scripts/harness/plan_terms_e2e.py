@@ -84,6 +84,9 @@ class PlanTermsLocal(PasswordRecoveryLocal):
         self.run_worker(tenant)
         e.require(self.sql('notification_db', "SELECT status FROM taska.notification_delivery_requests WHERE id='%s';" % delivery[0]).strip() == 'DELIVERED', 'Mandatory email did not complete')
         e.require(client.expect('GET', path, 200).json()['announcedTerms'] == notice, 'SMTP retry moved clock')
+        attempts = control.expect('GET', '/', 200).json()['attempts']
+        e.require(len(attempts) >= 2 and all(m['htmlAlternative'] for m in attempts[-2:]),
+                  'Missing HTML on mandatory billing delivery')
         report['mandatoryInboxClockAndEmailRetry'] = 'PASS'
         report.update(self.historical(owner))
         return report

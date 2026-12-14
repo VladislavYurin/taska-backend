@@ -24,6 +24,8 @@ import ru.taska.api.b2b.v1.PrivateDeliveryPurpose;
 import ru.taska.capability.CapabilityFacts.Flag;
 import ru.taska.config.props.TelegramProperties;
 import ru.taska.service.DeliveryFailure;
+import ru.taska.service.NativeEmail;
+import ru.taska.service.NativeEmail.Notice;
 import ru.taska.service.EmailMessageFactory.Registration;
 import ru.taska.security.tenant.InvitationTokenAddress;
 import ru.taska.security.tenant.RpcContextBridge;
@@ -235,7 +237,10 @@ public class NativeDeliveryWorker {
                                 return Mono.error(suppressed("DESTINATION_CHANGED"));
                               return ordinaryEnabled(j)
                                   .thenReturn(
-                                      new NativeDeliveryTransport.Message(
+                                      "EMAIL".equals(j.channel())
+                                          ? NativeDeliveryTransport.Message.email(j.id(), j.tenant(), c.getEmail(),
+                                              until, notice(j).content())
+                                          : new NativeDeliveryTransport.Message(
                                           j.id(),
                                           j.tenant(),
                                           j.channel(),
@@ -333,20 +338,9 @@ public class NativeDeliveryWorker {
                 return Mono.error(NativeNotificationPolicy.unavailable());
               if (p.getPurpose() == PrivateDeliveryPurpose.ACCOUNT_CONFIRMATION)
                 return Mono.just(registration(j, p, expiry, deadline));
-              String title =
-                  switch (p.getPurpose()) {
-                    case TENANT_INVITATION -> "Your invitation to Taska";
-                    case OWNER_CONFIRMATION -> "Подтверждение действия владельца Taska";
-                    case ACCOUNT_RECOVERY -> "Восстановление аккаунта Taska";
-                    case CHANGE_EMAIL -> "Подтверждение нового email Taska";
-                    case EMAIL_CHANGE_SECURITY -> "Email аккаунта Taska изменён";
-                    case ADMIN_EMAIL_ENROLLMENT -> "Подтверждение почты администратора Taska";
-                    case ADMIN_LOGIN -> "Подтверждение входа Taska";
-                    case DELETE_TENANT -> "Подтверждение удаления компании Taska";
-                    case DELETE_ACCOUNT -> "Подтверждение удаления аккаунта Taska";
-                    default -> throw NativeNotificationPolicy.unavailable();
-                  };
               if (telegramPrivate) {
+                String title = p.getPurpose() == PrivateDeliveryPurpose.DELETE_TENANT
+                    ? "Подтверждение удаления компании Taska" : "Подтверждение удаления аккаунта Taska";
                 UUID user;
                 try {
                   user = UUID.fromString(p.getUserId());
@@ -382,19 +376,15 @@ public class NativeDeliveryWorker {
                                   deadline));
                         });
               }
-              return Mono.just(
-                  new NativeDeliveryTransport.Message(
-                      j.id(),
-                      j.tenant(),
-                      "EMAIL",
-                      p.getEmail(),
-                      null,
-                      title,
-                      privateBody(p) + (p.getPurpose() == PrivateDeliveryPurpose.TENANT_INVITATION
-                          ? "\nExpires at: " + expiry
-                          : "\nСрок действия: " + expiry + (j.tenant() == null ? "" : "\nКомпания: " + j.tenant())),
-                      deadline));
+              return Mono.just(NativeDeliveryTransport.Message.email(
+                  j.id(), j.tenant(), p.getEmail(), deadline, privateEmail(p, expiry)));
             });
+  }
+
+  static Notice notice(NativeDeliveryStore.Job job) {
+    if ("MANDATORY".equals(job.purpose())) return Notice.BILLING;
+    if (job.queue() != NativeDeliveryStore.Queue.ACCOUNT) return Notice.ACTIVITY;
+    return "USER_PASSWORD_CHANGED".equals(job.notificationType()) ? Notice.PASSWORD_CHANGED : Notice.SECURITY;
   }
 
   private NativeDeliveryTransport.Message registration(
@@ -422,26 +412,21 @@ public class NativeDeliveryWorker {
         job.id(), p.getEmail(), deadline, new NativeDeliveryTransport.RegistrationMail(kind, link, expiry));
   }
 
-  private String privateBody(PreparedPrivateDelivery delivery) {
-    if (delivery.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY) {
-      return "Email аккаунта Taska изменён. Если это сделали не вы, обратитесь в поддержку и проверьте безопасность аккаунта.";
-    }
+  private NativeEmail privateEmail(PreparedPrivateDelivery delivery, Instant expiry) {
+    if (!delivery.getActionUrl().isBlank())
+      return NativeEmail.recovery(recoveryUrl(delivery), expiry);
+    if (delivery.getPurpose() == PrivateDeliveryPurpose.EMAIL_CHANGE_SECURITY)
+      return Notice.EMAIL_CHANGED.content();
     if (delivery.getPurpose() == PrivateDeliveryPurpose.TENANT_INVITATION) {
       try {
         InvitationTokenAddress.parse(delivery.getSecret());
       } catch (IllegalArgumentException error) {
         throw NativeNotificationPolicy.unavailable();
       }
-      String company = delivery.getTenantName().replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " ").strip();
-      String introduction = company.isEmpty() ? "You have been invited to join a company on Taska."
-          : "You have been invited to join “" + company + "” on Taska.";
-      return introduction + "\nOpen this link to accept your invitation:\n"
-          + invitationJoinUrl + "?token=" + delivery.getSecret();
+      return NativeEmail.invitation(delivery.getTenantName(),
+          invitationJoinUrl + "?token=" + delivery.getSecret(), expiry);
     }
-    if (!delivery.getActionUrl().isBlank()) {
-      return "Для восстановления пароля откройте ссылку: " + recoveryUrl(delivery);
-    }
-    return "Код или токен подтверждения: " + delivery.getSecret();
+    return NativeEmail.confirmation(delivery.getPurpose(), delivery.getSecret(), expiry);
   }
 
   private static URI joinUrl(String configured) {
