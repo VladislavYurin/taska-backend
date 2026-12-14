@@ -46,6 +46,7 @@ class TenantCapabilitiesIntegrationTest {
   final AtomicInteger identityReads = new AtomicInteger(), sourceReads = new AtomicInteger();
   final AtomicReference<Instant> credentialEnd = new AtomicReference<>();
   final AtomicBoolean administrative = new AtomicBoolean();
+  final AtomicBoolean writeRevoked = new AtomicBoolean();
   TenantCapabilities capabilities;
 
   static ConnectionFactory factory(String user, String password) {
@@ -189,7 +190,7 @@ class TenantCapabilitiesIntegrationTest {
                     .setCredentialId(c.getCredentialId())
                     .setGlobalAdmin(administrative.get()).setWebMfa(administrative.get())
                     .setSessionId(c.getSessionId())
-                    .addAllScopes(c.getScopesList())
+                    .addAllScopes(writeRevoked.get() ? List.of("read") : c.getScopesList())
                     .setExpiresAt(end.toString())
                     .build());
           }
@@ -282,12 +283,53 @@ class TenantCapabilitiesIntegrationTest {
             .addTenantIds(A.toString())).setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY).build();
     var result = RegistryTestContext.withClaims(claims, capabilities.get(A.toString())).block(WAIT);
     assertTrue(item(result, Action.PROJECT_CREATE).getAllowed());
+    assertTrue(item(result, Action.EXPORT_CREATE).getAllowed());
+    var readOnly = claims.toBuilder().clearScopes().addScopes("read").build();
+    var scoped = RegistryTestContext.withClaims(readOnly, capabilities.get(A.toString())).block(WAIT);
+    assertEquals(List.of(ErrorCode.ERROR_CODE_SCOPE_DENIED),
+        item(scoped, Action.EXPORT_CREATE).getDenialCodesList());
+    disableFlag("EXPORT");
+    var disabled = RegistryTestContext.withClaims(claims, capabilities.get(A.toString())).block(WAIT);
+    assertEquals(List.of("EXPORT"), item(disabled, Action.EXPORT_CREATE).getDisabledFlagsList());
     assertFalse(item(result, Action.MEMBERSHIP_LEAVE).getAllowed());
     assertFalse(item(result, Action.PAT_CREATE).getAllowed());
     assertEquals("0", result.getMembershipVersion());
     administrative.set(false);
     assertThrows(DomainException.class, () -> RegistryTestContext.withClaims(claims,
         capabilities.get(A.toString())).block(WAIT));
+  }
+
+  @Test
+  void adminGrantCannotReplaceWriteScopeForExportHintOrCommand() {
+    administrative.set(true);
+    var admin = claims(UUID.randomUUID(), A, "1").toBuilder()
+        .clearMembershipGeneration().clearSessionId()
+        .setCredentialKind(CredentialKind.CREDENTIAL_KIND_ADMIN_PAT)
+        .setCredentialId(UUID.randomUUID().toString())
+        .setGrantId(UUID.randomUUID().toString()).setGrantGeneration("1")
+        .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_TENANT_SET)
+            .addTenantIds(A.toString()))
+        .setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY).build();
+    var allowed = RegistryTestContext.withClaims(admin, capabilities.get(A.toString())).block(WAIT);
+    assertTrue(item(allowed, Action.EXPORT_CREATE).getAllowed());
+
+    var reader = admin.toBuilder().clearScopes().addScopes("read").build();
+    var view = RegistryTestContext.withClaims(reader, capabilities.get(A.toString())).block(WAIT);
+    var hint = item(view, Action.EXPORT_CREATE);
+    assertFalse(hint.getAllowed());
+    assertEquals(List.of(ErrorCode.ERROR_CODE_SCOPE_DENIED), hint.getDenialCodesList());
+
+    var sources = org.mockito.Mockito.mock(WorkspaceSources.class);
+    var exports = new TenantExports(tx, sources, org.mockito.Mockito.mock(RpcTrustBackend.class));
+    var request = CreateTenantExportRpcRequest.newBuilder().setTenantId(A.toString());
+    request.getMutationBuilder().setIdempotencyKey(UUID.randomUUID().toString());
+    request.getPayloadBuilder().setFormat(ExportRequest.FormatValue.FORMAT_JSON_ZIP);
+    var command = reader.toBuilder().setAction("createTenantExport").build();
+    var error = assertThrows(DomainException.class,
+        () -> RegistryTestContext.withClaims(command, exports.create(request.build())).block(WAIT));
+    assertEquals(DomainStatus.PERMISSION_DENIED, error.getStatus());
+    org.mockito.Mockito.verifyNoInteractions(sources);
+    assertNoExportJobs();
   }
 
   @Test
@@ -315,11 +357,88 @@ class TenantCapabilitiesIntegrationTest {
     assertEquals(ownerA.getFlagVersion(), ownerB.getFlagVersion());
     assertNotEquals(ownerA.getTenantId(), ownerB.getTenantId());
     assertEquals(86400L, ownerA.getDurationsSecondsOrThrow("WIRE_RECONCILIATION_TARGET_SECONDS"));
-    assertEquals(TenantCapabilities.companyActions().size(), ownerA.getItemsCount());
+    assertEquals(TenantCapabilities.companyActions().size() + 1, ownerA.getItemsCount());
     assertTrue(
         item(ownerA, Action.MEMBERSHIP_LEAVE)
             .getDenialCodesList()
             .contains(ErrorCode.ERROR_CODE_OWNER_MEMBERSHIP_PROTECTED));
+  }
+
+  @Test
+  void exportCreateUsesOnlyTheVersionedSnapshotAndCurrentWriteScope() {
+    planKind.set(PlanKind.FREE);
+    var first = get(MEMBER, A);
+    assertTrue(item(first, Action.EXPORT_CREATE).getAllowed());
+    assertTrue(item(get(OWNER, B), Action.EXPORT_CREATE).getAllowed());
+
+    // Only the authoritative snapshot changes. A second SQL read would still see EXPORT=true.
+    disableFlag("EXPORT");
+    var next = get(MEMBER, A);
+    assertNotEquals(first.getFlagVersion(), next.getFlagVersion());
+    assertEquals(PlatformConfigurationSnapshotCache.snapshot(configuration.get()).getVersion(),
+        next.getFlagVersion());
+    var disabled = item(next, Action.EXPORT_CREATE);
+    assertFalse(disabled.getAllowed());
+    assertEquals(List.of(ErrorCode.ERROR_CODE_CAPABILITY_DISABLED), disabled.getDenialCodesList());
+    assertEquals(List.of("EXPORT"), disabled.getDisabledFlagsList());
+
+    var readOnly = claims(MEMBER, A, "1").toBuilder().clearScopes().addScopes("read").build();
+    var scoped = RegistryTestContext.withClaims(readOnly, capabilities.get(A.toString())).block(WAIT);
+    var denied = item(scoped, Action.EXPORT_CREATE);
+    assertFalse(denied.getAllowed());
+    assertEquals(List.of(ErrorCode.ERROR_CODE_SCOPE_DENIED), denied.getDenialCodesList());
+    assertTrue(denied.getDisabledFlagsList().isEmpty());
+    assertNoExportJobs();
+  }
+
+  private void disableFlag(String key) {
+    configuration.set(configuration.get().stream()
+        .map(f -> f.getKey().equals(key)
+            ? f.toBuilder().setVersion("2").setBooleanValue(false).build() : f)
+        .toList());
+  }
+
+  @Test
+  void primaryLossOfWriteScopeOverridesAnUnchangedSignedContext() {
+    var claims = claims(MEMBER, A, "1");
+    var allowed = RegistryTestContext.withClaims(claims, capabilities.get(A.toString())).block(WAIT);
+    assertTrue(item(allowed, Action.EXPORT_CREATE).getAllowed());
+    writeRevoked.set(true);
+    var narrowed = RegistryTestContext.withClaims(claims, capabilities.get(A.toString())).block(WAIT);
+    var denied = item(narrowed, Action.EXPORT_CREATE);
+    assertFalse(denied.getAllowed());
+    assertEquals(List.of(ErrorCode.ERROR_CODE_SCOPE_DENIED), denied.getDenialCodesList());
+    assertEquals(allowed.getFlagVersion(), narrowed.getFlagVersion());
+    assertNoExportJobs();
+  }
+
+  @Test
+  void deletingCompanyCannotStartANewExport() {
+    assertTrue(item(get(OWNER, A), Action.EXPORT_CREATE).getAllowed());
+    sql("UPDATE taska.tenants SET lifecycle='DELETING' WHERE id='" + A + "'");
+    var denied = item(get(OWNER, A), Action.EXPORT_CREATE);
+    assertFalse(denied.getAllowed());
+    assertEquals(List.of(ErrorCode.ERROR_CODE_SCOPE_DENIED), denied.getDenialCodesList());
+    assertTrue(denied.getDisabledFlagsList().isEmpty());
+    assertNoExportJobs();
+  }
+
+  @Test
+  void incompleteExportConfigurationFailsClosedEvenAfterWarmAllow() {
+    var complete = configuration.get();
+    for (String key : List.of("EXPORT", "READ_WHILE_RESTRICTED")) {
+      configuration.set(complete);
+      assertTrue(item(get(MEMBER, A), Action.EXPORT_CREATE).getAllowed());
+      configuration.set(complete.stream().filter(f -> !key.equals(f.getKey())).toList());
+      var error = assertThrows(DomainException.class, () -> get(MEMBER, A));
+      assertEquals(DomainStatus.UNAVAILABLE, error.getStatus());
+    }
+    assertNoExportJobs();
+  }
+
+  private static void assertNoExportJobs() {
+    assertEquals(0L, operator.sql("SELECT count(*) AS n FROM taska.tenant_exports")
+        .map((r, m) -> r.get("n", Long.class)).one().block(WAIT));
   }
 
   @Test
@@ -512,15 +631,12 @@ class TenantCapabilitiesIntegrationTest {
     assertTrue(item(paused, Action.TENANT_RESUME).getAllowed());
     assertFalse(item(paused, Action.INVITATION_CREATE).getAllowed());
     assertTrue(item(paused, Action.BILLING_READ).getAllowed());
-    configuration.set(
-        configuration.get().stream()
-            .map(
-                f ->
-                    f.getKey().equals("READ_WHILE_RESTRICTED")
-                        ? f.toBuilder().setVersion("2").setBooleanValue(false).build()
-                        : f)
-            .toList());
+    assertTrue(item(paused, Action.EXPORT_CREATE).getAllowed());
+    disableFlag("READ_WHILE_RESTRICTED");
     var closed = get(OWNER, A);
+    assertNotEquals(paused.getFlagVersion(), closed.getFlagVersion());
+    assertFalse(item(closed, Action.EXPORT_CREATE).getAllowed());
+    assertTrue(item(get(OWNER, B), Action.EXPORT_CREATE).getAllowed());
     assertTrue(item(closed, Action.TENANT_READ).getAllowed());
     assertTrue(item(closed, Action.BILLING_READ).getAllowed());
     sql(
@@ -533,10 +649,16 @@ class TenantCapabilitiesIntegrationTest {
             + "',true,2,'PLATFORM_BLOCK',now())");
     var blocked = get(OWNER, A);
     assertFalse(item(blocked, Action.TENANT_RESUME).getAllowed());
+    assertFalse(item(blocked, Action.EXPORT_CREATE).getAllowed());
     assertTrue(
         item(blocked, Action.TENANT_RESUME)
             .getRestrictionsList()
             .contains(RestrictionCode.RESTRICTION_CODE_PLATFORM_BLOCK));
     assertTrue(item(get(OWNER, B), Action.TENANT_RESUME).getAllowed());
+
+    sql("UPDATE taska.tenant_restrictions SET active=false,resolved_at=now()"
+        + " WHERE tenant_id='" + A + "' AND kind='OWNER_PAUSE'");
+    assertFalse(item(get(OWNER, A), Action.EXPORT_CREATE).getAllowed());
+    assertNoExportJobs();
   }
 }
