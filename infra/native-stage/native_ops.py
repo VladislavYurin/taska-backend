@@ -16,6 +16,7 @@ as command-line arguments. Rules mirror grpc-common-lib ManagedRpcTrust.java.
 import argparse
 import base64
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -45,7 +46,8 @@ TENANT_IMAGE, BILLING_IMAGE = 'taska-native/tenant-service:stage', 'taska-native
 DB_SERVICES = ('tenant', 'billing', 'project', 'workflow', 'issue', 'notification')
 MANIFEST_FILES = ('native_ops.py', 'hsm.sh', 'native.compose.yml', 'edges.json',
                   'initdb/project.sql', 'initdb/workflow.sql', 'initdb/issue.sql',
-                  'initdb/notification.sql', 'JavaTrustCheck.java')
+                  'initdb/notification.sql', 'initdb/admin-ro.sh', 'FreeKeyCheck.java', 'JavaTrustCheck.java')
+CLI_FILES = tuple(f for f in MANIFEST_FILES if f.startswith('initdb/') or f == 'native.compose.yml')
 # ManagedRpcTrust.PURPOSES, verbatim.
 PURPOSES = frozenset({'provisioning', 'outbox', 'billing', 'BILLING_PLAN_TERMS', 'FREE_ELIGIBILITY',
                       'FREE_MINIMIZATION', 'admin', 'membership', 'ACCOUNT_RECOVERY', 'ACCOUNT_SECURITY',
@@ -392,6 +394,12 @@ def previous_generation(layout):
 
 
 def refresh_once(layout, ttl=DEFAULT_TTL, now=None, clock_ms=None):
+    with (layout.ops / 'publish.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return publish_locked(layout, ttl, now, clock_ms)
+
+
+def publish_locked(layout, ttl, now=None, clock_ms=None):
     """Writes one trust.json. Generation strictly increases across restarts and clock steps back."""
     if not 0 < ttl <= MAX_TTL:
         raise OpsError('ttl must be within (0, %d] seconds' % MAX_TTL)
@@ -725,11 +733,10 @@ def ensure_native_env(layout, cli_dir, environment, ui_origin, report):
 def install_cli_files(layout, source, cli_dir, report):
     files = layout.files
     cli = files.directory(cli_dir, 0o755)
-    changed = files.ensure(cli / 'native.compose.yml', (Path(source) / 'native.compose.yml').read_bytes(), 0o644)
-    initdb = files.directory(cli / 'initdb', 0o755)
-    for name in ('project', 'workflow', 'issue', 'notification'):
-        changed = files.ensure(initdb / (name + '.sql'),
-                               (Path(source) / 'initdb' / (name + '.sql')).read_bytes(), 0o644) or changed
+    files.directory(cli / 'initdb', 0o755)
+    changed = False
+    for name in CLI_FILES:
+        changed = files.ensure(cli / name, (Path(source) / name).read_bytes(), 0o644) or changed
     if changed:
         report.append('native.compose.yml and initdb scripts installed in ' + str(cli))
 
@@ -744,6 +751,13 @@ def init(args):
     layout = Layout(args.root, files)
     files.directory(layout.root, 0o755)
     files.directory(layout.ops, 0o700)
+    with (layout.ops / 'publish.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        init_locked(args, layout)
+
+
+def init_locked(args, layout):
+    files = layout.files
     files.directory(layout.trust, 0o755)
     now = utcnow()
     report = []
@@ -765,7 +779,7 @@ def init(args):
         report.append('edges: %d' % len(edges))
     state['edges'] = edges
     files.write(layout.state, json.dumps(state, indent=1, sort_keys=True), 0o600)
-    snapshot = refresh_once(layout, args.ttl)
+    snapshot = publish_locked(layout, args.ttl)
     for line in report or ['nothing to change']:
         log('init: ' + line)
     log('init: trust.json generation %d with %d services and %d edges'
@@ -777,6 +791,13 @@ def init(args):
 def rotate(args):
     files = Files(args.gid, chown=not args.allow_non_root)
     layout = Layout(args.root, files)
+    with (layout.ops / 'publish.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        rotate_locked(args, layout)
+
+
+def rotate_locked(args, layout):
+    files = layout.files
     if args.identity not in IDENTITIES:
         raise OpsError('unknown identity')
     state = load_state(layout)
@@ -798,7 +819,7 @@ def rotate(args):
     entry['keys'].append(key_entry)
     # Publish the new public key and fingerprint before the service can use them.
     files.write(layout.state, json.dumps(state, indent=1, sort_keys=True), 0o600)
-    refresh_once(layout, args.ttl)
+    publish_locked(layout, args.ttl)
     files.write(d / 'tls.key', key, 0o640, group=True)
     files.write(d / 'tls.crt', crt, 0o640, group=True)
     files.write(d / 'active.signing.json', json.dumps({'kid': kid, 'privateKey': b64(private)}), 0o640, group=True)
@@ -807,6 +828,23 @@ def rotate(args):
 
 
 # ---------------------------------------------------------------- check
+
+def verified_hsm(layout):
+    proof = layout.ops / 'free'
+    reference = proof / 'v1.hmac'
+    objects = list((layout.hsm / 'tokens').glob('*/*.object'))
+    if not objects or not reference.is_file() or not (proof / 'verified').is_file():
+        return False
+    files = {'proof/v1.hmac': reference}
+    for path in [layout.identity('tenant-service') / name for name in ('hsm.pin', 'java.security')]:
+        files['run/identity/' + path.name] = path
+    for path in [layout.hsm / name for name in ('lib/libsofthsm2.so', 'softhsm2.conf', 'taskafree.cfg')] + objects:
+        files['run/hsm/' + str(path.relative_to(layout.hsm))] = path
+    if not all(p.is_file() and not p.is_symlink() and p.stat().st_size for p in files.values()):
+        return False
+    expected = {hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + k for k, p in files.items()}
+    return set((proof / 'verified').read_text().splitlines()) == expected
+
 
 def check(args):
     layout = Layout(args.root, Files(args.gid, chown=False))
@@ -868,6 +906,7 @@ def check(args):
     record(problem is None, 'free-purpose.properties', problem or '')
     record(layout.hsm.joinpath('lib/libsofthsm2.so').is_file(), 'tenant-hsm library (hsm.sh)')
     record(tokens_present(layout), 'tenant-hsm token (hsm.sh)')
+    record(verified_hsm(layout), 'tenant-hsm verified HMAC receipt')
     env_path = Path(args.cli_dir) / 'native.env'
     if env_path.is_file():
         values = parse_env(env_path)
@@ -877,7 +916,12 @@ def check(args):
                ('missing ' + ', '.join(missing)) if missing else 'mode 0600')
     else:
         record(False, 'native.env', 'missing')
-    record(Path(args.cli_dir).joinpath('native.compose.yml').is_file(), 'native.compose.yml installed')
+    for name in CLI_FILES:
+        installed = Path(args.cli_dir) / name
+        source = HERE / name
+        record(installed.is_file() and not installed.is_symlink() and source.is_file()
+               and source.stat().st_size > 0 and installed.read_bytes() == source.read_bytes(),
+               name + ' installed')
     if state is None:
         record(False, 'ops/state.json', 'missing')
     return 0 if all(results) else 1

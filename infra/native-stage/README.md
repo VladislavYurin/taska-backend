@@ -3,7 +3,7 @@
 Операторский набор переводит общий стенд (`taska-backend-ocrjz9` в Dokploy) из classic в
 режим native companies: доверенный RPC (mTLS + JWS + `trust.json`), сессии компаний,
 FREE через SoftHSM, отдельные базы tenant и billing, отдельные роли БД для сервисов
-tenant-storage. Код сервисов не меняется. Набор генерирует ключевой материал, снимок
+tenant-storage. На этом стенде billing-service с TASKA_BILLING_FREE_ONLY=true разрешает только FREE при публикации, выдаче каталога и выборе по ID. В других профилях настройка по умолчанию выключена. Миграции и чтение исторических условий не меняются. Набор генерирует ключевой материал, снимок
 доверия и overlay и держит снимок свежим.
 
 ## Состав
@@ -68,18 +68,32 @@ FREE: в тестовом токене SoftHSM ключ HmacSHA256 `taska-free-e
    ```
 2. В Dokploy создайте raw compose «native-ops» с содержимым `ops.compose.yml`.
    В Environment задайте `NATIVE_OPS_REF=<40 hex>` и `NATIVE_OPS_MANIFEST_SHA256=<64 hex>`.
-   Оба значения не секретные.
+   Оба значения не секретные. Обновляйте и сам raw compose, старый не запускает
+   native-compile и не монтирует каталог контрольной суммы.
+   Перед первой установкой на новый пустой стенд только один раз укажите
+   `TASKA_FREE_KEY_MODE=create`. Для уже работающего стенда без контрольного HMAC
+   проверьте происхождение токена по резервной копии и используйте однократно
+   `TASKA_FREE_KEY_MODE=adopt`. Этот режим не создаёт ключ и не может доказать
+   его происхождение задним числом. После первичной проверки удалите настройку
+   режима (по умолчанию verify). При потере ключа восстановите исходный токен,
+   PIN и `ops/free/v1.hmac` вместе. Не применяйте create или adopt для восстановления.
 3. Deploy. Что происходит:
    - `native-init` скачивает файлы по закреплённому коммиту, сверяет каждый sha256,
      ставит их в `/srv/taska-native/ops/bin` и запускает `init`. `init` идемпотентен:
      существующие ключи, сертификаты и пароли не трогает.
-   - `native-hsm` (eclipse-temurin:21-jre, та же база, что у tenant-service) ставит
-     библиотеку и проверяет её через `ldd`. Токен создаётся только при пустом `tokens/`.
-     Существующий токен не пересоздаётся никогда.
+   - `native-compile` компилирует FreeKeyCheck.java под JDK 21. `native-hsm`
+     (eclipse-temurin:21-jre, база tenant-service) проверяет библиотеку и вычисляет
+     HMAC фиксированной строки через SunPKCS11 без root с GID 2561. Проверяет
+     совпадение с отдельным эталоном. При отказе native-trust не стартует.
+     Убедитесь в успешном завершении и свежем trust.json. Перед работой с действующей
+     установкой предусмотрите окно и откат на прежние raw compose, REF и manifest.
    - `native-trust` (`restart: always`, без сети) переписывает `trust.json`. На ошибке он пишет
      в лог тип ошибки и продолжает работать. **Если он остановится, через 110 с перестанут
      проходить все доверенные RPC.**
-4. Проверка (печатает только `ok`/`FAIL`, значения не печатает):
+4. После успешного native-hsm проверьте все файлы. `check` сверяет квитанцию
+   последнего HMAC с текущими файлами и SQL с ops/bin. Сам он не обращается к HSM.
+   Для новой криптографической проверки повторите native-hsm в режиме verify.
+   Проверка (печатает только `ok`/`FAIL`, значения не печатает):
    ```sh
    docker run --rm -v /srv/taska-native:/srv/taska-native:ro -v /etc/dokploy/taska-native:/etc/dokploy/taska-native:ro \
      python:3.12-slim python3 -I /srv/taska-native/ops/bin/native_ops.py check
@@ -95,25 +109,31 @@ FREE: в тестовом токене SoftHSM ключ HmacSHA256 `taska-free-e
 
 Нужен согласованный слот: стенд будет недоступен, данные classic уходят в архив.
 
-1. В Dokploy остановите compose `taska-backend-ocrjz9` (Stop).
-2. Заархивируйте и удалите тома данных. Удаляются базы auth, project, workflow, issue,
-   notification, admin и oauth, а также kafka. Остаются rustfs, grafana, prometheus и
-   pgadmin.
-   ```sh
-   docker volume ls --filter label=com.docker.compose.project=taska-backend-ocrjz9
-   A=/srv/taska-archive/$(date -u +%Y%m%d); install -d -m 0700 "$A"
-   for v in pg_auth_data pg_project_data pg_workflow_data pg_issue_data pg_notification_data pg_admin_data oauth-db-data kafka_data; do
-     docker run --rm -v "taska-backend-ocrjz9_$v:/v:ro" -v "$A:/a" alpine:3.20 tar czf "/a/$v.tgz" -C /v . && docker volume rm "taska-backend-ocrjz9_$v"
-   done
-   ```
-3. Убедитесь, что native-ops задеплоен и `check` без FAIL.
+1. До остановки classic проверьте native-ops, успешный выход native-hsm, контрольный
+   HMAC с правами tenant-service и результат `check` без FAIL. Убедитесь, что для шести БД
+   в backend `.env` заданы `ADMIN_RO_<SERVICE>_R2DBC_USERNAME` (admin_ro_<service> или
+   admin_ro_<service>_db) и отдельные пароли. Значения из примера с общей ролью не подходят.
+2. Остановите compose в Dokploy. Из каталога этой инструкции на хосте запустите
+   `sh archive.sh classic`. Скрипт проверяет семь остановленных БД, создаёт новый каталог,
+   проверяет gzip, структуру PostgreSQL и контрольные суммы. Сохраните путь к этой
+   копии **отдельно**. При сбое ни один исходный том не удаляется. Повтор начинает
+   новый набор. Не продолжайте после частичного удаления томов, восстанавливайте из
+   проверенной копии. До удаления проверьте восстановление на отдельных временных томах.
+3. Только после проверки всего набора и готовности native освободите имена семи томов
+   из списка в archive.sh. Хранилище объектов, Grafana, Prometheus и pgAdmin сохраняются.
+   Kafka требует отдельного решения. На этом стенде журнал находился в слое контейнера,
+   том kafka_data его не сохраняет. Перед удалением контейнера проверьте путь журнала
+   и сохраните его отдельно, если сброс Kafka не согласован.
 4. В Dokploy → compose → Advanced → Command вставьте `NATIVE_COMMAND` из
    `infra/oauth-stage/configure.py`, без префикса `docker`. `configure.py sync-command`
    эту команду сохраняет. Ветка Dokploy должна быть develop не старше 38459ba2: overlay
    `docker-compose.native.stage.json` и `infra/{tenant,billing}/init.sql` берутся из checkout.
 5. Deploy. tenant-service и billing-service собираются из того же checkout и получают теги
    `taska-native/*:stage`. Базы поднимаются на чистых томах, роли создают initdb-скрипты.
-6. Пробы, затем первый администратор, затем компании доставки.
+6. Дождитесь кода выхода 0 у admin-ro-roles и шести сообщений admin reader ready.
+   Он создаёт логины до ожидания схем, затем выдаёт CONNECT, USAGE на taska и SELECT
+   для существующих и будущих таблиц. RLS сохраняется. Повторный запуск обновляет
+   пароли из .env. Отдельно проверьте admin-service, затем выполните пробы ниже.
 
 ## Пробы
 
@@ -172,10 +192,29 @@ docker run --rm --network container:taska-auth-service \
 
 ## Откат
 
-1. Stop compose `taska-backend-ocrjz9`. Тома native при желании заархивируйте так же, затем
-   удалите их.
-2. Восстановите архив: `docker volume create taska-backend-ocrjz9_<v>`, затем
-   `docker run --rm -v taska-backend-ocrjz9_<v>:/v -v $A:/a:ro alpine:3.20 tar xzf /a/<v>.tgz -C /v`.
+1. На хосте остановите compose. Выполните `sh archive.sh native` для девяти БД.
+   Не используйте его каталог для чтения classic. Укажите точный сохранённый путь
+   к проверенному архиву classic. У архивов первого окна без SHA256SUMS предварительно
+   проверьте все семь файлов вручную и восстановление на изолированном хосте.
+2. Проверьте копию **до** освобождения имён томов. Восстанавливайте только в пустые
+   тома, без смешивания с native. Команды для новых архивов:
+   ```sh
+   set -eu
+   cd "${CLASSIC_DIR:?Укажите абсолютный путь к архиву classic}"
+   case "$PWD" in /srv/taska-archive/*-classic-*) ;; *) exit 1 ;; esac
+   sha256sum -c SHA256SUMS
+   volumes='pg_auth_data pg_project_data pg_workflow_data pg_issue_data pg_notification_data pg_admin_data oauth-db-data'
+   for v in $volumes; do
+     grep -Fq "  ./$v.tgz" SHA256SUMS
+     tar -tzf "$v.tgz" ./PG_VERSION ./global/pg_control >/dev/null
+   done
+   # После проверки резервной копии и освобождения имён томов:
+   for v in $volumes; do
+     docker volume create "taska-backend-ocrjz9_$v"
+     docker run --rm -i --network none -v "taska-backend-ocrjz9_$v:/v" alpine:3.20 \
+       sh -ec 'test -z "$(ls -A /v)" && tar xzf - -C /v' < "$v.tgz"
+   done
+   ```
 3. Очистите поле Command и выполните `python3 infra/oauth-stage/configure.py sync-command`.
    Пустую команду он заменит обычной OAuth-командой. Затем Deploy. Контейнеры tenant-db и
    billing-db уберёт `--remove-orphans`.
@@ -229,11 +268,8 @@ python3 native_ops.py manifest
 - Возможна нехватка рёбер ADMIN_PAT/ADMIN_OAUTH `accounts:manage` для b2b
   `AdminUserManagementService` Get/Change/AdminDeleteAccount (`GatewayContextFactory.java:525-527`,
   `TenantManagementClient.java:1390`, `AuthRpcTrustBackend.java:251-263`).
-- После `REVOKE CONNECT ... FROM PUBLIC` к базам project/workflow/issue/notification
-  подключаются только роли `taska_<svc>_*` и суперпользователь из `.env`. pgadmin
-  (`prepare.py:19`) и admin-service `ADMIN_RO_*`/`ADMIN_OUTBOX_WRITE_*` работают, только
-  если в `.env` для них стоит суперпользователь. Отдельных RO-ролей нет ни в одном
-  production bootstrap, на чистых томах их не будет. Межсервисных чтений чужих баз нет.
+- Отдельные роли admin-ro-roles предназначены для чтения. Они не выдают прав
+  на повтор outbox и не меняют подключение pgAdmin.
 - SoftHSM 2.6.1 не умеет umask. `hsm.sh` в конце выставляет группу и права
   (`tokens` 2770, файлы 0660). Новые объекты, которые создаст сам tenant-service, получат
   0600 от его uid. Сейчас сервис объектов не создаёт.
@@ -252,4 +288,24 @@ python3 native_ops.py manifest
 docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD/infra/native-stage:/src:ro" -w /src \
   python:3.12-slim python3 -m unittest -v test_native_ops
 (cd infra/oauth-stage && python3 -m unittest)
+(cd infra/native-stage && python3 -m unittest test_compose test_archive)
+# Локальная одноразовая проверка HSM. Внутри нет данных стенда.
+sh scripts/harness/prepare_owned_softhsm.sh
+mkdir -p target/free-check
+javac --release 21 -d target/free-check infra/native-stage/FreeKeyCheck.java
+python3 -B - <<'PYTHON'
+import sys
+from pathlib import Path
+sys.path.insert(0, 'infra/native-stage')
+import native_ops as n
+for name, data in [('softhsm2.conf', n.HSM_CONF), ('taskafree.cfg', n.HSM_CFG), ('java.security', n.HSM_JAVA_SECURITY)]:
+    Path('target/free-check', name).write_text(data)
+PYTHON
+docker run --rm --network none -v "$PWD/target/owned-pkcs11:/fixture:ro" \
+  -v "$PWD/infra/native-stage:/src:ro" -v "$PWD/target/free-check:/check:ro" \
+  eclipse-temurin:21-jre sh /src/test_hsm.sh
+docker run --rm --network none --tmpfs /var/lib/postgresql/data -v "$PWD/infra/native-stage:/src:ro" \
+  -e TAS561_DISPOSABLE=yes --add-host auth-db:127.0.0.1 --add-host project-db:127.0.0.1 \
+  --add-host issue-db:127.0.0.1 --add-host workflow-db:127.0.0.1 --add-host notification-db:127.0.0.1 \
+  --add-host admin-db:127.0.0.1 postgres:16 sh /src/test_admin_ro.sh
 ```

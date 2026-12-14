@@ -225,7 +225,14 @@ class NativeOpsTests(unittest.TestCase):
             self.assertRegex(value, r'^[0-9a-f]{48}$')
         compose = (HERE / 'native.compose.yml').read_text()
         for variable in set(re.findall(r'\$\{([A-Z0-9_]+):\?', compose)):
-            self.assertIn(variable, env, variable)
+            if variable in ('POSTGRES_USER', 'POSTGRES_PASSWORD') or re.fullmatch(
+                r'(?:AUTH|PROJECT|ISSUE|WORKFLOW|NOTIFICATION|ADMIN)_DB_NAME|'
+                r'ADMIN_RO_(?:AUTH|PROJECT|ISSUE|WORKFLOW|NOTIFICATION|ADMIN)_R2DBC_(?:USERNAME|PASSWORD)',
+                variable
+            ):
+                self.assertNotIn(variable, set(env))  # only from the backend .env
+            else:
+                self.assertIn(variable, set(env))
 
     # ------------------------------------------------------------ certificates
 
@@ -306,6 +313,28 @@ class NativeOpsTests(unittest.TestCase):
         later = n.refresh_once(self.layout(), clock_ms=third + 10_000)['generation']
         self.assertEqual(third + 10_000, later, 'epoch-ms wins when it is ahead')
         self.assertEqual(str(later), (self.root / 'ops/generation').read_text().strip())
+
+    def test_publishers_serialize_on_the_same_lock(self):
+        self.init()
+        old = self.trust()['generation']
+        commands = [['refresh', '--once'], ['rotate', '--identity', 'issue-service'],
+                    ['rotate', '--identity', 'project-service']]
+        with (self.root / 'ops/publish.lock').open('a') as lock:
+            n.fcntl.flock(lock, n.fcntl.LOCK_EX)
+            jobs = [subprocess.Popen([sys.executable, str(HERE / 'native_ops.py')] + command
+                                     + ['--root', str(self.root)] + ([] if ROOT_USER else ['--allow-non-root']),
+                                     stdout=subprocess.DEVNULL) for command in commands]
+            for job in jobs:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    job.wait(timeout=0.2)
+            self.assertEqual(old, self.trust()['generation'])
+        for job in jobs:
+            self.assertEqual(0, job.wait(timeout=20))
+        final = self.trust()
+        self.assertGreaterEqual(final['generation'], old + len(jobs))
+        for service in n.IDENTITIES:
+            kid = json.loads((self.root / service / 'active.signing.json').read_text())['kid']
+            self.assertIn(kid, {k['kid'] for k in final['keys'] if k['issuer'] == service})
 
     def test_validator_rejects_what_the_java_side_rejects(self):
         self.init()
@@ -405,7 +434,8 @@ class NativeOpsTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             code = n.main(['check', '--root', str(self.root), '--cli-dir', str(self.cli), '--environment', 'stage'])
         failures = [line for line in out.getvalue().splitlines() if line.startswith('FAIL')]
-        expected = ['FAIL tenant-hsm library (hsm.sh)', 'FAIL tenant-hsm token (hsm.sh)']
+        expected = ['FAIL tenant-hsm library (hsm.sh)', 'FAIL tenant-hsm token (hsm.sh)',
+                    'FAIL tenant-hsm verified HMAC receipt']
         if not ROOT_USER:
             failures = [f for f in failures if 'owner/mode' not in f]
         self.assertEqual(expected, failures)
@@ -430,6 +460,37 @@ class NativeOpsTests(unittest.TestCase):
             self.assertNotIn(secret, output)
 
     # ------------------------------------------------------------ repository files
+
+    def test_empty_library_and_placeholder_token_cannot_pass_hsm_check(self):
+        self.init()
+        layout = self.layout()
+        (layout.hsm / 'lib/libsofthsm2.so').touch()
+        (layout.hsm / 'tokens/placeholder').touch()
+        self.assertFalse(n.verified_hsm(layout))
+        objects = layout.hsm / 'tokens/token'
+        objects.mkdir()
+        (objects / 'key.object').write_bytes(b'changed')
+        (layout.hsm / 'lib/libsofthsm2.so').write_bytes(b'changed')
+        proof = layout.ops / 'free'
+        proof.mkdir()
+        (proof / 'v1.hmac').write_text('0' * 64)
+        (proof / 'verified').write_text('stale')
+        self.assertFalse(n.verified_hsm(layout))
+
+    def test_check_compares_every_installed_overlay_file(self):
+        self.init()
+        for index, name in enumerate(n.CLI_FILES):
+            path = self.cli / name
+            self.assertEqual((HERE / name).read_bytes(), path.read_bytes())
+            if index % 3 == 0:
+                path.unlink()
+            else:
+                path.write_bytes(b'' if index % 3 == 1 else b'corrupt')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(1, n.main(['check', '--root', str(self.root), '--cli-dir', str(self.cli)]))
+        for name in n.CLI_FILES:
+            self.assertIn('FAIL ' + name + ' installed', out.getvalue())
 
     def test_manifest_lists_current_hashes(self):
         lines = (HERE / 'MANIFEST.sha256').read_text().splitlines()

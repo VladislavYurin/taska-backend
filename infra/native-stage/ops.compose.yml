@@ -68,19 +68,34 @@ services:
                                   '--root', '/srv/taska-native', '--cli-dir', '/etc/dokploy/taska-native',
                                   '--source', str(current)])
 
+  native-compile:
+    image: maven:3.9.14-eclipse-temurin-21
+    restart: 'no'
+    network_mode: none
+    depends_on:
+      native-init:
+        condition: service_completed_successfully
+    volumes:
+      - /srv/taska-native/ops/bin:/ops:ro
+      - /srv/taska-native/ops/check:/check
+    entrypoint: [javac, -d, /check, /ops/FreeKeyCheck.java]
+
   native-hsm:
     # Same tag as the tenant-service base (tenant-service/Dockerfile), so the library links.
     image: eclipse-temurin:21-jre
     restart: 'no'
     depends_on:
-      native-init:
+      native-compile:
         condition: service_completed_successfully
     environment:
       TASKA_NATIVE_GID: '2561'
+      TASKA_FREE_KEY_MODE: ${TASKA_FREE_KEY_MODE:-verify}
     volumes:
       - /srv/taska-native/tenant-hsm:/run/hsm
       - /srv/taska-native/tenant-service:/run/identity:ro
       - /srv/taska-native/ops/bin:/ops:ro
+      - /srv/taska-native/ops/check:/check:ro
+      - /srv/taska-native/ops/free:/proof
     entrypoint: [sh, /ops/hsm.sh]
 
   native-trust:
@@ -88,7 +103,7 @@ services:
     restart: always
     network_mode: none
     depends_on:
-      native-init:
+      native-hsm:
         condition: service_completed_successfully
     volumes:
       - /srv/taska-native:/srv/taska-native

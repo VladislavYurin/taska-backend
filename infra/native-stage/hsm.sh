@@ -16,7 +16,21 @@ export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1 -Xm
 for f in "$SOFTHSM2_CONF" "$HSM/taskafree.cfg" "$ID/hsm.pin" "$ID/java.security"; do
   [ -f "$f" ] || { echo "Missing $f: run native_ops.py init first"; exit 1; }
 done
-umask 007
+umask 077
+mode=${TASKA_FREE_KEY_MODE:-verify}
+proof=/proof/v1.hmac
+[ -d /proof ] && [ -f /check/FreeKeyCheck.class ] || { echo 'Update ops.compose.yml first'; exit 1; }
+rm -f /proof/verified
+case "$mode" in
+  verify) [ -s "$proof" ] || { echo 'Restore FREE reference or explicitly enrol existing key'; exit 1; } ;;
+  create|adopt) [ ! -e "$proof" ] || { echo 'Already enrolled; use verify'; exit 1; } ;;
+  *) exit 1 ;;
+esac
+if [ -z "$(ls -A "$HSM/tokens")" ]; then
+  [ "$mode" = create ] || { echo 'Missing FREE token: restore backup'; exit 1; }
+else
+  [ "$mode" != create ] || { echo 'Refusing to replace existing token'; exit 1; }
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 util=
@@ -64,6 +78,7 @@ list() {
 }
 list || { echo 'PKCS#11 login failed: check hsm.pin against the existing token (nothing was changed)'; exit 1; }
 if ! grep -q "$ALIAS" "$tmp/list.log"; then
+  [ "$mode" = create ] && [ "$token" = created ] || { echo 'Missing FREE alias: restore backup'; exit 1; }
   keytool -genseckey -keyalg HmacSHA256 -keysize 256 -storetype PKCS11 -keystore NONE -alias "$ALIAS" \
     -addprovider SunPKCS11 -providerarg "$HSM/taskafree.cfg" -storepass:file "$ID/hsm.pin" \
     >"$tmp/genkey.log" 2>&1 || { echo 'FREE key generation failed'; exit 1; }
@@ -77,4 +92,16 @@ fi
 chown -R 0:"$GID" "$HSM/tokens"
 find "$HSM/tokens" -type d -exec chmod 2770 {} +
 find "$HSM/tokens" -type f -exec chmod 0660 {} +
-echo "SoftHSM token $token, key $ALIAS $key"
+# Match tenant-service's JRE, provider, group and non-root access.
+setpriv --reuid=999 --regid="$GID" --clear-groups java -Djava.security.properties="$ID/java.security" \
+  -cp /check FreeKeyCheck >"$tmp/actual" 2>"$tmp/check.log" || { echo 'FREE HMAC failed'; exit 1; }
+grep -Eq '^[0-9a-f]{64}$' "$tmp/actual" || exit 1
+if [ "$mode" != verify ]; then
+  (set -C; cat "$tmp/actual" > "$proof")
+fi
+cmp -s "$tmp/actual" "$proof" || { echo 'FREE HMAC changed: restore backup'; exit 1; }
+# Bind the receipt to this reference, provider and token, outside tenant-service's mount.
+(cd / && sha256sum proof/v1.hmac run/identity/hsm.pin run/identity/java.security run/hsm/lib/libsofthsm2.so \
+  run/hsm/softhsm2.conf run/hsm/taskafree.cfg run/hsm/tokens/*/*.object) > /proof/verified.new
+mv /proof/verified.new /proof/verified
+echo "SoftHSM token $token, key $ALIAS $key, HMAC verified"
