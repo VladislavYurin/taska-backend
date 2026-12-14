@@ -52,16 +52,20 @@ def check(path, expected):
 
 def main():
     expected = CONTRACT.read_bytes()
+    pending = ['/openapi.yml', '/v3/api-docs', '/actuator/health']
     for attempt in range(1, 7):
-        for path in ('/openapi.yml', '/v3/api-docs', '/actuator/health'):
+        failed = []
+        for path in pending:
             result = check(path, expected)
             print(f'Attempt {attempt}: GET {path} {result}', flush=True)
             if result != 'OK':
-                break
-        else:
+                failed.append(path)
+        if not failed:
             return 0
+        pending = failed
         if attempt < 6:
             time.sleep(10)
+    print("Stage checks failed: " + ", ".join(pending))
     return 1
 
 
