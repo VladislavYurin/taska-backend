@@ -16,11 +16,19 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import ru.taska.service.DeliveryFailure;
 import ru.taska.service.TelegramSender;
+import ru.taska.service.EmailMessageFactory;
 
 /**
  * No queue persistence, recipient or SMTP exception logging. Injectable fake in integration tests.
  */
 public interface NativeDeliveryTransport {
+  record RegistrationMail(EmailMessageFactory.Registration kind, String link, Instant expires) {
+    @Override
+    public String toString() {
+      return "RegistrationMail[redacted]";
+    }
+  }
+
   record Message(
       UUID delivery,
       UUID tenant,
@@ -29,7 +37,17 @@ public interface NativeDeliveryTransport {
       Long chat,
       String title,
       String body,
-      Instant until) {
+      Instant until,
+      RegistrationMail registration) {
+    public Message(UUID delivery, UUID tenant, String channel, String email, Long chat, String title,
+                   String body, Instant until) {
+      this(delivery, tenant, channel, email, chat, title, body, until, null);
+    }
+
+    public static Message registration(UUID delivery, String email, Instant until, RegistrationMail mail) {
+      return new Message(delivery, null, "EMAIL", email, null, "", "", until, mail);
+    }
+
     @Override
     public String toString() {
       return "DeliveryMessage[redacted]";
@@ -45,14 +63,17 @@ class NativeNetworkDelivery implements NativeDeliveryTransport {
   private final JavaMailSender mail;
   private final TelegramSender telegram;
   private final String from;
+  private final EmailMessageFactory messages;
 
   NativeNetworkDelivery(
       JavaMailSender mail,
       TelegramSender telegram,
+      EmailMessageFactory messages,
       @Value("${notification.email.from:${spring.mail.username:}}") String from) {
     this.mail = mail;
     this.telegram = telegram;
     this.from = from;
+    this.messages = messages;
   }
 
   // Only an explicit SMTP negative response to this one-message send permits automatic retry.
@@ -92,19 +113,27 @@ class NativeNetworkDelivery implements NativeDeliveryTransport {
                       throw new DeliveryFailure("PRE_SEND_EXPIRED", false, false, 0);
                     try {
                       MimeMessage msg =
-                          new MimeMessage((jakarta.mail.Session) null) {
+                          new MimeMessage(mail.createMimeMessage().getSession()) {
                             @Override
                             protected void updateMessageID()
                                 throws jakarta.mail.MessagingException {
                               setHeader("Message-ID", "<" + m.delivery() + "@notifications.taska>");
                             }
                           };
-                      MimeMessageHelper h =
-                          new MimeMessageHelper(msg, false, StandardCharsets.UTF_8.name());
-                      h.setFrom(from);
-                      h.setTo(m.email());
-                      h.setSubject(m.title());
-                      h.setText(m.body(), false);
+                      var registration = m.registration();
+                      if (registration != null) {
+                        messages.registration(msg, registration.kind(), m.email(),
+                            registration.link(), registration.expires());
+                      } else {
+                        MimeMessageHelper h =
+                            new MimeMessageHelper(msg, false, StandardCharsets.UTF_8.name());
+                        h.setFrom(from);
+                        h.setTo(m.email());
+                        h.setSubject(m.title());
+                        h.setText(m.body(), false);
+                      }
+                      if (!Instant.now().isBefore(m.until()))
+                        throw new DeliveryFailure("PRE_SEND_EXPIRED", false, false, 0);
                       mail.send(msg);
                     } catch (MailSendException e) {
                       throw classify(e);

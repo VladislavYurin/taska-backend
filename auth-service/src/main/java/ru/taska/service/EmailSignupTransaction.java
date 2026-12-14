@@ -2,7 +2,9 @@ package ru.taska.service;
 
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.codec.digest.DigestUtils;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.r2dbc.core.DatabaseClient;
+import ru.taska.security.account.SignupMail;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Mono;
@@ -17,6 +19,7 @@ import java.time.Instant;
 @RequiredArgsConstructor
 public class EmailSignupTransaction {
     private final DatabaseClient database;
+    private final ObjectProvider<SignupMail> nativeMail;
     private final UserRepository users;
     private final InviteTokenRepository tokens;
     private final InviteTokenService tokenService;
@@ -26,6 +29,8 @@ public class EmailSignupTransaction {
 
     @Transactional
     public Mono<Void> signup(String email, String name, String requestId) {
+        var delivery = nativeMail.getIfAvailable();
+        if (delivery != null) delivery.requireConfigured();
         return database.sql("SELECT pg_advisory_xact_lock(hashtextextended(:email, 0))")
                 .bind("email", email).map((r,m) -> true).one()
                 .then(reserveEmail(email))
@@ -77,6 +82,10 @@ public class EmailSignupTransaction {
         });
     }
     private Mono<Void> queueInvitation(User user, String requestId) {
+        var delivery = nativeMail.getIfAvailable();
+        if (delivery != null) {
+            return tokens.revokeUnusedForUser(user.getId()).then(Mono.defer(() -> delivery.queue(user)));
+        }
         return tokens.revokeUnusedForUser(user.getId()).then(tokenService.createInviteToken(user.getId()))
                 .flatMap(token -> {
                     var event = mapper.buildUserInvitedOutboxEvent(token, user.getEmail(), requestId);
@@ -86,6 +95,8 @@ public class EmailSignupTransaction {
                 }).then();
     }
     private Mono<Void> alreadyRegistered(User user, String requestId) {
+        var delivery = nativeMail.getIfAvailable();
+        if (delivery != null) return delivery.queue(user);
         return outbox.save(OutboxEvent.builder().aggregateType(AggregateType.USER.getValue())
                 .aggregateId(user.getId()).eventType(EventType.USER_SIGNUP_EXISTING_ACCOUNT.getValue())
                 .payload(json.createObjectNode().put("email", user.getEmail()))

@@ -121,3 +121,21 @@ Telegram network и реальный private producer flow здесь не пр�
 Shared native rollout TAS-553 остаётся открытым. Merge в develop сам по себе не включает
 native profile/scheduler или trust edges на общем стенде. Classic схема/доставка сохраняются.
 Rollback выключает native scheduler и сохраняет БД/receipts; подключать classic к native БД нельзя.
+
+## Регистрация без компании (TAS-601)
+
+При включённых веб-сессиях auth-service пишет в той же транзакции хеш и назначение
+в taska.signup_mail. Для ACTIVE и LOCKED назначение не содержит ссылку активации.
+BLOCKED не получает письмо. Для повторной отправки действуют обычные ограничения signup.
+После паузы новая выдача отзывает предыдущий токен. Истёкшие назначения очищает auth.
+
+Сначала обновите notification-service, затем auth-service. Закрытое поле
+`PreparedPrivateDelivery.confirmation_kind` различает SIGNUP, INVITATION и EXISTING_ACCOUNT.
+Для ACCOUNT_CONFIRMATION нужны действующий ключ taska.b2b.account-security, рёбра
+EnqueueAccountPrivate и Prepare, включённый планировщик notification и HTTPS-адрес
+`notification.native-delivery.invitation-join-url`. Его origin определяет корень UI для
+активации. Письмо использует шаблоны HTML и текста. Адрес и секрет получает только
+SMTP worker по закрытому RPC после проверки версии и срока. Устаревший ответ подавляется.
+Не удаляйте старый ключ до истечения его назначений. При откате сохраните миграцию,
+остановите выпуск новых подтверждений и дождитесь обработки очереди. Старые события
+Kafka не переигрывайте, запросите новое письмо.
