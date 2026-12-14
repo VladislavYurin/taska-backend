@@ -1,0 +1,28 @@
+[
+ {
+  "_source": "TAS-561 §3.5. Caller tenant-service/src/main/java/ru/taska/tenant/NativeFreeProviders.java:36-38,57-64 via ManagedServiceContexts.java:35-49; checked by auth-service FreeIdentityRpc.java:25-39 (scopes exactly [free:minimize]) and FreeIdentityInterceptor.java:29-30 Policy(false,false); purpose listed in ManagedRpcTrust.java:98; required by docs/b2b/native-rollout-readiness.md:73-77",
+  "issuer": "tenant-service",
+  "audience": "auth-service",
+  "rpc": "ru.taska.b2b.v1.FreeIdentityService/ReadFreeIdentity",
+  "action": "readFreeIdentity",
+  "kinds": ["SERVICE"],
+  "scopes": ["free:minimize"],
+  "purpose": "FREE_MINIMIZATION",
+  "serviceIdentities": ["tenant-service"],
+  "tenantMode": "NONE",
+  "tenants": []
+ },
+ {
+  "_source": "TAS-561 §3.5. Caller tenant-service NativeFreeProviders.java:90-108 via capability ManagedDomainReads.java:79-99; checked by billing-service BillingConfiguration.java:760-761 Policy(false,false) and BillingCatalog.java:58,84,90-91; required by docs/b2b/native-rollout-readiness.md:79-80",
+  "issuer": "tenant-service",
+  "audience": "billing-service",
+  "rpc": "ru.taska.b2b.v1.BillingService/ListBillingPlans",
+  "action": "listBillingPlans",
+  "kinds": ["SERVICE"],
+  "scopes": ["catalog:resolve", "read"],
+  "purpose": "billing",
+  "serviceIdentities": ["tenant-service"],
+  "tenantMode": "NONE",
+  "tenants": []
+ }
+]

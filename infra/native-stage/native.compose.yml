@@ -1,0 +1,216 @@
+# TAS-561: operator layer of the native companies stand. Installed by native_ops.py init into
+# /etc/dokploy/taska-native/ and loaded last by NATIVE_COMMAND (infra/oauth-stage/configure.py):
+#   docker-compose.yml + docker-compose.oauth.yml + docker-compose.oauth.stage.yml
+#   + docker-compose.native.stage.json + this file, with --env-file .env --env-file native.env.
+# Relative paths resolve against the Dokploy checkout (the first -f file); files that are not in
+# develop yet come from TASKA_NATIVE_CLI_DIR. Values come from native.env; no secret lives here.
+#
+# What it adds to the overlay:
+# - group 2561 for every native service: identity files are root:2561 0640 whatever the image uid;
+# - tenant-db and billing-db (shape of infra/tenant and infra/billing), DB roles for tenant storage;
+# - tenant-service and billing-service built from this checkout (images are not published);
+# - FREE: SoftHSM config, library and a writable token under /run/hsm;
+# - mcp-server trust snapshot, signing key and auth control port (the overlay leaves them out).
+
+x-native-db-healthcheck: &native-db-healthcheck
+  # The init server listens on the Unix socket only; wait for the final TCP listener.
+  test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+  interval: 10s
+  timeout: 5s
+  retries: 12
+
+services:
+  auth-service:
+    group_add: ['2561']
+  api-gateway:
+    group_add: ['2561']
+  admin-service:
+    group_add: ['2561']
+  oauth-server:
+    group_add: ['2561']
+
+  mcp-server:
+    group_add: ['2561']
+    environment:
+      TASKA_RPC_TRUST_SNAPSHOT: /run/taska-trust/trust.json
+      TASKA_RPC_TRUST_SIGNING_KEY: /run/identity/active.signing.json
+      # RpcControlClient defaults to auth-service:9091 (ManagedRpcTrustAutoConfiguration).
+      TASKA_RPC_TRUST_AUTH_HOST: auth-service
+      TASKA_RPC_TRUST_AUTH_PORT: '9090'
+    volumes:
+      - type: bind
+        source: ${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/trust
+        target: /run/taska-trust
+        read_only: true
+        bind:
+          create_host_path: false
+
+  tenant-service:
+    build:
+      context: .
+      dockerfile: tenant-service/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    pull_policy: build
+    container_name: taska-tenant-service
+    group_add: ['2561']
+    environment:
+      SOFTHSM2_CONF: /run/hsm/softhsm2.conf
+      TENANT_SPRING_R2DBC_URL: r2dbc:postgresql://tenant-db:5432/tenant_db
+      TENANT_SPRING_R2DBC_USERNAME: taska_tenant_app
+      TENANT_SPRING_R2DBC_PASSWORD: ${TASKA_NATIVE_TENANT_APP_DB_PASSWORD:?Run native_ops.py init}
+      TENANT_SPRING_LIQUIBASE_URL: jdbc:postgresql://tenant-db:5432/tenant_db
+      TENANT_SPRING_LIQUIBASE_USERNAME: taska_tenant_deployer
+      TENANT_SPRING_LIQUIBASE_PASSWORD: ${TASKA_NATIVE_TENANT_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
+    volumes:
+      - type: bind
+        source: ${TASKA_NATIVE_ROOT:?Supply owner-managed release directory}/tenant-hsm
+        target: /run/hsm
+        bind:
+          create_host_path: false
+    depends_on:
+      tenant-db:
+        condition: service_healthy
+
+  billing-service:
+    build:
+      context: .
+      dockerfile: billing-service/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    pull_policy: build
+    container_name: taska-billing-service
+    group_add: ['2561']
+    environment:
+      BILLING_SPRING_R2DBC_URL: r2dbc:postgresql://billing-db:5432/billing_db
+      BILLING_SPRING_R2DBC_USERNAME: taska_billing_app
+      BILLING_SPRING_R2DBC_PASSWORD: ${TASKA_NATIVE_BILLING_APP_DB_PASSWORD:?Run native_ops.py init}
+      BILLING_SPRING_LIQUIBASE_URL: jdbc:postgresql://billing-db:5432/billing_db
+      BILLING_SPRING_LIQUIBASE_USERNAME: taska_billing_deployer
+      BILLING_SPRING_LIQUIBASE_PASSWORD: ${TASKA_NATIVE_BILLING_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
+    depends_on:
+      billing-db:
+        condition: service_healthy
+
+  tenant-db:
+    image: postgres:16
+    container_name: taska-tenant-db
+    networks: [taskanetwork]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tenant_db
+      POSTGRES_USER: tenant_operator
+      POSTGRES_PASSWORD: ${TASKA_NATIVE_TENANT_DB_OPERATOR_PASSWORD:?Run native_ops.py init}
+      TENANT_APP_PASSWORD: ${TASKA_NATIVE_TENANT_APP_DB_PASSWORD:?Run native_ops.py init}
+      TENANT_DEPLOY_PASSWORD: ${TASKA_NATIVE_TENANT_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
+    volumes:
+      - pg_tenant_data:/var/lib/postgresql/data
+      - ./common-lib/src/main/resources/db/tenant:/opt/taska/templates:ro
+      - ./infra/tenant/init.sql:/docker-entrypoint-initdb.d/10-tenant.sql:ro
+    healthcheck: *native-db-healthcheck
+
+  billing-db:
+    image: postgres:16
+    container_name: taska-billing-db
+    networks: [taskanetwork]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: billing_db
+      POSTGRES_USER: billing_operator
+      POSTGRES_PASSWORD: ${TASKA_NATIVE_BILLING_DB_OPERATOR_PASSWORD:?Run native_ops.py init}
+      BILLING_APP_PASSWORD: ${TASKA_NATIVE_BILLING_APP_DB_PASSWORD:?Run native_ops.py init}
+      BILLING_DEPLOY_PASSWORD: ${TASKA_NATIVE_BILLING_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
+    volumes:
+      - pg_billing_data:/var/lib/postgresql/data
+      - ./common-lib/src/main/resources/db/tenant:/opt/taska/templates:ro
+      - ./infra/billing/init.sql:/docker-entrypoint-initdb.d/10-billing.sql:ro
+    healthcheck: *native-db-healthcheck
+
+  # Tenant storage (SPRING_PROFILES_ACTIVE=tenant-storage in the overlay) refuses any runtime role
+  # but taska_<svc>_app and migrates as taska_<svc>_deployer. `environment` beats `env_file: .env`.
+  project-service:
+    group_add: ['2561']
+    environment:
+      PROJECT_SPRING_R2DBC_USERNAME: taska_project_app
+      PROJECT_SPRING_R2DBC_PASSWORD: ${TASKA_NATIVE_PROJECT_APP_DB_PASSWORD:?Run native_ops.py init}
+      PROJECT_SPRING_LIQUIBASE_USERNAME: taska_project_deployer
+      PROJECT_SPRING_LIQUIBASE_PASSWORD: ${TASKA_NATIVE_PROJECT_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
+  workflow-service:
+    group_add: ['2561']
+    environment:
+      WORKFLOW_SPRING_R2DBC_USERNAME: taska_workflow_app
+      WORKFLOW_SPRING_R2DBC_PASSWORD: ${TASKA_NATIVE_WORKFLOW_APP_DB_PASSWORD:?Run native_ops.py init}
+      WORKFLOW_SPRING_LIQUIBASE_USERNAME: taska_workflow_deployer
+      WORKFLOW_SPRING_LIQUIBASE_PASSWORD: ${TASKA_NATIVE_WORKFLOW_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
+  issue-service:
+    group_add: ['2561']
+    environment:
+      ISSUE_SPRING_R2DBC_USERNAME: taska_issue_app
+      ISSUE_SPRING_R2DBC_PASSWORD: ${TASKA_NATIVE_ISSUE_APP_DB_PASSWORD:?Run native_ops.py init}
+      ISSUE_SPRING_LIQUIBASE_USERNAME: taska_issue_deployer
+      ISSUE_SPRING_LIQUIBASE_PASSWORD: ${TASKA_NATIVE_ISSUE_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
+  notification-service:
+    group_add: ['2561']
+    environment:
+      NOTIFICATION_SPRING_R2DBC_USERNAME: taska_notification_app
+      NOTIFICATION_SPRING_R2DBC_PASSWORD: ${TASKA_NATIVE_NOTIFICATION_APP_DB_PASSWORD:?Run native_ops.py init}
+      NOTIFICATION_SPRING_LIQUIBASE_USERNAME: taska_notification_deployer
+      NOTIFICATION_SPRING_LIQUIBASE_PASSWORD: ${TASKA_NATIVE_NOTIFICATION_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
+
+  # Fresh volumes run these once. The base compose keeps POSTGRES_USER, POSTGRES_DB and its volume.
+  project-db:
+    environment:
+      TASKA_NATIVE_APP_DB_PASSWORD: ${TASKA_NATIVE_PROJECT_APP_DB_PASSWORD:?Run native_ops.py init}
+      TASKA_NATIVE_DEPLOY_DB_PASSWORD: ${TASKA_NATIVE_PROJECT_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
+    volumes:
+      - ./common-lib/src/main/resources/db/tenant:/opt/taska/templates:ro
+      - type: bind
+        source: ${TASKA_NATIVE_CLI_DIR:?Run native_ops.py init}/initdb/project.sql
+        target: /docker-entrypoint-initdb.d/10-native-project.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck: *native-db-healthcheck
+  workflow-db:
+    environment:
+      TASKA_NATIVE_APP_DB_PASSWORD: ${TASKA_NATIVE_WORKFLOW_APP_DB_PASSWORD:?Run native_ops.py init}
+      TASKA_NATIVE_DEPLOY_DB_PASSWORD: ${TASKA_NATIVE_WORKFLOW_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
+    volumes:
+      - ./common-lib/src/main/resources/db/tenant:/opt/taska/templates:ro
+      - type: bind
+        source: ${TASKA_NATIVE_CLI_DIR:?Run native_ops.py init}/initdb/workflow.sql
+        target: /docker-entrypoint-initdb.d/10-native-workflow.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck: *native-db-healthcheck
+  issue-db:
+    environment:
+      TASKA_NATIVE_APP_DB_PASSWORD: ${TASKA_NATIVE_ISSUE_APP_DB_PASSWORD:?Run native_ops.py init}
+      TASKA_NATIVE_DEPLOY_DB_PASSWORD: ${TASKA_NATIVE_ISSUE_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
+    volumes:
+      - ./common-lib/src/main/resources/db/tenant:/opt/taska/templates:ro
+      - type: bind
+        source: ${TASKA_NATIVE_CLI_DIR:?Run native_ops.py init}/initdb/issue.sql
+        target: /docker-entrypoint-initdb.d/10-native-issue.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck: *native-db-healthcheck
+  notification-db:
+    environment:
+      TASKA_NATIVE_APP_DB_PASSWORD: ${TASKA_NATIVE_NOTIFICATION_APP_DB_PASSWORD:?Run native_ops.py init}
+      TASKA_NATIVE_DEPLOY_DB_PASSWORD: ${TASKA_NATIVE_NOTIFICATION_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
+    volumes:
+      - ./common-lib/src/main/resources/db/tenant:/opt/taska/templates:ro
+      - type: bind
+        source: ${TASKA_NATIVE_CLI_DIR:?Run native_ops.py init}/initdb/notification.sql
+        target: /docker-entrypoint-initdb.d/10-native-notification.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck: *native-db-healthcheck
+
+volumes:
+  pg_tenant_data:
+  pg_billing_data:
