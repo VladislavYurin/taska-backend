@@ -53,8 +53,16 @@ grant_reads() {
     PGDATABASE=$(printenv "${upper}_DB_NAME")
     reader=$(printenv "ADMIN_RO_${upper}_R2DBC_USERNAME")
     export PGHOST PGDATABASE
-    until [ "$(psql -XAtqc "SELECT 1 FROM pg_namespace WHERE nspname='taska'")" = 1 ]; do
-        [ "$(date +%s)" -lt "$deadline" ] || { echo "Missing taska schema in $service" >&2; exit 1; }
+    # Tenant-storage roles normally come from initdb, before the TCP listener.
+    # Check explicitly on reused volumes too. Auth/admin migrate as the operator.
+    until [ "$(psql -XAtq -v ON_ERROR_STOP=1 -v svc="$service" <<'SQL'
+SELECT 1 WHERE to_regnamespace('taska') IS NOT NULL
+AND (:'svc' IN ('auth', 'admin')
+     OR (to_regrole('taska_' || :'svc' || '_migrator') IS NOT NULL
+         AND to_regrole('taska_' || :'svc' || '_deployer') IS NOT NULL));
+SQL
+)" = 1 ]; do
+        [ "$(date +%s)" -lt "$deadline" ] || { echo "Missing schema or migration roles in $service" >&2; exit 1; }
         sleep 2
     done
     # Only the schema mapped by admin-service. No grants on Liquibase,

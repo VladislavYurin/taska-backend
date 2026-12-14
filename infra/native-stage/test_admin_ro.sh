@@ -20,6 +20,7 @@ for db in $services; do
         CREATE SCHEMA ${db}_liquibase; CREATE TABLE ${db}_liquibase.log(id int);"
     case "$db" in
       admin) continue ;;
+      project) sql project_db 'CREATE SCHEMA taska' ;;
       auth) sql auth_db 'CREATE SCHEMA taska' ;;
       *) sql "${db}_db" "CREATE ROLE taska_${db}_migrator; CREATE ROLE taska_${db}_deployer;
           CREATE SCHEMA taska AUTHORIZATION taska_${db}_migrator;" ;;
@@ -34,6 +35,10 @@ for i in $(seq 1 25); do
     kill -0 "$job"; sleep 1
 done
 sql admin_db 'CREATE SCHEMA taska; CREATE TABLE taska.before_job(id int)'
+sleep 3
+kill -0 "$job"
+sql project_db 'CREATE ROLE taska_project_migrator; CREATE ROLE taska_project_deployer;
+    ALTER SCHEMA taska OWNER TO taska_project_migrator'
 wait "$job"
 for db in $services; do
     sql "${db}_db" 'CREATE TABLE taska.after_job(id int)'

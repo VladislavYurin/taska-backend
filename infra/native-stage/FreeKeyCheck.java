@@ -8,7 +8,7 @@ import java.util.HexFormat;
 import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 
-/** Invoked as an unprivileged user. Redirect stdout only to the private operator directory. */
+/** Invoked as an unprivileged user. Write the HMAC only to a private file. */
 public final class FreeKeyCheck {
   public static void main(String[] args) throws Exception {
     var provider = Security.getProvider("SunPKCS11-TaskaFree");
@@ -26,6 +26,6 @@ public final class FreeKeyCheck {
     var signer = Mac.getInstance("HmacSHA256", provider);
     signer.init(secret);
     var value = signer.doFinal("taska/stage/FREE/key-check/v1".getBytes(StandardCharsets.US_ASCII));
-    System.out.println(HexFormat.of().formatHex(value));
+    Files.writeString(Path.of(args[0]), HexFormat.of().formatHex(value) + "\n");
   }
 }

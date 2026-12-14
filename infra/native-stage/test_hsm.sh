@@ -26,6 +26,8 @@ verify adopt
 cmp /tmp/ref /proof/v1.hmac
 echo invalid > /proof/v1.hmac
 reject verify
+printf '%064d\n' 0 > /proof/v1.hmac
+reject verify
 cp /tmp/ref /proof/v1.hmac
 mv /run/hsm/tokens /tmp/original
 mkdir /run/hsm/tokens

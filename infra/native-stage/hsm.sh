@@ -21,8 +21,11 @@ mode=${TASKA_FREE_KEY_MODE:-verify}
 proof=/proof/v1.hmac
 [ -d /proof ] && [ -f /check/FreeKeyCheck.class ] || { echo 'Update ops.compose.yml first'; exit 1; }
 rm -f /proof/verified
+valid_hmac() {
+  [ -f "$1" ] && [ "$(wc -c < "$1")" -eq 65 ] && grep -Eq '^[0-9a-f]{64}$' "$1"
+}
 case "$mode" in
-  verify) [ -s "$proof" ] || { echo 'Restore FREE reference or explicitly enrol existing key'; exit 1; } ;;
+  verify) valid_hmac "$proof" || { echo 'Missing or invalid FREE reference: restore backup'; exit 1; } ;;
   create|adopt) [ ! -e "$proof" ] || { echo 'Already enrolled; use verify'; exit 1; } ;;
   *) exit 1 ;;
 esac
@@ -93,13 +96,16 @@ chown -R 0:"$GID" "$HSM/tokens"
 find "$HSM/tokens" -type d -exec chmod 2770 {} +
 find "$HSM/tokens" -type f -exec chmod 0660 {} +
 # Match tenant-service's JRE, provider, group and non-root access.
+install -d -m 0700 -o 999 -g "$GID" "$tmp/result"
+chgrp "$GID" "$tmp"
+chmod 0710 "$tmp"
 setpriv --reuid=999 --regid="$GID" --clear-groups java -Djava.security.properties="$ID/java.security" \
-  -cp /check FreeKeyCheck >"$tmp/actual" 2>"$tmp/check.log" || { echo 'FREE HMAC failed'; exit 1; }
-grep -Eq '^[0-9a-f]{64}$' "$tmp/actual" || exit 1
+  -cp /check FreeKeyCheck "$tmp/result/actual" >"$tmp/check.log" 2>&1 || { echo 'FREE HMAC failed'; exit 1; }
+valid_hmac "$tmp/result/actual" || exit 1
 if [ "$mode" != verify ]; then
-  (set -C; cat "$tmp/actual" > "$proof")
+  (set -C; cat "$tmp/result/actual" > "$proof")
 fi
-cmp -s "$tmp/actual" "$proof" || { echo 'FREE HMAC changed: restore backup'; exit 1; }
+cmp -s "$tmp/result/actual" "$proof" || { echo 'FREE HMAC changed: restore backup'; exit 1; }
 # Bind the receipt to this reference, provider and token, outside tenant-service's mount.
 (cd / && sha256sum proof/v1.hmac run/identity/hsm.pin run/identity/java.security run/hsm/lib/libsofthsm2.so \
   run/hsm/softhsm2.conf run/hsm/taskafree.cfg run/hsm/tokens/*/*.object) > /proof/verified.new
