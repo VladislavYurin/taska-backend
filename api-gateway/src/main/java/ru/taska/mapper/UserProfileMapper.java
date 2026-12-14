@@ -80,6 +80,7 @@ public class UserProfileMapper {
         dto.setId(UUID.fromString(proto.getId()));
         dto.setDisplayName(proto.getDisplayName());
         MappingUtils.setIfPresent(proto::hasAvatarUrl, () -> URI.create(proto.getAvatarUrl()), dto::setAvatarUrl);
+        if (proto.getDeleted()) dto.setDeleted(true);
         return dto;
     }
 }
