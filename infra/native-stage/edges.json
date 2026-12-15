@@ -11910,5 +11910,22 @@
   ],
   "tenantMode": "NONE",
   "tenants": []
+ },
+ {
+  "action": "listConnectedApps",
+  "audience": "auth-service",
+  "issuer": "api-gateway",
+  "kinds": [
+   "WEB_TENANT"
+  ],
+  "purpose": "USER",
+  "rpc": "ru.taska.oauth.v1.ConnectedAppsService/ListConnectedApps",
+  "scopes": [
+   "read",
+   "write"
+  ],
+  "serviceIdentities": [],
+  "tenantMode": "BOUND",
+  "tenants": []
  }
 ]
