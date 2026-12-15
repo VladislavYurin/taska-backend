@@ -159,6 +159,10 @@ class NotificationInboxLocal(ProjectAclLocal):
         other.expect('GET', prefs, 403)
         e.require(self.sql('notification_db', "SELECT count(*) FROM taska.notification_preferences WHERE user_id='%s';" % nonmember).strip() == '0',
                   'Отказ создал настройки для пользователя без членства')
+        self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('%s','%s','MEMBER','ACTIVE');" % (tenant, nonmember))
+        other.expect('GET', prefs, 200)
+        self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='SUSPENDED',version=version+1 WHERE tenant_id='%s' AND user_id='%s';" % (tenant, nonmember))
+        other.expect('GET', prefs, 403)
         refreshed = e.Http(self.state['origin']).expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
             {'refreshToken': owned['refreshToken']}, {'Idempotency-Key': str(uuid.uuid4())}).json()
         after = e.Http(self.state['origin'], refreshed['accessToken']).expect('GET', prefs, 200).json()

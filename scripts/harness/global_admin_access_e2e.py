@@ -118,7 +118,12 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
         refreshed = public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
             {'refreshToken': selected['refreshToken']}, self.headers()).json()
         e.require(refreshed['administrative'], 'Refresh lost administrative session identity')
-        e.Http(self.state['origin'], refreshed['accessToken']).expect('GET', path, 200)
+        refreshed_admin = e.Http(self.state['origin'], refreshed['accessToken'])
+        self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('%s','%s','MEMBER','ACTIVE');" % (tenant, admin_id))
+        refreshed_admin.expect('GET', root + '/billing/entitlement', 200)
+        self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='SUSPENDED',version=version+1 WHERE tenant_id='%s' AND user_id='%s';" % (tenant, admin_id))
+        refreshed_admin.expect('GET', root + '/billing/entitlement', 403)
+        self.board_reads(refreshed_admin, path)
         self.sql('auth_db', "UPDATE taska.users SET global_role='USER' WHERE id='%s';" % admin_id)
         e.require(current.request('GET', path).status in (401,403), 'Revoked global role retained access')
         e.require(public.request('POST', '/api/v1/auth/web-sessions/refresh',
@@ -131,12 +136,16 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
                                          {'tenantId': tenant}, self.headers()).json()
         e.require(own_selection['administrative'], 'Владелец потерял административный канал')
         self.owner_reads(own_selection, path, tenant)
+        own_selected = e.Http(self.state['origin'], own_selection['accessToken'])
+        for path_suffix in ('access-tokens', 'connected-apps'):
+            refused = own_selected.request('GET', '/api/v1/users/me/' + path_suffix, headers={'X-Tenant-Id': foreign})
+            e.require(refused.status in (401, 403), 'Подмена компании не закрыла личный список')
         own_refreshed = public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
                                       {'refreshToken': own_selection['refreshToken']}, self.headers()).json()
         self.owner_reads(own_refreshed, path, tenant)
         return {'currentRoleMfaAndSelectedTarget':'PASS', 'nonMemberProjectIssueWorkflow':'PASS',
             'membershipAndQuotaReads':'PASS', 'honestFinanceRestrictionsAndAudit':'PASS',
-            'administrativeBoardAndOwnerReads':'PASS',
+            'administrativeBoardAndOwnerReads':'PASS', 'administrativeSessionMembershipRevocation':'PASS',
             'scope':'Owned fixture sessions; actual MFA delivery/enrollment is covered by TAS-481.'}
 
 if __name__ == '__main__':

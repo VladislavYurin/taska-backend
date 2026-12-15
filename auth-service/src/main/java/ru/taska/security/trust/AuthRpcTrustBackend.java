@@ -230,6 +230,7 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
   private static boolean validWebAdminTarget(
       RequestContext request, String rpc, RpcContextSecurity.Policy policy) {
     var c = request.getContext();
+    // selectedWeb сверяет область с tenantId. В allowed тот же tenantId проверяется по сессии в БД.
     if (!AdministrativeAccess.selectedWeb(c)) return false;
     if (c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_TENANT
         && !policy.mutation()
