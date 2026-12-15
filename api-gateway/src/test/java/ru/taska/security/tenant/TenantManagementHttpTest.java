@@ -487,19 +487,25 @@ class TenantManagementHttpTest {
   }
 
   @Test
-  void invitationFilterIsExplicitAndRejectsUnsupportedOrAmbiguousStates() {
+  void invitationFilterAcceptsMultipleStatesAndRejectsInvalidValues() {
     var path = "/api/v1/tenants/" + tenant + "/invitations";
-    for (var query : new String[] {"?state=", "?state=REVOKED", "?state=PENDING&state=EXPIRED"}) {
+    for (var query : new String[] {"?state=", "?state=REVOKED", "?state=PENDING&state=PENDING", "?state=PENDING&state="}) {
       http.get().uri(path + query).exchange().expectStatus().isBadRequest()
           .expectBody().jsonPath("$.violations[0].field").isEqualTo("state");
     }
     verifyNoInteractions(client);
     var invitation = Invitation.newBuilder().setState(Invitation.StateValue.STATE_PENDING)
         .setRole(Invitation.RoleValue.ROLE_MEMBER).setResendAvailableAt("2026-12-10T10:01:00Z");
-    when(client.invitations(eq(tenant), any(), eq(Invitation.StateValue.STATE_PENDING), eq(context)))
+    when(client.invitations(eq(tenant), any(), eq(Set.of(Invitation.StateValue.STATE_PENDING)), eq(context)))
         .thenReturn(Mono.just(InvitationPage.newBuilder().addItems(invitation).build()));
     http.get().uri(path + "?state=PENDING").exchange().expectStatus().isOk()
         .expectBody().jsonPath("$.items[0].resendAvailableAt").isEqualTo("2026-12-10T10:01:00Z");
+
+    var both = Set.of(Invitation.StateValue.STATE_PENDING, Invitation.StateValue.STATE_EXPIRED);
+    when(client.invitations(eq(tenant), any(), eq(both), eq(context)))
+        .thenReturn(Mono.just(InvitationPage.getDefaultInstance()));
+    http.get().uri(path + "?state=PENDING&state=EXPIRED").exchange().expectStatus().isOk();
+    http.get().uri(path + "?state=EXPIRED&state=PENDING").exchange().expectStatus().isOk();
   }
 
   @Test

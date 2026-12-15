@@ -76,6 +76,24 @@ class ExportLocal(AttachmentLifecycleLocal):
         viewer, _ = self.member_client(tenant, member, 1)
         viewer.timeout = 120
         root = '/api/v1/tenants/' + tenant + '/exports'
+        jobs_before = self.sql('tenant_db', 'SELECT count(*) FROM taska.tenant_exports;')
+        self.sql('tenant_db', """
+            INSERT INTO taska.platform_configuration_versions
+                (key,version,value_type,value,effective_at,changed_by,created_at)
+            SELECT 'EXPORT',max(version)+1,'BOOLEAN','false'::jsonb,now(),'%s',now()
+            FROM taska.platform_configuration_versions WHERE key='EXPORT';
+            """ % actor)
+        refusal = owner.expect('POST', root, 403, {'format': 'JSON_ZIP', 'includeAttachments': True},
+                               {'Idempotency-Key': str(uuid.uuid4())}).json()
+        e.require(refusal['code'] == 'CAPABILITY_DISABLED' and refusal['details']['disabledFlags'] == 'EXPORT'
+                  and self.sql('tenant_db', 'SELECT count(*) FROM taska.tenant_exports;') == jobs_before,
+                  'Отказ экспорта потерял причину или создал задачу')
+        self.sql('tenant_db', """
+            INSERT INTO taska.platform_configuration_versions
+                (key,version,value_type,value,effective_at,changed_by,created_at)
+            SELECT 'EXPORT',max(version)+1,'BOOLEAN','true'::jsonb,now(),'%s',now()
+            FROM taska.platform_configuration_versions WHERE key='EXPORT';
+            """ % actor)
         full, archive = self.archive(owner, root, True)
         meta = json.loads(archive.read('manifest.json'))
         e.require(set(meta['projects']) == {project, extra} and meta['tenantId'] == tenant, 'Tenant admin scope')
@@ -98,7 +116,8 @@ class ExportLocal(AttachmentLifecycleLocal):
         owner.expect('GET', full['downloadPath'], 404)
         owner.expect('GET', path + file['id'] + '/download-url', 200)
         return {'tenantIsolation': 'PASS', 'rootAndProjectAcl': 'PASS', 'revokedAccess': 'PASS',
-                'privateVersionedFile': 'PASS', 'expiryPreservesSource': 'PASS', 'idempotency': 'PASS'}
+                'privateVersionedFile': 'PASS', 'expiryPreservesSource': 'PASS', 'idempotency': 'PASS',
+                'disabledFlagRefusal': 'PASS'}
 
 
 if __name__ == '__main__':
