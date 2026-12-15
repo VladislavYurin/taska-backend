@@ -29,7 +29,7 @@ public class EmailMessageFactory {
     private static final String DEFAULT_ACCENT = "#4f46e5";
     private static final Pattern HEX = Pattern.compile("^#[0-9a-fA-F]{6}$");
     private static final DateTimeFormatter EXPIRY = DateTimeFormatter
-            .ofPattern("d MMM yyyy, HH:mm 'UTC'", Locale.ENGLISH).withZone(ZoneOffset.UTC);
+            .ofPattern("d MMM yyyy, HH:mm:ss 'UTC'", Locale.ENGLISH).withZone(ZoneOffset.UTC);
     private final JavaMailSender sender;
     private final SpringTemplateEngine engine;
     private final String appUrl;

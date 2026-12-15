@@ -3,13 +3,13 @@
 [(${letter.title})]
 
 [(${letter.intro})]
-[# th:if="${letter.code != null}"]
+[# th:if="${expiresAt != null}"]
+Expires at: [(${expiresAt})].
+[/][# th:if="${letter.code != null}"]
 Code: [(${letter.code})]
 [/][# th:if="${letter.url != null}"]
 [(${letter.label})]
 [(${letter.url})]
-[/][# th:if="${expiresAt != null}"]
-Expires at: [(${expiresAt})].
 [/]
 ---
 [(${letter.footer})]

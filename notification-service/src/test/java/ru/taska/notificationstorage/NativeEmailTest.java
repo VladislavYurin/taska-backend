@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import org.junit.jupiter.api.Test;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
+import org.springframework.web.util.HtmlUtils;
 import reactor.core.publisher.Flux;
 import ru.taska.api.b2b.v1.PrivateDeliveryPurpose;
 import ru.taska.config.EmailTemplateConfiguration;
@@ -28,9 +29,14 @@ class NativeEmailTest {
       new EmailTemplateConfiguration().emailTemplateEngine(), "https://app.example.test",
       "#1264ac", "", "sender@example.test", "Taska");
   private final NativeNetworkDelivery transport = new NativeNetworkDelivery(mail, null, messages);
-  private static final Instant EXPIRY = Instant.parse("2035-09-10T09:30:00Z");
+  private static final Instant EXPIRY = Instant.parse("2035-09-10T09:30:58Z");
   private static final String LINK = "https://app.example.test/reset-password?token=sample_123";
   private static final String CODE = "01234567";
+
+  private static final List<PrivateDeliveryPurpose> CONFIRMATIONS = List.of(
+        PrivateDeliveryPurpose.ADMIN_LOGIN, PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT,
+        PrivateDeliveryPurpose.CHANGE_EMAIL, PrivateDeliveryPurpose.OWNER_CONFIRMATION,
+        PrivateDeliveryPurpose.DELETE_ACCOUNT, PrivateDeliveryPurpose.DELETE_TENANT, PrivateDeliveryPurpose.ACCOUNT_RECOVERY);
 
   private NativeDeliveryTransport.Message message(NativeEmail letter) {
     return NativeDeliveryTransport.Message.email(UUID.randomUUID(), null, "receiver@example.test",
@@ -56,18 +62,45 @@ class NativeEmailTest {
 
   @Test
   void everyConfirmationDisplaysOneCopyableCodeWithoutLinks() throws Exception {
-    for (var purpose : List.of(PrivateDeliveryPurpose.ADMIN_LOGIN, PrivateDeliveryPurpose.ADMIN_EMAIL_ENROLLMENT,
-        PrivateDeliveryPurpose.CHANGE_EMAIL, PrivateDeliveryPurpose.OWNER_CONFIRMATION,
-        PrivateDeliveryPurpose.DELETE_ACCOUNT, PrivateDeliveryPurpose.DELETE_TENANT, PrivateDeliveryPurpose.ACCOUNT_RECOVERY)) {
+    for (var purpose : CONFIRMATIONS) {
       var letter = NativeEmail.confirmation(purpose, CODE, EXPIRY);
       assertFalse(letter.title().contains(CODE));
       var parts = render(letter);
-      assertFalse(parts.get("html").split("</div>", 2)[0].contains(CODE));
       for (String part : parts.values()) {
         assertEquals(2, part.split(CODE, -1).length);
-        assertTrue(part.contains("10 Sep 2035, 09:30 UTC"));
+        assertTrue(part.contains("10 Sep 2035, 09:30:58 UTC"));
         assertFalse(part.contains("href="));
       }
+    }
+  }
+
+  @Test
+  void previewsStayPrivateEvenWithShortNamesAndNoWorkspace() throws Exception {
+    var factory = new EmailMessageFactory(mail, new EmailTemplateConfiguration().emailTemplateEngine(),
+        "https://app.example.test", "#1264ac", "", "sender@example.test", "X");
+    String to = "receiver@example.test";
+    for (var purpose : CONFIRMATIONS) {
+      assertPrivatePreview(factory.nativeMessage(mail.createMimeMessage(), to,
+          NativeEmail.confirmation(purpose, CODE, EXPIRY)), CODE);
+    }
+    assertPrivatePreview(factory.signup(to, LINK, EXPIRY), LINK);
+    assertPrivatePreview(factory.invitation(to, LINK, EXPIRY), LINK);
+    for (var letter : List.of(NativeEmail.invitation("Y", LINK, EXPIRY), NativeEmail.recovery(LINK, EXPIRY))) {
+      assertPrivatePreview(factory.nativeMessage(mail.createMimeMessage(), to, letter), LINK);
+    }
+  }
+
+  private static void assertPrivatePreview(MimeMessage message, String secret) throws Exception {
+    var parts = EmailTestSupport.parts(message);
+    assertFalse(message.getSubject().contains(secret));
+    // Clients may ignore the hidden preheader and build their snippet from visible text.
+    String[] body = parts.get("html").split("<body[^>]*>", 2)[1].split("</div>", 2);
+    assertFalse(HtmlUtils.htmlUnescape(body[0]).contains(secret));
+    String visible = HtmlUtils.htmlUnescape(body[1].replaceAll("(?s)<!--.*?-->|<[^>]*>", " "));
+    for (String part : List.of(parts.get("text"), visible)) {
+      String normalized = part.replaceAll("(?U)\\s+", " ").strip();
+      assertTrue(normalized.indexOf(secret) >= 160, "Action must be present after the preview");
+      assertTrue(normalized.contains("10 Sep 2035, 09:30:58 UTC"));
     }
   }
 

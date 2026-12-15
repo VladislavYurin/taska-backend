@@ -4,10 +4,10 @@ Confirm your email
 
 Confirm this email address and choose a password to finish creating your [(${brand.productName})] account.
 
+This link works once and expires on [(${expiresAt})]. Use the latest link.
+
 Confirm email:
 [(${acceptUrl})]
-
-This link works once and expires on [(${expiresAt})]. Use the latest link.
 
 ---
 Someone requested a [(${brand.productName})] account with this address. If this was not you, ignore this email.

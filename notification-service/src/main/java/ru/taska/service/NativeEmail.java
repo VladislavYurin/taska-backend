@@ -7,8 +7,8 @@ import ru.taska.api.b2b.v1.PrivateDeliveryPurpose;
 /** Transient SMTP content. Never serialize this into the delivery queue or include it in diagnostics. */
 public record NativeEmail(String title, String intro, String code, String url, String label,
                           Instant expires, String footer, String company) {
-    private static final String KEEP_PRIVATE =
-            "Never share this code. If you didn’t request it, ignore this email and review your account security.";
+    private static final String LINK_WARNING =
+            " Keep this link private. Do not forward this email or share the link with anyone.";
 
     private NativeEmail(String title, String intro, String code, String url, String label,
                         Instant expires, String footer) {
@@ -64,11 +64,14 @@ public record NativeEmail(String title, String intro, String code, String url, S
     }
 
     private static NativeEmail code(String title, String intro, String code, Instant expiry) {
-        return new NativeEmail(title, intro, code, null, null, expiry, KEEP_PRIVATE);
+        return new NativeEmail(title,
+                intro + " Never share this code with anyone, even if they claim to be from support.",
+                code, null, null, expiry,
+                "If you didn’t request this code, ignore this email and review your account security.");
     }
 
     public static NativeEmail recovery(String url, Instant expiry) {
-        return new NativeEmail("Reset your %1$s password", "Choose a new password for your %1$s account.",
+        return new NativeEmail("Reset your %1$s password", "Choose a new password for your %1$s account." + LINK_WARNING,
                 null, url, "Reset password", expiry,
                 "If you didn’t request a reset, ignore this email. Your password won’t change.");
     }
@@ -77,7 +80,7 @@ public record NativeEmail(String title, String intro, String code, String url, S
         String company = name.replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " ").strip();
         String intro = company.isEmpty() ? "You have been invited to join a company on %1$s."
                 : "You have been invited to join “%2$s” on %1$s.";
-        return new NativeEmail("Your invitation to %1$s", intro, null, url, "Accept invitation", expiry,
+        return new NativeEmail("Your invitation to %1$s", intro + LINK_WARNING, null, url, "Accept invitation", expiry,
                 "If you weren’t expecting this invitation, you can ignore this email.", company);
     }
 
