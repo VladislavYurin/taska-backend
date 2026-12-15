@@ -1,10 +1,11 @@
-"""TAS-558 и TAS-563: отзыв подключений через Gateway, Auth и собственный OAuth Server."""
+"""TAS-558, TAS-563 и TAS-602: чтение и отзыв подключений на собственном OAuth Server."""
 import uuid
 
 import e2e as e
 import trusted_rpc_e2e as t
 from account_profile_e2e import AccountProfileLocal
 from tenant_oauth_consent_e2e import TenantOAuthConsentLocal, consent_store
+from tenant_rename_e2e import TenantRenameLocal
 
 
 class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
@@ -20,6 +21,14 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
                       method[0].lower() + method[1:], ['WEB_GLOBAL'], scopes, mode='NONE')
         self.edge('api-gateway', 'auth-service', 'ru.taska.oauth.v1.ConnectedAppsService/RevokeConnectedApp',
                   'revokeConnectedApp', ['WEB_TENANT'], ['read', 'write'])
+        self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest',
+                  ['WEB_GLOBAL'], ['tenants:select'], mode='NONE')
+        self.edge('api-gateway', 'auth-service', 'ru.taska.b2b.v1.AuthSessionService/CreateTenantSession',
+                  'createTenantSession', ['WEB_GLOBAL'], ['tenants:select'], mode='NONE')
+        self.edge('api-gateway', 'auth-service', 'ru.taska.oauth.v1.ConnectedAppsService/ListConnectedApps',
+                  'listConnectedApps', ['WEB_TENANT'], ['read', 'write'])
+        self.edge('api-gateway', 'auth-service', 'ru.taska.auth.v1.PersonalAccessTokenService/ListPersonalAccessTokens',
+                  'listPersonalAccessTokens', ['WEB_TENANT'], ['read', 'write'])
         self.refresh()
 
     def grant(self, actor, app, tenant=None):
@@ -31,6 +40,54 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
               access_token_expires_at, integration_grant_id, tenant_id, grant_version)
             VALUES ('%s','%s','%s','authorization_code','read',now(),'%s',now(),now()+interval '1 hour',%s);
             """ % (uuid.uuid4(), app, actor, uuid.uuid4(), binding))
+
+    def personal_token(self, actor, name):
+        token_id = uuid.uuid4()
+        # Метаданные сохранены в БД фикстуры. Секрет для входа в сценарии не нужен.
+        self.sql('auth_db', """
+            INSERT INTO taska.personal_access_tokens
+              (id, user_id, name, token_prefix, token_hash, scopes, created_at, expires_at)
+            VALUES ('%s','%s','%s','fixture', '%s', ARRAY['read'], now(), now()+interval '1 hour');
+            """ % (token_id, actor, name, uuid.uuid4().hex + uuid.uuid4().hex))
+        return str(token_id)
+
+    def check_personal_lists(self, access_token, token_id, app_pairs):
+        selected = e.Http(self.state['origin'], access_token)
+        tokens = selected.expect('GET', '/api/v1/users/me/access-tokens', 200).json()
+        e.require([row['id'] for row in tokens['items']] == [token_id],
+                  'Личный список токенов не совпал с записями владельца')
+        apps = selected.expect('GET', '/api/v1/users/me/connected-apps', 200).json()
+        e.require(apps['available'] is True, 'OAuth Server не доступен для проверки списка')
+        found = [(row['appId'], row.get('tenantId')) for row in apps['items']]
+        e.require(len(found) == len(app_pairs) and set(found) == set(app_pairs),
+                  'Личный список подключений не совпал с записями владельца')
+
+    def check_selected_owner_isolation(self, actor, foreign, first, second, app, other_app):
+        self.sql('auth_db', "UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='%s';" % actor)
+        self.sql('tenant_db', """
+            INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status)
+            VALUES ('%s','%s','MEMBER','ACTIVE');
+            """ % (first, foreign))
+        public = e.Http(self.state['origin'])
+        fixtures = (
+            (actor, other_app, None, 'ADMIN_EMAIL_MFA', 'Owner fixture'),
+            (foreign, app, second, 'PASSWORD', 'Member fixture'),
+        )
+        for owner, app_id, previous_tenant, assurance, token_name in fixtures:
+            self.grant(owner, app_id, first)
+            token_id = self.personal_token(owner, token_name)
+            expected_apps = [(app_id, first), (app_id, previous_tenant)]
+            web = TenantRenameLocal.web_client(self, owner, assurance=assurance)
+            selection = web.expect('POST', '/api/v1/auth/tenant-sessions', 201, {'tenantId': first},
+                                   {'Idempotency-Key': str(uuid.uuid4())}).json()
+            admin = assurance == 'ADMIN_EMAIL_MFA'
+            e.require(selection['administrative'] == admin, 'Выдана сессия другого вида')
+            self.check_personal_lists(selection['accessToken'], token_id, expected_apps)
+            refreshed = public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
+                                      {'refreshToken': selection['refreshToken']},
+                                      {'Idempotency-Key': str(uuid.uuid4())}).json()
+            e.require(refreshed['administrative'] == admin, 'Refresh изменил вид сессии')
+            self.check_personal_lists(refreshed['accessToken'], token_id, expected_apps)
 
     def scenarios(self):
         actor, tenants = self.seed()
@@ -101,8 +158,10 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
         owner.expect('DELETE', path, 204)
         e.require(connections(owner) == {(other_app, None)} and connections(other) == {(app, second)}
                   and consent() == '0', 'Legacy all-scope revoke changed its contract')
+        self.check_selected_owner_isolation(actor, foreign, first, second, app, other_app)
         return {'withoutTenantOnly': 'PASS', 'crossTenantOwnerRevoke': 'PASS',
-                'removedMembershipRevoke': 'PASS', 'ownerIsolation': 'PASS', 'allScopes': 'PASS'}
+                'removedMembershipRevoke': 'PASS', 'ownerIsolation': 'PASS', 'allScopes': 'PASS',
+                'nonEmptySelectedOwnerIsolationAfterRefresh': 'PASS'}
 
 
 if __name__ == '__main__':
