@@ -70,27 +70,42 @@ public class EmailMessageFactory {
         context.setVariable("notification", values);
         context.setVariable("actionUrl", key == null || key.isBlank() || key.length() > 128 ? null
                 : appUrl + "/browse/" + UriUtils.encodePathSegment(key, StandardCharsets.UTF_8));
-        return message("notification", values.get("title"), recipient, context);
+        return message(sender.createMimeMessage(), "notification", values.get("title"), recipient, context);
+    }
+
+    public enum Registration {
+        SIGNUP("signup", "Confirm your email"),
+        INVITATION("invitation", "You're invited to Taska"),
+        EXISTING_ACCOUNT("existing-account", "You already have a Taska account");
+
+        private final String template;
+        private final String subject;
+
+        Registration(String template, String subject) {
+            this.template = template;
+            this.subject = subject;
+        }
     }
 
     public MimeMessage invitation(String recipient, String acceptUrl, Instant expiresAt) {
-        var context = context();
-        context.setVariable("acceptUrl", acceptUrl);
-        context.setVariable("expiresAt", EXPIRY.format(expiresAt));
-        return message("invitation", "You're invited to Taska", recipient, context);
+        return registration(sender.createMimeMessage(), Registration.INVITATION, recipient, acceptUrl, expiresAt);
     }
 
     public MimeMessage signup(String recipient, String acceptUrl, Instant expiresAt) {
-        var context = context();
-        context.setVariable("acceptUrl", acceptUrl);
-        context.setVariable("expiresAt", EXPIRY.format(expiresAt));
-        return message("signup", "Confirm your email", recipient, context);
+        return registration(sender.createMimeMessage(), Registration.SIGNUP, recipient, acceptUrl, expiresAt);
     }
 
     public MimeMessage existingAccount(String recipient) {
+        return registration(sender.createMimeMessage(), Registration.EXISTING_ACCOUNT, recipient, appUrl + "/login", null);
+    }
+
+    /** Native delivery supplies a message with a stable Message-ID for the whole retry sequence. */
+    public MimeMessage registration(MimeMessage target, Registration kind, String recipient,
+                                    String acceptUrl, Instant expiresAt) {
         var context = context();
-        context.setVariable("acceptUrl", appUrl + "/login");
-        return message("existing-account", "You already have a Taska account", recipient, context);
+        context.setVariable("acceptUrl", acceptUrl);
+        if (kind != Registration.EXISTING_ACCOUNT) context.setVariable("expiresAt", EXPIRY.format(expiresAt));
+        return message(target, kind.template, kind.subject, recipient, context);
     }
 
     private Context context() {
@@ -99,12 +114,11 @@ public class EmailMessageFactory {
         return context;
     }
 
-    private MimeMessage message(String template, String subject, String recipient, Context context) {
+    private MimeMessage message(MimeMessage message, String template, String subject, String recipient, Context context) {
         if (fromAddress.isBlank()) {
             throw new MailPreparationException("Configure notification.email.from or spring.mail.username");
         }
         try {
-            MimeMessage message = sender.createMimeMessage();
             var helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
             helper.setFrom(fromAddress);
             helper.setTo(recipient);
