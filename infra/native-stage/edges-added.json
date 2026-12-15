@@ -24,5 +24,18 @@
   "serviceIdentities": ["tenant-service"],
   "tenantMode": "NONE",
   "tenants": []
+ },
+ {
+  "_source": "TAS-602, PR #447. Чтение своих подключений из выбранной компании проходит через ConnectedAppsController и GrpcConnectedAppsClient. TenantClientInterceptor передаёт области сессии, а ConnectedAppsGrpcService сверяет владельца с проверенным web actor.",
+  "issuer": "api-gateway",
+  "audience": "auth-service",
+  "rpc": "ru.taska.oauth.v1.ConnectedAppsService/ListConnectedApps",
+  "action": "listConnectedApps",
+  "kinds": ["WEB_TENANT"],
+  "scopes": ["read", "write"],
+  "purpose": "USER",
+  "serviceIdentities": [],
+  "tenantMode": "BOUND",
+  "tenants": []
  }
 ]

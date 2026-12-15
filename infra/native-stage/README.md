@@ -14,7 +14,7 @@ tenant-storage. На этом стенде billing-service с TASKA_BILLING_FREE
 | `hsm.sh` | Ставит `libsofthsm2` из пакетов базового образа tenant-service и один раз создаёт FREE-токен. |
 | `native.compose.yml` | Последний `-f` команды: tenant-db, billing-db, роли БД, группа 2561, SoftHSM, trust для mcp-server. |
 | `initdb/*.sql` | Роли `taska_<svc>_*` для project/workflow/issue/notification (для issue ещё `pg_trgm`). |
-| `edges.json` | 666 рёбер доверия: 664 из объединения фикстур и 2 из `edges-added.json`. |
+| `edges.json` | 667 рёбер доверия. В набор входят 664 ребра из объединения фикстур и 3 из `edges-added.json`. |
 | `ops.compose.yml` | Отдельный raw compose «native-ops» в Dokploy: init, SoftHSM и обновление trust. |
 | `JavaTrustCheck.java` | Проверяет материал настоящим `ManagedRpcTrust`. |
 | `MANIFEST.sha256` | Хэши файлов, которые забирает native-init. |
@@ -248,8 +248,11 @@ python3 native_ops.py edges --union <edges-native-union.json>   # + edges-added.
 python3 native_ops.py manifest
 ```
 
-`edges-added.json` содержит два ребра из readiness-документа (`docs/b2b/native-rollout-readiness.md:73-80`).
-Каждое подтверждено кодом, ссылки лежат в поле `_source`.
+`edges-added.json` содержит два ребра из readiness-документа (`docs/b2b/native-rollout-readiness.md:73-80`)
+и правило TAS-602 для чтения своих подключённых приложений из выбранной компании.
+`ListConnectedApps` идёт от `api-gateway` к `auth-service` с видом `WEB_TENANT`,
+областями `read` и `write` и режимом `BOUND`. Для административной сессии выбранной
+компании применяется проверка Auth из PR #447. Основание каждого правила указано в `_source`.
 
 ## Известные пробелы и вопросы к владельцу backend
 
