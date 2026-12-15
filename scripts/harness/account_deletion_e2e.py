@@ -51,7 +51,7 @@ class AccountDeletionLocal(AccountEmailChangeLocal):
         self.probe('accountDeletionOutbox', 'auth-service', targetService='auth-service',
                    purpose='ACCOUNT_SECURITY')
         self.probe('runAccount', 'notification-service', purpose='NOTIFICATION_DELIVERY')
-        messages = [m for m in self.mailbox() if email in m['to'] and 'удаления аккаунта' in m['subject']]
+        messages = [m for m in self.mailbox() if email in m['to'] and m['htmlAlternative'] and 'Confirm account deletion' in m['subject']]
         e.require(bool(messages), 'Owned deletion code was not delivered')
         codes = re.findall(r'(?<!\d)\d{8}(?!\d)', messages[-1]['body'])
         e.require(len(codes) == 1, 'Expected one bounded account deletion code')

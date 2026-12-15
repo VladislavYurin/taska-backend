@@ -582,12 +582,13 @@ class NativeDeliveryIntegrationTest {
     run(B, worker.attempt(jb));
     var messages = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
     verify(transport, times(2)).send(messages.capture());
-    assertTrue(messages.getAllValues().get(0).body().contains("Company A"));
-    assertTrue(messages.getAllValues().get(1).body().contains("Company B"));
+    assertTrue(messages.getAllValues().get(0).letter().company().contains("Company A"));
+    assertTrue(messages.getAllValues().get(1).letter().company().contains("Company B"));
     for (var message : messages.getAllValues()) {
-      assertEquals("Your invitation to Taska", message.title());
-      assertTrue(message.body().contains("Expires at:"));
-      assertFalse(message.body().contains(message.tenant().toString()));
+      assertEquals("Accept invitation", message.letter().label());
+      assertNotNull(message.letter().expires());
+      assertTrue(message.letter().url().contains("/join?token="));
+      assertFalse(message.letter().intro().contains(message.tenant().toString()));
     }
     assertFalse(messages.getAllValues().get(0).toString().contains("TOKEN"));
     assertEquals(0, count("notifications"));
@@ -708,12 +709,12 @@ class NativeDeliveryIntegrationTest {
     var messages = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
     verify(transport, times(2)).send(messages.capture());
     assertEquals("new@example.test", messages.getAllValues().get(0).email());
-    assertTrue(messages.getAllValues().get(0).body().contains("12345678"));
+    assertEquals("12345678", messages.getAllValues().get(0).letter().code());
     var old = messages.getAllValues().get(1);
     assertEquals("old@example.test", old.email());
-    assertFalse(old.body().contains("12345678"));
-    assertFalse(old.body().contains("new@example.test"));
-    assertFalse(old.body().contains("https://"));
+    assertNull(old.letter().code());
+    assertFalse(old.letter().intro().contains("new@example.test"));
+    assertNull(old.letter().url());
     assertEquals(0, count("account_notifications"));
   }
 

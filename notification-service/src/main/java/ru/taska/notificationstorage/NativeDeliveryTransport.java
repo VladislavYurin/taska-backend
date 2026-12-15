@@ -1,20 +1,20 @@
 package ru.taska.notificationstorage;
 
 import jakarta.mail.internet.MimeMessage;
-import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.UUID;
 import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
 import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.mail.MailAuthenticationException;
+import org.springframework.mail.MailPreparationException;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.*;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import ru.taska.service.DeliveryFailure;
+import ru.taska.service.NativeEmail;
 import ru.taska.service.TelegramSender;
 import ru.taska.service.EmailMessageFactory;
 
@@ -38,14 +38,19 @@ public interface NativeDeliveryTransport {
       String title,
       String body,
       Instant until,
-      RegistrationMail registration) {
+      RegistrationMail registration,
+      NativeEmail letter) {
     public Message(UUID delivery, UUID tenant, String channel, String email, Long chat, String title,
                    String body, Instant until) {
-      this(delivery, tenant, channel, email, chat, title, body, until, null);
+      this(delivery, tenant, channel, email, chat, title, body, until, null, null);
+    }
+
+    public static Message email(UUID delivery, UUID tenant, String email, Instant until, NativeEmail letter) {
+      return new Message(delivery, tenant, "EMAIL", email, null, "", "", until, null, letter);
     }
 
     public static Message registration(UUID delivery, String email, Instant until, RegistrationMail mail) {
-      return new Message(delivery, null, "EMAIL", email, null, "", "", until, mail);
+      return new Message(delivery, null, "EMAIL", email, null, "", "", until, mail, null);
     }
 
     @Override
@@ -62,17 +67,14 @@ public interface NativeDeliveryTransport {
 class NativeNetworkDelivery implements NativeDeliveryTransport {
   private final JavaMailSender mail;
   private final TelegramSender telegram;
-  private final String from;
   private final EmailMessageFactory messages;
 
   NativeNetworkDelivery(
       JavaMailSender mail,
       TelegramSender telegram,
-      EmailMessageFactory messages,
-      @Value("${notification.email.from:${spring.mail.username:}}") String from) {
+      EmailMessageFactory messages) {
     this.mail = mail;
     this.telegram = telegram;
-    this.from = from;
     this.messages = messages;
   }
 
@@ -125,19 +127,14 @@ class NativeNetworkDelivery implements NativeDeliveryTransport {
                         messages.registration(msg, registration.kind(), m.email(),
                             registration.link(), registration.expires());
                       } else {
-                        MimeMessageHelper h =
-                            new MimeMessageHelper(msg, false, StandardCharsets.UTF_8.name());
-                        h.setFrom(from);
-                        h.setTo(m.email());
-                        h.setSubject(m.title());
-                        h.setText(m.body(), false);
+                        messages.nativeMessage(msg, m.email(), m.letter());
                       }
                       if (!Instant.now().isBefore(m.until()))
                         throw new DeliveryFailure("PRE_SEND_EXPIRED", false, false, 0);
                       mail.send(msg);
                     } catch (MailSendException e) {
                       throw classify(e);
-                    } catch (jakarta.mail.MessagingException | MailAuthenticationException e) {
+                    } catch (MailPreparationException | MailAuthenticationException e) {
                       throw new DeliveryFailure("MAIL_PREPARATION", false, false, 0);
                     }
                   })

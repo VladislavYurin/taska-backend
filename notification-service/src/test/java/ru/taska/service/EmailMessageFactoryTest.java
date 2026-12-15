@@ -117,9 +117,9 @@ class EmailMessageFactoryTest {
     void invitationIncludesEnglishUtcExpiryAndSameOneTimeLinkInBothParts() throws Exception {
         String link = "https://taska.ozero.dev/?token=" + "a".repeat(43);
         var message = factory("https://taska.ozero.dev/#", "#0d9488", "Acme <script>")
-                .invitation("new@example.test", link, Instant.parse("2026-10-21T14:30:00Z"));
+                .invitation("new@example.test", link, Instant.parse("2026-10-21T14:30:59Z"));
         var body = parts(message);
-        for (String part : body.values()) assertThat(part).contains(link, "21 Oct 2026, 14:30 UTC");
+        for (String part : body.values()) assertThat(part).contains(link, "21 Oct 2026, 14:30:59 UTC");
         assertThat(body.get("html")).contains("Acme &lt;script&gt;", "#0d9488", "#17171b")
                 .doesNotContain("<script>", " th:", "${");
         assertThat(message.getSubject()).isEqualTo("You're invited to Taska");

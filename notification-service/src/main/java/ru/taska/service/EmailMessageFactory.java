@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.MailPreparationException;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -28,18 +29,31 @@ public class EmailMessageFactory {
     private static final String DEFAULT_ACCENT = "#4f46e5";
     private static final Pattern HEX = Pattern.compile("^#[0-9a-fA-F]{6}$");
     private static final DateTimeFormatter EXPIRY = DateTimeFormatter
-            .ofPattern("d MMM yyyy, HH:mm 'UTC'", Locale.ENGLISH).withZone(ZoneOffset.UTC);
+            .ofPattern("d MMM yyyy, HH:mm:ss 'UTC'", Locale.ENGLISH).withZone(ZoneOffset.UTC);
     private final JavaMailSender sender;
     private final SpringTemplateEngine engine;
     private final String appUrl;
+    private final String productName;
     private final String fromAddress;
     private final Map<String, String> brand;
 
+    EmailMessageFactory(JavaMailSender sender, SpringTemplateEngine engine, String appUrl,
+                        String accent, String workspaceName, String fromAddress) {
+        this(sender, engine, appUrl, accent, workspaceName, fromAddress, "Taska");
+    }
+
+    @Autowired
     public EmailMessageFactory(JavaMailSender sender, SpringTemplateEngine emailTemplateEngine,
             @Value("${notification.app-url:http://localhost:5173}") String appUrl,
             @Value("${notification.brand.accent:#4f46e5}") String accent,
             @Value("${notification.brand.workspace-name:}") String workspaceName,
-            @Value("${notification.email.from:${spring.mail.username:}}") String fromAddress) {
+            @Value("${notification.email.from:${spring.mail.username:}}") String fromAddress,
+            @Value("${notification.brand.product-name:Taska}") String productName) {
+        if (productName != null && productName.codePoints().anyMatch(c ->
+                Character.isISOControl(c) || c == 0x2028 || c == 0x2029)) {
+            throw new IllegalArgumentException("Invalid notification product name");
+        }
+        this.productName = productName == null || productName.isBlank() ? "Taska" : productName.strip();
         URI uri = URI.create(appUrl);
         boolean local = "localhost".equals(uri.getHost()) || "127.0.0.1".equals(uri.getHost())
                 || "[::1]".equals(uri.getHost());
@@ -55,6 +69,7 @@ public class EmailMessageFactory {
         String safeAccent = accent != null && HEX.matcher(accent).matches()
                 ? accent.toLowerCase(Locale.ROOT) : DEFAULT_ACCENT;
         this.brand = new LinkedHashMap<>();
+        brand.put("productName", this.productName);
         brand.put("accent", safeAccent);
         brand.put("accentFg", foreground(safeAccent));
         brand.put("workspaceName", clipped(workspaceName, 100));
@@ -63,7 +78,10 @@ public class EmailMessageFactory {
     public MimeMessage notification(Notification notification, String recipient) {
         var context = context();
         var values = new LinkedHashMap<String, String>();
-        values.put("title", clipped(notification.getTitle(), 256));
+        String title = notification.getNotificationType() == ru.taska.domain.NotificationType.USER_INVITED
+                && "Welcome to Taska".equals(notification.getTitle())
+                ? "Welcome to " + productName : notification.getTitle();
+        values.put("title", clipped(title, 256));
         values.put("body", clipped(NotificationMapper.safeBody(notification), 1600));
         String key = notification.getIssueKey();
         values.put("issueKey", clipped(key, 128));
@@ -75,8 +93,8 @@ public class EmailMessageFactory {
 
     public enum Registration {
         SIGNUP("signup", "Confirm your email"),
-        INVITATION("invitation", "You're invited to Taska"),
-        EXISTING_ACCOUNT("existing-account", "You already have a Taska account");
+        INVITATION("invitation", "You're invited to %s"),
+        EXISTING_ACCOUNT("existing-account", "You already have a %s account");
 
         private final String template;
         private final String subject;
@@ -105,7 +123,15 @@ public class EmailMessageFactory {
         var context = context();
         context.setVariable("acceptUrl", acceptUrl);
         if (kind != Registration.EXISTING_ACCOUNT) context.setVariable("expiresAt", EXPIRY.format(expiresAt));
-        return message(target, kind.template, kind.subject, recipient, context);
+        return message(target, kind.template, kind.subject.formatted(productName), recipient, context);
+    }
+
+    public MimeMessage nativeMessage(MimeMessage target, String recipient, NativeEmail letter) {
+        var context = context();
+        letter = letter.branded(productName);
+        context.setVariable("letter", letter);
+        if (letter.expires() != null) context.setVariable("expiresAt", EXPIRY.format(letter.expires()));
+        return message(target, "native", letter.title(), recipient, context);
     }
 
     private Context context() {

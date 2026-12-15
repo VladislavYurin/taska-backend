@@ -65,9 +65,12 @@ class PasswordRecoveryLocal(NotificationDeliveryLocal):
                   'enqueueAccountPrivateDelivery', ['SERVICE'], ['notifications:publish'], 'NOTIFICATION_INGEST', 'NONE')
         self.edge('notification-service', 'auth-service', 'ru.taska.b2b.v1.PrivateDeliverySourceService/Prepare',
                   'preparePrivateNotificationDelivery', ['SERVICE'], ['notifications:prepare'], 'NOTIFICATION_DELIVERY', 'NONE')
+        session_scopes = ['tenants:select', 'tenants:create', 'account:read', 'account:write']
+        self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest',
+                  ['WEB_GLOBAL'], session_scopes, mode='NONE')
         for rpc, action in ((base + 'GetMyPasswordState', 'getMyPasswordState'),
                              ('ru.taska.profile.v1.ProfileService/GetUserProfile', 'getUserProfile')):
-            self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_GLOBAL'], ['account:read', 'account:write'], mode='NONE')
+            self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_GLOBAL'], session_scopes, mode='NONE')
             self.edge('api-gateway', 'auth-service', rpc, action, ['WEB_TENANT'], ['read', 'write'])
         self.refresh()
 
@@ -84,6 +87,7 @@ class PasswordRecoveryLocal(NotificationDeliveryLocal):
         self.dispatch()
         messages = [m for m in self.mailbox() if email in m['to']]
         e.require(bool(messages), 'Owned recovery email was not delivered')
+        e.require(messages[-1]['htmlAlternative'], 'Missing HTML email')
         urls = re.findall(r'https://[^\s]+', messages[-1]['body'])
         e.require(len(urls) == 1, 'Expected exactly one owned recovery action link')
         parsed = urlsplit(urls[0])
@@ -134,16 +138,20 @@ class PasswordRecoveryLocal(NotificationDeliveryLocal):
         after = self.sql('tenant_db', "SELECT jsonb_agg(to_jsonb(m) ORDER BY tenant_id,user_id) FROM taska.tenant_memberships m WHERE user_id='%s';" % user).strip()
         e.require(before == after, 'Recovery changed memberships or roles')
         e.require(self.sql('auth_db', "SELECT auth_version||'|'||profile_version FROM taska.users WHERE id='%s';" % user).strip() == '2|1', 'Replay repeated reset or changed profile version')
-        login = public.expect('POST', '/api/v1/auth/login', 200, {'email': email, 'password': body['newPassword']}).json()
+        credentials = {'email': email, 'password': body['newPassword']}
+        denied = public.expect('POST', '/api/v1/auth/login', 403, credentials).json()
+        e.require(denied['code'] == 'SESSION_REQUIRED' and 'accessToken' not in denied, 'Classic login accepted')
+        sessions = '/api/v1/auth/web-sessions'
+        login = public.expect('POST', sessions, 200, credentials, {'Idempotency-Key': str(uuid.uuid4())}).json()
+        e.require(login['userId'] == user, 'Recovery authenticated another account')
         e.require(bool(login.get('accessToken')) and bool(login.get('refreshToken')), 'New password did not authenticate')
         report['atomicResetAndLostResponseReplayAcrossCompanies'] = 'PASS'
-        current = AccountProfileLocal.global_client(self, user, generation=2)
+        current = e.Http(self.state['origin'], login['accessToken'])
         e.require(current.expect('GET', '/api/v1/users/me', 200).json().get('passwordSet') is True, 'New own password state is missing')
-        self.probe('classicValidate', 'api-gateway', token=login['accessToken'], user=user)
         self.dispatch()
         notices = self.sql('notification_db', "SELECT count(*) FROM taska.account_message_deliveries d JOIN taska.account_notifications n ON n.id=d.notification_id WHERE d.user_id='%s' AND n.notification_type='USER_PASSWORD_CHANGED' AND d.status='DELIVERED';" % user).strip()
         e.require(notices == '1', 'Password security event was missing or duplicated')
-        e.require(any(email in m['to'] and 'Пароль аккаунта Taska изменён' in m['body'] for m in self.mailbox()), 'Security email did not identify password change')
+        e.require(any(email in m['to'] and m['htmlAlternative'] and 'Your Taska password has been changed' in m['body'] for m in self.mailbox()), 'Security email did not identify password change')
         report['passwordChangedSecurityDeliveryExactlyOnce'] = 'PASS'
         # A second recovery uses the ordinary state after the first reset; concurrent keys consume once.
         public.expect('POST', start, 202, {'email': email}, {'Idempotency-Key': str(uuid.uuid4())})
@@ -154,9 +162,10 @@ class PasswordRecoveryLocal(NotificationDeliveryLocal):
             statuses = sorted(pool.map(finish, (1, 2)))
         e.require(statuses == [204, 422], 'Competing recovery operations were not single-use')
         e.require(self.sql('auth_db', "SELECT auth_version FROM taska.users WHERE id='%s';" % user).strip() == '3', 'Competing recovery repeated credential generation')
-        self.probe('classicValidate', 'api-gateway', token=login['accessToken'], user=user, expectedStatus='UNAUTHENTICATED')
-        public.expect('POST', '/api/v1/auth/refresh', 401, {'refreshToken': login['refreshToken']})
-        report['classicJwtAndRefreshRevokedByNextReset'] = 'PASS'
+        current.expect('GET', '/api/v1/users/me', 401)
+        public.expect('POST', sessions + '/refresh', 401, {'refreshToken': login['refreshToken']},
+                      {'Idempotency-Key': str(uuid.uuid4())})
+        report['webSessionAndRefreshRevokedByNextReset'] = 'PASS'
         report['concurrentRecoverySingleConsume'] = 'PASS'
         report['ownedMailboxRejectsUnauthenticatedRead'] = 'PASS'
         return report
