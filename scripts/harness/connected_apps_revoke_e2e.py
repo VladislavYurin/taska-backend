@@ -114,8 +114,7 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
         e.require(connections(owner) == {(other_app, None)} and connections(other) == {(app, second)}
                   and consent() == '0', 'Legacy all-scope revoke changed its contract')
         return {'withoutTenantOnly': 'PASS', 'crossTenantOwnerRevoke': 'PASS',
-                'removedMembershipRevoke': 'PASS', 'ownerIsolation': 'PASS', 'allScopes': 'PASS',
-                'globalConnectedAppsReadScope': 'PASS'}
+                'removedMembershipRevoke': 'PASS', 'ownerIsolation': 'PASS', 'allScopes': 'PASS'}
 
 
 if __name__ == '__main__':
