@@ -22,6 +22,7 @@ import ru.taska.security.tenant.AdminQueryAccess;
 import ru.taska.security.tenant.AdminIntegrationAccess;
 import ru.taska.security.oauth.AdminGrantAuthority;
 import ru.taska.security.tenant.AdminAuditAccess;
+import ru.taska.security.tenant.AdministrativeAccess;
 import ru.taska.security.tenant.ManagedRpcTrust;
 import ru.taska.security.tenant.RpcContextSecurity;
 import ru.taska.security.tenant.RpcTrustBackend;
@@ -229,8 +230,31 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
   private static boolean validWebAdminTarget(
       RequestContext request, String rpc, RpcContextSecurity.Policy policy) {
     var c = request.getContext();
-    if (!ru.taska.security.tenant.AdministrativeAccess.selectedWeb(c)) return false;
+    if (!AdministrativeAccess.selectedWeb(c)) return false;
+    if (c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_TENANT
+        && !policy.mutation()
+        && c.getScopesList().contains("read")) {
+      switch (rpc) {
+        case "ru.taska.b2b.v1.ProjectLabelsService/Read":
+          return policy.tenantRequired()
+              && "project-service".equals(c.getIssuerService())
+              && "issue-service".equals(c.getAudienceService())
+              && "readProjectLabels".equals(c.getAction());
+        case "ru.taska.auth.v1.PersonalAccessTokenService/ListPersonalAccessTokens":
+          return personalList(c.getIssuerService(), c.getAudienceService())
+              && "listPersonalAccessTokens".equals(c.getAction());
+        case "ru.taska.oauth.v1.ConnectedAppsService/ListConnectedApps":
+          return personalList(c.getIssuerService(), c.getAudienceService())
+              && "listConnectedApps".equals(c.getAction());
+        default:
+          break;
+      }
+    }
     return validTenantTarget(request,rpc,policy);
+  }
+
+  private static boolean personalList(String issuer, String audience) {
+    return "api-gateway".equals(issuer) && "auth-service".equals(audience);
   }
 
   static boolean integrationAction(RequestContext request, String rpc, RpcContextSecurity.Policy policy) {

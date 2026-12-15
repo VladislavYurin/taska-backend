@@ -14,6 +14,7 @@ import e2e as e
 import trusted_rpc_e2e as t
 from account_profile_e2e import AccountProfileLocal
 from project_acl_e2e import ProjectAclLocal
+from tenant_rename_e2e import TenantRenameLocal
 
 
 class NotificationInboxLocal(ProjectAclLocal):
@@ -74,6 +75,10 @@ class NotificationInboxLocal(ProjectAclLocal):
                               ['read', 'write'], mode='BOUND')
         self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest', ['WEB_GLOBAL'],
                   ['account:read', 'account:write'], mode='NONE')
+        self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest', ['WEB_GLOBAL'],
+                  ['tenants:select'], mode='NONE')
+        self.edge('api-gateway', 'auth-service', 'ru.taska.b2b.v1.AuthSessionService/CreateTenantSession',
+                  'createTenantSession', ['WEB_GLOBAL'], ['tenants:select'], mode='NONE')
         for purpose in ('NOTIFICATION_CONTACT', 'outbox'):
             self.edge('notification-service', 'auth-service', 'ru.taska.b2b.v1.NotificationContactService/Read',
                       'readNotificationContact', ['SERVICE'], ['notifications:contact'], purpose, 'NONE')
@@ -135,6 +140,29 @@ class NotificationInboxLocal(ProjectAclLocal):
     def flag(self, actor, key, enabled, version):
         e.require(key in ('INBOX', 'EMAIL', 'TELEGRAM'), 'Unknown fixture flag')
         self.sql('tenant_db', "INSERT INTO taska.platform_configuration_versions(key,version,value_type,value,effective_at,changed_by,created_at) SELECT key,%d,value_type,'%s'::jsonb,now(),'%s',now() FROM taska.platform_configuration_definitions WHERE key='%s';" % (version, 'true' if enabled else 'false', actor, key))
+
+    def admin_preference_reads(self, owner, tenant, ordinary, prefs):
+        before = ordinary.expect('GET', prefs, 200).json()
+        nonmember = TenantRenameLocal.user(self, 'notification-nonmember@harness.invalid', 'GLOBAL_ADMIN')
+        self.sql('auth_db', "UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='%s';" % owner)
+        selections = []
+        for actor in (owner, nonmember):
+            session = TenantRenameLocal.web_client(self, actor, assurance='ADMIN_EMAIL_MFA')
+            selected = session.expect('POST', '/api/v1/auth/tenant-sessions', 201, {'tenantId': tenant},
+                                      {'Idempotency-Key': str(uuid.uuid4())}).json()
+            e.require(selected['administrative'], 'Настройки проверены вне административной сессии')
+            selections.append(selected)
+        owned, foreign = selections
+        own = e.Http(self.state['origin'], owned['accessToken'])
+        other = e.Http(self.state['origin'], foreign['accessToken'])
+        e.require(own.expect('GET', prefs, 200).json() == before, 'Настройки владельца изменились')
+        other.expect('GET', prefs, 403)
+        e.require(self.sql('notification_db', "SELECT count(*) FROM taska.notification_preferences WHERE user_id='%s';" % nonmember).strip() == '0',
+                  'Отказ создал настройки для пользователя без членства')
+        refreshed = e.Http(self.state['origin']).expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
+            {'refreshToken': owned['refreshToken']}, {'Idempotency-Key': str(uuid.uuid4())}).json()
+        after = e.Http(self.state['origin'], refreshed['accessToken']).expect('GET', prefs, 200).json()
+        e.require(after == before, 'Обновление сессии изменило чтение настроек владельца')
 
     def scenarios(self):
         owner, owners = self.seed()
@@ -271,9 +299,11 @@ class NotificationInboxLocal(ProjectAclLocal):
         global_client.expect('POST', '/api/v1/users/me/telegram/link', 200)
         second.expect('DELETE', '/api/v1/users/me/telegram', 200)
         e.require(self.sql('notification_db', "SELECT count(*) FROM taska.account_message_deliveries WHERE status='DELIVERED';").strip() == '0', 'Admission was reported as network delivery')
+        self.admin_preference_reads(owner, b, owners[1][1], prefs)
         return {'tenantInboxAndReadAll': 'PASS', 'tenantPreferencesAndNoBackfill': 'PASS', 'concurrentDedupAndConflict': 'PASS',
                 'currentProjectRevocation': 'PASS', 'signedSourcePurposeAndContact': 'PASS', 'currentContactAndVersion': 'PASS', 'primaryOutagePreservesState': 'PASS',
-                'mandatoryOwnerAndEmailFailure': 'PASS', 'separateAccountSecurity': 'PASS', 'globalTelegramBinding': 'PASS', 'bothWebSessionKinds': 'PASS', 'firstRecipientWithoutTelegram': 'PASS'}
+                'mandatoryOwnerAndEmailFailure': 'PASS', 'separateAccountSecurity': 'PASS', 'globalTelegramBinding': 'PASS', 'bothWebSessionKinds': 'PASS', 'firstRecipientWithoutTelegram': 'PASS',
+                'selectedAdminPreferencesRequireMembership': 'PASS'}
 
 
 if __name__ == '__main__':

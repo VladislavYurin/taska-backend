@@ -1169,6 +1169,8 @@ Classic-клиенты сохраняют прежние команды без �
 A/B preferences/read-all, foreign ID, current project revocation до pagination/count,
 concurrent replay и changed-body conflict, current contact вместо payload email,
 обязательный owner inbox при ordinary off/email failure, global security и Telegram binding.
+TAS-602 добавляет чтение настроек владельцем с глобальной ролью до и после refresh,
+а также отказ администратору без членства без создания записи настроек.
 [Контракт и границы](../../notification-service/TENANT-INBOX.md). Отправка SMTP/Telegram
 и broker bridge TAS-326 отдельно; общий стенд и native rollout TAS-553 не затрагиваются.
 
@@ -1477,6 +1479,9 @@ actor, при этом membership и проектная роль админис�
 Почтовый MFA здесь — собственная подтверждённая фикстура; доставка и enrollment
 проверяются отдельным admin_email_enrollment_e2e.py. E2E-43 относится к прежнему
 classic-контуру: одна глобальная роль не является native-разрешением после MFA.
+TAS-602 добавляет контекст и доску пустого проекта, отказ пользователю другой компании,
+а также чтение тарифа и личных списков глобальным администратором в собственной компании
+до и после refresh. Тариф остаётся доступен обычному владельцу.
 
 ### TAS-488 — сроки сверки и уведомление о продлении
 
