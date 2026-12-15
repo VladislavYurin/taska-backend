@@ -5,16 +5,20 @@ import e2e as e
 import trusted_rpc_e2e as t
 from account_profile_e2e import AccountProfileLocal
 from tenant_oauth_consent_e2e import TenantOAuthConsentLocal, consent_store
+from tenant_rename_e2e import TenantRenameLocal
 
 
 class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
     global_client = AccountProfileLocal.global_client
+    global_scopes = ['tenants:select', 'tenants:create', 'account:read', 'account:write']
 
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
         scopes = ['account:read', 'account:write']
         self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest',
                   ['WEB_GLOBAL'], scopes, mode='NONE')
+        self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest',
+                  ['WEB_GLOBAL'], self.global_scopes, mode='NONE')
         for method in ('ListConnectedApps', 'RevokeConnectedApp', 'RevokeConnectedAppWithoutTenant'):
             self.edge('api-gateway', 'auth-service', 'ru.taska.oauth.v1.ConnectedAppsService/' + method,
                       method[0].lower() + method[1:], ['WEB_GLOBAL'], scopes, mode='NONE')
@@ -71,7 +75,9 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
         t.wait_protected_read(owner, base, 200)
 
         def connections(client):
-            return {(row['appId'], row.get('tenantId')) for row in client.expect('GET', base, 200).json()['items']}
+            result = client.expect('GET', base, 200).json()
+            e.require(result['available'] is True, 'OAuth Server не доступен для проверки списка')
+            return {(row['appId'], row.get('tenantId')) for row in result['items']}
 
         def consent():
             return self.sql('oauth_db', "SELECT count(*) FROM oauth2_authorization_consent"
@@ -79,6 +85,12 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
 
         expected = {(app, None), (app, first), (app, second), (app, departed), (other_app, None)}
         e.require(connections(owner) == expected, 'Owned connections did not include all scopes')
+        full_global = TenantRenameLocal.web_client(self, actor, global_scopes=self.global_scopes)
+        e.require(connections(full_global) == expected,
+                  'Глобальная сессия с полным набором областей не видит своих подключений')
+        without_read = TenantRenameLocal.web_client(
+            self, actor, global_scopes=[scope for scope in self.global_scopes if scope != 'account:read'])
+        without_read.expect('GET', base, 403)
         owner.expect('DELETE', path + '/without-tenant', 204)
         owner.expect('DELETE', path + '/without-tenant', 204)
         expected.remove((app, None))
@@ -102,7 +114,8 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
         e.require(connections(owner) == {(other_app, None)} and connections(other) == {(app, second)}
                   and consent() == '0', 'Legacy all-scope revoke changed its contract')
         return {'withoutTenantOnly': 'PASS', 'crossTenantOwnerRevoke': 'PASS',
-                'removedMembershipRevoke': 'PASS', 'ownerIsolation': 'PASS', 'allScopes': 'PASS'}
+                'removedMembershipRevoke': 'PASS', 'ownerIsolation': 'PASS', 'allScopes': 'PASS',
+                'globalConnectedAppsReadScope': 'PASS'}
 
 
 if __name__ == '__main__':
