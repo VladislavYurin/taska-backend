@@ -318,7 +318,7 @@ final class TenantInvitations {
     });
   }
 
-  private static Set<Invitation.StateValue> invitationStates(ListTenantInvitationsRpcRequest request) {
+  static Set<Invitation.StateValue> invitationStates(ListTenantInvitationsRpcRequest request) {
     var values = request.getStatesList();
     if (values.isEmpty() && request.hasState()) {
       values = List.of(request.getState());
