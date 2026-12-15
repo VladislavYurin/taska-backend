@@ -1,5 +1,6 @@
 package ru.taska.security.account;
 
+import java.time.Duration;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -39,6 +40,7 @@ final class SignupMailDispatcher {
           return Mono.empty();
         }), 4)
         .then(store.prune())
+        .timeout(Duration.ofSeconds(25)) // Release the poller before the 30-second delivery lease expires.
         .doFinally(signal -> running.set(false))
         .subscribe(ignored -> {}, error -> log.warn("Signup queue unavailable"));
   }

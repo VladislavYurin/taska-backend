@@ -99,7 +99,8 @@ public final class SignupMail {
   Mono<Void> prune() {
     return db.sql("""
         DELETE FROM taska.signup_mail WHERE event_id IN
-          (SELECT event_id FROM taska.signup_mail WHERE expires_at<=now() LIMIT 100)
+          (SELECT event_id FROM taska.signup_mail WHERE expires_at<=now()
+           ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED)
         """).fetch().rowsUpdated().then();
   }
 

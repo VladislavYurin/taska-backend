@@ -47,7 +47,7 @@ public class EmailSignupTransaction {
                         });
                     }
                     return switch (user.getStatus()) {
-                        case INVITED -> resend(user, requestId);
+                        case INVITED -> resendInvitation(user, requestId);
                         case ACTIVE, LOCKED -> alreadyRegistered(user, requestId);
                         case BLOCKED -> Mono.empty();
                     };
@@ -72,6 +72,14 @@ public class EmailSignupTransaction {
         return users.save(User.builder().email(email).displayName(name).createdVia(UserCreatedVia.SIGNUP)
                         .status(UserStatus.INVITED).build())
                 .flatMap(user -> queueInvitation(user, requestId));
+    }
+    private Mono<Void> resendInvitation(User user, String requestId) {
+        // A tenant invitee already chose a password and can resume even after the grant expires.
+        return database.sql("""
+                SELECT EXISTS (SELECT 1 FROM taska.tenant_invitation_registration_grants
+                               WHERE used_user_id=:user AND activated_at IS NULL)
+                """).bind("user", user.getId()).mapValue(Boolean.class).one()
+                .flatMap(pending -> pending ? Mono.empty() : resend(user, requestId));
     }
     private Mono<Void> resend(User user, String requestId) {
         return tokens.findLatestByUserId(user.getId()).singleOptional().flatMap(latest -> {

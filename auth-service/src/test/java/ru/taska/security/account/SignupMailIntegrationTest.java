@@ -2,10 +2,13 @@ package ru.taska.security.account;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.sql.DriverManager;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -21,13 +24,15 @@ import ru.taska.api.b2b.v1.PrivateDeliveryPurpose;
 import ru.taska.entity.User;
 import ru.taska.entity.UserStatus;
 import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
 import ru.taska.repository.UserRepository;
 import ru.taska.security.config.JwtProperties;
+import ru.taska.security.tenant.InvitationRegistrationFixture;
 import ru.taska.service.AuthService;
 import ru.taska.service.EmailSignupService;
 import ru.taska.transport.kafka.OutboxEventScheduler;
 
-@Import(SignupMailIntegrationTest.Config.class)
+@Import({SignupMailIntegrationTest.Config.class, InvitationRegistrationFixture.class})
 @TestPropertySource(properties = {"taska.signup.enabled=true", "taska.signup.cleanup-interval=1d"})
 class SignupMailIntegrationTest extends AbstractIT {
   private static final Duration WAIT = Duration.ofSeconds(15);
@@ -42,6 +47,7 @@ class SignupMailIntegrationTest extends AbstractIT {
   }
 
   @Autowired SignupMail mail;
+  @Autowired InvitationRegistrationFixture invitations;
   @Autowired EmailSignupService signup;
   @Autowired AuthService auth;
   @Autowired UserRepository users;
@@ -58,7 +64,11 @@ class SignupMailIntegrationTest extends AbstractIT {
   }
 
   private PreparePrivateDeliveryRequest request() {
-    return db.sql("SELECT * FROM taska.signup_mail WHERE user_id=:u").bind("u", id())
+    return request(id());
+  }
+
+  private PreparePrivateDeliveryRequest request(UUID user) {
+    return db.sql("SELECT * FROM taska.signup_mail WHERE user_id=:u").bind("u", user)
         .map((r, m) -> PreparePrivateDeliveryRequest.newBuilder()
             .setDeliveryId(UUID.randomUUID().toString())
             .setPurpose(PrivateDeliveryPurpose.ACCOUNT_CONFIRMATION)
@@ -146,6 +156,72 @@ class SignupMailIntegrationTest extends AbstractIT {
     db.sql("UPDATE taska.users SET status='BLOCKED',blocked_from_status='ACTIVE' WHERE id=:u")
         .bind("u", id()).fetch().rowsUpdated().block(WAIT);
     inactive(q);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void publicSignupLeavesPendingTenantInvitationForOriginalPassword(boolean expired) throws Exception {
+    UUID tenant = UUID.randomUUID(), invitation = UUID.randomUUID();
+    String grant = invitations.stage(tenant, invitation, address).block(WAIT).getGrantId();
+    String password = "OwnedInvitation1!Password";
+    invitations.register(tenant, grant, password).block(WAIT);
+    UUID user = id();
+    if (expired) {
+      db.sql("UPDATE taska.tenant_invitation_registration_grants SET expires_at=now() WHERE id=:id")
+          .bind("id", UUID.fromString(grant)).then().block(WAIT);
+    }
+
+    register();
+    assertNull(request(user));
+    assertEquals(0L, db.sql("SELECT count(*) FROM taska.invite_tokens WHERE user_id=:u")
+        .bind("u", user).mapValue(Long.class).one().block(WAIT));
+    assertEquals(UserStatus.INVITED, users.findById(user).block(WAIT).getStatus());
+    assertEquals(DomainStatus.RESOURCE_EXHAUSTED, assertThrows(DomainException.class, this::register).getStatus());
+
+    String retry = expired ? invitations.stage(tenant, invitation, address).block(WAIT).getGrantId() : grant;
+    invitations.register(tenant, retry, password).block(WAIT);
+    assertEquals(user.toString(), invitations.activate(tenant, invitation, retry, user).block(WAIT).getUserId());
+    assertEquals(UserStatus.ACTIVE, users.findById(user).block(WAIT).getStatus());
+  }
+
+  @Test
+  void publicSignupStillResendsAnOrdinaryInvitation() {
+    users.save(User.builder().email(address).displayName("Invited").status(UserStatus.INVITED).build()).block(WAIT);
+    register();
+    var p = mail.prepare(request()).block(WAIT);
+    assertTrue(p.getActive());
+    assertEquals(PreparedPrivateDelivery.ConfirmationKind.INVITATION, p.getConfirmationKind());
+    assertEquals("INVITATION", auth.previewInvitation(p.getSecret()).block(WAIT).kind());
+  }
+
+  private UUID registerAnother() {
+    String email = UUID.randomUUID() + "@example.test";
+    signup.signup(email, "Owned", UUID.randomUUID().toString(), "signup").block(WAIT);
+    return users.findByEmail(email).block(WAIT).getId();
+  }
+
+  @Test
+  void pruneSkipsLockedExpiryAndLeavesOtherDeliveriesAvailable() throws Exception {
+    register();
+    UUID locked = id(), expired = registerAnother(), live = registerAnother();
+    db.sql("UPDATE taska.signup_mail SET expires_at=now() WHERE user_id IN (:locked,:expired)")
+        .bind("locked", locked).bind("expired", expired).then().block(WAIT);
+    try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+         var statement = connection.prepareStatement("SELECT user_id FROM taska.signup_mail WHERE user_id=? FOR UPDATE")) {
+      connection.setAutoCommit(false);
+      statement.setObject(1, locked);
+      try (var rows = statement.executeQuery()) {
+        assertTrue(rows.next());
+      }
+      mail.prune().block(Duration.ofSeconds(3));
+      assertNotNull(request(locked));
+      assertNull(request(expired));
+      UUID event = UUID.fromString(request(live).getEventId());
+      assertNotNull(mail.claim().filter(d -> d.event().equals(event)).single().block(WAIT));
+      connection.rollback();
+    }
+    mail.prune().block(WAIT);
+    assertNull(request(locked));
   }
 
   @Test
