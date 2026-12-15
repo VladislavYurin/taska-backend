@@ -37,5 +37,83 @@
   "serviceIdentities": [],
   "tenantMode": "BOUND",
   "tenants": []
+ },
+ {
+  "_source": "TenantManagementClient и AuthRpcTrustBackend.integrationAction ограничивают управление аккаунтами областью accounts:manage без компании.",
+  "issuer": "api-gateway",
+  "audience": "auth-service",
+  "rpc": "ru.taska.b2b.v1.AdminUserManagementService/GetGlobalAccount",
+  "action": "getGlobalAccount",
+  "kinds": ["ADMIN_PAT", "ADMIN_OAUTH"],
+  "scopes": ["accounts:manage"],
+  "purpose": "USER",
+  "serviceIdentities": [],
+  "tenantMode": "NONE",
+  "tenants": []
+ },
+ {
+  "_source": "TenantManagementClient и AuthRpcTrustBackend.integrationAction ограничивают управление аккаунтами областью accounts:manage без компании.",
+  "issuer": "api-gateway",
+  "audience": "auth-service",
+  "rpc": "ru.taska.b2b.v1.AdminUserManagementService/ChangeGlobalAccount",
+  "action": "changeGlobalAccount",
+  "kinds": ["ADMIN_PAT", "ADMIN_OAUTH"],
+  "scopes": ["accounts:manage"],
+  "purpose": "USER",
+  "serviceIdentities": [],
+  "tenantMode": "NONE",
+  "tenants": []
+ },
+ {
+  "_source": "TenantManagementClient и AuthRpcTrustBackend.integrationAction ограничивают управление аккаунтами областью accounts:manage без компании.",
+  "issuer": "api-gateway",
+  "audience": "auth-service",
+  "rpc": "ru.taska.b2b.v1.AdminUserManagementService/AdminDeleteAccount",
+  "action": "adminDeleteAccount",
+  "kinds": ["ADMIN_PAT", "ADMIN_OAUTH"],
+  "scopes": ["accounts:manage"],
+  "purpose": "USER",
+  "serviceIdentities": [],
+  "tenantMode": "NONE",
+  "tenants": []
+ },
+ {
+  "_source": "GatewayContextFactory и AdminAuditAccess разрешают чтение журнала платформы и повтор outbox для auth на платформе либо project/issue в выбранной компании.",
+  "issuer": "api-gateway",
+  "audience": "admin-service",
+  "rpc": "ru.taska.admin.v1.AdminService/ListAuditEntries",
+  "action": "listAuditEntries",
+  "kinds": ["ADMIN_PAT", "ADMIN_OAUTH"],
+  "scopes": ["read"],
+  "purpose": "USER",
+  "serviceIdentities": [],
+  "tenantMode": "NONE",
+  "tenants": []
+ },
+ {
+  "_source": "GatewayContextFactory и AdminAuditAccess разрешают чтение журнала платформы и повтор outbox для auth на платформе либо project/issue в выбранной компании.",
+  "issuer": "api-gateway",
+  "audience": "admin-service",
+  "rpc": "ru.taska.admin.v1.AdminService/RetryOutboxEvent",
+  "action": "retryOutboxEvent",
+  "kinds": ["ADMIN_PAT", "ADMIN_OAUTH"],
+  "scopes": ["write"],
+  "purpose": "USER",
+  "serviceIdentities": [],
+  "tenantMode": "NONE",
+  "tenants": []
+ },
+ {
+  "_source": "GatewayContextFactory и AdminAuditAccess разрешают чтение журнала платформы и повтор outbox для auth на платформе либо project/issue в выбранной компании.",
+  "issuer": "api-gateway",
+  "audience": "admin-service",
+  "rpc": "ru.taska.admin.v1.AdminService/RetryOutboxEvent",
+  "action": "retryOutboxEvent",
+  "kinds": ["ADMIN_PAT", "ADMIN_OAUTH"],
+  "scopes": ["write"],
+  "purpose": "USER",
+  "serviceIdentities": [],
+  "tenantMode": "BOUND",
+  "tenants": []
  }
 ]

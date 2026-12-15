@@ -11927,5 +11927,107 @@
   "serviceIdentities": [],
   "tenantMode": "BOUND",
   "tenants": []
+ },
+ {
+  "action": "getGlobalAccount",
+  "audience": "auth-service",
+  "issuer": "api-gateway",
+  "kinds": [
+   "ADMIN_OAUTH",
+   "ADMIN_PAT"
+  ],
+  "purpose": "USER",
+  "rpc": "ru.taska.b2b.v1.AdminUserManagementService/GetGlobalAccount",
+  "scopes": [
+   "accounts:manage"
+  ],
+  "serviceIdentities": [],
+  "tenantMode": "NONE",
+  "tenants": []
+ },
+ {
+  "action": "changeGlobalAccount",
+  "audience": "auth-service",
+  "issuer": "api-gateway",
+  "kinds": [
+   "ADMIN_OAUTH",
+   "ADMIN_PAT"
+  ],
+  "purpose": "USER",
+  "rpc": "ru.taska.b2b.v1.AdminUserManagementService/ChangeGlobalAccount",
+  "scopes": [
+   "accounts:manage"
+  ],
+  "serviceIdentities": [],
+  "tenantMode": "NONE",
+  "tenants": []
+ },
+ {
+  "action": "adminDeleteAccount",
+  "audience": "auth-service",
+  "issuer": "api-gateway",
+  "kinds": [
+   "ADMIN_OAUTH",
+   "ADMIN_PAT"
+  ],
+  "purpose": "USER",
+  "rpc": "ru.taska.b2b.v1.AdminUserManagementService/AdminDeleteAccount",
+  "scopes": [
+   "accounts:manage"
+  ],
+  "serviceIdentities": [],
+  "tenantMode": "NONE",
+  "tenants": []
+ },
+ {
+  "action": "listAuditEntries",
+  "audience": "admin-service",
+  "issuer": "api-gateway",
+  "kinds": [
+   "ADMIN_OAUTH",
+   "ADMIN_PAT"
+  ],
+  "purpose": "USER",
+  "rpc": "ru.taska.admin.v1.AdminService/ListAuditEntries",
+  "scopes": [
+   "read"
+  ],
+  "serviceIdentities": [],
+  "tenantMode": "NONE",
+  "tenants": []
+ },
+ {
+  "action": "retryOutboxEvent",
+  "audience": "admin-service",
+  "issuer": "api-gateway",
+  "kinds": [
+   "ADMIN_OAUTH",
+   "ADMIN_PAT"
+  ],
+  "purpose": "USER",
+  "rpc": "ru.taska.admin.v1.AdminService/RetryOutboxEvent",
+  "scopes": [
+   "write"
+  ],
+  "serviceIdentities": [],
+  "tenantMode": "NONE",
+  "tenants": []
+ },
+ {
+  "action": "retryOutboxEvent",
+  "audience": "admin-service",
+  "issuer": "api-gateway",
+  "kinds": [
+   "ADMIN_OAUTH",
+   "ADMIN_PAT"
+  ],
+  "purpose": "USER",
+  "rpc": "ru.taska.admin.v1.AdminService/RetryOutboxEvent",
+  "scopes": [
+   "write"
+  ],
+  "serviceIdentities": [],
+  "tenantMode": "BOUND",
+  "tenants": []
  }
 ]

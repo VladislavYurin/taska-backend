@@ -501,7 +501,7 @@ class NativeOpsTests(unittest.TestCase):
 
     def test_edges_file_is_the_union_plus_the_proven_additions(self):
         edges = json.loads((HERE / 'edges.json').read_text())
-        self.assertEqual(667, len(edges))
+        self.assertEqual(673, len(edges))
         self.assertEqual(len(edges), len({n.canonical(e) for e in edges}))
         for e in edges:
             self.assertEqual(set(n.EDGE_FIELDS), set(e))

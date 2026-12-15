@@ -211,6 +211,20 @@ public final class RpcContextSecurity {
         .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
   }
 
+  RequestContext delegate(VerifiedTenantContext parent, RpcRoutePolicies.Route route) {
+    var scopes = parent.scopes();
+    if (RpcRoutePolicies.GLOBAL_ADMIN_AVATAR_WEB.equals(route.scope())) {
+      scopes = Set.of("account:write");
+    } else if ("GLOBAL_SELF_SESSION_FOR_MUTATION".equals(route.scope())) {
+      var claims = RpcContextBridge.details(parent).getContext();
+      if (!claims.hasTenantId()
+          && claims.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL) {
+        scopes = Set.of(route.mutation() ? "account:write" : "account:read");
+      }
+    }
+    return delegate(parent, route.audience(), route.action(), scopes);
+  }
+
   /** Construct the next hop from verified provenance, with a new attempt identity. */
   public RequestContext delegate(
       VerifiedTenantContext parent, String audience, String action, Set<String> scopes) {

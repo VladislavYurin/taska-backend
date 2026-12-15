@@ -19,11 +19,49 @@ x-native-db-healthcheck: &native-db-healthcheck
   timeout: 5s
   retries: 12
 
+x-reader-job: &reader-job
+  image: postgres:16
+  restart: 'no'
+  networks: [taskanetwork]
+  entrypoint: [sh, /opt/taska/admin-ro.sh]
+  volumes:
+    - type: bind
+      source: ${TASKA_NATIVE_CLI_DIR:?Run native_ops.py init}/initdb/admin-ro.sh
+      target: /opt/taska/admin-ro.sh
+      read_only: true
+      bind:
+        create_host_path: false
+
+x-reader-operator: &reader-operator
+  PGUSER: ${POSTGRES_USER:?Supply database operator}
+  PGPASSWORD: ${POSTGRES_PASSWORD:?Supply database operator password}
+  AUTH_DB_NAME: ${AUTH_DB_NAME:?Supply auth reader settings}
+  ADMIN_DB_NAME: ${ADMIN_DB_NAME:?Supply admin reader settings}
+
+x-platform-users: &platform-users
+  ADMIN_RO_AUTH_R2DBC_USERNAME: ${ADMIN_RO_AUTH_R2DBC_USERNAME:?Supply auth reader settings}
+  ADMIN_RO_ADMIN_R2DBC_USERNAME: ${ADMIN_RO_ADMIN_R2DBC_USERNAME:?Supply admin reader settings}
+
+# The tenant policies and migrations already name these four roles. The same
+# credentials must reach the login job and the admin read-only connection pools.
+x-admin-readers: &admin-readers
+  <<: *platform-users
+  ADMIN_RO_AUTH_R2DBC_PASSWORD: ${ADMIN_RO_AUTH_R2DBC_PASSWORD:?Supply auth reader settings}
+  ADMIN_RO_ADMIN_R2DBC_PASSWORD: ${ADMIN_RO_ADMIN_R2DBC_PASSWORD:?Supply admin reader settings}
+  ADMIN_RO_PROJECT_R2DBC_USERNAME: taska_project_admin
+  ADMIN_RO_PROJECT_R2DBC_PASSWORD: ${ADMIN_RO_PROJECT_R2DBC_PASSWORD:?Supply project reader settings}
+  ADMIN_RO_ISSUE_R2DBC_USERNAME: taska_issue_admin
+  ADMIN_RO_ISSUE_R2DBC_PASSWORD: ${ADMIN_RO_ISSUE_R2DBC_PASSWORD:?Supply issue reader settings}
+  ADMIN_RO_WORKFLOW_R2DBC_USERNAME: taska_workflow_admin
+  ADMIN_RO_WORKFLOW_R2DBC_PASSWORD: ${ADMIN_RO_WORKFLOW_R2DBC_PASSWORD:?Supply workflow reader settings}
+  ADMIN_RO_NOTIFICATION_R2DBC_USERNAME: taska_notification_admin
+  ADMIN_RO_NOTIFICATION_R2DBC_PASSWORD: ${ADMIN_RO_NOTIFICATION_R2DBC_PASSWORD:?Supply notification reader settings}
+
 services:
+  # Must finish before the first tenant migration, including on upgraded volumes.
   admin-ro-roles:
-    image: postgres:16
-    restart: 'no'
-    networks: [taskanetwork]
+    <<: *reader-job
+    command: [roles]
     depends_on:
       auth-db: {condition: service_healthy}
       project-db: {condition: service_healthy}
@@ -31,35 +69,21 @@ services:
       workflow-db: {condition: service_healthy}
       notification-db: {condition: service_healthy}
       admin-db: {condition: service_healthy}
-    entrypoint: [sh, /opt/taska/admin-ro.sh]
-    volumes:
-      - type: bind
-        source: ${TASKA_NATIVE_CLI_DIR:?Run native_ops.py init}/initdb/admin-ro.sh
-        target: /opt/taska/admin-ro.sh
-        read_only: true
-        bind:
-          create_host_path: false
     environment:
-      PGUSER: ${POSTGRES_USER:?Supply database operator}
-      PGPASSWORD: ${POSTGRES_PASSWORD:?Supply database operator password}
-      AUTH_DB_NAME: ${AUTH_DB_NAME:?Supply auth reader settings}
-      ADMIN_RO_AUTH_R2DBC_USERNAME: ${ADMIN_RO_AUTH_R2DBC_USERNAME:?Supply auth reader settings}
-      ADMIN_RO_AUTH_R2DBC_PASSWORD: ${ADMIN_RO_AUTH_R2DBC_PASSWORD:?Supply auth reader settings}
+      <<: [*reader-operator, *admin-readers]
       PROJECT_DB_NAME: ${PROJECT_DB_NAME:?Supply project reader settings}
-      ADMIN_RO_PROJECT_R2DBC_USERNAME: ${ADMIN_RO_PROJECT_R2DBC_USERNAME:?Supply project reader settings}
-      ADMIN_RO_PROJECT_R2DBC_PASSWORD: ${ADMIN_RO_PROJECT_R2DBC_PASSWORD:?Supply project reader settings}
       ISSUE_DB_NAME: ${ISSUE_DB_NAME:?Supply issue reader settings}
-      ADMIN_RO_ISSUE_R2DBC_USERNAME: ${ADMIN_RO_ISSUE_R2DBC_USERNAME:?Supply issue reader settings}
-      ADMIN_RO_ISSUE_R2DBC_PASSWORD: ${ADMIN_RO_ISSUE_R2DBC_PASSWORD:?Supply issue reader settings}
       WORKFLOW_DB_NAME: ${WORKFLOW_DB_NAME:?Supply workflow reader settings}
-      ADMIN_RO_WORKFLOW_R2DBC_USERNAME: ${ADMIN_RO_WORKFLOW_R2DBC_USERNAME:?Supply workflow reader settings}
-      ADMIN_RO_WORKFLOW_R2DBC_PASSWORD: ${ADMIN_RO_WORKFLOW_R2DBC_PASSWORD:?Supply workflow reader settings}
       NOTIFICATION_DB_NAME: ${NOTIFICATION_DB_NAME:?Supply notification reader settings}
-      ADMIN_RO_NOTIFICATION_R2DBC_USERNAME: ${ADMIN_RO_NOTIFICATION_R2DBC_USERNAME:?Supply notification reader settings}
-      ADMIN_RO_NOTIFICATION_R2DBC_PASSWORD: ${ADMIN_RO_NOTIFICATION_R2DBC_PASSWORD:?Supply notification reader settings}
-      ADMIN_DB_NAME: ${ADMIN_DB_NAME:?Supply admin reader settings}
-      ADMIN_RO_ADMIN_R2DBC_USERNAME: ${ADMIN_RO_ADMIN_R2DBC_USERNAME:?Supply admin reader settings}
-      ADMIN_RO_ADMIN_R2DBC_PASSWORD: ${ADMIN_RO_ADMIN_R2DBC_PASSWORD:?Supply admin reader settings}
+
+  # Auth/admin create their schemas in Liquibase. No service waits for this phase.
+  admin-ro-grants:
+    <<: *reader-job
+    command: [grants]
+    depends_on:
+      admin-ro-roles: {condition: service_completed_successfully}
+    environment:
+      <<: [*reader-operator, *platform-users]
 
   auth-service:
     group_add: ['2561']
@@ -67,6 +91,9 @@ services:
     group_add: ['2561']
   admin-service:
     group_add: ['2561']
+    environment: *admin-readers
+    depends_on:
+      admin-ro-roles: {condition: service_completed_successfully}
   oauth-server:
     group_add: ['2561']
 
@@ -173,6 +200,8 @@ services:
   # the settings the service declares from --env-file, preserving defaults for missing keys.
   project-service:
     group_add: ['2561']
+    depends_on:
+      admin-ro-roles: {condition: service_completed_successfully}
     env_file: !reset []
     environment:
       AUTH_GRPC_DEADLINE:
@@ -201,6 +230,8 @@ services:
       PROJECT_SPRING_LIQUIBASE_PASSWORD: ${TASKA_NATIVE_PROJECT_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
   workflow-service:
     group_add: ['2561']
+    depends_on:
+      admin-ro-roles: {condition: service_completed_successfully}
     env_file: !reset []
     environment:
       PROJECT_GRPC_HOST:
@@ -216,6 +247,8 @@ services:
       WORKFLOW_SPRING_LIQUIBASE_PASSWORD: ${TASKA_NATIVE_WORKFLOW_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
   issue-service:
     group_add: ['2561']
+    depends_on:
+      admin-ro-roles: {condition: service_completed_successfully}
     env_file: !reset []
     environment:
       AUTH_GRPC_HOST:
@@ -288,6 +321,8 @@ services:
       ISSUE_SPRING_LIQUIBASE_PASSWORD: ${TASKA_NATIVE_ISSUE_DEPLOY_DB_PASSWORD:?Run native_ops.py init}
   notification-service:
     group_add: ['2561']
+    depends_on:
+      admin-ro-roles: {condition: service_completed_successfully}
     env_file: !reset []
     environment:
       KAFKA_BOOTSTRAP_SERVERS:

@@ -214,7 +214,8 @@ public class BillingConfiguration {
       FinancialReadAuthority readers,
       SettlementEvidenceAuthority evidence,
       @Value("${BILLING_CATALOG_CURSOR_KEY:}") String cursorKey,
-      EntitlementStore entitlements) {
+      EntitlementStore entitlements,
+      @Value("${TASKA_BILLING_FREE_ONLY:false}") boolean freeOnly) {
     var clock = Clock.systemUTC();
     return new SubscriptionStore(
         new TenantTransactionExecutor(factory),
@@ -222,7 +223,8 @@ public class BillingConfiguration {
         evidence,
         clock,
         new PeriodCursor(cursorKey, clock),
-        entitlements);
+        entitlements,
+        freeOnly);
   }
 
   @Bean

@@ -1734,6 +1734,37 @@ class SubscriptionIntegrationTest {
   }
 
   @Test
+  void freeOnlyRejectsPaidSelectionWithoutChangingSubscriptionOrHistory() {
+    init(A, FREE, "free").block(WAIT);
+    init(B, PAID, "historical").block(WAIT);
+    var before = get(OWNER_A, A);
+    var historical = get(OWNER_B, B);
+    long events = count("outbox_events");
+    long receipts = count("subscription_command_receipts");
+    store =
+        new SubscriptionStore(
+            transactions,
+            readers,
+            evidence,
+            clock,
+            new PeriodCursor(Base64.getEncoder().encodeToString(new byte[32]), clock),
+            store.entitlements(),
+            true);
+    planCommands();
+
+    rejects(
+        DomainStatus.NOT_FOUND,
+        "RESOURCE_NOT_FOUND",
+        change(selection(PAID, "blocked", before.getVersion())));
+    assertEquals(before, get(OWNER_A, A));
+    assertEquals(historical, get(OWNER_B, B));
+    assertEquals(0, count("subscription_plan_changes"));
+    assertEquals(receipts, count("subscription_command_receipts"));
+    assertEquals(events, count("outbox_events"));
+    assertEquals(PlanChange.EffectValue.EFFECT_IMMEDIATE, select(FREE, "same").getEffect());
+  }
+
+  @Test
   void immediateFreeSealsEveryOldPeriodAndOldCoverageReceiptsCannotRevivePaid() {
     UUID original = paid();
     var request = selection(FREE, "free", get(OWNER_A, A).getVersion());

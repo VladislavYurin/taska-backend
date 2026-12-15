@@ -64,6 +64,37 @@ public final class JavaTrustCheck {
             "ru.taska.b2b.v1.FreeIdentityService/ReadFreeIdentity",
             new RpcContextSecurity.Policy(false, false)),
         "a scope outside the edge is refused");
+    var gateway =
+        new ManagedRpcTrust(
+            trustFile, root.resolve("api-gateway/active.signing.json"), "api-gateway",
+            environment, Clock.systemUTC());
+    for (var kind : new CredentialKind[] {
+        CredentialKind.CREDENTIAL_KIND_ADMIN_PAT, CredentialKind.CREDENTIAL_KIND_ADMIN_OAUTH}) {
+      var read = new RpcContextSecurity.Policy(false, false);
+      var write = new RpcContextSecurity.Policy(false, true);
+      String accounts = "ru.taska.b2b.v1.AdminUserManagementService/";
+      for (String method : new String[] {"GetGlobalAccount", "ChangeGlobalAccount", "AdminDeleteAccount"}) {
+        String action = Character.toLowerCase(method.charAt(0)) + method.substring(1);
+        var account = user(kind, "auth-service", action, "accounts:manage", false);
+        var policy = method.startsWith("Get") ? read : write;
+        require(gateway.allowed(account, accounts + method, policy), kind + " " + method);
+        require(!gateway.allowed(user(kind, "auth-service", action, "accounts:manage", true),
+            accounts + method, policy), "tenant credential refused for " + method);
+        require(!gateway.allowed(user(CredentialKind.CREDENTIAL_KIND_USER_PAT, "auth-service",
+            action, "accounts:manage", false), accounts + method, policy), "user PAT refused for " + method);
+      }
+      String admin = "ru.taska.admin.v1.AdminService/";
+      require(gateway.allowed(user(kind, "admin-service", "listAuditEntries", "read", false),
+          admin + "ListAuditEntries", read), kind + " platform journal");
+      require(!gateway.allowed(user(kind, "admin-service", "listAuditEntries", "read", true),
+          admin + "ListAuditEntries", read), "tenant journal refused");
+      for (boolean bound : new boolean[] {false, true}) {
+        require(gateway.allowed(user(kind, "admin-service", "retryOutboxEvent", "write", bound),
+            admin + "RetryOutboxEvent", write), kind + " retry, tenant=" + bound);
+        require(!gateway.allowed(user(kind, "admin-service", "retryOutboxEvent", "read", bound),
+            admin + "RetryOutboxEvent", write), "read-only retry refused");
+      }
+    }
     var operator =
         new ManagedRpcTrust(
             trustFile, root.resolve("taska-operator/active.signing.json"), "taska-operator",
@@ -76,6 +107,18 @@ public final class JavaTrustCheck {
             new RpcContextSecurity.Policy(false, true)),
         "TAS-481 operator edge allows Start");
     System.out.println("ManagedRpcTrust accepted the snapshot for all " + IDENTITIES.length + " identities");
+  }
+
+  static RequestContext user(
+      CredentialKind kind, String audience, String action, String scope, boolean bound) {
+    var context = TrustedTenantContext.newBuilder()
+        .setIssuerService("api-gateway")
+        .setAudienceService(audience)
+        .setAction(action)
+        .setCredentialKind(kind)
+        .addScopes(scope);
+    if (bound) context.setTenantId("00000000-0000-4000-8000-000000000001");
+    return RequestContext.newBuilder().setContext(context).build();
   }
 
   static RequestContext service(String issuer, String audience, String action, String purpose, String... scopes) {

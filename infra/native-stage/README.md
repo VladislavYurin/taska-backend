@@ -3,7 +3,10 @@
 Операторский набор переводит общий стенд (`taska-backend-ocrjz9` в Dokploy) из classic в
 режим native companies: доверенный RPC (mTLS + JWS + `trust.json`), сессии компаний,
 FREE через SoftHSM, отдельные базы tenant и billing, отдельные роли БД для сервисов
-tenant-storage. На этом стенде billing-service с TASKA_BILLING_FREE_ONLY=true разрешает только FREE при публикации, выдаче каталога и выборе по ID. В других профилях настройка по умолчанию выключена. Миграции и чтение исторических условий не меняются. Набор генерирует ключевой материал, снимок
+tenant-storage. При `TASKA_BILLING_FREE_ONLY=true` billing-service разрешает только FREE
+при публикации, выдаче каталога, выборе по ID и смене тарифа. Уже принятые условия
+подписки и история платежей сохраняются. По умолчанию ограничение выключено.
+Набор генерирует ключевой материал, снимок
 доверия и overlay и держит снимок свежим.
 
 ## Состав
@@ -14,7 +17,7 @@ tenant-storage. На этом стенде billing-service с TASKA_BILLING_FREE
 | `hsm.sh` | Ставит `libsofthsm2` из пакетов базового образа tenant-service и один раз создаёт FREE-токен. |
 | `native.compose.yml` | Последний `-f` команды: tenant-db, billing-db, роли БД, группа 2561, SoftHSM, trust для mcp-server. |
 | `initdb/*.sql` | Роли `taska_<svc>_*` для project/workflow/issue/notification (для issue ещё `pg_trgm`). |
-| `edges.json` | 667 рёбер доверия. В набор входят 664 ребра из объединения фикстур и 3 из `edges-added.json`. |
+| `edges.json` | 673 ребра доверия. В набор входят 664 ребра из объединения фикстур и 9 из `edges-added.json`. |
 | `ops.compose.yml` | Отдельный raw compose «native-ops» в Dokploy: init, SoftHSM и обновление trust. |
 | `JavaTrustCheck.java` | Проверяет материал настоящим `ManagedRpcTrust`. |
 | `MANIFEST.sha256` | Хэши файлов, которые забирает native-init. |
@@ -111,8 +114,10 @@ FREE: в тестовом токене SoftHSM ключ HmacSHA256 `taska-free-e
 
 1. До остановки classic проверьте native-ops, успешный выход native-hsm, контрольный
    HMAC с правами tenant-service и результат `check` без FAIL. Убедитесь, что для шести БД
-   в backend `.env` заданы `ADMIN_RO_<SERVICE>_R2DBC_USERNAME` (admin_ro_<service> или
-   admin_ro_<service>_db) и отдельные пароли. Значения из примера с общей ролью не подходят.
+   в backend `.env` заданы отдельные `ADMIN_RO_<SERVICE>_R2DBC_PASSWORD`. Для auth и admin
+   задайте также `ADMIN_RO_<SERVICE>_R2DBC_USERNAME` (`admin_ro_<service>` или
+   `admin_ro_<service>_db`). Для project, issue, workflow и notification overlay использует
+   штатные роли `taska_<service>_admin`, на которые рассчитаны миграции и политики RLS.
 2. Остановите compose в Dokploy. Из каталога этой инструкции на хосте запустите
    `sh archive.sh classic`. Скрипт проверяет семь остановленных БД, создаёт новый каталог,
    проверяет gzip, структуру PostgreSQL и контрольные суммы. Сохраните путь к этой
@@ -130,10 +135,13 @@ FREE: в тестовом токене SoftHSM ключ HmacSHA256 `taska-free-e
    `docker-compose.native.stage.json` и `infra/{tenant,billing}/init.sql` берутся из checkout.
 5. Deploy. tenant-service и billing-service собираются из того же checkout и получают теги
    `taska-native/*:stage`. Базы поднимаются на чистых томах, роли создают initdb-скрипты.
-6. Дождитесь кода выхода 0 у admin-ro-roles и шести сообщений admin reader ready.
-   Он создаёт логины до ожидания схем, затем выдаёт CONNECT, USAGE на taska и SELECT
-   для существующих и будущих таблиц. RLS сохраняется. Повторный запуск обновляет
-   пароли из .env. Отдельно проверьте admin-service, затем выполните пробы ниже.
+6. Дождитесь кода выхода 0 у `admin-ro-roles` и `admin-ro-grants` и суммарно шести
+   сообщений `admin reader ready`. Первый шаг настраивает логины и пароли. Перед
+   миграциями четырёх сервисов компаний он снимает старые права `admin_ro_<service>`
+   и `admin_ro_<service>_db` на их схемы и таблицы, включая автоматическую выдачу
+   SELECT. Права чтения для этих сервисов определяют миграции. Второй шаг ожидает
+   создания схем auth и admin и выдаёт чтение существующих и будущих таблиц в них.
+   Повторный запуск обновляет пароли из `.env`. Проверьте admin-service и выполните пробы ниже.
 
 ## Пробы
 
@@ -250,6 +258,12 @@ python3 native_ops.py manifest
 
 `edges-added.json` содержит два ребра из readiness-документа (`docs/b2b/native-rollout-readiness.md:73-80`)
 и правило TAS-602 для чтения своих подключённых приложений из выбранной компании.
+Ещё шесть правил для `ADMIN_PAT` и `ADMIN_OAUTH` разрешают на уровне RPC управление
+глобальными аккаунтами (`accounts:manage` без компании), журнал платформы (`read`)
+и повтор outbox (`write` для auth на платформе либо для project/issue в компании).
+Права конкретного администратора и целевой сервис проверяются отдельно.
+Для операций собственного аккаунта `WEB_GLOBAL` делегирует только `account:read`
+либо `account:write` по типу операции. Права на создание и выбор компании остаются на gateway.
 `ListConnectedApps` идёт от `api-gateway` к `auth-service` с видом `WEB_TENANT`,
 областями `read` и `write` и режимом `BOUND`. Для административной сессии выбранной
 компании применяется проверка Auth из PR #447. Основание каждого правила указано в `_source`.
@@ -268,9 +282,6 @@ python3 native_ops.py manifest
     блокировки и приглашения нет.
   - **ReleaseStorageUsage.** Покрыт только SERVICE `STORAGE_CLEANUP`. Удаление вложения
     нужно проверить на стенде.
-- Возможна нехватка рёбер ADMIN_PAT/ADMIN_OAUTH `accounts:manage` для b2b
-  `AdminUserManagementService` Get/Change/AdminDeleteAccount (`GatewayContextFactory.java:525-527`,
-  `TenantManagementClient.java:1390`, `AuthRpcTrustBackend.java:251-263`).
 - Отдельные роли admin-ro-roles предназначены для чтения. Они не выдают прав
   на повтор outbox и не меняют подключение pgAdmin.
 - SoftHSM 2.6.1 не умеет umask. `hsm.sh` в конце выставляет группу и права
@@ -308,6 +319,7 @@ docker run --rm --network none -v "$PWD/target/owned-pkcs11:/fixture:ro" \
   -v "$PWD/infra/native-stage:/src:ro" -v "$PWD/target/free-check:/check:ro" \
   eclipse-temurin:21-jre sh /src/test_hsm.sh
 docker run --rm --network none --tmpfs /var/lib/postgresql/data -v "$PWD/infra/native-stage:/src:ro" \
+  -v "$PWD/common-lib/src/main/resources/db/tenant:/opt/taska/templates:ro" \
   -e TAS561_DISPOSABLE=yes --add-host auth-db:127.0.0.1 --add-host project-db:127.0.0.1 \
   --add-host issue-db:127.0.0.1 --add-host workflow-db:127.0.0.1 --add-host notification-db:127.0.0.1 \
   --add-host admin-db:127.0.0.1 postgres:16 sh /src/test_admin_ro.sh
