@@ -58,8 +58,15 @@ public class AccountProfileProbe {
   private <Q extends Message> void call(String rpc, String action, boolean mutation,
       Function<RequestContext,Q> build, java.util.function.BiConsumer<ProfileServiceGrpc.ProfileServiceBlockingStub,Q> send) {
     Instant now = Instant.now();
+    var claims = binding.toBuilder();
+    if (binding.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL) {
+      // This probe signs the message without TenantClientInterceptor.
+      String required = mutation ? "account:write" : "account:read";
+      if (!binding.getScopesList().contains(required)) throw new IllegalStateException("Missing session scope");
+      claims.clearScopes().addScopes(required);
+    }
     var c = RequestContext.newBuilder().setHeader(Header.newBuilder().setRequestId(UUID.randomUUID().toString()).setNodeId("api-gateway"))
-        .setContext(binding.toBuilder().setContextVersion(1).setIssuerService("api-gateway").setAudienceService("auth-service")
+        .setContext(claims.setContextVersion(1).setIssuerService("api-gateway").setAudienceService("auth-service")
             .setAction(action).setIssuedAt(now.toString()).setExpiresAt(now.plusSeconds(30).toString())
             .setAssertionId(UUID.randomUUID().toString())).build();
     var policy = new RpcContextSecurity.Policy(false,mutation);

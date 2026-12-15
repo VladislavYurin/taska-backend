@@ -31,6 +31,23 @@ ROLLBACK_COMMAND = ('compose -p taska-backend-ocrjz9 --env-file .env '
                     '-f ./docker-compose.yml --profile oauth stop oauth-server oauth-db '
                     '&& docker compose -p taska-backend-ocrjz9 --env-file .env '
                     '-f ./docker-compose.yml up -d --build --remove-orphans')
+# TAS-561: native companies profile. The operator sets this command once in the window;
+# sync-command then keeps it and never turns it back into COMMAND by itself.
+# Both extra files lie in the host directory Dokploy mounts at the same path and are
+# written by infra/native-stage/native_ops.py init, never kept in Git. native.env (0600)
+# carries TASKA_NATIVE_ROOT, image tags, public URLs and the generated passwords of the
+# per-service database roles; native.compose.yml adds tenant-db and billing-db, points
+# services at their app/deployer roles, gives every native service group 2561, mounts
+# the SoftHSM token and the mcp-server trust, and builds tenant-service and
+# billing-service from this checkout. Keys and certificates stay under TASKA_NATIVE_ROOT
+# on the host and are mounted per service.
+NATIVE_DIR = '/etc/dokploy/taska-native'
+NATIVE_COMMAND = ('compose -p taska-backend-ocrjz9 --env-file .env '
+                  '--env-file ' + NATIVE_DIR + '/native.env '
+                  '-f ./docker-compose.yml -f ./docker-compose.oauth.yml '
+                  '-f ./docker-compose.oauth.stage.yml -f ./docker-compose.native.stage.json '
+                  '-f ' + NATIVE_DIR + '/native.compose.yml '
+                  '--profile oauth up -d --build --remove-orphans')
 MARKER = 'TASKA_STAGE_OAUTH_ENABLED'
 SECRET_KEYS = ('OAUTH_DB_PASSWORD', 'OAUTH_INTROSPECTION_SECRET',
                'OAUTH_IDENTITY_SERVICE_CREDENTIAL', 'MCP_OAUTH_EXCHANGE_CREDENTIAL',
@@ -238,6 +255,11 @@ def configure(api, mode, backup=None):
         validate_domains(domains)
     desired, missing = desired_env(before, generate=mode == 'apply') if mode != 'sync-command' else (before, [])
     command = command_for(desired)
+    if (compose.get('command') or '') == NATIVE_COMMAND:
+        # The native profile includes oauth-server, so the OAuth rollback cannot apply to it.
+        if command == ROLLBACK_COMMAND:
+            raise ConfigurationError('Native stage keeps OAuth; leave native mode before disabling OAuth')
+        command = None
     if command is not None and (compose.get('command') or '') not in ('', COMMAND, ROLLBACK_COMMAND):
         raise ConfigurationError('Refusing to overwrite unrelated custom compose command')
     additions = validate_domains(domains) if mode != 'sync-command' else []

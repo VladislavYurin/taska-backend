@@ -16,6 +16,42 @@ import ru.taska.api.b2b.v1.*;
 
 class RpcContextSecurityTest extends RpcContextFixture {
   @Test
+  void globalAccountRoutesDelegateOnlyTheRequiredSessionScope() {
+    var original = context();
+    var global =
+        original.getContext().toBuilder()
+            .clearTenantId()
+            .clearMembershipGeneration()
+            .setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL)
+            .clearScopes()
+            .addAllScopes(List.of("tenants:select", "tenants:create", "account:read", "account:write"))
+            .build();
+    var read = RpcRoutePolicies.all().get("ru.taska.oauth.v1.ConnectedAppsService/ListConnectedApps");
+    var write = RpcRoutePolicies.all().get("ru.taska.profile.v1.ProfileService/UpdateMyProfile");
+    var avatar = RpcRoutePolicies.all().get("ru.taska.profile.v1.ProfileService/ConfirmAvatarUpload");
+    var parent = verified(original.toBuilder().setContext(global).build());
+    assertEquals(List.of("account:read"), recipient.delegate(parent, read).getContext().getScopesList());
+    for (var route : List.of(write, avatar)) {
+      assertEquals(
+          List.of("account:write"), recipient.delegate(parent, route).getContext().getScopesList());
+    }
+    var readOnly =
+        verified(original.toBuilder()
+            .setContext(global.toBuilder().clearScopes().addScopes("account:read")).build());
+    var denied = assertThrows(io.grpc.StatusRuntimeException.class, () -> recipient.delegate(readOnly, write));
+    assertEquals(Status.Code.PERMISSION_DENIED, denied.getStatus().getCode());
+    var tenant = verified(original);
+    assertEquals(tenant.scopes(), Set.copyOf(recipient.delegate(tenant, write).getContext().getScopesList()));
+  }
+
+  private static VerifiedTenantContext verified(RequestContext request) {
+    var c = request.getContext();
+    return new VerifiedTenantContext(
+        c.getActorUserId(), c.getTenantId(), request.getHeader().getRequestId(), c.getAction(),
+        Set.copyOf(c.getScopesList()), request.toByteArray());
+  }
+
+  @Test
   void delegationCannotExtendParentCredentialLease() {
     var request=context();
     request=request.toBuilder().setContext(request.getContext().toBuilder().setExpiresAt(NOW.plusSeconds(2).toString())).build();
