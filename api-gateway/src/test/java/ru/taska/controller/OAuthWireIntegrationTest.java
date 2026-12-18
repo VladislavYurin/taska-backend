@@ -35,9 +35,12 @@ import ru.taska.api.oauth.v1.*;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class OAuthWireIntegrationTest {
   static final AtomicBoolean LIMITED = new AtomicBoolean();
+  static final AtomicBoolean NATIVE_SESSION = new AtomicBoolean();
   static final AtomicReference<String> REASON = new AtomicReference<>("STATE_INVALID");
   static final List<Call> CALLS = new CopyOnWriteArrayList<>();
   static final String IP = "203.0.113.7", STATE = "s".repeat(43);
+  static final String SESSION_ID = "7183afb8-dd3b-44c8-be32-bfcfec5ff7f2";
+  static final String USER_ID = "211e9c2a-1217-41ef-b894-ffa279b61b21";
   static final Server AUTH = startAuth();
   @LocalServerPort int port;
 
@@ -52,6 +55,7 @@ class OAuthWireIntegrationTest {
   @BeforeEach
   void reset() {
     LIMITED.set(false);
+    NATIVE_SESSION.set(false);
     REASON.set("STATE_INVALID");
     CALLS.clear();
   }
@@ -74,6 +78,28 @@ class OAuthWireIntegrationTest {
     assertThat(CALLS).allSatisfy(call -> assertThat(call.ip()).isEqualTo(IP));
     assertThat(CALLS.get(1).state()).isEqualTo(STATE);
     assertThat(CALLS.get(3).name()).isEqualTo("  Chosen Name  ");
+  }
+
+  @Test
+  void exchangeAndSignupPreserveClassicShapeAndExposeNativeSessionMetadata() {
+    request("exchange").expectStatus().isOk().expectBody()
+        .jsonPath("$.session.sessionId").doesNotHaveJsonPath()
+        .jsonPath("$.session.accessToken").isEqualTo("access");
+    request("signup").expectStatus().isOk().expectBody()
+        .jsonPath("$.sessionId").doesNotHaveJsonPath()
+        .jsonPath("$.refreshToken").isEqualTo("refresh");
+
+    NATIVE_SESSION.set(true);
+    request("exchange").expectStatus().isOk().expectBody()
+        .jsonPath("$.session.sessionId").isEqualTo(SESSION_ID)
+        .jsonPath("$.session.userId").isEqualTo(USER_ID)
+        .jsonPath("$.session.tokenType").isEqualTo("Bearer")
+        .jsonPath("$.session.mfaVerified").isEqualTo(false);
+    request("signup").expectStatus().isOk().expectBody()
+        .jsonPath("$.sessionId").isEqualTo(SESSION_ID)
+        .jsonPath("$.userId").isEqualTo(USER_ID)
+        .jsonPath("$.tokenType").isEqualTo("Bearer")
+        .jsonPath("$.administrative").isEqualTo(false);
   }
 
   @Test
@@ -315,10 +341,13 @@ class OAuthWireIntegrationTest {
   }
 
   static LoginResponse session() {
-    return LoginResponse.newBuilder()
+    var session = LoginResponse.newBuilder()
         .setAccessToken("access")
         .setRefreshToken("refresh")
-        .setExpiresIn(900)
-        .build();
+        .setExpiresIn(900);
+    if (NATIVE_SESSION.get()) {
+      session.setSessionId(SESSION_ID).setUserId(USER_ID).setMfaVerified(false).setAdministrative(false);
+    }
+    return session.build();
   }
 }

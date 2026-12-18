@@ -25,6 +25,8 @@ import ru.taska.repository.UserRepository;
 import ru.taska.security.JwtService;
 import ru.taska.security.RefreshTokenService;
 import ru.taska.security.session.AdminMfaStore;
+import ru.taska.security.session.TenantAccessIssuer;
+import ru.taska.security.session.WebSessionStore;
 import ru.taska.service.AccountLockService;
 import ru.taska.util.DisplayNames;
 
@@ -45,6 +47,8 @@ public class OAuthAccountService {
     private final Clock clock;
     private final ru.taska.config.props.SignupProperties signup;
     private final ObjectProvider<AdminMfaStore> adminMfa;
+    private final ObjectProvider<WebSessionStore> webSessions;
+    private final ObjectProvider<TenantAccessIssuer> accessIssuer;
 
     record WebSignIn(AuthResponseDto session, MfaChallenge challenge) {}
 
@@ -161,6 +165,23 @@ public class OAuthAccountService {
         return database.sql("SELECT pg_advisory_xact_lock(hashtextextended(:email, 0))").bind("email", value).map((row, metadata) -> true).one().then();
     }
     private Mono<AuthResponseDto> session(User user) {
+        if (nativeWebSessions) {
+            WebSessionStore sessions = webSessions.getIfAvailable();
+            TenantAccessIssuer issuer = accessIssuer.getIfAvailable();
+            if (sessions == null || issuer == null) {
+                return Mono.error(OAuthErrors.failure("PROVIDER_UNAVAILABLE"));
+            }
+            return sessions.openGlobal(user.getId(), "SOCIAL", UUID.randomUUID(), user.getAuthVersion())
+                    .map(issued -> AuthResponseDto.builder()
+                            .accessToken(issuer.issue(issued))
+                            .refreshToken(issued.refreshToken())
+                            .expiresIn(issuer.expiresIn(issued))
+                            .sessionId(issued.sessionId())
+                            .userId(issued.userId())
+                            .mfaVerified(issued.mfaVerified())
+                            .administrative(issued.administrative())
+                            .build());
+        }
         return jwt.generateAccessToken(user).zipWith(refresh.createRefreshToken(user)).zipWith(jwt.getExpiresIn())
                 .map(value -> AuthResponseDto.builder().accessToken(value.getT1().getT1()).refreshToken(value.getT1().getT2()).expiresIn(value.getT2()).build());
     }
