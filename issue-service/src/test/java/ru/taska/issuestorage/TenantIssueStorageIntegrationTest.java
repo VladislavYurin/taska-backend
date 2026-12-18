@@ -1884,6 +1884,12 @@ class TenantIssueStorageIntegrationTest {
             .build();
     var assigned = as(A, ACTOR, "assignIssue", api.assign(q, "assign-1")).block(WAIT);
     assertEquals(assignee, assigned.assigneeId());
+    assertEquals(assigned, as(A, ACTOR, "assignIssue", api.assign(q, "assign-1")).block(WAIT));
+    var recipients = operator.sql("""
+        SELECT payload->'recipientIds'->>0 AS recipient
+        FROM taska.outbox_events WHERE event_type='notification:IssueAssigned'
+        """).map((row, metadata) -> row.get("recipient", String.class)).all().collectList().block(WAIT);
+    assertEquals(List.of(assignee.toString()), recipients);
     var clear =
         patch(assigned, "same issue").toBuilder()
             .setAssigneeId(ru.taska.api.common.v1.NullableString.newBuilder().setIsNull(true))

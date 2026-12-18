@@ -62,6 +62,18 @@ worker TAS-326 обязан сверять их с current destination и под
 не досоздаются повтором после включения. EMAIL/Telegram requests могут существовать
 без inbox row, если пользователь выключил только in-app канал.
 
+При назначении, переходе статуса и создании комментария issue-service сохраняет
+снимок получателей в своей транзакции. Project-service ставит в очередь событие
+добавления участника. Отдельные записи outbox отправляются по `PublishTenantEvent`
+и подтверждаются по квитанции с тем же идентификатором. Повтор с неизменным
+снимком опирается на дедупликацию notification-service.
+Для запуска обработчика в issue-service и project-service оператор задаёт
+`taska.tenant-work.outbox.notifications-enabled=true` и передаёт пароль
+соответствующей роли `taska_issue_job` или `taska_project_job` через
+`taska.tenant-work.outbox.job-password`. Подходят настройки
+`/run/identity/application.properties` развёрнутого сервиса. В профиле
+с включённой отправкой обычного outbox в Kafka воркер обслуживает оба маршрута.
+
 Account security хранится отдельно от company inbox. Используются фиксированные
 безопасные тексты без токенов, invitation links и event email. Публичный tenant GET
 не смешивает global account messages. USER_INVITED явно отклоняется без processed

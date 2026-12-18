@@ -102,6 +102,34 @@ public class NotificationFactory {
         return notifications;
     }
 
+    /** Использует сохранённый в outbox снимок для native-событий задач. */
+    public List<Notification> createTenant(TaskaEvent event) {
+        var payload = event.payload();
+        if (!payload.has("recipientIds")) {
+            return create(event, event.id());
+        }
+        var issue = extractIssueInfo(payload);
+        var actor = extractUuid(payload, "actorUserId");
+        var type = EventType.fromValue(event.eventType());
+        if (actor == null || skipIfNoIssueInfo(issue, event, event.id())) {
+            return List.of();
+        }
+        var assignee = extractUuid(payload, "assigneeId");
+        var recipients = resolveRecipients(actor, extractUuidList(payload, "recipientIds"), List.of());
+        return recipients.stream().map(user -> {
+            Notification notification = switch (type) {
+                case ISSUE_ASSIGNED -> assignee == null
+                        ? notificationMapper.toIssueUnassigned(event, user, issue)
+                        : notificationMapper.toIssueAssigned(event, user, issue);
+                case ISSUE_TRANSITIONED -> notificationMapper.toIssueTransitioned(event, user, issue);
+                case ISSUE_COMMENT_CREATED -> notificationMapper.toCommentCreated(event, user, issue);
+                default -> throw new IllegalArgumentException("Invalid notification event");
+            };
+            notification.setTenantId(event.tenantId());
+            return notification;
+        }).toList();
+    }
+
     private List<Notification> buildPersonalToken(TaskaEvent event, JsonNode payload, boolean created) {
         UUID owner = extractUuid(payload, "userId");
         String prefix = extractString(payload, "tokenPrefix");

@@ -6,8 +6,9 @@ import java.util.*;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -25,9 +26,11 @@ import tools.jackson.databind.ObjectMapper;
  */
 @EnableScheduling
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = "taska.tenant-work.outbox.enabled", havingValue = "true")
+@ConditionalOnExpression(
+    "${taska.tenant-work.outbox.enabled:false} || ${taska.tenant-work.outbox.notifications-enabled:false}")
 public class NativeTenantOutbox implements org.springframework.beans.factory.DisposableBean {
   private final DatabaseClient db;
+  private final TenantNotificationTransport notifications;
   private final KafkaSender<String, String> kafka;
   private final String service, role, topic;
   private final TenantOutboxWorker<TaskaEvent> worker;
@@ -39,9 +42,13 @@ public class NativeTenantOutbox implements org.springframework.beans.factory.Dis
       @Value("${spring.application.name}") String service,
       @Value("${spring.r2dbc.url}") String url,
       @Value("${taska.tenant-work.outbox.job-password}") String password,
+      @Value("${taska.tenant-work.outbox.enabled:false}") boolean kafkaEnabled,
+      @Value("${taska.tenant-work.outbox.notifications-enabled:false}") boolean notificationsEnabled,
       KafkaProperties properties,
-      Environment environment) {
+      Environment environment,
+      ObjectProvider<TenantNotificationTransport> notificationTransports) {
     this.service = service;
+    this.notifications = notificationsEnabled ? notificationTransports.getObject() : null;
     if (!Set.of("project-service", "issue-service", "tenant-service", "billing-service")
             .contains(service)
         || password.isBlank()
@@ -63,6 +70,15 @@ public class NativeTenantOutbox implements org.springframework.beans.factory.Dis
                     .option(ConnectionFactoryOptions.PASSWORD, password)
                     .option(ConnectionFactoryOptions.CONNECT_TIMEOUT, Duration.ofSeconds(5))
                     .build()));
+    this.kafka = kafkaEnabled ? kafkaSender(properties) : null;
+    var route = kafkaEnabled
+        ? (notificationsEnabled ? TenantOutboxWorker.Route.ALL : TenantOutboxWorker.Route.EVENTS)
+        : TenantOutboxWorker.Route.NOTIFICATIONS;
+    this.worker = new TenantOutboxWorker<>(db, this::event, this::publish,
+        Set.of("billing-service", "tenant-service").contains(service), route);
+  }
+
+  private static KafkaSender<String, String> kafkaSender(KafkaProperties properties) {
     var config = properties.buildProducerProperties();
     config.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
     config.put(ProducerConfig.ACKS_CONFIG, "all");
@@ -71,25 +87,18 @@ public class NativeTenantOutbox implements org.springframework.beans.factory.Dis
     config.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 25000);
     config.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
     config.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
-    this.kafka =
-        KafkaSender.create(
-            SenderOptions.<String, String>create(config).maxInFlight(8).stopOnError(false));
-    this.worker =
-        new TenantOutboxWorker<>(
-            db,
-            this::event,
-            this::publish,
-            Set.of("billing-service", "tenant-service").contains(service));
+    return KafkaSender.create(
+        SenderOptions.<String, String>create(config).maxInFlight(8).stopOnError(false));
   }
 
   TaskaEvent event(Row row, RowMetadata metadata) {
     var tenant = row.get("tenant_id", UUID.class);
     var id = row.get("id", UUID.class);
-    var body = json.createObjectNode().put("purpose", "OUTBOX").put("eventId", id.toString());
-    if (metadata.contains("aggregate_version"))
-      body.put("aggregateVersion", row.get("aggregate_version", Long.class));
-    if (metadata.contains("operation_id") && row.get("operation_id", UUID.class) != null)
-      body.put("operationId", row.get("operation_id", UUID.class).toString());
+    var type = row.get("event_type", String.class);
+    boolean notification = type.startsWith(TenantNotificationTransport.PREFIX);
+    var body = notification
+        ? json.readTree(row.get("payload", io.r2dbc.postgresql.codec.Json.class).asString())
+        : kafkaReference(row, metadata, id);
     return new TaskaEvent(
         id,
         EventScopeKind.TENANT,
@@ -97,7 +106,7 @@ public class NativeTenantOutbox implements org.springframework.beans.factory.Dis
         tenant,
         row.get("aggregate_type", String.class),
         row.get("aggregate_id", UUID.class),
-        row.get("event_type", String.class),
+        type,
         body,
         null,
         row.get("created_at", OffsetDateTime.class).toInstant(),
@@ -105,7 +114,19 @@ public class NativeTenantOutbox implements org.springframework.beans.factory.Dis
         TaskaEventContract.SCHEMA_VERSION);
   }
 
+  private tools.jackson.databind.JsonNode kafkaReference(Row row, RowMetadata metadata, UUID id) {
+    var body = json.createObjectNode().put("purpose", "OUTBOX").put("eventId", id.toString());
+    if (metadata.contains("aggregate_version"))
+      body.put("aggregateVersion", row.get("aggregate_version", Long.class));
+    if (metadata.contains("operation_id") && row.get("operation_id", UUID.class) != null)
+      body.put("operationId", row.get("operation_id", UUID.class).toString());
+    return body;
+  }
+
   private Mono<Void> publish(TaskaEvent item) {
+    if (item.eventType().startsWith(TenantNotificationTransport.PREFIX)) {
+      return notifications.publish(item);
+    }
     if (!item.aggregateType().matches("[A-Za-z0-9_]{1,80}")
         || !item.eventType().matches("[A-Za-z0-9_]{1,80}"))
       return Mono.error(new IllegalArgumentException("Invalid envelope"));
@@ -151,6 +172,6 @@ public class NativeTenantOutbox implements org.springframework.beans.factory.Dis
 
   @Override
   public void destroy() {
-    kafka.close();
+    if (kafka != null) kafka.close();
   }
 }

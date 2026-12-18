@@ -235,6 +235,10 @@ public class NativeDeliveryWorker {
                                       || !Objects.equals(j.bindingVersion(), d.bindingVersion())
                                       || !Objects.equals(d.bot(), telegram.getBotUsername())))
                                 return Mono.error(suppressed("DESTINATION_CHANGED"));
+                              if (j.queue() == NativeDeliveryStore.Queue.TENANT
+                                  && "ORDINARY".equals(j.purpose())) {
+                                return ordinaryEnabled(j).thenReturn(projectActivity(j, c.getEmail(), d.chat(), until));
+                              }
                               return ordinaryEnabled(j)
                                   .thenReturn(
                                       "EMAIL".equals(j.channel())
@@ -265,6 +269,23 @@ public class NativeDeliveryWorker {
                             });
                   });
         });
+  }
+
+  private static NativeDeliveryTransport.Message projectActivity(
+      NativeDeliveryStore.Job job, String email, Long chat, Instant until) {
+    String activity = switch (Objects.toString(job.notificationType(), "")) {
+      case "ISSUE_ASSIGNED" -> "An issue assignment changed.";
+      case "ISSUE_TRANSITIONED" -> "An issue status changed.";
+      case "ISSUE_COMMENT_CREATED" -> "An issue received a new comment.";
+      case "MEMBER_ADDED" -> "You were added to a project.";
+      default -> "You have new activity.";
+    };
+    if ("EMAIL".equals(job.channel())) {
+      return NativeDeliveryTransport.Message.email(
+          job.id(), job.tenant(), email, until, ru.taska.service.NativeEmail.activity(activity));
+    }
+    return new NativeDeliveryTransport.Message(job.id(), job.tenant(), job.channel(), null, chat,
+        "New notification", activity + " Open your notifications for details.", until);
   }
 
   private Mono<Void> ordinaryEnabled(NativeDeliveryStore.Job j) {
