@@ -50,6 +50,7 @@ class TenantWorkSchedulerIntegrationTest {
           BEGIN;
           CREATE SCHEMA taska;
           CREATE TABLE taska.outbox_events(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id uuid,
+            event_type text NOT NULL DEFAULT 'IssueAssigned',
             status text NOT NULL DEFAULT 'NEW',created_at timestamptz NOT NULL DEFAULT now(),processing_started_at timestamptz,
             published_at timestamptz,attempts integer NOT NULL DEFAULT 0,last_error_message text);
           SELECT set_config('taska.work_service','project',true),set_config('taska.work_native','false',true);
@@ -268,6 +269,32 @@ class TenantWorkSchedulerIntegrationTest {
     worker.run(1).block(WAIT);
     assertEquals(new Delivery(A, pending), sent.getLast());
     assertEquals(3L, count("PUBLISHED"));
+  }
+
+  @Test
+  void notificationRouteSkipsKafkaEventsAndProcessesTheNextNotification() {
+    add(A, 1).block(WAIT);
+    db.sql("""
+            INSERT INTO taska.outbox_events(tenant_id,event_type)
+            VALUES (:tenant,:type), (:tenant,:type)
+            """)
+        .bind("tenant", A)
+        .bind("type", TenantNotificationTransport.PREFIX + "IssueAssigned")
+        .then()
+        .block(WAIT);
+    var sent = new ArrayList<String>();
+    var worker =
+        new TenantOutboxWorker<>(
+            db,
+            (r, m) -> r.get("event_type", String.class),
+            type -> Mono.fromRunnable(() -> sent.add(type)),
+            false,
+            TenantOutboxWorker.Route.NOTIFICATIONS);
+    worker.run(1).then(worker.run(1)).block(WAIT);
+    assertEquals(List.of("notification:IssueAssigned", "notification:IssueAssigned"), sent);
+    assertEquals(2L, count("PUBLISHED"));
+    assertEquals(1L, count("NEW"));
+    assertEquals(0, worker.run(1).block(WAIT));
   }
 
   @Test

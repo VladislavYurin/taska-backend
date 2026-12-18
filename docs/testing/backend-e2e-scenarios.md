@@ -1182,6 +1182,16 @@ revocation перед send, accepted-before-off retry, стабильный SMTP
 здесь их queue/lease/TTL/identity contract проверяют PostgreSQL tests с fake source.
 Общий стенд и Telegram provider не используются. См. [контракт](../../notification-service/TENANT-DELIVERY.md).
 
+## TAS-612 — native-уведомления о задачах и участниках
+
+`python3 -B scripts/harness/native_event_notifications_e2e.py` поднимает локальные
+сервисы, PostgreSQL и тестовый SMTP. Сценарий проверяет назначение, смену статуса,
+комментарий и добавление участника через REST, подписанный RPC, повтор из outbox
+с прежним ID после остановки notification-service и отсутствие дублей.
+Исполнитель и наблюдатель получают события, автор собственные события не получает.
+Письма на английском языке не содержат UUID компании, ключ задачи или приватный текст.
+[Настройка отправки](../../notification-service/TENANT-INBOX.md).
+
 
 ## TAS-485 — роли и блокировка глобального аккаунта
 
