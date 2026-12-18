@@ -136,7 +136,6 @@ class NativeEmailTest {
     String name = "North <b>& Co %s\nWest";
     for (var letter : List.of(
         NativeEmail.confirmation(PrivateDeliveryPurpose.DELETE_TENANT, CODE, EXPIRY, name),
-        NativeEmail.confirmation(PrivateDeliveryPurpose.OWNER_CONFIRMATION, CODE, EXPIRY, name),
         NativeEmail.Notice.BILLING.content(name),
         NativeEmail.Notice.ACTIVITY.content(name))) {
       var parts = render(letter);
@@ -147,6 +146,7 @@ class NativeEmailTest {
 
     for (var letter : List.of(
         NativeEmail.confirmation(PrivateDeliveryPurpose.DELETE_TENANT, CODE, EXPIRY, ""),
+        NativeEmail.confirmation(PrivateDeliveryPurpose.OWNER_CONFIRMATION, CODE, EXPIRY, name),
         NativeEmail.confirmation(PrivateDeliveryPurpose.DELETE_ACCOUNT, CODE, EXPIRY, name),
         NativeEmail.Notice.SECURITY.content(name),
         NativeEmail.Notice.BILLING.content(""))) {

@@ -379,6 +379,44 @@ class NativeDeliveryIntegrationTest {
   }
 
   @Test
+  void unavailableProjectAuthorityRetriesButConfirmedRevocationCancels() {
+    enqueue(A, UUID.randomUUID(), false);
+    var job = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    doReturn(Mono.error(NativeNotificationPolicy.unavailable()), Mono.just(Set.of(USER)))
+        .when(policy).recipients(eq(A), any(), any());
+    run(A, worker.attempt(job));
+    assertEquals("PENDING", status(job));
+
+    due(job);
+    when(policy.projectMailCompany(A, USER)).thenReturn(Mono.empty());
+    var retry = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    run(A, worker.attempt(retry));
+    assertEquals("CANCELLED", status(retry));
+    verifyNoInteractions(transport);
+  }
+
+  @Test
+  void unavailableBillingAuthorityRetriesAndOldSourceDeliversWithoutName() {
+    var event = enqueue(A, UUID.randomUUID(), false);
+    sql("UPDATE taska.notification_delivery_requests SET purpose='MANDATORY' WHERE source_event_id='"
+        + event + "'");
+    var job = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    when(policy.ownerCompany(A, USER))
+        .thenReturn(Mono.error(NativeNotificationPolicy.unavailable()), Mono.just(""));
+    run(A, worker.attempt(job));
+    assertEquals("PENDING", status(job));
+    verifyNoInteractions(transport);
+
+    due(job);
+    var retry = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    run(A, worker.attempt(retry));
+    assertEquals("DELIVERED", status(retry));
+    var message = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport).send(message.capture());
+    assertNull(message.getValue().letter().company());
+  }
+
+  @Test
   void fairSchedulerUsesOnlyAllowedTenantAndConsumesItsWakeup() {
     sql("TRUNCATE taska.tenant_work_signals,taska.tenant_work_partitions");
     enqueue(A, UUID.randomUUID(), false);

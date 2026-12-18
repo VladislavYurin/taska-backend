@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import io.grpc.Status;
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -84,5 +86,42 @@ class NativeNotificationPolicyTest {
                     policy.self(user, "write", false))
                 .block());
     verifyNoInteractions(facts, reads);
+  }
+
+  @Test
+  void projectCompanyFallbackIsDistinctFromConfirmedRevocation() {
+    var active = ownerMembership();
+    var removed = active.toBuilder()
+        .setItems(0, active.getItems(0).toBuilder().setFound(false).clearMembership())
+        .build();
+    when(reads.memberships(tenant, List.of(user))).thenReturn(
+        Mono.just(active),
+        Mono.just(active.toBuilder().setTenantName("Example Company").build()),
+        Mono.error(Status.UNAVAILABLE.asRuntimeException()),
+        Mono.error(Status.NOT_FOUND.asRuntimeException()),
+        Mono.just(removed));
+    assertEquals("", policy.projectMailCompany(tenant, user).block());
+    assertEquals("Example Company", policy.projectMailCompany(tenant, user).block());
+    assertEquals("", policy.projectMailCompany(tenant, user).block());
+    assertNull(policy.projectMailCompany(tenant, user).block());
+    assertNull(policy.projectMailCompany(tenant, user).block());
+  }
+
+  @Test
+  void billingOwnerCheckPreservesOldResponsesAndTemporaryErrors() {
+    when(reads.memberships(tenant, List.of(user))).thenReturn(Mono.just(ownerMembership()),
+        Mono.error(Status.UNAVAILABLE.asRuntimeException()));
+    assertEquals("", policy.ownerCompany(tenant, user).block());
+    assertThrows(DomainException.class, () -> policy.ownerCompany(tenant, user).block());
+  }
+
+  private MembershipValidationBatch ownerMembership() {
+    return MembershipValidationBatch.newBuilder()
+        .setTenantId(tenant.toString())
+        .setTenantLifecycle(Tenant.LifecycleValue.LIFECYCLE_ACTIVE)
+        .addItems(MembershipValidation.newBuilder().setUserId(user.toString()).setFound(true)
+            .setMembership(MembershipSnapshot.newBuilder().setIsOwner(true)
+                .setState(Membership.StateValue.STATE_ACTIVE)))
+        .build();
   }
 }

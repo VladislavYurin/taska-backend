@@ -1,5 +1,7 @@
 package ru.taska.notificationstorage;
 
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import java.time.*;
 import java.util.*;
 import org.springframework.context.annotation.Profile;
@@ -216,17 +218,25 @@ public class NativeNotificationPolicy {
   Mono<String> projectMailCompany(UUID tenant, UUID user) {
     return reads
         .memberships(tenant, List.of(user))
-        .filter(batch -> {
-          var member = batch.getItems(0);
-          return member.hasMembership()
-              && member.getMembership().getState() == Membership.StateValue.STATE_ACTIVE
-              && batch.getTenantLifecycle() == Tenant.LifecycleValue.LIFECYCLE_ACTIVE;
-        })
-        .map(MembershipValidationBatch::getTenantName)
         // Разрешение на письмо уже проверено по проекту. Имя нужно только для текста.
         .timeout(Duration.ofSeconds(1))
-        .defaultIfEmpty("")
-        .onErrorReturn("");
+        .map(Optional::of)
+        .defaultIfEmpty(Optional.empty())
+        .onErrorResume(StatusRuntimeException.class, error ->
+            error.getStatus().getCode() == Status.Code.NOT_FOUND
+                ? Mono.empty() : Mono.just(Optional.empty()))
+        .onErrorReturn(Optional.empty())
+        .flatMap(result -> {
+          if (result.isEmpty()) return Mono.just("");
+          var batch = result.get();
+          var member = batch.getItems(0);
+          if (!member.hasMembership()
+              || member.getMembership().getState() != Membership.StateValue.STATE_ACTIVE
+              || batch.getTenantLifecycle() != Tenant.LifecycleValue.LIFECYCLE_ACTIVE) {
+            return Mono.empty();
+          }
+          return Mono.just(batch.getTenantName());
+        });
   }
 
   public record CurrentOwner(UUID user, Instant until) {}

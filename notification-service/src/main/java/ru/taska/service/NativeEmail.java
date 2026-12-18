@@ -57,8 +57,7 @@ public record NativeEmail(String title, String intro, String code, String url, S
             case CHANGE_EMAIL -> code("Verify your new %1$s email",
                     "Enter this code in %1$s to use this address for your account.", code, expiry);
             case OWNER_CONFIRMATION -> code("Confirm your action as company owner",
-                    "Enter this code in %1$s to confirm the action you requested as owner.", code, expiry)
-                    .withCompany(companyName);
+                    "Enter this code in %1$s to confirm the action you requested as owner.", code, expiry);
             case DELETE_ACCOUNT -> code("Confirm account deletion",
                     "Only enter this code if you want to delete your %1$s account.", code, expiry);
             case DELETE_TENANT -> code("Confirm company deletion",

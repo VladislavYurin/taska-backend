@@ -187,6 +187,7 @@ public class NativeDeliveryWorker {
       return Mono.just(message);
     }
     return policy.projectMailCompany(job.tenant(), job.user())
+        .switchIfEmpty(Mono.error(suppressed("ACCESS_REVOKED")))
         .map(name -> NativeDeliveryTransport.Message.email(
             message.delivery(), message.tenant(), message.email(), message.until(),
             message.letter().withCompany(name)));
