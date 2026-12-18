@@ -1182,6 +1182,14 @@ revocation перед send, accepted-before-off retry, стабильный SMTP
 здесь их queue/lease/TTL/identity contract проверяют PostgreSQL tests с fake source.
 Общий стенд и Telegram provider не используются. См. [контракт](../../notification-service/TENANT-DELIVERY.md).
 
+## TAS-605 — автоматическая доставка писем новых компаний
+
+`python3 -B scripts/harness/native_delivery_scheduler_e2e.py` запускает локальный
+планировщик и тестовый SMTP. После запуска создаются две FREE-компании, затем
+отправляются приглашения через REST. Сценарий проверяет доставку по сигналам
+очереди, повтор с тем же Message-ID после временного отказа SMTP и одно письмо
+на каждый адрес. Общий стенд и реальная почта в сценарии не используются.
+
 
 ## TAS-485 — роли и блокировка глобального аккаунта
 

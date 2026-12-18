@@ -65,9 +65,10 @@ ACCEPTED с заполненным sending_at и истекшим lease_until п
 
 Worker не использует пользовательский assertion из исходного события. Scheduler получает
 свежий managed SERVICE context для каждого scope. Он включается явным
-`notification.native-delivery.scheduler-enabled=true`; список компаний —
-`notification.native-delivery.tenants=<uuid>,<uuid>` (уникальные canonical UUID, максимум100).
-Без списка tenant обхода нет. Отдельный account проход имеет явный global purpose.
+`notification.native-delivery.scheduler-enabled=true`. Готовая работа компаний определяется
+по транзакционным сигналам `EMAIL`. За проход планировщик берёт до четырёх аренд и
+обрабатывает каждую с отдельным контекстом компании. Отдельный проход аккаунтов
+имеет явный глобальный purpose.
 Poll interval — `notification.native-delivery.poll-interval`, default1s.
 Native raw Kafka auto-start остаётся выключенным. Подпись producer в ingress — источник
 полномочия; JSON producerService и raw DLT не заменяют её. Replay использует исходные

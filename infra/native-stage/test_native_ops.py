@@ -216,8 +216,7 @@ class NativeOpsTests(unittest.TestCase):
         self.assertEqual('https://taska.ozero.dev/connect', env['OAUTH_APPLICATION_CONNECT_URI'])
         self.assertEqual(('1', '1'), (env['TASKA_FREE_ACTIVE_VERSION'], env['TASKA_FREE_MATCHING_VERSIONS']))
         self.assertEqual(n.TENANT_IMAGE, env['TASKA_TENANT_IMAGE'])
-        self.assertRegex(env['TASKA_NATIVE_DELIVERY_TENANTS'],
-                         r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+        self.assertNotIn('TASKA_NATIVE_DELIVERY_TENANTS', env)
         passwords = [env[k] for k in n.db_password_names()]
         self.assertEqual(14, len(passwords))  # operator for tenant and billing, app and deploy for six
         self.assertEqual(14, len(set(passwords)))
