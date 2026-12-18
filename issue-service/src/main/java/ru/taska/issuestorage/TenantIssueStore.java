@@ -750,14 +750,13 @@ WHERE tenant_id=:t AND id=:id AND version=:previous AND deleted_at IS NULL
                   .put("statusKey", r.statusKey())
                   .put("issueKey", r.identity().key())
                   .put("version", r.identity().version()));
-      Mono<Void> notification = Mono.empty();
-      if (!Objects.equals(before.assigneeId(), r.assigneeId())) {
-        notification = IssueNotificationOutbox.append(db, tenant, r.identity().id(),
-            UUID.fromString(actor), ru.taska.event.EventType.ISSUE_ASSIGNED, requestId);
-      } else if (!before.statusKey().equals(r.statusKey())) {
-        notification = IssueNotificationOutbox.append(db, tenant, r.identity().id(),
-            UUID.fromString(actor), ru.taska.event.EventType.ISSUE_TRANSITIONED, requestId);
-      }
+      UUID actorId = UUID.fromString(actor);
+      Mono<Void> assignment = Objects.equals(before.assigneeId(), r.assigneeId()) ? Mono.empty()
+          : IssueNotificationOutbox.append(db, tenant, r.identity().id(),
+              actorId, ru.taska.event.EventType.ISSUE_ASSIGNED, requestId);
+      Mono<Void> transition = before.statusKey().equals(r.statusKey()) ? Mono.empty()
+          : IssueNotificationOutbox.append(db, tenant, r.identity().id(),
+              actorId, ru.taska.event.EventType.ISSUE_TRANSITIONED, requestId);
       return q.fetch()
           .rowsUpdated()
           .doOnNext(
@@ -793,7 +792,8 @@ VALUES(:t,'ISSUE',:id,:e,CAST(:payload AS jsonb),'TENANT',:v,1,:r)
                   .bind("r", requestId)
                   .fetch()
                   .rowsUpdated())
-          .then(notification);
+          .then(assignment)
+          .then(transition);
     }
 
     public Mono<Created> find(UUID id) {

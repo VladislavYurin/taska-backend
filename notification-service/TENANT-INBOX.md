@@ -73,6 +73,8 @@ worker TAS-326 обязан сверять их с current destination и под
 `taska.tenant-work.outbox.job-password`. Подходят настройки
 `/run/identity/application.properties` развёрнутого сервиса. В профиле
 с включённой отправкой обычного outbox в Kafka воркер обслуживает оба маршрута.
+Записи выключенного маршрута остаются в очереди; повторная проверка отложена
+на пять минут, если у включённого маршрута больше нет работы для компании.
 
 Account security хранится отдельно от company inbox. Используются фиксированные
 безопасные тексты без токенов, invitation links и event email. Публичный tenant GET

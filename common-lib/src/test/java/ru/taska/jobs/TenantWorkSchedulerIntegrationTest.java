@@ -272,7 +272,7 @@ class TenantWorkSchedulerIntegrationTest {
   }
 
   @Test
-  void notificationRouteSkipsKafkaEventsAndProcessesTheNextNotification() {
+  void notificationRoutePreservesKafkaEventsUntilRouteIsEnabled() {
     add(A, 1).block(WAIT);
     db.sql("""
             INSERT INTO taska.outbox_events(tenant_id,event_type)
@@ -295,6 +295,24 @@ class TenantWorkSchedulerIntegrationTest {
     assertEquals(2L, count("PUBLISHED"));
     assertEquals(1L, count("NEW"));
     assertEquals(0, worker.run(1).block(WAIT));
+    var parked = db.sql("""
+            UPDATE taska.tenant_work_signals SET due_at=clock_timestamp()
+            WHERE tenant_id=:tenant AND purpose='OUTBOX' AND due_at>clock_timestamp()
+            RETURNING tenant_id
+            """)
+        .bind("tenant", A)
+        .map((r, m) -> r.get("tenant_id", UUID.class))
+        .one()
+        .block(WAIT);
+    assertEquals(A, parked);
+    var combined = new TenantOutboxWorker<>(
+        db,
+        (r, m) -> r.get("event_type", String.class),
+        type -> Mono.fromRunnable(() -> sent.add(type)),
+        false);
+    assertEquals(1, combined.run(1).block(WAIT));
+    assertEquals("IssueAssigned", sent.getLast());
+    assertEquals(3L, count("PUBLISHED"));
   }
 
   @Test

@@ -2,9 +2,12 @@ package ru.taska.jobs;
 
 import io.r2dbc.spi.Row;
 import io.r2dbc.spi.RowMetadata;
-import java.time.*;
-import java.util.*;
-import java.util.function.*;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -24,9 +27,10 @@ public final class TenantOutboxWorker<T> {
   private final Route route;
 
   public enum Route {
-    ALL, EVENTS, NOTIFICATIONS
+    ALL,
+    EVENTS,
+    NOTIFICATIONS
   }
-
 
   private record Item<T>(UUID id, long epoch, int attempts, T value) {}
 
@@ -191,17 +195,24 @@ public final class TenantOutboxWorker<T> {
   }
 
   private Mono<Void> next(TenantWorkScheduler.Lease lease) {
+    // У выключенного маршрута остаётся сигнал, чтобы его записи возобновились после включения.
     return routed(db.sql(
             """
-            SELECT work_due_at FROM taska.outbox_events WHERE tenant_id=:tenant AND status IN ('NEW','PROCESSING')
-             AND ((:routeEvents AND NOT starts_with(event_type,:prefix))
-                  OR (:routeNotifications AND starts_with(event_type,:prefix)))
-             ORDER BY work_due_at,created_at,id LIMIT 1
+            SELECT COALESCE(
+              (SELECT work_due_at FROM taska.outbox_events
+                WHERE tenant_id=:tenant AND status IN ('NEW','PROCESSING')
+                  AND ((:routeEvents AND NOT starts_with(event_type,:prefix))
+                       OR (:routeNotifications AND starts_with(event_type,:prefix)))
+                ORDER BY work_due_at,created_at,id LIMIT 1),
+              (SELECT GREATEST(work_due_at,clock_timestamp()+interval '5 minutes')
+                 FROM taska.outbox_events WHERE tenant_id=:tenant AND status IN ('NEW','PROCESSING')
+                ORDER BY work_due_at,created_at,id LIMIT 1)
+            ) AS work_due_at
             """))
         .bind("tenant", lease.tenantId())
-        .map((r, m) -> r.get("work_due_at", OffsetDateTime.class).toInstant())
+        .map((r, m) -> Optional.ofNullable(r.get("work_due_at", OffsetDateTime.class)))
         .one()
-        .doOnNext(lease::next)
+        .doOnNext(due -> due.ifPresent(value -> lease.next(value.toInstant())))
         .then();
   }
 }

@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -108,23 +109,26 @@ public class NotificationFactory {
         if (!payload.has("recipientIds")) {
             return create(event, event.id());
         }
+        var assignee = extractUuid(payload, "assigneeId");
+        BiFunction<UUID, IssueInfo, Notification> map = switch (EventType.fromValue(event.eventType())) {
+            case ISSUE_ASSIGNED -> assignee == null
+                    ? (user, issue) -> notificationMapper.toIssueUnassigned(event, user, issue)
+                    : (user, issue) -> notificationMapper.toIssueAssigned(event, user, issue);
+            case ISSUE_TRANSITIONED -> (user, issue) -> notificationMapper.toIssueTransitioned(event, user, issue);
+            case ISSUE_COMMENT_CREATED -> (user, issue) -> notificationMapper.toCommentCreated(event, user, issue);
+            default -> null;
+        };
+        if (map == null) {
+            return create(event, event.id());
+        }
         var issue = extractIssueInfo(payload);
         var actor = extractUuid(payload, "actorUserId");
-        var type = EventType.fromValue(event.eventType());
         if (actor == null || skipIfNoIssueInfo(issue, event, event.id())) {
             return List.of();
         }
-        var assignee = extractUuid(payload, "assigneeId");
         var recipients = resolveRecipients(actor, extractUuidList(payload, "recipientIds"), List.of());
         return recipients.stream().map(user -> {
-            Notification notification = switch (type) {
-                case ISSUE_ASSIGNED -> assignee == null
-                        ? notificationMapper.toIssueUnassigned(event, user, issue)
-                        : notificationMapper.toIssueAssigned(event, user, issue);
-                case ISSUE_TRANSITIONED -> notificationMapper.toIssueTransitioned(event, user, issue);
-                case ISSUE_COMMENT_CREATED -> notificationMapper.toCommentCreated(event, user, issue);
-                default -> throw new IllegalArgumentException("Invalid notification event");
-            };
+            Notification notification = map.apply(user, issue);
             notification.setTenantId(event.tenantId());
             return notification;
         }).toList();

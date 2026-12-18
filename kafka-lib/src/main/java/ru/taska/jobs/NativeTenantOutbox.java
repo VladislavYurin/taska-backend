@@ -1,8 +1,13 @@
 package ru.taska.jobs;
 
-import io.r2dbc.spi.*;
-import java.time.*;
-import java.util.*;
+import io.r2dbc.spi.ConnectionFactories;
+import io.r2dbc.spi.ConnectionFactoryOptions;
+import io.r2dbc.spi.Row;
+import io.r2dbc.spi.RowMetadata;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.Set;
+import java.util.UUID;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringSerializer;
@@ -14,10 +19,15 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.r2dbc.core.DatabaseClient;
-import org.springframework.scheduling.annotation.*;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
 import reactor.core.publisher.Mono;
-import reactor.kafka.sender.*;
-import ru.taska.event.*;
+import reactor.kafka.sender.KafkaSender;
+import reactor.kafka.sender.SenderOptions;
+import reactor.kafka.sender.SenderRecord;
+import ru.taska.event.EventScopeKind;
+import ru.taska.event.TaskaEvent;
+import ru.taska.event.TaskaEventContract;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -48,13 +58,17 @@ public class NativeTenantOutbox implements org.springframework.beans.factory.Dis
       Environment environment,
       ObjectProvider<TenantNotificationTransport> notificationTransports) {
     this.service = service;
-    this.notifications = notificationsEnabled ? notificationTransports.getObject() : null;
-    if (!Set.of("project-service", "issue-service", "tenant-service", "billing-service")
-            .contains(service)
+    boolean issueOrProject = Set.of("project-service", "issue-service").contains(service);
+    if ((!issueOrProject && !Set.of("tenant-service", "billing-service").contains(service))
         || password.isBlank()
-        || (Set.of("project-service", "issue-service").contains(service)
-            && !environment.acceptsProfiles(Profiles.of("tenant-storage"))))
+        || (issueOrProject && !environment.acceptsProfiles(Profiles.of("tenant-storage"))))
       throw new IllegalStateException("Native work queue configuration required");
+    this.notifications = notificationsEnabled && issueOrProject
+        ? notificationTransports.getIfAvailable() : null;
+    if (notificationsEnabled && this.notifications == null) {
+      throw new IllegalStateException(
+          "Native notification outbox requires issue-service or project-service with notification transport");
+    }
     var owner = service.substring(0, service.indexOf('-'));
     this.role = "taska_" + owner + "_job";
     this.topic = "native." + owner + ".events";
