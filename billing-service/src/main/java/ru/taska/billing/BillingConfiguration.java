@@ -309,7 +309,7 @@ public class BillingConfiguration {
                             ru.taska.api.b2b.v1.BillingServiceGrpc.getGetEntitlementMethod()
                                 .getFullMethodName(),
                             new RpcContextSecurity.Policy(true, false))
-                        .then(reads.actorMembership(actual))
+                        .then(Mono.defer(() -> reads.actorMembershipForSelectedWebRead(actual)))
                         .thenReturn(true);
                   }
                   if (c.getCredentialKind()

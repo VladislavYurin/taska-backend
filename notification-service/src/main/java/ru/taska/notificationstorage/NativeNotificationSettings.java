@@ -45,7 +45,7 @@ public class NativeNotificationSettings {
 
   public Mono<NotificationPreferencesResponse> get(UUID user) {
     return policy
-        .self(user, "read", true)
+        .readPreferences(user)
         .flatMap(
             p ->
                 contact(p)
