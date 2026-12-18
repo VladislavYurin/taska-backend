@@ -24,7 +24,13 @@ The new gRPC service is disabled by default through `TASKA_B2B_SESSIONS_ENABLED=
 | `TASKA_B2B_REFRESH_TTL` | Refresh lifetime, default `7d` |
 | `TASKA_B2B_ACCESS_TTL` | Access lifetime, at most `15m` |
 
-The provider and gateway adapters are absent from this checkout. No public REST route points at this service, and legacy login, social login, PAT, OAuth, or MFA flows are not switched to it. In particular, the stage is **not** evidence of B2B session cutover. The new JWT must be verified with the Ed25519 public key and current account/membership authority before it can authorize business data. The `GLOBAL_ADMIN` login returns `MFA_REQUIRED` until the separate MFA flow is connected.
+В native маршруты `POST /api/v1/auth/oauth/exchange` и `POST /api/v1/auth/oauth/signup`
+открывают глобальную сессию `SOCIAL` для обычного пользователя. В ответе сохраняются
+поля токенов и появляются `sessionId`, `userId`, `tokenType`, `mfaVerified` и
+`administrative`. Обновление токена и выбор компании используют общие маршруты
+веб-сессий. Для GLOBAL_ADMIN ответ `MFA_REQUIRED` содержит challenge. Classic
+продолжает возвращать прежний ответ входа. На стенде проверка Google, GitHub и
+Apple зависит от настройки TAS-539.
 
 ## Verification
 

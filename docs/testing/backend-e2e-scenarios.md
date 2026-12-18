@@ -1182,6 +1182,14 @@ revocation перед send, accepted-before-off retry, стабильный SMTP
 здесь их queue/lease/TTL/identity contract проверяют PostgreSQL tests с fake source.
 Общий стенд и Telegram provider не используются. См. [контракт](../../notification-service/TENANT-DELIVERY.md).
 
+## TAS-604 — native-веб-сессия после OAuth
+
+`python3 -B scripts/harness/native_oauth_session_e2e.py` использует локальные
+gateway, auth-service и tenant-service. Сохраняет собственный результат проверенного
+callback и затем проверяет REST exchange и signup, обновление глобальной сессии,
+выбор доступной компании, отказ для чужой компании, повтор кода и MFA администратора.
+Обмен с реальными провайдерами относится к стендовой проверке TAS-539.
+
 
 ## TAS-485 — роли и блокировка глобального аккаунта
 

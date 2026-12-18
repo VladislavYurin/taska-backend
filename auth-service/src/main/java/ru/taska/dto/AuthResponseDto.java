@@ -1,5 +1,6 @@
 package ru.taska.dto;
 
+import java.util.UUID;
 import lombok.Builder;
 import lombok.Value;
 
@@ -13,4 +14,6 @@ public class AuthResponseDto {
     String accessToken;
     String refreshToken;
     Long expiresIn;
+    UUID sessionId;
+    UUID userId;
 }

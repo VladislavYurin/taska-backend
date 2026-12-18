@@ -54,5 +54,14 @@ public class OAuthGrpcService extends ReactorOAuthServiceGrpc.OAuthServiceImplBa
         return Mono.when(GrpcRequestValidators.requireNonBlankOrInvalidArgument(header.getRequestId(), "header.requestId"),
                 GrpcRequestValidators.requireNonBlankOrInvalidArgument(header.getNodeId(), "header.nodeId"));
     }
-    private LoginResponse session(AuthResponseDto value) { return LoginResponse.newBuilder().setAccessToken(value.getAccessToken()).setRefreshToken(value.getRefreshToken()).setExpiresIn(value.getExpiresIn()).build(); }
+    private LoginResponse session(AuthResponseDto value) {
+        var response = LoginResponse.newBuilder()
+                .setAccessToken(value.getAccessToken())
+                .setRefreshToken(value.getRefreshToken())
+                .setExpiresIn(value.getExpiresIn());
+        if (value.getSessionId() != null) {
+            response.setSessionId(value.getSessionId().toString()).setUserId(value.getUserId().toString());
+        }
+        return response.build();
+    }
 }

@@ -1,5 +1,6 @@
 package ru.taska.mapper;
 
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 import ru.taska.api.auth.v1.LoginRequest;
 import ru.taska.api.auth.v1.LoginRequestBody;
@@ -64,6 +65,13 @@ public class AuthMapper {
         dto.setAccessToken(source.getAccessToken());
         dto.setRefreshToken(source.getRefreshToken());
         dto.setExpiresIn(source.getExpiresIn());
+        if (source.hasSessionId() && source.hasUserId()) {
+            dto.setSessionId(UUID.fromString(source.getSessionId()));
+            dto.setUserId(UUID.fromString(source.getUserId()));
+            dto.setTokenType(LoginResponseDto.TokenTypeEnum.fromValue("Bearer"));
+            dto.setMfaVerified(false);
+            dto.setAdministrative(false);
+        }
         return dto;
     }
 

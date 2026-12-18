@@ -34,6 +34,8 @@ message LoginResponse {
   string access_token = 1;
   string refresh_token = 2;
   int64 expires_in = 3; // seconds
+  optional string session_id = 4;
+  optional string user_id = 5;
 }
 
 message RefreshRequest {

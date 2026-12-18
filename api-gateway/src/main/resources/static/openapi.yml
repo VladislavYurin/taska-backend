@@ -1412,6 +1412,7 @@ paths:
         '200':
           description: >-
             SIGNED_IN возвращает сессию, SIGNUP_REQUIRED — одноразовый signupToken на 15 минут.
+            В native SIGNED_IN возвращает глобальную веб-сессию с реквизитами обновления и выбора компании.
             MFA_REQUIRED возвращает mfaChallenge без сессии. Для завершения входа нужно подтвердить код из письма.
           content:
             application/json:
@@ -1462,7 +1463,9 @@ paths:
             schema: {$ref: '#/components/schemas/OAuthSignupRequestDto'}
       responses:
         '200':
-          description: Active USER account with OAUTH origin and no password or project membership
+          description: >-
+            Активный аккаунт USER с источником OAUTH. В native ответ содержит глобальную
+            веб-сессию с реквизитами обновления и выбора компании.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/LoginResponseDto'}
@@ -13609,6 +13612,7 @@ components:
 
     LoginResponseDto:
       type: object
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
       properties:
         accessToken:
           type: string
@@ -13617,6 +13621,20 @@ components:
         expiresIn:
           type: integer
           format: int64
+        sessionId:
+          type: string
+          format: uuid
+          description: Идентификатор глобальной веб-сессии при успешном входе через OAuth в native.
+        userId:
+          type: string
+          format: uuid
+        tokenType:
+          type: string
+          enum: [Bearer]
+        mfaVerified:
+          type: boolean
+        administrative:
+          type: boolean
 
     RefreshRequestDto:
       type: object
