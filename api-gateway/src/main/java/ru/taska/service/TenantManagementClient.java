@@ -510,7 +510,7 @@ public class TenantManagementClient implements AutoCloseable {
   }
 
   public Mono<InvitationPage> invitations(
-      UUID id, PageRequest page, Invitation.StateValue state, GatewayContext c) {
+      UUID id, PageRequest page, Set<Invitation.StateValue> states, GatewayContext c) {
     return Mono.defer(() -> {
       tenant(c, id, false);
       return call(c, "tenant-service", "listTenantInvitations",
@@ -519,7 +519,12 @@ public class TenantManagementClient implements AutoCloseable {
           ctx -> {
             var request = ListTenantInvitationsRpcRequest.newBuilder().setContext(ctx)
                 .setTenantId(id.toString()).setPage(page);
-            if (state != null) request.setState(state);
+            if (states.size() == 1) {
+              request.setState(states.iterator().next());
+            } else if (!states.isEmpty()) {
+              // Старый tenant-service отклонит фильтр, вместо выдачи всех приглашений.
+              request.setState(Invitation.StateValue.STATE_UNSPECIFIED).addAllStates(states);
+            }
             return request.build();
           },
           (q, auth) -> tenants(auth).listTenantInvitations(q));

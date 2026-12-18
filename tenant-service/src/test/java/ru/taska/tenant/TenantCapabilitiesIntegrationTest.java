@@ -635,7 +635,10 @@ class TenantCapabilitiesIntegrationTest {
     disableFlag("READ_WHILE_RESTRICTED");
     var closed = get(OWNER, A);
     assertNotEquals(paused.getFlagVersion(), closed.getFlagVersion());
-    assertFalse(item(closed, Action.EXPORT_CREATE).getAllowed());
+    var pausedExport = item(closed, Action.EXPORT_CREATE);
+    assertFalse(pausedExport.getAllowed());
+    assertEquals(List.of(ErrorCode.ERROR_CODE_SCOPE_DENIED), pausedExport.getDenialCodesList());
+    assertEquals(List.of(RestrictionCode.RESTRICTION_CODE_OWNER_PAUSE), pausedExport.getRestrictionsList());
     assertTrue(item(get(OWNER, B), Action.EXPORT_CREATE).getAllowed());
     assertTrue(item(closed, Action.TENANT_READ).getAllowed());
     assertTrue(item(closed, Action.BILLING_READ).getAllowed());
@@ -649,7 +652,10 @@ class TenantCapabilitiesIntegrationTest {
             + "',true,2,'PLATFORM_BLOCK',now())");
     var blocked = get(OWNER, A);
     assertFalse(item(blocked, Action.TENANT_RESUME).getAllowed());
-    assertFalse(item(blocked, Action.EXPORT_CREATE).getAllowed());
+    var blockedExport = item(blocked, Action.EXPORT_CREATE);
+    assertFalse(blockedExport.getAllowed());
+    assertEquals(Set.of(RestrictionCode.RESTRICTION_CODE_OWNER_PAUSE,
+        RestrictionCode.RESTRICTION_CODE_PLATFORM_BLOCK), Set.copyOf(blockedExport.getRestrictionsList()));
     assertTrue(
         item(blocked, Action.TENANT_RESUME)
             .getRestrictionsList()
@@ -658,7 +664,10 @@ class TenantCapabilitiesIntegrationTest {
 
     sql("UPDATE taska.tenant_restrictions SET active=false,resolved_at=now()"
         + " WHERE tenant_id='" + A + "' AND kind='OWNER_PAUSE'");
-    assertFalse(item(get(OWNER, A), Action.EXPORT_CREATE).getAllowed());
+    var stillBlocked = item(get(OWNER, A), Action.EXPORT_CREATE);
+    assertFalse(stillBlocked.getAllowed());
+    assertEquals(List.of(RestrictionCode.RESTRICTION_CODE_PLATFORM_BLOCK),
+        stillBlocked.getRestrictionsList());
     assertNoExportJobs();
   }
 }
