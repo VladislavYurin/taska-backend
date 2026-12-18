@@ -33,7 +33,8 @@ class NativeDeliverySchedulerLocal(InvitationAdmissionLocal):
         mailbox.expect('POST', '/', 200, {'fail': 1})
         addresses = ['first-company@harness.invalid', 'second-company@harness.invalid']
         deliveries = []
-        for (tenant, client), address in zip(companies, addresses, strict=True):
+        e.require(len(companies) == len(addresses), 'Ожидались две тестовые компании')
+        for (tenant, client), address in zip(companies, addresses):
             self.sql('billing_db', """
                 INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode)
                 SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p
