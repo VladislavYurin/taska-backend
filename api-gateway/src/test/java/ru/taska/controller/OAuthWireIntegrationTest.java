@@ -346,7 +346,7 @@ class OAuthWireIntegrationTest {
         .setRefreshToken("refresh")
         .setExpiresIn(900);
     if (NATIVE_SESSION.get()) {
-      session.setSessionId(SESSION_ID).setUserId(USER_ID);
+      session.setSessionId(SESSION_ID).setUserId(USER_ID).setMfaVerified(false).setAdministrative(false);
     }
     return session.build();
   }

@@ -178,6 +178,8 @@ public class OAuthAccountService {
                             .expiresIn(issuer.expiresIn(issued))
                             .sessionId(issued.sessionId())
                             .userId(issued.userId())
+                            .mfaVerified(issued.mfaVerified())
+                            .administrative(issued.administrative())
                             .build());
         }
         return jwt.generateAccessToken(user).zipWith(refresh.createRefreshToken(user)).zipWith(jwt.getExpiresIn())

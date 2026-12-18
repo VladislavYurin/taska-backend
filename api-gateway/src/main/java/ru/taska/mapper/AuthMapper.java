@@ -69,8 +69,8 @@ public class AuthMapper {
             dto.setSessionId(UUID.fromString(source.getSessionId()));
             dto.setUserId(UUID.fromString(source.getUserId()));
             dto.setTokenType(LoginResponseDto.TokenTypeEnum.fromValue("Bearer"));
-            dto.setMfaVerified(false);
-            dto.setAdministrative(false);
+            if (source.hasMfaVerified()) dto.setMfaVerified(source.getMfaVerified());
+            if (source.hasAdministrative()) dto.setAdministrative(source.getAdministrative());
         }
         return dto;
     }

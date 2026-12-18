@@ -36,6 +36,8 @@ message LoginResponse {
   int64 expires_in = 3; // seconds
   optional string session_id = 4;
   optional string user_id = 5;
+  optional bool mfa_verified = 6;
+  optional bool administrative = 7;
 }
 
 message RefreshRequest {

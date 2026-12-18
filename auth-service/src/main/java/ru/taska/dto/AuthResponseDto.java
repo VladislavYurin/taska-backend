@@ -16,4 +16,6 @@ public class AuthResponseDto {
     Long expiresIn;
     UUID sessionId;
     UUID userId;
+    boolean mfaVerified;
+    boolean administrative;
 }

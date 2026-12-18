@@ -38,9 +38,9 @@ class NativeOAuthSessionLocal(TenantManagementLocal):
         e.require(assurance == 'SOCIAL', 'OAuth не сохранил признак SOCIAL')
         refreshed = public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
                                   {'refreshToken': session['refreshToken']}, self.headers()).json()
-        e.require(refreshed['sessionId'] == session['sessionId']
+        e.require(set(refreshed) == set(session) and refreshed['sessionId'] == session['sessionId']
                   and refreshed['refreshToken'] != session['refreshToken'],
-                  'Обновление сменило глобальную сессию или сохранило прежний refresh')
+                  'OAuth и refresh вернули разные реквизиты сессии либо прежний refresh')
         client = e.Http(public.origin, refreshed['accessToken'])
         client.expect('POST', '/api/v1/auth/tenant-sessions', 404,
                       {'tenantId': str(uuid.uuid4())}, self.headers())

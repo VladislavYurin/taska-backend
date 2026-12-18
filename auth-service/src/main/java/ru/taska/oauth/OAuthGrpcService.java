@@ -60,7 +60,10 @@ public class OAuthGrpcService extends ReactorOAuthServiceGrpc.OAuthServiceImplBa
                 .setRefreshToken(value.getRefreshToken())
                 .setExpiresIn(value.getExpiresIn());
         if (value.getSessionId() != null) {
-            response.setSessionId(value.getSessionId().toString()).setUserId(value.getUserId().toString());
+            response.setSessionId(value.getSessionId().toString())
+                    .setUserId(value.getUserId().toString())
+                    .setMfaVerified(value.isMfaVerified())
+                    .setAdministrative(value.isAdministrative());
         }
         return response.build();
     }
