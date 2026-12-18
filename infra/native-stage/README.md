@@ -131,10 +131,14 @@ FREE: в тестовом токене SoftHSM ключ HmacSHA256 `taska-free-e
    и сохраните его отдельно, если сброс Kafka не согласован.
 4. В Dokploy → compose → Advanced → Command вставьте `NATIVE_COMMAND` из
    `infra/oauth-stage/configure.py`, без префикса `docker`. `configure.py sync-command`
-   эту команду сохраняет. Ветка Dokploy должна быть develop не старше 38459ba2: overlay
+   сохраняет native-режим и обновляет известную прежнюю команду. Ветка Dokploy должна быть develop не старше 38459ba2: overlay
    `docker-compose.native.stage.json` и `infra/{tenant,billing}/init.sql` берутся из checkout.
-5. Deploy. tenant-service и billing-service собираются из того же checkout и получают теги
-   `taska-native/*:stage`. Базы поднимаются на чистых томах, роли создают initdb-скрипты.
+5. Deploy. Compose собирает по одному образу за вызов. Сервисы обновляются только после
+   успеха всех сборок. При ошибке сборки исправьте причину и повторите deploy, Compose
+   использует кэш предыдущей попытки. tenant-service и billing-service собираются из того же
+   checkout и получают теги `taska-native/*:stage`. Базы поднимаются на чистых томах, роли
+   создают initdb-скрипты. При выкладке на уже работающий стенд проверьте готовность по TAS-606
+   и наблюдайте за доступностью API и Dokploy, памятью, swap и диском во время сборки.
 6. Дождитесь кода выхода 0 у `admin-ro-roles` и `admin-ro-grants` и суммарно шести
    сообщений `admin reader ready`. Первый шаг настраивает логины и пароли. Перед
    миграциями четырёх сервисов компаний он снимает старые права `admin_ro_<service>`

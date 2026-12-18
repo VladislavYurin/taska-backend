@@ -31,8 +31,8 @@ ROLLBACK_COMMAND = ('compose -p taska-backend-ocrjz9 --env-file .env '
                     '-f ./docker-compose.yml --profile oauth stop oauth-server oauth-db '
                     '&& docker compose -p taska-backend-ocrjz9 --env-file .env '
                     '-f ./docker-compose.yml up -d --build --remove-orphans')
-# TAS-561: native companies profile. The operator sets this command once in the window;
-# sync-command then keeps it and never turns it back into COMMAND by itself.
+# TAS-561: оператор включает native-команду вручную. Синхронизация может обновить
+# её известную версию, сохраняя native-профиль и операторские файлы.
 # Both extra files lie in the host directory Dokploy mounts at the same path and are
 # written by infra/native-stage/native_ops.py init, never kept in Git. native.env (0600)
 # carries TASKA_NATIVE_ROOT, image tags, public URLs and the generated passwords of the
@@ -42,12 +42,22 @@ ROLLBACK_COMMAND = ('compose -p taska-backend-ocrjz9 --env-file .env '
 # billing-service from this checkout. Keys and certificates stay under TASKA_NATIVE_ROOT
 # on the host and are mounted per service.
 NATIVE_DIR = '/etc/dokploy/taska-native'
-NATIVE_COMMAND = ('compose -p taska-backend-ocrjz9 --env-file .env '
+NATIVE_COMPOSE = ('compose -p ' + APP_NAME + ' --env-file .env '
                   '--env-file ' + NATIVE_DIR + '/native.env '
                   '-f ./docker-compose.yml -f ./docker-compose.oauth.yml '
                   '-f ./docker-compose.oauth.stage.yml -f ./docker-compose.native.stage.json '
-                  '-f ' + NATIVE_DIR + '/native.compose.yml '
-                  '--profile oauth up -d --build --remove-orphans')
+                  '-f ' + NATIVE_DIR + '/native.compose.yml --profile oauth')
+PREVIOUS_NATIVE_COMMAND = NATIVE_COMPOSE + ' up -d --build --remove-orphans'
+NATIVE_BUILD_SERVICES = (
+    'auth-service', 'project-service', 'workflow-service', 'issue-service',
+    'notification-service', 'admin-service', 'api-gateway', 'mcp-server',
+    'oauth-server', 'tenant-service', 'billing-service',
+)
+# Отдельный вызов для каждого образа сохраняет порядок и при включённом Bake.
+NATIVE_COMMAND = ' && docker '.join([
+    *(NATIVE_COMPOSE + ' build ' + service for service in NATIVE_BUILD_SERVICES),
+    NATIVE_COMPOSE + ' up -d --no-build --remove-orphans',
+])
 MARKER = 'TASKA_STAGE_OAUTH_ENABLED'
 SECRET_KEYS = ('OAUTH_DB_PASSWORD', 'OAUTH_INTROSPECTION_SECRET',
                'OAUTH_IDENTITY_SERVICE_CREDENTIAL', 'MCP_OAUTH_EXCHANGE_CREDENTIAL',
@@ -255,18 +265,19 @@ def configure(api, mode, backup=None):
         validate_domains(domains)
     desired, missing = desired_env(before, generate=mode == 'apply') if mode != 'sync-command' else (before, [])
     command = command_for(desired)
-    if (compose.get('command') or '') == NATIVE_COMMAND:
+    current_command = compose.get('command') or ''
+    if current_command in (PREVIOUS_NATIVE_COMMAND, NATIVE_COMMAND):
         # The native profile includes oauth-server, so the OAuth rollback cannot apply to it.
         if command == ROLLBACK_COMMAND:
             raise ConfigurationError('Native stage keeps OAuth; leave native mode before disabling OAuth')
-        command = None
-    if command is not None and (compose.get('command') or '') not in ('', COMMAND, ROLLBACK_COMMAND):
+        command = NATIVE_COMMAND
+    elif command is not None and current_command not in ('', COMMAND, ROLLBACK_COMMAND):
         raise ConfigurationError('Refusing to overwrite unrelated custom compose command')
     additions = validate_domains(domains) if mode != 'sync-command' else []
     report = {'mode': mode, 'composeId': COMPOSE_ID, 'missingSecretKeys': missing,
               'changedEnvKeys': sorted(k for k, v in VALUES.items() if env_entries(before).get(k) != v) if mode != 'sync-command' else [],
               'domainsToCreate': [d['path'] for d in additions],
-              'commandChange': command is not None and command != (compose.get('command') or ''), 'deployed': False}
+              'commandChange': command is not None and command != current_command, 'deployed': False}
     if mode == 'plan':
         return report
     if backup:
