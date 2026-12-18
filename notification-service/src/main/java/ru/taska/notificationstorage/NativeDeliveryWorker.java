@@ -113,6 +113,7 @@ public class NativeDeliveryWorker {
           if (j.expires() != null && !Instant.now().isBefore(j.expires()))
             return cancel(j, "EXPIRED");
           return message(j)
+              .flatMap(m -> nameProjectMail(j, m))
               .flatMap(
                   m -> {
                     if (!Instant.now().isBefore(m.until()))
@@ -179,6 +180,18 @@ public class NativeDeliveryWorker {
         });
   }
 
+  private Mono<NativeDeliveryTransport.Message> nameProjectMail(
+      NativeDeliveryStore.Job job, NativeDeliveryTransport.Message message) {
+    if (job.queue() != NativeDeliveryStore.Queue.TENANT
+        || !"ORDINARY".equals(job.purpose()) || message.letter() == null) {
+      return Mono.just(message);
+    }
+    return policy.projectMailCompany(job.tenant(), job.user())
+        .map(name -> NativeDeliveryTransport.Message.email(
+            message.delivery(), message.tenant(), message.email(), message.until(),
+            message.letter().withCompany(name)));
+  }
+
   private Mono<Void> cancel(NativeDeliveryStore.Job j, String code) {
     return store.finish(j, "CANCELLED", code).then();
   }
@@ -201,7 +214,6 @@ public class NativeDeliveryWorker {
               Objects.toString(j.replyText(), ""),
               until));
     }
-    boolean email = "EMAIL".equals(j.channel());
     Mono<String> company =
         j.queue() == NativeDeliveryStore.Queue.ACCOUNT
             ? Mono.just("")
@@ -237,13 +249,10 @@ public class NativeDeliveryWorker {
                                       || !Objects.equals(d.bot(), telegram.getBotUsername())))
                                 return Mono.error(suppressed("DESTINATION_CHANGED"));
                               return ordinaryEnabled(j)
-                                  .then(Mono.defer(() -> email && j.queue() == NativeDeliveryStore.Queue.TENANT
-                                      && "ORDINARY".equals(j.purpose())
-                                      ? policy.projectMailCompany(j.tenant(), j.user()) : Mono.just(name)))
-                                  .map(companyName ->
-                                      email
+                                  .thenReturn(
+                                      "EMAIL".equals(j.channel())
                                           ? NativeDeliveryTransport.Message.email(j.id(), j.tenant(), c.getEmail(),
-                                              until, notice(j).content(companyName))
+                                              until, notice(j).content(name))
                                           : new NativeDeliveryTransport.Message(
                                           j.id(),
                                           j.tenant(),

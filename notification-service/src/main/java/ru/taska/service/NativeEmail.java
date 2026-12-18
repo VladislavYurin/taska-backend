@@ -70,6 +70,17 @@ public record NativeEmail(String title, String intro, String code, String url, S
         };
     }
 
+    public NativeEmail withCompany(String companyName) {
+        String display = displayCompany(companyName);
+        if (display.isEmpty()) return this;
+        return new NativeEmail(title, intro + " Company: “%2$s”.", code, url, label, expires, footer,
+                display);
+    }
+
+    private static String displayCompany(String name) {
+        return name.replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " ").strip();
+    }
+
     private static NativeEmail code(String title, String intro, String code, Instant expiry) {
         return new NativeEmail(title,
                 intro + " Never share this code with anyone, even if they claim to be from support.",
@@ -89,17 +100,6 @@ public record NativeEmail(String title, String intro, String code, String url, S
                 : "You have been invited to join “%2$s” on %1$s.";
         return new NativeEmail("Your invitation to %1$s", intro + LINK_WARNING, null, url, "Accept invitation", expiry,
                 "If you weren’t expecting this invitation, you can ignore this email.", company);
-    }
-
-    private NativeEmail withCompany(String companyName) {
-        String display = displayCompany(companyName);
-        if (display.isEmpty()) return this;
-        return new NativeEmail(title, intro + " Company: “%2$s”.", code, url, label, expires, footer,
-                display);
-    }
-
-    private static String displayCompany(String name) {
-        return name.replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " ").strip();
     }
 
     public enum Notice {
