@@ -142,7 +142,8 @@ class NativeDeliveryIntegrationTest {
     when(policy.contact(any())).thenAnswer(i -> Mono.just(contact(i.getArgument(0), 1)));
     when(policy.recipients(any(), any(), any()))
         .thenAnswer(i -> Mono.just(Set.copyOf(i.<Collection<UUID>>getArgument(2))));
-    when(policy.owner(any(), any())).thenReturn(Mono.just(true));
+    when(policy.ownerCompany(any(), any())).thenReturn(Mono.just(""));
+    when(policy.projectMailCompany(any(), any())).thenReturn(Mono.just(""));
     flags(true);
     when(transport.send(any())).thenReturn(Mono.empty());
     TelegramProperties tg = new TelegramProperties();
@@ -371,10 +372,60 @@ class NativeDeliveryIntegrationTest {
             + j.id()
             + "'");
     j = claim(B, NativeDeliveryStore.Queue.TENANT).getFirst();
-    when(policy.owner(B, USER)).thenReturn(Mono.just(false));
+    when(policy.ownerCompany(B, USER)).thenReturn(Mono.empty());
     run(B, worker.attempt(j));
     assertEquals("CANCELLED", status(j));
     verifyNoInteractions(transport);
+  }
+
+  @Test
+  void unavailableProjectAuthorityRetriesButConfirmedRevocationCancels() {
+    enqueue(A, UUID.randomUUID(), false);
+    var job = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    doReturn(Mono.error(NativeNotificationPolicy.unavailable()), Mono.just(Set.of(USER)))
+        .when(policy).recipients(eq(A), any(), any());
+    run(A, worker.attempt(job));
+    assertEquals("PENDING", status(job));
+
+    due(job);
+    when(policy.projectMailCompany(A, USER)).thenReturn(Mono.empty());
+    var retry = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    run(A, worker.attempt(retry));
+    assertEquals("CANCELLED", status(retry));
+    verifyNoInteractions(transport);
+  }
+
+  @Test
+  void unavailableBillingAuthorityRetriesAndOldSourceDeliversWithoutName() {
+    var event = enqueue(A, UUID.randomUUID(), false);
+    sql("UPDATE taska.notification_delivery_requests SET purpose='MANDATORY' WHERE source_event_id='"
+        + event + "'");
+    var job = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    when(policy.ownerCompany(A, USER))
+        .thenReturn(Mono.error(NativeNotificationPolicy.unavailable()), Mono.just(""));
+    run(A, worker.attempt(job));
+    assertEquals("PENDING", status(job));
+    verifyNoInteractions(transport);
+
+    due(job);
+    var retry = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    run(A, worker.attempt(retry));
+    assertEquals("DELIVERED", status(retry));
+    var message = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport).send(message.capture());
+    assertNull(message.getValue().letter().company());
+  }
+
+  @Test
+  void projectEmailCanBeDeliveredWithoutCompanyNameAfterAccessCheck() {
+    enqueue(A, UUID.randomUUID(), false);
+    var job = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    run(A, worker.attempt(job));
+
+    assertEquals("DELIVERED", status(job));
+    var message = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport).send(message.capture());
+    assertNull(message.getValue().letter().company());
   }
 
   @Test

@@ -245,7 +245,7 @@ public final class TenantMembershipService {
     return transactions.execute(
         db ->
             db.sql(
-                    "SELECT t.id AS tenant_id,t.owner_id,t.membership_version AS"
+                    "SELECT t.id AS tenant_id,t.name AS tenant_name,t.owner_id,t.membership_version AS"
                         + " generation,t.lifecycle,t.restriction_version,"
                         + TenantRestrictions.SELECT
                         + ",requested.user_id AS"
@@ -272,6 +272,10 @@ public final class TenantMembershipService {
                               .setTenantLifecycle(
                                   Tenant.LifecycleValue.valueOf(
                                       "LIFECYCLE_" + rows.getFirst().get("lifecycle")));
+                      if ("notification-service".equals(a.claims().getIssuerService())
+                          && "notification-service".equals(a.claims().getServiceIdentity())) {
+                        result.setTenantName((String) rows.getFirst().get("tenant_name"));
+                      }
                       result
                           .addAllIndependentRestrictions(
                               TenantRestrictions.codes(

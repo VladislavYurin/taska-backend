@@ -113,6 +113,7 @@ public class NativeDeliveryWorker {
           if (j.expires() != null && !Instant.now().isBefore(j.expires()))
             return cancel(j, "EXPIRED");
           return message(j)
+              .flatMap(m -> nameProjectMail(j, m))
               .flatMap(
                   m -> {
                     if (!Instant.now().isBefore(m.until()))
@@ -179,6 +180,19 @@ public class NativeDeliveryWorker {
         });
   }
 
+  private Mono<NativeDeliveryTransport.Message> nameProjectMail(
+      NativeDeliveryStore.Job job, NativeDeliveryTransport.Message message) {
+    if (job.queue() != NativeDeliveryStore.Queue.TENANT
+        || !"ORDINARY".equals(job.purpose()) || message.letter() == null) {
+      return Mono.just(message);
+    }
+    return policy.projectMailCompany(job.tenant(), job.user())
+        .switchIfEmpty(Mono.error(suppressed("ACCESS_REVOKED")))
+        .map(name -> NativeDeliveryTransport.Message.email(
+            message.delivery(), message.tenant(), message.email(), message.until(),
+            message.letter().withCompany(name)));
+  }
+
   private Mono<Void> cancel(NativeDeliveryStore.Job j, String code) {
     return store.finish(j, "CANCELLED", code).then();
   }
@@ -201,18 +215,18 @@ public class NativeDeliveryWorker {
               Objects.toString(j.replyText(), ""),
               until));
     }
-    Mono<Boolean> access =
+    Mono<String> company =
         j.queue() == NativeDeliveryStore.Queue.ACCOUNT
-            ? Mono.just(true)
+            ? Mono.just("")
             : j.purpose().equals("MANDATORY")
-                ? policy.owner(j.tenant(), j.user())
+                ? policy.ownerCompany(j.tenant(), j.user())
                 : policy
                     .recipients(j.tenant(), j.project(), List.of(j.user()))
-                    .map(users -> users.contains(j.user()));
-    return access.flatMap(
-        ok -> {
-          if (!ok) return Mono.error(suppressed("ACCESS_REVOKED"));
-          return policy
+                    .filter(users -> users.contains(j.user()))
+                    .map(users -> "");
+    return company
+        .switchIfEmpty(Mono.error(suppressed("ACCESS_REVOKED")))
+        .flatMap(name -> policy
               .contact(j.user())
               .flatMap(
                   c -> {
@@ -239,7 +253,7 @@ public class NativeDeliveryWorker {
                                   .thenReturn(
                                       "EMAIL".equals(j.channel())
                                           ? NativeDeliveryTransport.Message.email(j.id(), j.tenant(), c.getEmail(),
-                                              until, notice(j).content())
+                                              until, notice(j).content(name))
                                           : new NativeDeliveryTransport.Message(
                                           j.id(),
                                           j.tenant(),
@@ -263,8 +277,7 @@ public class NativeDeliveryWorker {
                                                   + ".",
                                           until));
                             });
-                  });
-        });
+                  }));
   }
 
   private Mono<Void> ordinaryEnabled(NativeDeliveryStore.Job j) {
@@ -426,7 +439,8 @@ public class NativeDeliveryWorker {
       return NativeEmail.invitation(delivery.getTenantName(),
           invitationJoinUrl + "?token=" + delivery.getSecret(), expiry);
     }
-    return NativeEmail.confirmation(delivery.getPurpose(), delivery.getSecret(), expiry);
+    return NativeEmail.confirmation(delivery.getPurpose(), delivery.getSecret(), expiry,
+        delivery.getTenantName());
   }
 
   private static URI joinUrl(String configured) {
