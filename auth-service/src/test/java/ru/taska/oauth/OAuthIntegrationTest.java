@@ -89,6 +89,7 @@ class OAuthIntegrationTest extends AbstractIT {
 
     @Test
     void nativeProvidersOpenSocialSessionsForSignupAndExchange() {
+        List<UUID> createdUsers = new ArrayList<>();
         ReflectionTestUtils.setField(accounts, "nativeWebSessions", true);
         try {
             for (String provider : List.of("google", "github", "apple")) {
@@ -97,6 +98,7 @@ class OAuthIntegrationTest extends AbstractIT {
                 var pending = signIn(provider, subject, email);
                 assertThat(pending.session()).isNull();
                 var signupSession = flow.signup(pending.signupToken(), "Test Social", "signup").block(TIMEOUT);
+                createdUsers.add(signupSession.getUserId());
                 var loginSession = signIn(provider, subject, email).session();
                 assertThat(loginSession.getUserId()).isEqualTo(signupSession.getUserId());
                 assertThat(loginSession.getSessionId()).isNotEqualTo(signupSession.getSessionId());
@@ -127,6 +129,12 @@ class OAuthIntegrationTest extends AbstractIT {
             }
         } finally {
             ReflectionTestUtils.setField(accounts, "nativeWebSessions", false);
+            Flux.fromIterable(List.of("session_issuance_receipts", "refresh_tokens", "tenant_sessions", "web_sessions"))
+                    .concatMap(table -> Flux.fromIterable(createdUsers).concatMap(user ->
+                            database.sql("DELETE FROM taska." + table + " WHERE user_id=:user")
+                                    .bind("user", user)
+                                    .fetch().rowsUpdated()))
+                    .then().block(TIMEOUT);
         }
     }
 
