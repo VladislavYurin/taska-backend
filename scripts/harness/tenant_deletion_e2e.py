@@ -81,6 +81,8 @@ class TenantDeletionLocal(AccountDeletionLocal):
             time.sleep(1)
         messages = [m for m in self.mailbox() if m['htmlAlternative'] and 'Confirm company deletion' in m['subject']]
         e.require(len(messages) == 1, 'Expected one deletion notification, received %s messages' % len(messages))
+        e.require('Company: “Owned”.' in messages[0]['body']
+                  and tenant not in messages[0]['body'], 'Deletion email lost its trusted company name')
         codes = re.findall(r'(?<!\d)\d{8}(?!\d)', messages[0]['body'])
         e.require(len(codes) == 1, 'Expected one confirmation')
         code = codes[0]

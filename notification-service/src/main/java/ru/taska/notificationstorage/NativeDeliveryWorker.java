@@ -201,18 +201,19 @@ public class NativeDeliveryWorker {
               Objects.toString(j.replyText(), ""),
               until));
     }
-    Mono<Boolean> access =
+    boolean email = "EMAIL".equals(j.channel());
+    Mono<String> company =
         j.queue() == NativeDeliveryStore.Queue.ACCOUNT
-            ? Mono.just(true)
+            ? Mono.just("")
             : j.purpose().equals("MANDATORY")
-                ? policy.owner(j.tenant(), j.user())
+                ? policy.ownerCompany(j.tenant(), j.user())
                 : policy
                     .recipients(j.tenant(), j.project(), List.of(j.user()))
-                    .map(users -> users.contains(j.user()));
-    return access.flatMap(
-        ok -> {
-          if (!ok) return Mono.error(suppressed("ACCESS_REVOKED"));
-          return policy
+                    .filter(users -> users.contains(j.user()))
+                    .map(users -> "");
+    return company
+        .switchIfEmpty(Mono.error(suppressed("ACCESS_REVOKED")))
+        .flatMap(name -> policy
               .contact(j.user())
               .flatMap(
                   c -> {
@@ -236,10 +237,13 @@ public class NativeDeliveryWorker {
                                       || !Objects.equals(d.bot(), telegram.getBotUsername())))
                                 return Mono.error(suppressed("DESTINATION_CHANGED"));
                               return ordinaryEnabled(j)
-                                  .thenReturn(
-                                      "EMAIL".equals(j.channel())
+                                  .then(Mono.defer(() -> email && j.queue() == NativeDeliveryStore.Queue.TENANT
+                                      && "ORDINARY".equals(j.purpose())
+                                      ? policy.projectMailCompany(j.tenant(), j.user()) : Mono.just(name)))
+                                  .map(companyName ->
+                                      email
                                           ? NativeDeliveryTransport.Message.email(j.id(), j.tenant(), c.getEmail(),
-                                              until, notice(j).content())
+                                              until, notice(j).content(companyName))
                                           : new NativeDeliveryTransport.Message(
                                           j.id(),
                                           j.tenant(),
@@ -263,8 +267,7 @@ public class NativeDeliveryWorker {
                                                   + ".",
                                           until));
                             });
-                  });
-        });
+                  }));
   }
 
   private Mono<Void> ordinaryEnabled(NativeDeliveryStore.Job j) {
@@ -426,7 +429,8 @@ public class NativeDeliveryWorker {
       return NativeEmail.invitation(delivery.getTenantName(),
           invitationJoinUrl + "?token=" + delivery.getSecret(), expiry);
     }
-    return NativeEmail.confirmation(delivery.getPurpose(), delivery.getSecret(), expiry);
+    return NativeEmail.confirmation(delivery.getPurpose(), delivery.getSecret(), expiry,
+        delivery.getTenantName());
   }
 
   private static URI joinUrl(String configured) {

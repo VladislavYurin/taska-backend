@@ -198,13 +198,18 @@ public class TenantConfirmationRpc
     UUID id = UUID.randomUUID();
     String kid = keys.activeId();
     var hash = proof(kid, id, code(kid, id, actor, t, q.getTenantVersion()));
+    String mailName = q.getTenantName();
+    if (!"EMAIL".equals(q.getChannel()) || mailName.codePointCount(0, mailName.length()) > 120
+        || mailName.codePoints().anyMatch(Character::isISOControl)) {
+      mailName = "";
+    }
     return db.sql(
             """
             INSERT INTO taska.confirmation_challenges
             (id,user_id,purpose,channel,target_id,target_version,contact_version,attempt_id,code_hash,secret_ref,event_id,
-              max_attempts,last_sent_at,issued_at,expires_at,enqueue_after,tenant_key_id,tenant_auth_version,tenant_binding_version)
+              max_attempts,last_sent_at,issued_at,expires_at,enqueue_after,tenant_key_id,tenant_auth_version,tenant_binding_version,tenant_mail_name)
             SELECT :id,:u,'DELETE_TENANT',:channel,:t,:v,:contact,:key,:hash,:ref,:event,5,now(),now(),now()+interval '10 minutes',
-              now(),:kid,:generation,:binding
+              now(),:kid,:generation,:binding,NULLIF(:mailName,'')
             WHERE NOT EXISTS(SELECT 1 FROM taska.confirmation_challenges WHERE purpose='DELETE_TENANT'
               AND user_id=:u AND issued_at>now()-interval '60 seconds')
             RETURNING *
@@ -222,6 +227,7 @@ public class TenantConfirmationRpc
         .bind("kid", kid)
         .bind("generation", n(u, "auth_version"))
         .bind("binding", binding)
+        .bind("mailName", mailName)
         .fetch()
         .one()
         .switchIfEmpty(Mono.error(error("RATE_LIMITED")));
@@ -334,14 +340,18 @@ public class TenantConfirmationRpc
         .fetch()
         .one()
         .map(
-            c ->
-                base.setActive(true)
+            c -> {
+              boolean email = "EMAIL".equals(c.get("channel"));
+              if (email && c.get("tenant_mail_name") instanceof String name) {
+                base.setTenantName(name);
+              }
+              return base.setActive(true)
                     .setValidUntil(Instant.now().plusSeconds(5).toString())
                     .setExpiresAt(expiry(c).toString())
                     .setChannel((String) c.get("channel"))
                     .setUserId(c.get("user_id").toString())
                     .setBindingVersion(c.get("tenant_binding_version").toString())
-                    .setEmail("EMAIL".equals(c.get("channel")) ? (String) c.get("email") : "")
+                    .setEmail(email ? (String) c.get("email") : "")
                     .setSecret(
                         code(
                             (String) c.get("tenant_key_id"),
@@ -349,7 +359,8 @@ public class TenantConfirmationRpc
                             (UUID) c.get("user_id"),
                             (UUID) c.get("target_id"),
                             n(c, "target_version")))
-                    .build())
+                    .build();
+            })
         .defaultIfEmpty(base.build());
   }
 

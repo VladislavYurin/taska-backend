@@ -251,6 +251,10 @@ python3 scripts/harness/notification_inbox_e2e.py
 [notification inbox](../../notification-service/TENANT-INBOX.md#повторяемая-проверка).
 Admission/PENDING не доказывают SMTP, Telegram send или Kafka bridge TAS-326.
 
+Фактическую отправку в локальный SMTP проверяет `python3 -B scripts/harness/notification_delivery_e2e.py`.
+Сценарий проверяет повтор с тем же Message-ID, имя компании в письмах о проектах
+и финансах и отсутствие отправки после отзыва доступа.
+
 ## Published terms notices (TAS-483)
 
 ```sh

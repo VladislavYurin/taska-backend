@@ -132,6 +132,32 @@ class NativeEmailTest {
   }
 
   @Test
+  void scopedEmailsEscapeCompanyAndOlderSourcesKeepNeutralCopy() throws Exception {
+    String name = "North <b>& Co %s\nWest";
+    for (var letter : List.of(
+        NativeEmail.confirmation(PrivateDeliveryPurpose.DELETE_TENANT, CODE, EXPIRY, name),
+        NativeEmail.confirmation(PrivateDeliveryPurpose.OWNER_CONFIRMATION, CODE, EXPIRY, name),
+        NativeEmail.Notice.BILLING.content(name),
+        NativeEmail.Notice.ACTIVITY.content(name))) {
+      var parts = render(letter);
+      assertTrue(parts.get("text").contains("North <b>& Co %s West"));
+      assertTrue(parts.get("html").contains("North &lt;b&gt;&amp; Co %s West"));
+      assertFalse(letter.toString().contains("North"));
+    }
+
+    for (var letter : List.of(
+        NativeEmail.confirmation(PrivateDeliveryPurpose.DELETE_TENANT, CODE, EXPIRY, ""),
+        NativeEmail.confirmation(PrivateDeliveryPurpose.DELETE_ACCOUNT, CODE, EXPIRY, name),
+        NativeEmail.Notice.SECURITY.content(name),
+        NativeEmail.Notice.BILLING.content(""))) {
+      render(letter).values().forEach(part -> {
+        assertFalse(part.contains("North"));
+        assertFalse(part.contains("Company:"));
+      });
+    }
+  }
+
+  @Test
   void concurrentRecipientsAndRetryKeepTheRightCodeAndId() throws Exception {
     var jobs = new ArrayList<NativeDeliveryTransport.Message>();
     for (int i = 0; i < 6; i++)

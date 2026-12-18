@@ -194,9 +194,13 @@ public class NativeNotificationPolicy {
   }
 
   public Mono<Boolean> owner(UUID tenant, UUID user) {
+    return ownerCompany(tenant, user).hasElement();
+  }
+
+  Mono<String> ownerCompany(UUID tenant, UUID user) {
     return reads
         .memberships(tenant, List.of(user))
-        .map(
+        .filter(
             batch -> {
               var member = batch.getItems(0);
               return member.getFound()
@@ -205,7 +209,24 @@ public class NativeNotificationPolicy {
                   && member.getMembership().getState() == Membership.StateValue.STATE_ACTIVE
                   && batch.getTenantLifecycle() != Tenant.LifecycleValue.LIFECYCLE_DELETED;
             })
+        .map(MembershipValidationBatch::getTenantName)
         .onErrorMap(error -> unavailable());
+  }
+
+  Mono<String> projectMailCompany(UUID tenant, UUID user) {
+    return reads
+        .memberships(tenant, List.of(user))
+        .filter(batch -> {
+          var member = batch.getItems(0);
+          return member.hasMembership()
+              && member.getMembership().getState() == Membership.StateValue.STATE_ACTIVE
+              && batch.getTenantLifecycle() == Tenant.LifecycleValue.LIFECYCLE_ACTIVE;
+        })
+        .map(MembershipValidationBatch::getTenantName)
+        // Разрешение на письмо уже проверено по проекту. Имя нужно только для текста.
+        .timeout(Duration.ofSeconds(1))
+        .defaultIfEmpty("")
+        .onErrorReturn("");
   }
 
   public record CurrentOwner(UUID user, Instant until) {}

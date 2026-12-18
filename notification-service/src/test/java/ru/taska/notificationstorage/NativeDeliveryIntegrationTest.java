@@ -142,7 +142,8 @@ class NativeDeliveryIntegrationTest {
     when(policy.contact(any())).thenAnswer(i -> Mono.just(contact(i.getArgument(0), 1)));
     when(policy.recipients(any(), any(), any()))
         .thenAnswer(i -> Mono.just(Set.copyOf(i.<Collection<UUID>>getArgument(2))));
-    when(policy.owner(any(), any())).thenReturn(Mono.just(true));
+    when(policy.ownerCompany(any(), any())).thenReturn(Mono.just(""));
+    when(policy.projectMailCompany(any(), any())).thenReturn(Mono.just(""));
     flags(true);
     when(transport.send(any())).thenReturn(Mono.empty());
     TelegramProperties tg = new TelegramProperties();
@@ -371,7 +372,7 @@ class NativeDeliveryIntegrationTest {
             + j.id()
             + "'");
     j = claim(B, NativeDeliveryStore.Queue.TENANT).getFirst();
-    when(policy.owner(B, USER)).thenReturn(Mono.just(false));
+    when(policy.ownerCompany(B, USER)).thenReturn(Mono.empty());
     run(B, worker.attempt(j));
     assertEquals("CANCELLED", status(j));
     verifyNoInteractions(transport);
