@@ -84,6 +84,12 @@ public record NativeEmail(String title, String intro, String code, String url, S
                 "If you weren’t expecting this invitation, you can ignore this email.", company);
     }
 
+    public static NativeEmail activity(String activity) {
+        return new NativeEmail("New notification in %1$s",
+                activity + " Open your notifications in %1$s for details.",
+                null, null, null, null, "You can manage email notifications in your %1$s settings.");
+    }
+
     public enum Notice {
         EMAIL_CHANGED("Your %1$s email changed",
                 "The email address for your %1$s account has changed.",
