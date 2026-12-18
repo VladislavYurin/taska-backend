@@ -98,10 +98,14 @@ class NativeNotificationPolicyTest {
         Mono.just(active),
         Mono.just(active.toBuilder().setTenantName("Example Company").build()),
         Mono.error(Status.UNAVAILABLE.asRuntimeException()),
+        Mono.error(Status.DEADLINE_EXCEEDED.asRuntimeException()),
+        Mono.empty(),
         Mono.error(Status.NOT_FOUND.asRuntimeException()),
         Mono.just(removed));
     assertEquals("", policy.projectMailCompany(tenant, user).block());
     assertEquals("Example Company", policy.projectMailCompany(tenant, user).block());
+    assertEquals("", policy.projectMailCompany(tenant, user).block());
+    assertEquals("", policy.projectMailCompany(tenant, user).block());
     assertEquals("", policy.projectMailCompany(tenant, user).block());
     assertNull(policy.projectMailCompany(tenant, user).block());
     assertNull(policy.projectMailCompany(tenant, user).block());

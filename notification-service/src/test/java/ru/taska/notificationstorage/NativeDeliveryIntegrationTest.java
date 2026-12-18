@@ -417,6 +417,18 @@ class NativeDeliveryIntegrationTest {
   }
 
   @Test
+  void projectEmailCanBeDeliveredWithoutCompanyNameAfterAccessCheck() {
+    enqueue(A, UUID.randomUUID(), false);
+    var job = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    run(A, worker.attempt(job));
+
+    assertEquals("DELIVERED", status(job));
+    var message = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport).send(message.capture());
+    assertNull(message.getValue().letter().company());
+  }
+
+  @Test
   void fairSchedulerUsesOnlyAllowedTenantAndConsumesItsWakeup() {
     sql("TRUNCATE taska.tenant_work_signals,taska.tenant_work_partitions");
     enqueue(A, UUID.randomUUID(), false);

@@ -1,7 +1,6 @@
 package ru.taska.notificationstorage;
 
 import io.grpc.Status;
-import io.grpc.StatusRuntimeException;
 import java.time.*;
 import java.util.*;
 import org.springframework.context.annotation.Profile;
@@ -218,17 +217,9 @@ public class NativeNotificationPolicy {
   Mono<String> projectMailCompany(UUID tenant, UUID user) {
     return reads
         .memberships(tenant, List.of(user))
-        // Разрешение на письмо уже проверено по проекту. Имя нужно только для текста.
         .timeout(Duration.ofSeconds(1))
-        .map(Optional::of)
-        .defaultIfEmpty(Optional.empty())
-        .onErrorResume(StatusRuntimeException.class, error ->
-            error.getStatus().getCode() == Status.Code.NOT_FOUND
-                ? Mono.empty() : Mono.just(Optional.empty()))
-        .onErrorReturn(Optional.empty())
-        .flatMap(result -> {
-          if (result.isEmpty()) return Mono.just("");
-          var batch = result.get();
+        .switchIfEmpty(Mono.error(unavailable()))
+        .flatMap(batch -> {
           var member = batch.getItems(0);
           if (!member.hasMembership()
               || member.getMembership().getState() != Membership.StateValue.STATE_ACTIVE
@@ -236,6 +227,12 @@ public class NativeNotificationPolicy {
             return Mono.empty();
           }
           return Mono.just(batch.getTenantName());
+        })
+        .onErrorResume(error -> {
+          // Первичная БД возвращает NOT_FOUND для отсутствующей или удалённой компании.
+          if (Status.fromThrowable(error).getCode() == Status.Code.NOT_FOUND) return Mono.empty();
+          // Сбой чтения имени не отменяет проверенный ранее доступ к проектному письму.
+          return Mono.just("");
         });
   }
 
