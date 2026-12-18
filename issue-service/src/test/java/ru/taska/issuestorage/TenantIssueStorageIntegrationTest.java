@@ -1899,6 +1899,10 @@ class TenantIssueStorageIntegrationTest {
     assertNull(result.assigneeId());
     assertNull(result.description());
     assertEquals("TODO", result.statusKey());
+    assertEquals(1L, operator.sql("""
+        SELECT count(*) AS total FROM taska.outbox_events
+        WHERE event_type='notification:IssueAssigned'
+        """).map((row, metadata) -> row.get("total", Long.class)).one().block(WAIT));
     var details = as(A, ACTOR, "getIssueDetails", api.details(detailRequest)).block(WAIT);
     assertFalse(details.getIssue().hasDescription());
     assertEquals(3, details.getIssue().getVersion());
