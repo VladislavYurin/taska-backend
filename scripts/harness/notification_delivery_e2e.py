@@ -62,6 +62,11 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
     def scenarios(self):
         report = super().scenarios()
         # Named B scope remains active after the inherited A revocation scenarios.
+        report.update(self.delivery_scenarios())
+        return report
+
+    def delivery_scenarios(self):
+        report = {}
         tenant = self.notification_fixture['tenant_b']
         project = self.notification_fixture['project_b']
         user = self.notification_fixture['recipient']
