@@ -81,9 +81,39 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         e.require(profile['displayName'] == 'Owner after MFA'
                   and self.s3('GET', profile['avatar']['downloadUrl'], (200,)) == self.png,
                   'Владелец не прочитал собственное имя и фото')
-        refusal = owner.expect('POST', '/api/v1/account/email-changes', 403,
-                               {'newEmail': 'updated@harness.invalid'}, self.headers()).json()
-        e.require(refusal['code'] == 'OPERATOR_REQUIRED', 'Пропала причина операторского отказа')
+        e.require(profile.get('passwordSet') is False, 'Состояние пароля не прочитано из Auth')
+        email_changes = '/api/v1/account/email-changes'
+        challenge = str(uuid.uuid4())
+        requests = ((email_changes, {'newEmail': 'updated@harness.invalid'}),
+                    (email_changes + '/confirm', {'challengeId': challenge, 'code': '12345678'}),
+                    (email_changes + '/' + challenge + '/resend', None))
+        for path, body in requests:
+            refusal = owner.expect('POST', path, 403, body, self.headers()).json()
+            e.require(refusal['code'] == 'OPERATOR_REQUIRED', 'Пропала причина операторского отказа')
+        e.require(self.sql('auth_db', "SELECT count(*) FROM taska.email_change_challenges WHERE user_id='%s';"
+                           % actor).strip() == '0', 'Операторский отказ создал заявку')
+
+    def owner_telegram(self, owner):
+        base = '/api/v1/users/me/telegram'
+        preferences = '/api/v1/users/me/notification-preferences'
+        before = owner.expect('GET', preferences, 200).json()
+        link = owner.expect('POST', base + '/link', 200).json()
+        pin = link['url'].split('start=', 1)[1]
+        update = {
+            'update_id': 7,
+            'message': {'message_id': 7, 'chat': {'id': 112233, 'type': 'private'},
+                        'from': {'id': 112233, 'is_bot': False, 'username': 'owned_fixture'},
+                        'text': '/start ' + pin},
+        }
+        e.Http(self.state['origin']).expect('POST', '/api/v1/integrations/telegram/webhook', 200, update,
+                                          {'X-Telegram-Bot-Api-Secret-Token': self.webhook_secret})
+        linked = owner.expect('POST', base + '/confirm', 200, {'linkId': link['linkId']}).json()
+        e.require(linked['telegramStatus'] == 'CONNECTED', 'Владелец не подтвердил привязку Telegram')
+        owner.expect('DELETE', base, 200)
+        after = owner.expect('GET', preferences, 200).json()
+        for setting in ('inAppEnabled', 'emailEnabled', 'telegramEnabled'):
+            e.require(after[setting] == before[setting], 'Привязка изменила настройки компании')
+        e.require(after['telegramStatus'] != 'CONNECTED', 'Удаление не отключило Telegram')
 
     def owner_tokens(self, own_admin, actor, tenant, foreign, nonmember):
         selected = own_admin.expect('POST', '/api/v1/auth/tenant-sessions', 201,
@@ -246,6 +276,7 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         inactive_client = e.Http(self.state['origin'], inactive['accessToken'])
         self.owner_inbox(own_selected, inactive_client, actor, nonmember_id, tenant, foreign)
         self.owner_profile(own_selected, actor)
+        self.owner_telegram(own_selected)
         own_refreshed = public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
                                       {'refreshToken': own_selection['refreshToken']}, self.headers()).json()
         self.owner_reads(own_refreshed, path, tenant)
@@ -271,6 +302,7 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
             'ownerSelectedNotificationReadWrite':'PASS',
             'ownerSelectedProfileAvatarAndRefresh':'PASS',
             'ownerSelectedBoundTokenIssueAndRevoke':'PASS',
+            'ownerSelectedPasswordEmailAndTelegram':'PASS',
             'scope':'Owned fixture sessions; actual MFA delivery/enrollment is covered by TAS-481.'}
 
 if __name__ == '__main__':

@@ -190,11 +190,10 @@ public final class ManagedDomainReads implements AutoCloseable {
       VerifiedTenantContext actor, String requiredScope) {
     var claims = RpcContextBridge.details(actor).getContext();
     // У выбранной административной сессии нет поколения членства. Состояние берём из Root.
-    return actorMembership(
-        actor,
-        claims.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_TENANT
-            && actor.scopes().contains(requiredScope)
-            && AdministrativeAccess.selectedWeb(claims));
+    if (claims.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_TENANT
+        && AdministrativeAccess.selectedWeb(claims)
+        && actor.scopes().contains(requiredScope)) return actorMembership(actor, true);
+    return actorMembership(actor);
   }
 
   private Mono<MembershipValidationBatch> actorMembership(

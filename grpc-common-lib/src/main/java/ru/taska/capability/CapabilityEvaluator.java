@@ -256,6 +256,8 @@ public final class CapabilityEvaluator {
         && kind != CredentialKind.CREDENTIAL_KIND_USER_OAUTH
         && kind != CredentialKind.CREDENTIAL_KIND_ADMIN_OAUTH)
       return deny(action, ERROR_CODE_SCOPE_DENIED, audit);
+    // Выбранная web-сессия не несёт поколения членства. Выпуск всё равно требует активной
+    // записи текущего участника и применяет обычные возможности выбранной компании.
     boolean selectedWebTokenIssue =
         action == Action.PAT_CREATE
             && kind == CredentialKind.CREDENTIAL_KIND_WEB_TENANT
