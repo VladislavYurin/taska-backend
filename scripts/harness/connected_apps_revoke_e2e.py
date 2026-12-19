@@ -91,18 +91,21 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
             e.require(refreshed['administrative'] == admin, 'Refresh изменил вид сессии')
             self.check_personal_lists(refreshed['accessToken'], token_id, expected_apps)
             if admin:
-                self.grant(foreign, app_id, first)
-                selected = e.Http(self.state['origin'], refreshed['accessToken'])
-                base = '/api/v1/users/me/connected-apps/' + app_id
-                selected.expect('DELETE', base + '?tenantId=' + first, 204)
-                selected.expect('DELETE', base + '?tenantId=' + first, 204)
-                self.check_personal_lists(refreshed['accessToken'], token_id, [(app_id, None)])
-                selected.expect('DELETE', base + '/without-tenant', 204)
-                self.check_personal_lists(refreshed['accessToken'], token_id, [])
-                e.require(self.sql('oauth_db', "SELECT count(*) FROM oauth2_authorization WHERE "
-                                   "registered_client_id='%s' AND principal_name='%s';"
-                                   % (app_id, foreign)).strip() == '1',
-                          'Отзыв из выбранной сессии изменил чужое подключение')
+                selected_admin_access = refreshed['accessToken']
+                actor_token_id = token_id
+
+        self.grant(foreign, other_app, first)
+        selected = e.Http(self.state['origin'], selected_admin_access)
+        base = '/api/v1/users/me/connected-apps/' + other_app
+        selected.expect('DELETE', base + '?tenantId=' + first, 204)
+        selected.expect('DELETE', base + '?tenantId=' + first, 204)
+        self.check_personal_lists(selected_admin_access, actor_token_id, [(other_app, None)])
+        selected.expect('DELETE', base + '/without-tenant', 204)
+        self.check_personal_lists(selected_admin_access, actor_token_id, [])
+        e.require(self.sql('oauth_db', "SELECT count(*) FROM oauth2_authorization WHERE "
+                           "registered_client_id='%s' AND principal_name='%s';"
+                           % (other_app, foreign)).strip() == '1',
+                  'Отзыв из выбранной сессии изменил чужое подключение')
 
     def scenarios(self):
         actor, tenants = self.seed()

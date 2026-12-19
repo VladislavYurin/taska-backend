@@ -290,7 +290,7 @@ public final class CapabilityEvaluator {
           || !Objects.equals(verified.actorId(), membership.getUserId())
           || !Objects.equals(target.tenant().toString(), membership.getTenantId())
           || !(selectedWebTokenIssue
-              ? membership.getTenantMembershipVersion().matches("[1-9][0-9]{0,18}")
+              ? membership.getVersion().matches("[1-9][0-9]{0,18}")
               : c.hasMembershipGeneration()
                   && c.getMembershipGeneration().equals(membership.getTenantMembershipVersion())))
         return deny(action, ERROR_CODE_MEMBERSHIP_INACTIVE, false);

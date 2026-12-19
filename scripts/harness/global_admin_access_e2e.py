@@ -89,16 +89,24 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         selected = own_admin.expect('POST', '/api/v1/auth/tenant-sessions', 201,
                                     {'tenantId': tenant}, self.headers()).json()
         owner = e.Http(self.state['origin'], selected['accessToken'])
+        inactive = nonmember.expect('POST', '/api/v1/auth/tenant-sessions', 201,
+                                    {'tenantId': tenant}, self.headers()).json()
+        inactive_client = e.Http(self.state['origin'], inactive['accessToken'])
         path = '/api/v1/account/tenant-tokens'
         payload = {'tenantId': tenant, 'name': 'Owned TAS-607', 'scopes': ['read'], 'expiresInDays': 30}
         key = self.headers()
         before = self.count()
-        nonmember.expect('POST', path, 403, payload, self.headers())
+        inactive_client.expect('POST', path, 403, payload, self.headers())
         owner.expect('POST', path, 403, dict(payload, tenantId=foreign), self.headers())
         denial = owner.expect('POST', path, 403, payload, key).json()
+        hint = self.action(self.capabilities(owner, tenant), 'pat.create')
+        e.require(hint['allowed'] is False and 'FREE_PERSONAL_API_TOKENS' in hint['disabledFlags'],
+                  'Capabilities не вернул причину запрета выпуска')
         e.require(denial['code'] == 'CAPABILITY_DISABLED' and self.count() == before,
                   'Административная сессия обошла ограничения выпуска')
         TenantTokensLocal.flag(self, actor, 'FREE_PERSONAL_API_TOKENS', True, 2)
+        e.require(self.action(self.capabilities(owner, tenant), 'pat.create')['allowed'] is True,
+                  'Capabilities запретил разрешённый выпуск токена владельца')
         created = owner.expect('POST', path, 201, payload, key).json()
         replay = owner.expect('POST', path, 201, payload, key).json()
         metadata = created['metadata']
@@ -246,11 +254,14 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         e.require(renewed.expect('GET', '/api/v1/notifications', 200).json()['unreadCount'] == 0
                   and renewed.expect('GET', '/api/v1/users/me/notification-preferences', 200).json()['emailEnabled'] is False,
                   'Обновлённая сессия потеряла отметки или настройки')
+        e.require(renewed.expect('PATCH', '/api/v1/users/me/notification-preferences', 200,
+                                 {'emailEnabled': True}).json()['emailEnabled'] is True,
+                  'Refresh запретил поправить собственные настройки')
         renewed.expect('DELETE', self.avatar, 204)
         e.require(renewed.expect('GET', self.profile, 200).json().get('avatar') is None,
                   'Фото осталось после удаления')
         # Вторая компания не участвует в сценарии ограничений платформы выше.
-        self.owner_tokens(own_admin, actor, foreign, tenant, inactive_client)
+        self.owner_tokens(own_admin, actor, foreign, tenant, inactive_admin)
         return {'currentRoleMfaAndSelectedTarget':'PASS', 'nonMemberProjectIssueWorkflow':'PASS',
             'membershipAndQuotaReads':'PASS', 'honestFinanceRestrictionsAndAudit':'PASS',
             'administrativeBoardAndOwnerReads':'PASS', 'administrativeSessionMembershipRevocation':'PASS',

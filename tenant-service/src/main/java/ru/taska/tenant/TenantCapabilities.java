@@ -248,7 +248,9 @@ public final class TenantCapabilities {
                                                                           context);
                                                                   if (AdministrativeAccess.selectedTarget(claims.getContext())) {
                                                                     integrity.put(Action.MEMBERSHIP_LEAVE, Set.of(ErrorCode.ERROR_CODE_SCOPE_DENIED));
-                                                                    integrity.put(Action.PAT_CREATE, Set.of(ErrorCode.ERROR_CODE_SCOPE_DENIED));
+                                                                    if (!AdministrativeAccess.selectedWeb(claims.getContext())
+                                                                        || credentialKind != CredentialKind.CREDENTIAL_KIND_WEB_TENANT)
+                                                                      integrity.put(Action.PAT_CREATE, Set.of(ErrorCode.ERROR_CODE_SCOPE_DENIED));
                                                                   }
                                                                   var channel =
                                                                       "MCP"
