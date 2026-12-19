@@ -182,17 +182,23 @@ public final class ManagedDomainReads implements AutoCloseable {
   /** Для чтений, которым нужно фактическое членство выбранного администратора. */
   public Mono<MembershipValidationBatch> actorMembershipForSelectedWebRead(
       VerifiedTenantContext actor) {
+    return actorMembershipForSelectedWebOperation(actor, "read");
+  }
+
+  /** Актуальное членство для собственной операции в выбранной web-сессии. */
+  public Mono<MembershipValidationBatch> actorMembershipForSelectedWebOperation(
+      VerifiedTenantContext actor, String requiredScope) {
     var claims = RpcContextBridge.details(actor).getContext();
     // У выбранной административной сессии нет поколения членства. Состояние берём из Root.
     return actorMembership(
         actor,
         claims.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_TENANT
-            && actor.scopes().contains("read")
+            && actor.scopes().contains(requiredScope)
             && AdministrativeAccess.selectedWeb(claims));
   }
 
   private Mono<MembershipValidationBatch> actorMembership(
-      VerifiedTenantContext actor, boolean selectedAdministrativeRead) {
+      VerifiedTenantContext actor, boolean selectedAdministrativeOperation) {
     if (actor.actorId() == null || actor.tenantId() == null) return Mono.error(denied());
     return memberships(UUID.fromString(actor.tenantId()), List.of(UUID.fromString(actor.actorId())))
         .map(
@@ -202,7 +208,7 @@ public final class ManagedDomainReads implements AutoCloseable {
               if (!row.getFound() || !row.hasMembership()) throw denied();
               var member = row.getMembership();
               boolean validVersion =
-                  selectedAdministrativeRead
+                  selectedAdministrativeOperation
                       ? positive(member.getVersion())
                       : member.getVersion().equals(claims.getMembershipGeneration());
               if (member.getState() != Membership.StateValue.STATE_ACTIVE

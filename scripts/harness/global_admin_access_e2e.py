@@ -1,11 +1,19 @@
-"""TAS-345 и TAS-602: доступ глобального администратора через native REST."""
+"""TAS-345, TAS-602 и TAS-607: доступ глобального администратора через native REST."""
 import json
 import uuid
 import e2e as e
 import trusted_rpc_e2e as t
+from account_avatar_e2e import AccountAvatarLocal, AvatarStorage
+from notification_inbox_e2e import NotificationInboxLocal
 from tenant_management_e2e import TenantManagementLocal
+from tenant_tokens_e2e import TenantTokensLocal
 
-class GlobalAdminAccessLocal(TenantManagementLocal):
+class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationInboxLocal, TenantTokensLocal):
+    modules = NotificationInboxLocal.modules
+
+    def start_applications(self):
+        NotificationInboxLocal.start_applications(self)
+
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
         self.edge('auth-service', 'tenant-service',
@@ -14,13 +22,94 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
         self.edge('api-gateway', 'tenant-service',
             'ru.taska.b2b.v1.TenantService/ListAdministrativeTenants',
             'listAdministrativeTenants', ['WEB_GLOBAL'], ['tenants:select'], mode='NONE')
-        self.edge('api-gateway', 'auth-service',
-            'ru.taska.auth.v1.PersonalAccessTokenService/ListPersonalAccessTokens',
-            'listPersonalAccessTokens', ['WEB_TENANT'], ['read', 'write'])
+        account_actions = {
+            'getUserProfile', 'updateMyProfile', 'createAvatarUploadUrl', 'confirmAvatarUpload',
+            'deleteMyAvatar', 'getMyPasswordState', 'requestAccountEmailChange',
+            'confirmAccountEmailChange', 'resendAccountEmailChange',
+        }
+        routes = json.loads((self.root / 'grpc-common-lib/src/main/resources/security/rpc-route-policies.json').read_text())
+        for route in routes['routes']:
+            if route['action'] in account_actions:
+                self.edge('api-gateway', 'auth-service', route['rpc'], route['action'],
+                          ['WEB_TENANT'], ['read', 'write'])
         self.edge('api-gateway', 'auth-service',
             'ru.taska.oauth.v1.ConnectedAppsService/ListConnectedApps',
             'listConnectedApps', ['WEB_TENANT'], ['read', 'write'])
         self.refresh()
+        self.prepare_avatar_storage()
+
+    def owner_inbox(self, owner, nonmember, actor, nonmember_id, tenant, foreign):
+        ids = [str(uuid.uuid4()) for _ in range(4)]
+        rows = ((tenant, actor, ids[0]), (tenant, actor, ids[1]),
+                (tenant, nonmember_id, ids[2]), (foreign, actor, ids[3]))
+        for company, user, notification in rows:
+            self.sql('notification_db', """
+                INSERT INTO taska.notifications(tenant_id,id,user_id,notification_type,title,purpose,
+                                                source_event_id,producer_service)
+                VALUES('%s','%s','%s','BILLING_NOTICE','Owned fixture','MANDATORY','%s','billing-service')
+                """ % (company, notification, user, uuid.uuid4()))
+        inbox = '/api/v1/notifications'
+        prefs = '/api/v1/users/me/notification-preferences'
+        scoped = owner.expect('GET', inbox, 200).json()
+        e.require({row['id'] for row in scoped['items']} == set(ids[:2])
+                  and scoped['unreadCount'] == 2, 'Inbox содержит чужие строки или неверное число непрочитанных')
+        nonmember.expect('GET', inbox, 403)
+        nonmember.expect('PATCH', inbox + '/' + ids[2] + '/read', 403)
+        nonmember.expect('POST', inbox + '/read-all', 403)
+        nonmember.expect('PATCH', prefs, 403, {'emailEnabled': False})
+        e.require(self.sql('notification_db', "SELECT count(*) FROM taska.notification_preferences WHERE user_id='%s';"
+                           % nonmember_id).strip() == '0', 'Отказ сохранил настройки неактивного участника')
+        for notification in ids[2:]:
+            owner.expect('PATCH', inbox + '/' + notification + '/read', 404)
+        for _ in range(2):
+            owner.expect('PATCH', inbox + '/' + ids[0] + '/read', 200)
+        e.require(owner.expect('GET', inbox, 200).json()['unreadCount'] == 1, 'Отметка собственных уведомлений потеряна')
+        owner.expect('POST', inbox + '/read-all', 200)
+        e.require(self.sql('notification_db', """
+            SELECT count(*) FROM taska.notifications WHERE id IN ('%s','%s') AND read_at IS NULL
+            """ % tuple(ids[2:])).strip() == '2', 'Отметка изменила чужие строки')
+        changed = owner.expect('PATCH', prefs, 200, {'emailEnabled': False}).json()
+        e.require(changed['emailEnabled'] is False, 'Настройки владельца не сохранены')
+
+    def owner_profile(self, owner, actor):
+        self.set_upload_flag(actor, True, 2)
+        e.require(AccountAvatarLocal.wait_upload_policy(self, owner)['allowed'], 'S3 недоступен владельцу')
+        owner.expect('PATCH', self.profile, 200, {'displayName': 'Owner after MFA'})
+        image = AccountAvatarLocal.upload_with_ticket(self, owner, self.png)[0]
+        owner.expect('POST', self.avatar + '/confirm', 200, image)
+        profile = owner.expect('GET', self.profile, 200).json()
+        e.require(profile['displayName'] == 'Owner after MFA'
+                  and self.s3('GET', profile['avatar']['downloadUrl'], (200,)) == self.png,
+                  'Владелец не прочитал собственное имя и фото')
+        refusal = owner.expect('POST', '/api/v1/account/email-changes', 403,
+                               {'newEmail': 'updated@harness.invalid'}, self.headers()).json()
+        e.require(refusal['code'] == 'OPERATOR_REQUIRED', 'Пропала причина операторского отказа')
+
+    def owner_tokens(self, own_admin, actor, tenant, foreign, nonmember):
+        selected = own_admin.expect('POST', '/api/v1/auth/tenant-sessions', 201,
+                                    {'tenantId': tenant}, self.headers()).json()
+        owner = e.Http(self.state['origin'], selected['accessToken'])
+        path = '/api/v1/account/tenant-tokens'
+        payload = {'tenantId': tenant, 'name': 'Owned TAS-607', 'scopes': ['read'], 'expiresInDays': 30}
+        key = self.headers()
+        before = self.count()
+        nonmember.expect('POST', path, 403, payload, self.headers())
+        owner.expect('POST', path, 403, dict(payload, tenantId=foreign), self.headers())
+        denial = owner.expect('POST', path, 403, payload, key).json()
+        e.require(denial['code'] == 'CAPABILITY_DISABLED' and self.count() == before,
+                  'Административная сессия обошла ограничения выпуска')
+        TenantTokensLocal.flag(self, actor, 'FREE_PERSONAL_API_TOKENS', True, 2)
+        created = owner.expect('POST', path, 201, payload, key).json()
+        replay = owner.expect('POST', path, 201, payload, key).json()
+        metadata = created['metadata']
+        e.require(replay == created and metadata['tenantId'] == tenant and self.count() == before + 1,
+                  'Выпуск потерял привязку к компании или идемпотентность')
+        token_path = '/api/v1/users/me/access-tokens'
+        e.require(any(row['id'] == metadata['id'] for row in owner.expect('GET', token_path, 200).json()['items']),
+                  'Собственный токен не появился в списке')
+        owner.expect('DELETE', token_path + '/' + metadata['id'], 204)
+        owner.expect('DELETE', token_path + '/' + metadata['id'], 204)
+        e.require(owner.expect('GET', token_path, 200).json()['items'] == [], 'Отозванный токен остался активным')
 
     def board_reads(self, client, project_path):
         client.expect('GET', project_path + '/context', 200)
@@ -140,12 +229,34 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
         for path_suffix in ('access-tokens', 'connected-apps'):
             refused = own_selected.request('GET', '/api/v1/users/me/' + path_suffix, headers={'X-Tenant-Id': foreign})
             e.require(refused.status in (401, 403), 'Подмена компании не закрыла личный список')
+        inactive_admin = self.web_client(admin_id, assurance='ADMIN_EMAIL_MFA')
+        inactive = inactive_admin.expect('POST', '/api/v1/auth/tenant-sessions', 201,
+                                         {'tenantId': tenant}, self.headers()).json()
+        inactive_client = e.Http(self.state['origin'], inactive['accessToken'])
+        self.owner_inbox(own_selected, inactive_client, actor, admin_id, tenant, foreign)
+        self.owner_profile(own_selected, actor)
         own_refreshed = public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
                                       {'refreshToken': own_selection['refreshToken']}, self.headers()).json()
         self.owner_reads(own_refreshed, path, tenant)
+        renewed = e.Http(self.state['origin'], own_refreshed['accessToken'])
+        profile = renewed.expect('GET', self.profile, 200).json()
+        e.require(profile['displayName'] == 'Owner after MFA'
+                  and self.s3('GET', profile['avatar']['downloadUrl'], (200,)) == self.png,
+                  'Обновлённая сессия не прочитала изменённый профиль')
+        e.require(renewed.expect('GET', '/api/v1/notifications', 200).json()['unreadCount'] == 0
+                  and renewed.expect('GET', '/api/v1/users/me/notification-preferences', 200).json()['emailEnabled'] is False,
+                  'Обновлённая сессия потеряла отметки или настройки')
+        renewed.expect('DELETE', self.avatar, 204)
+        e.require(renewed.expect('GET', self.profile, 200).json().get('avatar') is None,
+                  'Фото осталось после удаления')
+        # Вторая компания не участвует в сценарии ограничений платформы выше.
+        self.owner_tokens(own_admin, actor, foreign, tenant, inactive_client)
         return {'currentRoleMfaAndSelectedTarget':'PASS', 'nonMemberProjectIssueWorkflow':'PASS',
             'membershipAndQuotaReads':'PASS', 'honestFinanceRestrictionsAndAudit':'PASS',
             'administrativeBoardAndOwnerReads':'PASS', 'administrativeSessionMembershipRevocation':'PASS',
+            'ownerSelectedNotificationReadWrite':'PASS',
+            'ownerSelectedProfileAvatarAndRefresh':'PASS',
+            'ownerSelectedBoundTokenIssueAndRevoke':'PASS',
             'scope':'Owned fixture sessions; actual MFA delivery/enrollment is covered by TAS-481.'}
 
 if __name__ == '__main__':

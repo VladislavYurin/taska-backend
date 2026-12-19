@@ -29,9 +29,11 @@ class TenantPersonalTokenFactsTest extends TenantPersonalTokenBoundaryTest {
     var membership = MembershipSnapshot.newBuilder().setTenantId(tenant.toString()).setUserId(user.toString())
         .setState(Membership.StateValue.STATE_ACTIVE).setRole(Membership.RoleValue.ROLE_MEMBER)
         .setVersion("2").setTenantMembershipVersion("2").build();
-    when(reads.actorMembership(any())).thenReturn(Mono.just(MembershipValidationBatch.newBuilder()
+    var memberships = Mono.just(MembershipValidationBatch.newBuilder()
         .setTenantId(tenant.toString()).setTenantLifecycle(Tenant.LifecycleValue.LIFECYCLE_ACTIVE)
-        .addItems(MembershipValidation.newBuilder().setUserId(user.toString()).setFound(true).setMembership(membership)).build()));
+        .addItems(MembershipValidation.newBuilder().setUserId(user.toString()).setFound(true).setMembership(membership)).build());
+    when(reads.actorMembership(any())).thenReturn(memberships);
+    when(reads.actorMembershipForSelectedWebOperation(any(), eq("write"))).thenReturn(memberships);
     var planId = UUID.randomUUID().toString();
     var entitlement = Entitlement.newBuilder().setTenantId(tenant.toString()).setPlanVersionId(planId)
         .setVersion("1").setValidFrom(Instant.now().minusSeconds(60).toString()).setIssuedAt(Instant.now().toString());
@@ -71,7 +73,8 @@ class TenantPersonalTokenFactsTest extends TenantPersonalTokenBoundaryTest {
     rejected(io.grpc.Status.Code.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE", inbound(claims,
         () -> handler.createTenantPersonalToken(Mono.just(request(UUID.randomUUID(), PersonalTokenRequest.ScopesValue.SCOPES_read)))));
     verify(identity, times(4)).actorFacts(any(), any(), any());
-    verify(reads, times(4)).actorMembership(any());
+    verify(reads, times(2)).actorMembership(any());
+    verify(reads, times(2)).actorMembershipForSelectedWebOperation(any(), eq("write"));
     verifyNoInteractions(store);
   }
 }

@@ -21,6 +21,8 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
                       method[0].lower() + method[1:], ['WEB_GLOBAL'], scopes, mode='NONE')
         self.edge('api-gateway', 'auth-service', 'ru.taska.oauth.v1.ConnectedAppsService/RevokeConnectedApp',
                   'revokeConnectedApp', ['WEB_TENANT'], ['read', 'write'])
+        self.edge('api-gateway', 'auth-service', 'ru.taska.oauth.v1.ConnectedAppsService/RevokeConnectedAppWithoutTenant',
+                  'revokeConnectedAppWithoutTenant', ['WEB_TENANT'], ['read', 'write'])
         self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest',
                   ['WEB_GLOBAL'], ['tenants:select'], mode='NONE')
         self.edge('api-gateway', 'auth-service', 'ru.taska.b2b.v1.AuthSessionService/CreateTenantSession',
@@ -88,6 +90,19 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
                                       {'Idempotency-Key': str(uuid.uuid4())}).json()
             e.require(refreshed['administrative'] == admin, 'Refresh изменил вид сессии')
             self.check_personal_lists(refreshed['accessToken'], token_id, expected_apps)
+            if admin:
+                self.grant(foreign, app_id, first)
+                selected = e.Http(self.state['origin'], refreshed['accessToken'])
+                base = '/api/v1/users/me/connected-apps/' + app_id
+                selected.expect('DELETE', base + '?tenantId=' + first, 204)
+                selected.expect('DELETE', base + '?tenantId=' + first, 204)
+                self.check_personal_lists(refreshed['accessToken'], token_id, [(app_id, None)])
+                selected.expect('DELETE', base + '/without-tenant', 204)
+                self.check_personal_lists(refreshed['accessToken'], token_id, [])
+                e.require(self.sql('oauth_db', "SELECT count(*) FROM oauth2_authorization WHERE "
+                                   "registered_client_id='%s' AND principal_name='%s';"
+                                   % (app_id, foreign)).strip() == '1',
+                          'Отзыв из выбранной сессии изменил чужое подключение')
 
     def scenarios(self):
         actor, tenants = self.seed()
@@ -161,7 +176,8 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
         self.check_selected_owner_isolation(actor, foreign, first, second, app, other_app)
         return {'withoutTenantOnly': 'PASS', 'crossTenantOwnerRevoke': 'PASS',
                 'removedMembershipRevoke': 'PASS', 'ownerIsolation': 'PASS', 'allScopes': 'PASS',
-                'nonEmptySelectedOwnerIsolationAfterRefresh': 'PASS'}
+                'nonEmptySelectedOwnerIsolationAfterRefresh': 'PASS',
+                'selectedOwnerRevocationWithAndWithoutTenant': 'PASS'}
 
 
 if __name__ == '__main__':

@@ -256,13 +256,17 @@ public final class CapabilityEvaluator {
         && kind != CredentialKind.CREDENTIAL_KIND_USER_OAUTH
         && kind != CredentialKind.CREDENTIAL_KIND_ADMIN_OAUTH)
       return deny(action, ERROR_CODE_SCOPE_DENIED, audit);
+    boolean selectedWebTokenIssue =
+        action == Action.PAT_CREATE
+            && kind == CredentialKind.CREDENTIAL_KIND_WEB_TENANT
+            && AdministrativeAccess.selectedWeb(c);
     boolean bypass = false;
     if (adminKind) {
       if (!identity.globalAdmin()) return deny(action, ERROR_CODE_ADMIN_GRANT_REQUIRED, false);
       if (!adminGrant(c, f.adminGrant(), target, rule, modify, now))
         return deny(action, ERROR_CODE_ADMIN_SCOPE_DENIED, true);
       bypass = true;
-    } else if (web && identity.globalAdmin()) bypass = true;
+    } else if (web && identity.globalAdmin() && !selectedWebTokenIssue) bypass = true;
     if (!tenantBinding(verified.tenantId(), target))
       return deny(action, ERROR_CODE_TENANT_MISMATCH, audit);
     if ((!GLOBAL.contains(rule.scope()) || action == Action.PAT_CREATE) && target.tenant() == null)
@@ -285,8 +289,10 @@ public final class CapabilityEvaluator {
           || membership.getState() != Membership.StateValue.STATE_ACTIVE
           || !Objects.equals(verified.actorId(), membership.getUserId())
           || !Objects.equals(target.tenant().toString(), membership.getTenantId())
-          || !c.hasMembershipGeneration()
-          || !c.getMembershipGeneration().equals(membership.getTenantMembershipVersion()))
+          || !(selectedWebTokenIssue
+              ? membership.getTenantMembershipVersion().matches("[1-9][0-9]{0,18}")
+              : c.hasMembershipGeneration()
+                  && c.getMembershipGeneration().equals(membership.getTenantMembershipVersion())))
         return deny(action, ERROR_CODE_MEMBERSHIP_INACTIVE, false);
     }
     String role = role(rule, f);

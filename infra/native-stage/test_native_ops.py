@@ -501,7 +501,7 @@ class NativeOpsTests(unittest.TestCase):
 
     def test_edges_file_is_the_union_plus_the_proven_additions(self):
         edges = json.loads((HERE / 'edges.json').read_text())
-        self.assertEqual(673, len(edges))
+        self.assertEqual(674, len(edges))
         self.assertEqual(len(edges), len({n.canonical(e) for e in edges}))
         for e in edges:
             self.assertEqual(set(n.EDGE_FIELDS), set(e))
@@ -519,6 +519,18 @@ class NativeOpsTests(unittest.TestCase):
         common = dict(
             rpc=rpc, action='listConnectedApps', issuer='api-gateway', audience='auth-service',
             purpose='USER', serviceIdentities=[], tenants=[],
+        )
+        self.assertCountEqual([
+            dict(common, kinds=['WEB_GLOBAL'], scopes=['account:read', 'account:write'], tenantMode='NONE'),
+            dict(common, kinds=['WEB_TENANT'], scopes=['read', 'write'], tenantMode='BOUND'),
+        ], rules)
+
+    def test_revocation_without_tenant_has_separate_web_session_rules(self):
+        rpc = 'ru.taska.oauth.v1.ConnectedAppsService/RevokeConnectedAppWithoutTenant'
+        rules = [edge for edge in n.load_edges(HERE / 'edges.json') if edge['rpc'] == rpc]
+        common = dict(
+            rpc=rpc, action='revokeConnectedAppWithoutTenant', issuer='api-gateway',
+            audience='auth-service', purpose='USER', serviceIdentities=[], tenants=[],
         )
         self.assertCountEqual([
             dict(common, kinds=['WEB_GLOBAL'], scopes=['account:read', 'account:write'], tenantMode='NONE'),
