@@ -13,18 +13,17 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
 
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
-        scopes = ['account:read', 'account:write']
-        self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest',
-                  ['WEB_GLOBAL'], scopes, mode='NONE')
-        for method in ('ListConnectedApps', 'RevokeConnectedApp', 'RevokeConnectedAppWithoutTenant'):
+        self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest', ['WEB_GLOBAL'],
+                  ['tenants:select', 'tenants:create', 'account:read', 'account:write'], mode='NONE')
+        for method, scope in (('ListConnectedApps', 'account:read'),
+                              ('RevokeConnectedApp', 'account:write'),
+                              ('RevokeConnectedAppWithoutTenant', 'account:write')):
             self.edge('api-gateway', 'auth-service', 'ru.taska.oauth.v1.ConnectedAppsService/' + method,
-                      method[0].lower() + method[1:], ['WEB_GLOBAL'], scopes, mode='NONE')
+                      method[0].lower() + method[1:], ['WEB_GLOBAL'], [scope], mode='NONE')
         self.edge('api-gateway', 'auth-service', 'ru.taska.oauth.v1.ConnectedAppsService/RevokeConnectedApp',
                   'revokeConnectedApp', ['WEB_TENANT'], ['read', 'write'])
         self.edge('api-gateway', 'auth-service', 'ru.taska.oauth.v1.ConnectedAppsService/RevokeConnectedAppWithoutTenant',
                   'revokeConnectedAppWithoutTenant', ['WEB_TENANT'], ['read', 'write'])
-        self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest',
-                  ['WEB_GLOBAL'], ['tenants:select'], mode='NONE')
         self.edge('api-gateway', 'auth-service', 'ru.taska.b2b.v1.AuthSessionService/CreateTenantSession',
                   'createTenantSession', ['WEB_GLOBAL'], ['tenants:select'], mode='NONE')
         self.edge('api-gateway', 'auth-service', 'ru.taska.oauth.v1.ConnectedAppsService/ListConnectedApps',
