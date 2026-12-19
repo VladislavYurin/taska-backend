@@ -76,9 +76,7 @@ class NotificationInboxLocal(ProjectAclLocal):
                     self.edge('api-gateway', route['audience'], route['rpc'], route['action'], ['WEB_TENANT'],
                               ['read', 'write'], mode='BOUND')
         self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest', ['WEB_GLOBAL'],
-                  ['account:read', 'account:write'], mode='NONE')
-        self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest', ['WEB_GLOBAL'],
-                  ['tenants:select'], mode='NONE')
+                  ['tenants:select', 'tenants:create', 'account:read', 'account:write'], mode='NONE')
         self.edge('api-gateway', 'auth-service', 'ru.taska.b2b.v1.AuthSessionService/CreateTenantSession',
                   'createTenantSession', ['WEB_GLOBAL'], ['tenants:select'], mode='NONE')
         for purpose in ('NOTIFICATION_CONTACT', 'outbox'):
