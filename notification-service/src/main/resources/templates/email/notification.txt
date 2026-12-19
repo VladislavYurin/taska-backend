@@ -1,4 +1,4 @@
-Taska[# th:if="${!#strings.isEmpty(brand.workspaceName)}"] · [(${brand.workspaceName})][/]
+[(${brand.productName})][# th:if="${!#strings.isEmpty(brand.workspaceName)}"] · [(${brand.workspaceName})][/]
 
 [# th:if="${!#strings.isEmpty(notification.issueKey)}"][(${notification.issueKey})]
 [/][(${notification.title})]
@@ -10,4 +10,4 @@ Open [(${notification.issueKey})]:
 [/]
 ---
 You're getting this because email notifications are on for your
-Taska account.
+[(${brand.productName})] account.

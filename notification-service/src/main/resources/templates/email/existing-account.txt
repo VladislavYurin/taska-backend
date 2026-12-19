@@ -1,6 +1,6 @@
-Taska[# th:if="${!#strings.isEmpty(brand.workspaceName)}"] · [(${brand.workspaceName})][/]
+[(${brand.productName})][# th:if="${!#strings.isEmpty(brand.workspaceName)}"] · [(${brand.workspaceName})][/]
 
-You already have a Taska account
+You already have a [(${brand.productName})] account
 
 An account with this email already exists. Sign in with your usual credentials.
 Your password and account settings have not changed.

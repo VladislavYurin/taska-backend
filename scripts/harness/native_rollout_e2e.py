@@ -1,5 +1,6 @@
-"""TAS-561. Five local apps, isolated databases, fresh trust, synthetic purpose and SoftHSM only."""
-import hashlib
+"""TAS-561/TAS-601. Six local apps, isolated databases, fresh trust, synthetic purpose and SoftHSM only."""
+import base64
+import re
 import os
 import secrets
 import uuid
@@ -8,16 +9,39 @@ import time
 
 import e2e as e
 import trusted_rpc_e2e as t
-from project_acl_e2e import ProjectAclLocal
+from notification_delivery_e2e import NotificationDeliveryLocal
 from tenant_management_e2e import TenantManagementLocal, management_store
 
 
-class NativeRolloutLocal(TenantManagementLocal):
-    modules = ('auth-service', 'tenant-service', 'billing-service', 'workflow-service', 'api-gateway')
+class NativeRolloutLocal(NotificationDeliveryLocal):
+    user = TenantManagementLocal.user
+    web_client = TenantManagementLocal.web_client
+    global_client = TenantManagementLocal.global_client
+    headers = staticmethod(TenantManagementLocal.headers)
+
+    modules = ('auth-service', 'tenant-service', 'billing-service', 'workflow-service', 'notification-service', 'api-gateway')
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.mailbox_key = secrets.token_urlsafe(32)
+
+    def smtp_environment(self):
+        return {'OWNED_MAILBOX_KEY': self.mailbox_key}
 
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
         env['JAVA_TOOL_OPTIONS'] = '-Xms64m -Xmx256m -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1'
+        if name == 'api-gateway':
+            props['taska.rpc.trust.billing-port'] = '9090'
+        if name == 'billing-service':
+            env['BILLING_CATALOG_CURSOR_KEY'] = base64.b64encode(secrets.token_bytes(32)).decode()
+        if name == 'auth-service':
+            props.update({'taska.signup.enabled': 'true',
+                          'taska.b2b.account-security.keys': 'owned:' + base64.b64encode(secrets.token_bytes(32)).decode(),
+                          'taska.b2b.account-security.active-key': 'owned'})
+        if name == 'notification-service':
+            props.update({'notification.native-delivery.scheduler-enabled': 'true',
+                          'notification.native-delivery.invitation-join-url': 'https://app.harness.invalid/join'})
         if name != 'tenant-service':
             return
         self.token = self.material / 'owned-token'
@@ -50,8 +74,15 @@ class NativeRolloutLocal(TenantManagementLocal):
             service['volumes'].append(str(self.token) + ':/owned')
 
     def prepare_extra_databases(self):
-        # Skip attachment/deletion fixtures which need project and issue application jars.
-        ProjectAclLocal.prepare_extra_databases(self)
+        super().prepare_extra_databases()
+        self.edge('auth-service', 'notification-service',
+                  'ru.taska.b2b.v1.NotificationDeliveryService/EnqueueAccountPrivate',
+                  'enqueueAccountPrivateDelivery', ['SERVICE'], ['notifications:publish'],
+                  'NOTIFICATION_INGEST', 'NONE')
+        self.edge('notification-service', 'auth-service',
+                  'ru.taska.b2b.v1.PrivateDeliverySourceService/Prepare',
+                  'preparePrivateNotificationDelivery', ['SERVICE'], ['notifications:prepare'],
+                  'NOTIFICATION_DELIVERY', 'NONE')
         self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest',
                   ['WEB_GLOBAL'], ['tenants:select', 'tenants:create', 'account:read', 'account:write'], mode='NONE')
         for method, action, scope in [('CreateTenant', 'createTenant', 'tenants:create'),
@@ -85,21 +116,27 @@ class NativeRolloutLocal(TenantManagementLocal):
                         '(SELECT count(*) FROM taska.free_eligibility_ledger);').strip()
 
     def signup(self, public, tag):
-        # Model only delivery of a signup link in this fresh auth_db. Activation, password
-        # verification and session issuance use the actual gateway and primary auth service.
-        actor, token = str(uuid.uuid4()), secrets.token_urlsafe(32)
         email, password = tag + '@harness.invalid', 'Fu1!' + secrets.token_hex(18)
-        digest = hashlib.sha256(token.encode()).hexdigest()
-        self.sql('auth_db', """
-            INSERT INTO taska.users(id,email,display_name,status,global_role,created_via)
-                VALUES('%s','%s','Owned signup','INVITED','USER','SIGNUP');
-            INSERT INTO taska.invite_tokens(user_id,token_hash,created_at,expires_at)
-                VALUES('%s','%s',now(),now()+interval '10 minutes');
-            """ % (actor, email, actor, digest))
+        mailbox = e.Http('http://' + self.compose('port', 'fake-smtp', '8025').strip())
+        public.expect('POST', '/api/v1/auth/signup', 202, {'email': email, 'displayName': 'Owned signup'})
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            letters = mailbox.expect('GET', '/messages', 200, headers={'X-Owned-Mailbox-Key': self.mailbox_key}).json()
+            messages = [m for m in letters if m['to'] == email and m['subject'] == 'Confirm your email']
+            if messages:
+                break
+            time.sleep(0.5)
+        else:
+            raise e.Failure('No signup confirmation in the owned mailbox')
+        tokens = re.findall(r'https://app\.harness\.invalid/\?token=([A-Za-z0-9_-]{43})(?=\s|$)', messages[0]['body'])
+        e.require(len(tokens) == 1 and messages[0]['htmlAlternative'], 'Invalid signup email or missing HTML')
+        token = tokens[0]
         public.expect('POST', '/api/v1/auth/invitations/accept', 204, {'token': token, 'newPassword': password})
         session = public.expect('POST', '/api/v1/auth/web-sessions', 200,
                                 {'email': email, 'password': password}, self.headers()).json()
-        e.require(session.get('userId') == actor and not session.get('mfaVerified'),
+        actor = str(uuid.UUID(session['userId']))
+        public.expect('POST', '/api/v1/auth/invitations/accept', 401, {'token': token, 'newPassword': password})
+        e.require(not session.get('mfaVerified'),
                   'Signup did not yield an ordinary native web session')
         return actor, e.Http(self.state['origin'], session['accessToken'], timeout=60)
 

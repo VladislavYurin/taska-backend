@@ -5,6 +5,7 @@ import re
 import secrets
 import time
 import uuid
+from urllib.parse import urlencode
 
 import e2e as e
 import trusted_rpc_e2e as t
@@ -241,6 +242,24 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
         invitee.expect('POST', accept, 200, {'token': accepted_token}, self.headers())
         pending, pending_token = self.issue(delegate, tenant, 'pending@harness.invalid')
         unaffected = self.queue(external, foreign, 'other-company@harness.invalid')['id']
+        query = '?state=PENDING&state=EXPIRED'
+        combined = admin.expect('GET', base[:-1] + query + '&limit=1', 200).json()
+        e.require([(row['id'], row['state']) for row in combined['items']] == [(pending, 'PENDING')],
+                  'Первое ожидающее приглашение потерялось при фильтрации')
+        cursor = urlencode({'limit': 1, 'cursor': combined['nextCursor']})
+        continuation = admin.expect('GET', base[:-1] + '?state=EXPIRED&state=PENDING&' + cursor, 200).json()
+        e.require([(row['id'], row['state']) for row in continuation['items']] == [(expired, 'EXPIRED')]
+                  and not continuation.get('nextCursor'),
+                  'Объединённый фильтр вернул лишние приглашения или потерял истёкшее')
+        admin.expect('GET', base[:-1] + '?state=PENDING&' + cursor, 400)
+        delegate.expect('GET', base[:-1] + query + '&' + cursor, 400)
+        external.expect('GET', '/api/v1/tenants/' + foreign + '/invitations' + query + '&' + cursor, 400)
+        for malformed in ('?state=REVOKED', '?state=PENDING&state=PENDING', '?state=PENDING&state='):
+            admin.expect('GET', base[:-1] + malformed, 400)
+        e.require(self.quota(pending) == 'PENDING|ACTIVE|1|1'
+                  and self.quota(expired) == 'EXPIRED|EXPIRED|2|2',
+                  'Запросы списка изменили приглашение или резерв')
+
         admin.expect('PATCH', '/api/v1/tenants/' + tenant + '/members/' + inviter + '/role', 200,
                      {'role': 'MEMBER'}, dict(self.headers(), **{'If-Match': '"1"'}))
         e.require(self.quota(pending) == 'REVOKED|RELEASED|2|2'
@@ -294,7 +313,7 @@ class InvitationLifecycleLocal(InvitationAcceptanceLocal):
         self.resume_registration_after_resend(admin, tenant, public, accept, preview)
         return {'assertions': e.ASSERTIONS - start, 'rotationAndCooldown': 'PASS',
                 'pendingRegistrationAfterResend': 'PASS',
-                'revokeAndExpiry': 'PASS', 'inviterDemotionAndLeave': 'PASS',
+                'revokeAndExpiry': 'PASS', 'inviterDemotionAndLeave': 'PASS', 'combinedStatePagination': 'PASS',
                 'tenantIsolation': 'PASS',
                 'acceptResendRevokeRace': 'PASS', 'lateDelivery': 'PASS', 'administrativeScope': 'PASS'}
 

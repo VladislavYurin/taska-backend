@@ -76,6 +76,7 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
         self.run_worker(tenant)
         e.require(self.sql('notification_db', query).strip().endswith('|DELIVERED'), 'Accepted retry was disabled by ordinary flag')
         after = control.expect('GET', '/', 200).json()
+        e.require(all(row['htmlAlternative'] for row in after['attempts']), 'Missing HTML on retry')
         e.require(len(after['attempts']) == 2 and len(after['accepted']) == 1 and after['attempts'][0]['messageId'] == after['attempts'][1]['messageId'], 'SMTP retry lost stable identity')
         e.require(int(self.sql('notification_db', 'SELECT count(*) FROM taska.notifications;').strip()) == before + 1, 'Retry duplicated inbox')
         report['signedWorkerSmtpRetryAndStableMessageId'] = 'PASS'

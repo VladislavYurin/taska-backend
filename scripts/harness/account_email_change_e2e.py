@@ -44,7 +44,7 @@ class AccountEmailChangeLocal(PlanTermsLocal):
 
     def email_code(self, email):
         self.email_dispatch()
-        messages = [m for m in self.mailbox() if email in m['to'] and 'нового email' in m['subject']]
+        messages = [m for m in self.mailbox() if email in m['to'] and m['htmlAlternative'] and 'Verify your new Taska email' in m['subject']]
         e.require(bool(messages), 'Owned email change code was not delivered')
         codes = re.findall(r'(?<!\d)\d{8}(?!\d)', messages[-1]['body'])
         e.require(len(codes) == 1, 'Expected one limited email change code')
@@ -105,11 +105,11 @@ class AccountEmailChangeLocal(PlanTermsLocal):
                 {'token': old_recovery, 'newPassword': 'NeverApplied1!'}, self.mutation_key())
         client.expect('POST', path + '/confirm', 404, {'challengeId': challenge['challengeId'], 'code': second}, self.mutation_key())
         self.email_dispatch()
-        notices = [m for m in self.mailbox() if old in m['to'] and 'Email аккаунта' in m['subject']]
+        notices = [m for m in self.mailbox() if old in m['to'] and m['htmlAlternative'] and 'Your Taska email changed' in m['subject']]
         e.require(len(notices) == 1, 'Old-address security notice missing or duplicated')
         e.require(all(value not in notices[0]['body'] for value in (code, second, new, 'https://')), 'Security notice exposed a code/link/new destination')
         self.email_dispatch()
-        e.require(len([m for m in self.mailbox() if old in m['to'] and 'Email аккаунта' in m['subject']]) == 1, 'Retry duplicated security notice')
+        e.require(len([m for m in self.mailbox() if old in m['to'] and m['htmlAlternative'] and 'Your Taska email changed' in m['subject']]) == 1, 'Retry duplicated security notice')
         event = self.sql('auth_db', "SELECT payload::text FROM taska.outbox_events WHERE aggregate_id='%s' AND event_type='UserEmailChanged';" % user)
         e.require('contactVersion' in event and '@' not in event and code not in event and second not in event, 'Lifecycle outbox exposed private material')
 

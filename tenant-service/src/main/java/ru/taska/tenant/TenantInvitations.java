@@ -15,6 +15,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -281,24 +282,29 @@ final class TenantInvitations {
     return actor(request.getTenantId(), "listTenantInvitations", "read").flatMap(actor -> {
       int limit = request.getPage().getLimit() == 0 ? 50 : request.getPage().getLimit();
       if (limit < 1 || limit > 100) return Mono.error(invalid());
-      String state = !request.hasState() ? "" : switch (request.getState()) {
-        case STATE_PENDING -> "PENDING";
-        case STATE_EXPIRED -> "EXPIRED";
-        default -> throw invalid();
+      var states = invitationStates(request);
+      boolean pending = states.contains(Invitation.StateValue.STATE_PENDING);
+      boolean expired = states.contains(Invitation.StateValue.STATE_EXPIRED);
+      String filter = switch (states.size()) {
+        case 0 -> "";
+        case 1 -> pending ? ":PENDING" : ":EXPIRED";
+        default -> ":PENDING,EXPIRED";
       };
       String namespace = actor.administrative() ? "invitations/admin/v1:" : "invitations/v1:";
       String binding = namespace + actor.tenant() + ":" + actor.user() + ":" + actor.version()
-          + (state.isEmpty() ? "" : ":" + state);
+          + filter;
       var after = request.getPage().hasCursor() ? cursors.decode(request.getPage().getCursor(), binding) : null;
       var issued = after == null ? Instant.EPOCH : after.joinedAt();
       var id = after == null ? new UUID(0, 0) : after.userId();
       String query = "SELECT * FROM (" + ITEMS + """
           WHERE i.tenant_id=:tenant AND (:initial OR (i.issued_at,i.id)<(:issued,:id))
-          ) invitations WHERE :state='' OR effective_state=:state
+          ) invitations WHERE :unfiltered OR (:pending AND effective_state='PENDING')
+            OR (:expired AND effective_state='EXPIRED')
           ORDER BY issued_at DESC,id DESC LIMIT :limit
           """;
       return tx.execute(db -> admin(db, actor, false).then(db.sql(query)
-          .bind("tenant", actor.tenant()).bind("initial", after == null).bind("state", state)
+          .bind("tenant", actor.tenant()).bind("initial", after == null)
+          .bind("unfiltered", states.isEmpty()).bind("pending", pending).bind("expired", expired)
           .bind("issued", offset(issued)).bind("id", id).bind("limit", limit + 1)
           .fetch().all().map(TenantInvitations::view).collectList()).map(items -> {
         var page = InvitationPage.newBuilder().addAllItems(items.subList(0, Math.min(limit, items.size())));
@@ -310,6 +316,23 @@ final class TenantInvitations {
         return page.build();
       }));
     });
+  }
+
+  static Set<Invitation.StateValue> invitationStates(ListTenantInvitationsRpcRequest request) {
+    var values = request.getStatesList();
+    if (values.isEmpty() && request.hasState()) {
+      values = List.of(request.getState());
+    } else if (request.hasState() && request.getState() != Invitation.StateValue.STATE_UNSPECIFIED) {
+      throw invalid();
+    }
+    var states = EnumSet.noneOf(Invitation.StateValue.class);
+    for (var value : values) {
+      if ((value != Invitation.StateValue.STATE_PENDING && value != Invitation.StateValue.STATE_EXPIRED)
+          || !states.add(value)) {
+        throw invalid();
+      }
+    }
+    return states;
   }
 
   private Mono<Actor> actor(String tenantId, String action, String scope) {

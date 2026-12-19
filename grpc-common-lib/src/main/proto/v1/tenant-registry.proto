@@ -227,6 +227,9 @@ message ListTenantInvitationsRpcRequest {
   string tenant_id = 2;
   PageRequest page = 3;
   optional Invitation.StateValue state = 4;
+  // Для нескольких состояний шлюз также передаёт STATE_UNSPECIFIED в state:
+  // старая версия сервиса отклонит запрос, не возвращая список без фильтра.
+  repeated Invitation.StateValue states = 5;
 }
 
 message CreateTenantInvitationRpcRequest {

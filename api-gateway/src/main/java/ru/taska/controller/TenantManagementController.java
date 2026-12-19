@@ -3,6 +3,8 @@ package ru.taska.controller;
 import ru.taska.api.b2b.v1.ExportRequest;
 import com.google.protobuf.Message;
 import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -173,17 +175,18 @@ public class TenantManagementController {
       ServerWebExchange e) {
     return response(e, 200, EndpointSecurity.PROTECTED,
         c -> {
-          var states = e.getRequest().getQueryParams().get("state");
-          Invitation.StateValue state = null;
-          if (states != null) {
-            if (states.size() != 1 || states.getFirst() == null) throw TenantRestInput.invalid("state");
-            state = switch (states.getFirst()) {
+          var values = e.getRequest().getQueryParams().getOrDefault("state", List.of());
+          var states = EnumSet.noneOf(Invitation.StateValue.class);
+          for (String value : values) {
+            if (value == null) throw TenantRestInput.invalid("state");
+            var state = switch (value) {
               case "PENDING" -> Invitation.StateValue.STATE_PENDING;
               case "EXPIRED" -> Invitation.StateValue.STATE_EXPIRED;
               default -> throw TenantRestInput.invalid("state");
             };
+            if (!states.add(state)) throw TenantRestInput.invalid("state");
           }
-          return client.invitations(tenantId, TenantRestInput.page(cursor, limit), state, c);
+          return client.invitations(tenantId, TenantRestInput.page(cursor, limit), states, c);
         });
   }
 

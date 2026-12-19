@@ -123,6 +123,23 @@ class CapabilitiesLocal(t.TrustedLocal):
         e.require(admin.request('GET', '/api/v1/tenants/' + first + '/capabilities').status in (401, 403), 'Old membership generation reused a warm allow')
         current, session = self.member_client(first, member, 2)
         e.require(not self.action(self.capabilities(current, first), 'membership.role_update')['allowed'], 'Demoted member reused admin capability')
+        self.sql('tenant_db', """
+            INSERT INTO taska.platform_configuration_versions
+                (key,version,value_type,value,effective_at,changed_by,created_at)
+            SELECT key,2,value_type,'false'::jsonb,now(),'%s',now()
+            FROM taska.platform_configuration_definitions WHERE key='READ_WHILE_RESTRICTED';
+            INSERT INTO taska.tenant_restrictions(tenant_id,kind,source_id,active,version,reason_code,created_at)
+            VALUES('%s','OWNER_PAUSE','%s',true,1,'OWNER_PAUSE',now()),
+                  ('%s','PLATFORM_BLOCK','%s',true,1,'PLATFORM_BLOCK',now());
+            """ % (actor, first, uuid.uuid4(), first, uuid.uuid4()))
+        restricted = self.action(self.capabilities(clients[0][1], first), 'export.create')
+        e.require(not restricted['allowed'] and restricted['denialCodes'] == ['SCOPE_DENIED']
+                  and set(restricted['restrictions']) == {'OWNER_PAUSE', 'PLATFORM_BLOCK'},
+                  'Пауза и блокировка не отражены в отказе экспорта')
+        e.require(self.action(self.capabilities(clients[1][1], second), 'export.create')['allowed'],
+                  'Ограничения одной компании запретили экспорт другой')
+        self.sql('tenant_db', "UPDATE taska.tenant_restrictions SET active=false,resolved_at=now()"
+                 " WHERE tenant_id='%s' AND kind IN ('OWNER_PAUSE','PLATFORM_BLOCK');" % first)
         self.sql('tenant_db', "INSERT INTO taska.platform_configuration_versions(key,version,value_type,value,effective_at,changed_by,created_at) SELECT key,2,value_type,'false'::jsonb,now(),'%s',now() FROM taska.platform_configuration_definitions WHERE key IN ('OWNER_PAUSE','EXPORT');" % actor)
         changed = self.capabilities(clients[0][1], first)
         e.require(changed['flagVersion'] != a['flagVersion'], 'Versioned configuration was not rechecked')

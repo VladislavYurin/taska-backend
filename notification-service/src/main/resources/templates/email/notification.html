@@ -81,7 +81,7 @@ a[x-apple-data-detectors]{color:inherit !important;text-decoration:none !importa
 </tr>
 <tr>
 <td>
-<table th:replace="~{fragments.html :: footer('You\'re getting this because email notifications are on for your Taska account.')}" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;">
+<table th:replace="~{fragments.html :: footer('You\'re getting this because email notifications are on for your ' + ${brand.productName} + ' account.')}" role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;">
 <tr>
 <td class="t-fg2" style="padding:16px 4px 0;font-family:'Hanken Grotesk',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:11.5px;line-height:1.5;color:#56565f;">You're getting this because email notifications are on for your Taska account.</td>
 </tr>

@@ -1220,7 +1220,8 @@ Owned local: `python3 scripts/harness/password_recovery_e2e.py` (парамет�
    Новый own GetMe показывает passwordSet=true. Пароль аутентифицирует, security
    account delivery создан ровно один раз независимо от ordinary flags.
 4. Два concurrent complete с разными key: один204, один422; generation увеличена
-   один раз. Classic JWT и refresh предыдущего поколения перестают работать.
+   один раз. На native старый login возвращает 403 SESSION_REQUIRED. После входа
+   через web-sessions следующий сброс отзывает доступ к профилю и refresh этой сессии.
 5. PG regression дополняет E2E: expiry/contact/version source fences, common
    password policy, temporary lock, key rotation/replay, IP admission, concurrent
    reset/issuance/rotation. Unit/PG не считаются доказательством внешней доставки.
@@ -1342,15 +1343,15 @@ PYTHONDONTWRITEBYTECODE=1 python3 scripts/harness/native_rollout_e2e.py
 Первая команда скачивает подписанные пакеты Ubuntu для программного токена
 в локальный target через временный контейнер с тем же JRE. Вторая создаёт
 одноразовые ключи внутри тестовой среды, использует реальные gateway, auth,
-tenant, billing и workflow, PostgreSQL и mTLS. Проверяются 403 SESSION_REQUIRED,
+tenant, billing, workflow и notification, PostgreSQL и mTLS. Проверяются 403 SESSION_REQUIRED,
 422 при отсутствии подтверждения почты, 503 при отсутствии датированной цели,
 отсутствие записей при отказах, создание и активация первой FREE-компании, повтор
 исходного ключа и отказ во второй компании с сохранностью реестра.
 
 Дальше другой владелец создаёт свою компанию. Оба видят только собственную компанию
-и получают 404 для чужой операции. Неподтверждённая сессия и доставка ссылки регистрации
-в этом прогоне — локальные фикстуры. Для обоих владельцев активация и вход идут через
-реальные HTTP-вызовы. Одноразовые почтовые коды проверяет EmailChangeStoreIntegrationTest.
+и получают 404 для чужой операции. Неподтверждённая сессия остаётся локальной фикстурой.
+С TAS-601 оба владельца регистрируются через HTTP. Ссылка берётся только из закрытого
+тестового SMTP-ящика. Проверяются HTML и текст, активация, отказ повтора и веб-вход. Одноразовые почтовые коды проверяет EmailChangeStoreIntegrationTest.
 Тестовый SoftHSM не заменяет проверку ключей оператора или две компании на общем стенде.
 Для прерванного запуска доступен параметр --cleanup с подписанным state.json этого запуска.
 

@@ -379,15 +379,11 @@ public final class TenantCapabilities {
         });
   }
 
-  // Use the same verified membership, restrictions and flags as the response metadata.
-  // TenantExports independently checks live authority and project ACLs when creating a job.
+  // Используем членство, ограничения и флаги из того же снимка, что и ответ.
+  // TenantExports повторно проверяет полномочия и доступ к проектам при запуске.
   private static Capability exportCreate(Frame frame, UUID tenant, TrustedTenantContext claims) {
     var result = Capability.newBuilder().setAction(Action.EXPORT_CREATE.wire());
     var flags = frame.inputs().configuration().flags();
-    var restrictions = frame.access().membership().getIndependentRestrictionsList();
-    boolean restricted =
-        restrictions.contains(RestrictionCode.RESTRICTION_CODE_OWNER_PAUSE)
-            || restrictions.contains(RestrictionCode.RESTRICTION_CODE_PLATFORM_BLOCK);
     boolean authorized =
         claims.hasAdministrativeScope()
             ? TenantRenameService.administrative(claims, tenant)
@@ -395,9 +391,19 @@ public final class TenantCapabilities {
     if (!authorized
         || !claims.getScopesList().contains("write")
         || !frame.actor().getScopesList().contains("write")
-        || frame.access().lifecycle() != Tenant.LifecycleValue.LIFECYCLE_ACTIVE
-        || (restricted && !flags.get(Flag.READ_WHILE_RESTRICTED))) {
+        || frame.access().lifecycle() != Tenant.LifecycleValue.LIFECYCLE_ACTIVE) {
       return result.addDenialCodes(ErrorCode.ERROR_CODE_SCOPE_DENIED).build();
+    }
+    if (!flags.get(Flag.READ_WHILE_RESTRICTED)) {
+      var blockingRestrictions = frame.access().membership().getIndependentRestrictionsList().stream()
+          .filter(code -> code == RestrictionCode.RESTRICTION_CODE_OWNER_PAUSE
+              || code == RestrictionCode.RESTRICTION_CODE_PLATFORM_BLOCK)
+          .toList();
+      if (!blockingRestrictions.isEmpty()) {
+        return result.addDenialCodes(ErrorCode.ERROR_CODE_SCOPE_DENIED)
+            .addAllRestrictions(blockingRestrictions)
+            .build();
+      }
     }
     if (!flags.get(Flag.EXPORT)) {
       return result.addDenialCodes(ErrorCode.ERROR_CODE_CAPABILITY_DISABLED)

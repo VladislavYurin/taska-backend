@@ -79,7 +79,7 @@ class TenantDeletionLocal(AccountDeletionLocal):
             if due == 't':
                 self.probe('runAccount', 'notification-service', purpose='NOTIFICATION_DELIVERY')
             time.sleep(1)
-        messages = [m for m in self.mailbox() if 'удаления компании' in m['subject']]
+        messages = [m for m in self.mailbox() if m['htmlAlternative'] and 'Confirm company deletion' in m['subject']]
         e.require(len(messages) == 1, 'Expected one deletion notification, received %s messages' % len(messages))
         codes = re.findall(r'(?<!\d)\d{8}(?!\d)', messages[0]['body'])
         e.require(len(codes) == 1, 'Expected one confirmation')

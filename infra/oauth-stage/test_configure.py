@@ -179,6 +179,32 @@ class ConfigureTests(unittest.TestCase):
         c.configure(api, 'sync-command')
         self.assertEqual(c.COMMAND, api.compose['command'])
 
+    def test_native_command_is_kept_by_sync_and_apply(self):
+        for marker in ['', c.MARKER + '=true\n']:
+            for mode in ['apply', 'sync-command']:
+                api = FakeAPI(marker)
+                api.compose['command'] = c.NATIVE_COMMAND
+                c.configure(api, mode)
+                self.assertEqual(c.NATIVE_COMMAND, api.compose['command'])
+
+    def test_native_command_refuses_oauth_rollback_without_writes(self):
+        api = FakeAPI(c.MARKER + '=false\n')
+        api.compose['command'] = c.NATIVE_COMMAND
+        with self.assertRaises(c.ConfigurationError):
+            c.configure(api, 'sync-command')
+        self.assertEqual([], api.writes())
+
+    def test_native_command_adds_only_the_overlay_and_operator_files(self):
+        self.assertTrue(c.NATIVE_COMMAND.startswith('compose -p ' + c.APP_NAME + ' --env-file .env '))
+        self.assertIn(' -f ./docker-compose.native.stage.json ', c.NATIVE_COMMAND)
+        self.assertNotIn('&&', c.NATIVE_COMMAND)
+        for extra in [c.NATIVE_DIR + '/native.env', c.NATIVE_DIR + '/native.compose.yml']:
+            self.assertIn(' ' + extra + ' ', c.NATIVE_COMMAND)
+        base = c.COMMAND.replace(' --profile oauth up -d --build --remove-orphans', '')
+        self.assertEqual(base.replace('--env-file .env ', ''),
+                         c.NATIVE_COMMAND.split(' -f ./docker-compose.native.stage.json')[0]
+                         .replace('--env-file .env --env-file ' + c.NATIVE_DIR + '/native.env ', ''))
+
     def test_custom_command_cannot_be_overwritten(self):
         for mode in ['apply', 'sync-command']:
             api = FakeAPI(c.MARKER + '=true\n')
