@@ -74,8 +74,7 @@ public class NativeNotificationPolicy {
                         Instant until = expiry.isBefore(shortExpiry) ? expiry : shortExpiry;
                         if (!tenantRequired)
                           return Mono.just(new Principal(c, user, null, false, until));
-                        return reads
-                            .actorMembership(c)
+                        return reads.actorMembershipForSelectedWebOperation(c, scope)
                             .map(
                                 batch -> {
                                   if (batch.getTenantLifecycle()

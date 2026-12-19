@@ -17,18 +17,40 @@ import ru.taska.api.b2b.v1.AdminScope;
 import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.RequestContext;
 import ru.taska.api.b2b.v1.RpcActorFacts;
+import ru.taska.api.b2b.v1.TenantPersonalTokenServiceGrpc;
 import ru.taska.security.session.WebSessionStore;
 import ru.taska.security.tenant.AdminQueryAccess;
 import ru.taska.security.tenant.AdminIntegrationAccess;
 import ru.taska.security.oauth.AdminGrantAuthority;
 import ru.taska.security.tenant.AdminAuditAccess;
+import ru.taska.security.tenant.AdministrativeAccess;
 import ru.taska.security.tenant.ManagedRpcTrust;
 import ru.taska.security.tenant.RpcContextSecurity;
+import ru.taska.security.tenant.RpcRoutePolicies;
 import ru.taska.security.tenant.RpcTrustBackend;
 
 /** Uncached primary-state validation. An active account alone never validates a credential. */
 public final class AuthRpcTrustBackend implements RpcTrustBackend {
   private static final String TENANT_SERVICE_RPC = "ru.taska.b2b.v1.TenantService/";
+  private static final Set<String> SELECTED_ACCOUNT_ACTIONS =
+      Set.of(
+          "getUserProfile",
+          "updateMyProfile",
+          "createAvatarUploadUrl",
+          "confirmAvatarUpload",
+          "deleteMyAvatar",
+          "listPersonalAccessTokens",
+          "revokePersonalAccessToken",
+          "listConnectedApps",
+          "revokeConnectedApp",
+          "revokeConnectedAppWithoutTenant",
+          "getMyPasswordState",
+          "requestAccountEmailChange",
+          "confirmAccountEmailChange",
+          "resendAccountEmailChange",
+          "createTelegramLink",
+          "confirmTelegramLink",
+          "disconnectTelegram");
   private final DatabaseClient db;
   private final ConnectionFactory connections;
   private final WebSessionStore.MembershipAuthority memberships;
@@ -229,7 +251,36 @@ public final class AuthRpcTrustBackend implements RpcTrustBackend {
   private static boolean validWebAdminTarget(
       RequestContext request, String rpc, RpcContextSecurity.Policy policy) {
     var c = request.getContext();
-    if (!ru.taska.security.tenant.AdministrativeAccess.selectedWeb(c)) return false;
+    // selectedWeb сверяет область с tenantId. В allowed тот же tenantId проверяется по сессии в БД.
+    if (!AdministrativeAccess.selectedWeb(c)) return false;
+    if (c.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_TENANT
+        && c.getScopesList().contains(policy.mutation() ? "write" : "read")) {
+      if ("ru.taska.b2b.v1.ProjectLabelsService/Read".equals(rpc)) {
+        return policy.tenantRequired()
+            && !policy.mutation()
+            && "project-service".equals(c.getIssuerService())
+            && "issue-service".equals(c.getAudienceService())
+            && "readProjectLabels".equals(c.getAction());
+      }
+      if ("api-gateway".equals(c.getIssuerService())) {
+        if (TenantPersonalTokenServiceGrpc.getCreateTenantPersonalTokenMethod()
+            .getFullMethodName().equals(rpc)) {
+          return policy.tenantRequired()
+              && policy.mutation()
+              && "auth-service".equals(c.getAudienceService())
+              && "createTenantPersonalToken".equals(c.getAction());
+        }
+        var route = RpcRoutePolicies.all().get(rpc);
+        if (route != null
+            && "GLOBAL_SELF_SESSION_FOR_MUTATION".equals(route.scope())
+            && !policy.tenantRequired()
+            && !route.tenantRequired()
+            && route.mutation() == policy.mutation()
+            && route.audience().equals(c.getAudienceService())
+            && route.action().equals(c.getAction())
+            && SELECTED_ACCOUNT_ACTIONS.contains(route.action())) return true;
+      }
+    }
     return validTenantTarget(request,rpc,policy);
   }
 
