@@ -43,7 +43,9 @@ class NotificationInboxLocal(ProjectAclLocal):
                           'notification.telegram.webhook-secret': self.webhook_secret,
                           'spring.mail.host': '127.0.0.1', 'spring.mail.port': '1'})
         if name == 'api-gateway':
-            env.update({'NOTIFICATION_TELEGRAM_ENABLED': 'true', 'NOTIFICATION_TELEGRAM_WEBHOOK_SECRET': self.webhook_secret})
+            # В локальном Compose первый mTLS-вызов иногда расходует почти весь лимит в 3 с.
+            env.update({'NOTIFICATION_GRPC_DEADLINE': '10s', 'NOTIFICATION_TELEGRAM_ENABLED': 'true',
+                        'NOTIFICATION_TELEGRAM_WEBHOOK_SECRET': self.webhook_secret})
 
     def configure_container(self, name, service):
         super().configure_container(name, service)
