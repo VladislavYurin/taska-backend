@@ -88,8 +88,23 @@ class ExportLocal(AttachmentLifecycleLocal):
                  "INSERT INTO taska.users(id,email,display_name,status,account_deleted_at)"
                  " VALUES('%s','removed-export@harness.invalid','Прежнее имя','BLOCKED',now());"
                  % (member, removed))
-        self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status,removed_at)"
-                 " VALUES('%s','%s','MEMBER','REMOVED',now());" % (tenant, removed))
+        self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status)"
+                 " VALUES('%s','%s','MEMBER','ACTIVE');" % (tenant, removed))
+        self.sql('project_db', "INSERT INTO taska.project_members"
+                 "(tenant_id,project_id,user_id,role,added_by,root_membership_version)"
+                 " VALUES('%s','%s','%s','VIEWER','%s',1);" % (tenant, project, removed, actor))
+        project_path = '/api/v1/projects/' + project
+        for endpoint in ('/members', '/context'):
+            response = owner.expect('GET', project_path + endpoint, 200).json()
+            members = {row['userId']: row for row in response['members']}
+            e.require(members[member]['displayName'] == members[removed]['displayName'] == 'Удалённый пользователь'
+                      and 'deleted' not in members[member] and members[removed].get('deleted') is True
+                      and not members[removed].get('email') and not members[removed].get('avatar'),
+                      'REST участников не отличил удалённый аккаунт от совпавшего имени')
+        self.sql('project_db', "DELETE FROM taska.project_members WHERE tenant_id='%s'"
+                 " AND project_id='%s' AND user_id='%s';" % (tenant, project, removed))
+        self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='REMOVED',removed_at=now()"
+                 " WHERE tenant_id='%s' AND user_id='%s';" % (tenant, removed))
         self.sql('issue_db', "INSERT INTO taska.issue_comments"
                  "(id,tenant_id,issue_id,project_id,author_user_id,body,created_at,updated_at,version)"
                  " VALUES(gen_random_uuid(),'%s','%s','%s','%s','Действующий автор',now(),now(),1),"
@@ -143,7 +158,8 @@ class ExportLocal(AttachmentLifecycleLocal):
         owner.expect('GET', path + file['id'] + '/download-url', 200)
         return {'tenantIsolation': 'PASS', 'rootAndProjectAcl': 'PASS', 'revokedAccess': 'PASS',
                 'privateVersionedFile': 'PASS', 'expiryPreservesSource': 'PASS', 'idempotency': 'PASS',
-                'disabledFlagRefusal': 'PASS', 'disabledFlagReplay': 'PASS', 'deletedAuthorIdentity': 'PASS'}
+                'disabledFlagRefusal': 'PASS', 'disabledFlagReplay': 'PASS', 'deletedAuthorIdentity': 'PASS',
+                'deletedProjectMemberIdentity': 'PASS'}
 
 
 if __name__ == '__main__':
