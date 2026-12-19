@@ -482,6 +482,8 @@ message ProjectMemberDetailsResponse {
   string email = 4;
   optional AvatarResponse avatar = 5;
   optional google.protobuf.Timestamp added_at = 6;
+  // Признак подтверждённого удаления, полученный в каталоге профилей.
+  optional bool deleted = 7;
 }
 
 message AvatarResponse {

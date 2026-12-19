@@ -123,7 +123,7 @@ public class ProjectDirectoryRpc
               UUID user = row.get("id", UUID.class);
               boolean deleted = Boolean.TRUE.equals(row.get("deleted", Boolean.class));
               var profile = ProjectMemberDetailsResponse.newBuilder().setUserId(user.toString());
-              if (deleted) return profile.setDisplayName("Удалённый пользователь").build();
+              if (deleted) return profile.setDisplayName("Удалённый пользователь").setDeleted(true).build();
               if (!active.contains(user)) return ProjectMemberDetailsResponse.getDefaultInstance();
               if (includeEmail) profile.setEmail(row.get("email", String.class));
               return profile.setDisplayName(row.get("display_name", String.class)).build();
