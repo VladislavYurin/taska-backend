@@ -21,7 +21,8 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
                   ['WEB_GLOBAL'], self.global_scopes, mode='NONE')
         for method in ('ListConnectedApps', 'RevokeConnectedApp', 'RevokeConnectedAppWithoutTenant'):
             self.edge('api-gateway', 'auth-service', 'ru.taska.oauth.v1.ConnectedAppsService/' + method,
-                      method[0].lower() + method[1:], ['WEB_GLOBAL'], scopes, mode='NONE')
+                      method[0].lower() + method[1:], ['WEB_GLOBAL'],
+                      ['account:read'] if method == 'ListConnectedApps' else scopes, mode='NONE')
         self.edge('api-gateway', 'auth-service', 'ru.taska.oauth.v1.ConnectedAppsService/RevokeConnectedApp',
                   'revokeConnectedApp', ['WEB_TENANT'], ['read', 'write'])
         self.refresh()
@@ -113,7 +114,8 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
         owner.expect('DELETE', path, 204)
         e.require(connections(owner) == {(other_app, None)} and connections(other) == {(app, second)}
                   and consent() == '0', 'Legacy all-scope revoke changed its contract')
-        return {'withoutTenantOnly': 'PASS', 'crossTenantOwnerRevoke': 'PASS',
+        return {'globalReadWithFullScopes': 'PASS', 'globalReadWithoutAccountReadDenied': 'PASS',
+                'withoutTenantOnly': 'PASS', 'crossTenantOwnerRevoke': 'PASS',
                 'removedMembershipRevoke': 'PASS', 'ownerIsolation': 'PASS', 'allScopes': 'PASS'}
 
 
