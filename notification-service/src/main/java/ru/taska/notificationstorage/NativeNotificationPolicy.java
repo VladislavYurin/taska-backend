@@ -39,7 +39,6 @@ public class NativeNotificationPolicy {
   }
 
   public Mono<Principal> self(UUID user, String scope, boolean tenantRequired) {
-
     return VerifiedTenantContext.current()
         .onErrorMap(
             IllegalStateException.class,

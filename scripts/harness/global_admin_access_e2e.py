@@ -220,6 +220,8 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         refreshed_admin.expect('GET', root + '/billing/entitlement', 200)
         self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='SUSPENDED',version=version+1 WHERE tenant_id='%s' AND user_id='%s';" % (tenant, admin_id))
         refreshed_admin.expect('GET', root + '/billing/entitlement', 403)
+        refreshed_admin.expect('GET', '/api/v1/notifications', 403)
+        refreshed_admin.expect('POST', '/api/v1/notifications/read-all', 403)
         self.board_reads(refreshed_admin, path)
         self.sql('auth_db', "UPDATE taska.users SET global_role='USER' WHERE id='%s';" % admin_id)
         e.require(current.request('GET', path).status in (401,403), 'Revoked global role retained access')
@@ -237,11 +239,12 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         for path_suffix in ('access-tokens', 'connected-apps'):
             refused = own_selected.request('GET', '/api/v1/users/me/' + path_suffix, headers={'X-Tenant-Id': foreign})
             e.require(refused.status in (401, 403), 'Подмена компании не закрыла личный список')
-        inactive_admin = self.web_client(admin_id, assurance='ADMIN_EMAIL_MFA')
+        nonmember_id = self.user('owner-operations-nonmember@harness.invalid', 'GLOBAL_ADMIN')
+        inactive_admin = self.web_client(nonmember_id, assurance='ADMIN_EMAIL_MFA')
         inactive = inactive_admin.expect('POST', '/api/v1/auth/tenant-sessions', 201,
                                          {'tenantId': tenant}, self.headers()).json()
         inactive_client = e.Http(self.state['origin'], inactive['accessToken'])
-        self.owner_inbox(own_selected, inactive_client, actor, admin_id, tenant, foreign)
+        self.owner_inbox(own_selected, inactive_client, actor, nonmember_id, tenant, foreign)
         self.owner_profile(own_selected, actor)
         own_refreshed = public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
                                       {'refreshToken': own_selection['refreshToken']}, self.headers()).json()
