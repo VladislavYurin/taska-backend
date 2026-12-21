@@ -12029,5 +12029,22 @@
   "serviceIdentities": [],
   "tenantMode": "BOUND",
   "tenants": []
+ },
+ {
+  "action": "revokeConnectedAppWithoutTenant",
+  "audience": "auth-service",
+  "issuer": "api-gateway",
+  "kinds": [
+   "WEB_TENANT"
+  ],
+  "purpose": "USER",
+  "rpc": "ru.taska.oauth.v1.ConnectedAppsService/RevokeConnectedAppWithoutTenant",
+  "scopes": [
+   "read",
+   "write"
+  ],
+  "serviceIdentities": [],
+  "tenantMode": "BOUND",
+  "tenants": []
  }
 ]

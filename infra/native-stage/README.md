@@ -17,7 +17,7 @@ tenant-storage. При `TASKA_BILLING_FREE_ONLY=true` billing-service разре
 | `hsm.sh` | Ставит `libsofthsm2` из пакетов базового образа tenant-service и один раз создаёт FREE-токен. |
 | `native.compose.yml` | Последний `-f` команды: tenant-db, billing-db, роли БД, группа 2561, SoftHSM, trust для mcp-server. |
 | `initdb/*.sql` | Роли `taska_<svc>_*` для project/workflow/issue/notification (для issue ещё `pg_trgm`). |
-| `edges.json` | 673 ребра доверия. В набор входят 664 ребра из объединения фикстур и 9 из `edges-added.json`. |
+| `edges.json` | 674 ребра доверия. В набор входят 664 ребра из объединения фикстур и 10 из `edges-added.json`. |
 | `ops.compose.yml` | Отдельный raw compose «native-ops» в Dokploy: init, SoftHSM и обновление trust. |
 | `JavaTrustCheck.java` | Проверяет материал настоящим `ManagedRpcTrust`. |
 | `MANIFEST.sha256` | Хэши файлов, которые забирает native-init. |
@@ -261,7 +261,8 @@ python3 native_ops.py manifest
 ```
 
 `edges-added.json` содержит два ребра из readiness-документа (`docs/b2b/native-rollout-readiness.md:73-80`)
-и правило TAS-602 для чтения своих подключённых приложений из выбранной компании.
+и правила TAS-602 и TAS-607 для чтения своих подключённых приложений и отзыва
+своего подключения без компании из выбранной web-сессии.
 Ещё шесть правил для `ADMIN_PAT` и `ADMIN_OAUTH` разрешают на уровне RPC управление
 глобальными аккаунтами (`accounts:manage` без компании), журнал платформы (`read`)
 и повтор outbox (`write` для auth на платформе либо для project/issue в компании).
