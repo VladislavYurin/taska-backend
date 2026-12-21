@@ -168,16 +168,24 @@ class NotificationInboxLocal(ProjectAclLocal):
         after = e.Http(self.state['origin'], refreshed['accessToken']).expect('GET', prefs, 200).json()
         e.require(after == before, 'Обновление сессии изменило чтение настроек владельца')
 
-    def scenarios(self):
-        owner, owners = self.seed()
+    def seed_notification_recipient(self):
         member = str(uuid.uuid4())
         self.sql('auth_db', "INSERT INTO taska.users(id,email,display_name,status,global_role) VALUES('%s','inbox@harness.invalid','Owned Inbox','ACTIVE','USER');" % member)
+        return member
+
+    def seed_notification_project(self, tenant, owner, member):
+        self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('%s','%s','MEMBER','ACTIVE');" % (tenant, member))
+        project = str(uuid.uuid4())
+        self.sql('project_db', "INSERT INTO taska.projects(tenant_id,id,project_key,name,created_by) VALUES('%s','%s','INB','Owned inbox','%s');INSERT INTO taska.project_members(tenant_id,project_id,user_id,role,added_by,root_membership_version) VALUES('%s','%s','%s','MEMBER','%s',1);" % (tenant, project, owner, tenant, project, member, owner))
+        return project
+
+    def scenarios(self):
+        owner, owners = self.seed()
+        member = self.seed_notification_recipient()
         clients, projects = [], []
         for tenant, _ in owners:
-            self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('%s','%s','MEMBER','ACTIVE');" % (tenant, member))
             self.sql('billing_db', "INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode) SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p WHERE id='00000000-0000-8000-8000-000000000001';" % tenant)
-            project = str(uuid.uuid4())
-            self.sql('project_db', "INSERT INTO taska.projects(tenant_id,id,project_key,name,created_by) VALUES('%s','%s','INB','Owned inbox','%s');INSERT INTO taska.project_members(tenant_id,project_id,user_id,role,added_by,root_membership_version) VALUES('%s','%s','%s','MEMBER','%s',1);" % (tenant, project, owner, tenant, project, member, owner))
+            project = self.seed_notification_project(tenant, owner, member)
             client, _ = self.member_client(tenant, member, 1)
             clients.append(client); projects.append(project)
         a, b = [item[0] for item in owners]

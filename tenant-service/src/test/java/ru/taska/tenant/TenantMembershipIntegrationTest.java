@@ -279,7 +279,7 @@ class TenantMembershipIntegrationTest {
     cursor = new MembershipCursor(KEY, clock);
     service =
         new TenantMembershipService(
-            transactions, cursor, Set.of("auth-service", "project-service"));
+            transactions, cursor, Set.of("auth-service", "project-service", "notification-service"));
     mutations = new TenantMembershipMutationService(transactions, clock,
         new SeatQuotaStore(transactions, (context, command) -> Mono.empty(),
             this::commercialTerms, clock));
@@ -2238,6 +2238,19 @@ class TenantMembershipIntegrationTest {
         assertEquals(A.toString(), item.getMembership().getTenantId());
         assertEquals("10", item.getMembership().getTenantMembershipVersion());
       }
+  }
+
+  @Test
+  void companyNameIsReturnedOnlyToTheBoundNotificationService() {
+    var request = BatchValidateMembershipsRpcRequest.newBuilder()
+        .setTenantId(A.toString()).addUserIds(OWNER.toString()).build();
+    var auth = backend(A, "batchValidateMemberships");
+    var notification = auth.toBuilder().setIssuerService("notification-service")
+        .setServiceIdentity("notification-service").build();
+    assertEquals("fixture", as(notification, service.batch(request)).block(WAIT).getTenantName());
+    assertFalse(as(auth, service.batch(request)).block(WAIT).hasTenantName());
+    rejects(DomainStatus.PERMISSION_DENIED, as(notification.toBuilder().setTenantId(B.toString()).build(),
+        service.batch(request)));
   }
 
   @Test
