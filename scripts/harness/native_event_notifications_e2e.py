@@ -50,26 +50,30 @@ class EventNotificationsLocal(NotificationDeliveryLocal, IssueAclLocal):
         path = '/api/v1/projects'
         payload = {'projectKey': 'EVN', 'name': 'Owned event notifications'}
         headers = {'Idempotency-Key': str(uuid.uuid4())}
-        original_ids = []
+        tenant_id = uuid.UUID(tenant)
+        actor_id = uuid.UUID(actor)
+        original_project = None
         for _ in range(4):
             response = owner.request('POST', path, payload, headers)
             if response.status != 504:
                 e.require(response.status == 201, 'Не удалось создать тестовый проект: HTTP %s' % response.status)
-                project = response.json()['id']
-                e.require(not original_ids or original_ids == [project], 'Повтор изменил идентификатор проекта')
-                if original_ids:
+                project = uuid.UUID(response.json()['id'])
+                if original_project is not None:
+                    e.require(project == original_project, 'Повтор изменил идентификатор проекта')
                     print('Создание тестового проекта продолжено после HTTP 504', flush=True)
-                return project
+                return str(project)
 
             # После таймаута продолжаем только операцию, которую сервис уже записал.
             recorded_ids = self.sql('project_db', """
                 SELECT project_id FROM taska.project_creation_operations
                 WHERE tenant_id='%s' AND actor_id='%s' AND request->>'key'='EVN'
                   AND state IN ('CREATING', 'OPEN');
-                """ % (tenant, actor)).split()
+                """ % (tenant_id, actor_id)).split()
             e.require(len(recorded_ids) == 1, 'После таймаута не найдена единственная операция создания проекта')
-            e.require(not original_ids or recorded_ids == original_ids, 'Изменилась записанная операция создания проекта')
-            original_ids = recorded_ids
+            recorded_project = uuid.UUID(recorded_ids[0])
+            if original_project is not None:
+                e.require(recorded_project == original_project, 'Изменилась записанная операция создания проекта')
+            original_project = recorded_project
         raise e.Blocked('Подготовка тестового проекта не завершилась после HTTP 504')
 
     def scenarios(self):
