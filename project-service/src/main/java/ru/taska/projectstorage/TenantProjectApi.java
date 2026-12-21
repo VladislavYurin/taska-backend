@@ -842,6 +842,12 @@ public final class TenantProjectApi {
                                                                       id,
                                                                       a.project().getProjectKey());
                                                             };
+                                                        String eventBody = json.writeValueAsString(payload);
+                                                        Mono<Void> notification =
+                                                            operation.equals("ADD") && !member.equals(user(f))
+                                                                ? s.appendEvent(id, ru.taska.jobs.TenantNotificationTransport
+                                                                    .outboxType(ru.taska.event.EventType.MEMBER_ADDED), eventBody)
+                                                                : Mono.empty();
                                                         return write.then(
                                                             s.appendEvent(
                                                                 id,
@@ -850,7 +856,7 @@ public final class TenantProjectApi {
                                                                     : operation.equals("REMOVE")
                                                                         ? "MemberRemoved"
                                                                         : "MemberUpdated",
-                                                                json.writeValueAsString(payload)));
+                                                                eventBody)).then(notification);
                                                       }))));
             });
   }

@@ -315,6 +315,12 @@ class NativeDeliveryIntegrationTest {
     var tg = jobs.stream().filter(j -> j.channel().equals("TELEGRAM")).findFirst().orElseThrow();
     assertEquals("ACCEPTED", status(email));
     assertEquals("DELIVERED", status(tg));
+    var sent = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport, times(2)).send(sent.capture());
+    var telegram = sent.getAllValues().stream()
+        .filter(message -> "TELEGRAM".equals(message.channel()))
+        .findFirst().orElseThrow();
+    assertEquals("You have new activity. Open your notifications for details.", telegram.body());
     assertEquals(1, count("notifications"));
     flags(false);
     doReturn(Mono.empty()).when(transport).send(any());
