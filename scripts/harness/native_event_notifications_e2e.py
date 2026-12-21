@@ -65,10 +65,11 @@ class EventNotificationsLocal(NotificationDeliveryLocal, IssueAclLocal):
                 return str(project)
 
             # После таймаута продолжаем только операцию, которую сервис уже записал.
-            rows = self.sql('project_db', """
+            raw_rows = self.sql('project_db', """
                 SELECT project_id, state FROM taska.project_creation_operations
                 WHERE tenant_id='%s' AND actor_id='%s' AND request->>'key'='EVN';
-                """ % (tenant_id, actor_id)).splitlines()
+                """ % (tenant_id, actor_id))
+            rows = [row for row in raw_rows.splitlines() if row.strip()]
             timeout = f'HTTP 504 при подготовке проекта, попытка {attempt} из {max_attempts}'
             e.require(rows, f'{timeout}: операция создания не записана')
             e.require(len(rows) == 1, f'{timeout}: найдено несколько операций создания')
@@ -77,6 +78,11 @@ class EventNotificationsLocal(NotificationDeliveryLocal, IssueAclLocal):
             recorded_project = uuid.UUID(project_id)
             if original_project is not None:
                 e.require(recorded_project == original_project, 'Изменилась записанная операция создания проекта')
+            if state == 'OPEN':
+                project = owner.expect('GET', f'{path}/{recorded_project}', 200).json()
+                e.require(uuid.UUID(project['id']) == recorded_project, 'Ответ чтения содержит другой проект')
+                print('Тестовый проект уже создан к моменту HTTP 504', flush=True)
+                return str(recorded_project)
             original_project = recorded_project
         raise e.Blocked(f'Подготовка тестового проекта не завершилась после {max_attempts} ответов HTTP 504')
 
