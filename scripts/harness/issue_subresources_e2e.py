@@ -154,7 +154,9 @@ class IssueSubresourcesLocal(IssueAclLocal):
         after_manager_delete = self.subresource_state(tenant, issue)
         owner.expect('DELETE', path + '/worklogs/' + own_work['id'], 204, headers=manager_delete)
         e.require(self.subresource_state(tenant, issue) == after_manager_delete, 'Manager delete replay changed effects')
-        e.require(authored['author']['displayName'] == 'Старое приватное имя', 'Current author profile missing')
+        e.require(authored['author']['displayName'] == 'Старое приватное имя'
+                  and 'deleted' not in authored['author'],
+                  'Действующий автор получил признак удаления или потерял профиль')
         self.sql('issue_db', "INSERT INTO taska.issue_history(tenant_id,issue_id,event_type,actor_user_id,occurred_at,payload) "
                  "VALUES('%s','%s','UPDATED','%s',now(),jsonb_build_object('authorUserId','%s',"
                  "'actorSnapshot',jsonb_build_object('displayName','Private snapshot','email','private@example.invalid')));"
@@ -170,8 +172,9 @@ class IssueSubresourcesLocal(IssueAclLocal):
         listed = owner.expect('GET', path + '/comments', 200).json()
         hidden = next(row for row in listed['items'] if row['id'] == authored['id'])
         expected = {'id': member, 'displayName': 'Удалённый пользователь'}
-        e.require(hidden['author']['displayName'] == expected['displayName'] and hidden['authorUserId'] == member
-                  and hidden['body'] == comment_body['body'], 'Deleted author privacy/body contract broken')
+        e.require(hidden['author']['displayName'] == expected['displayName']
+                  and hidden['author'].get('deleted') is True and hidden['authorUserId'] == member
+                  and hidden['body'] == comment_body['body'], 'Нарушен контракт автора удалённого аккаунта')
         details = owner.expect('GET', '/api/v1/issues/' + issue, 200).json()
         historical = [row for row in details['history'] if row.get('actorUserId') == member]
         e.require(historical and all(row.get('actor', {}).get('displayName') == expected['displayName']
