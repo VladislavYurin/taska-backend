@@ -115,5 +115,23 @@
   "serviceIdentities": [],
   "tenantMode": "BOUND",
   "tenants": []
+ },
+ {
+  "_source": "TAS-607: ConnectedAppsGrpcService проверяет владельца, отзыв ограничен его записью без компании.",
+  "issuer": "api-gateway",
+  "audience": "auth-service",
+  "rpc": "ru.taska.oauth.v1.ConnectedAppsService/RevokeConnectedAppWithoutTenant",
+  "action": "revokeConnectedAppWithoutTenant",
+  "kinds": [
+   "WEB_TENANT"
+  ],
+  "scopes": [
+   "read",
+   "write"
+  ],
+  "purpose": "USER",
+  "serviceIdentities": [],
+  "tenantMode": "BOUND",
+  "tenants": []
  }
 ]

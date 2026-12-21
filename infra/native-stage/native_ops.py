@@ -27,7 +27,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -699,8 +698,6 @@ def native_env_values(existing, root, cli_dir, environment, ui_origin):
         'TASKA_TENANT_IMAGE': TENANT_IMAGE,
         'TASKA_BILLING_IMAGE': BILLING_IMAGE,
         'TASKA_NATIVE_JOIN_URL': ui_origin + '/join',
-        # Placeholder: replace with real company ids, then restart notification-service.
-        'TASKA_NATIVE_DELIVERY_TENANTS': str(uuid.uuid4()),
         'OAUTH_APPLICATION_CONNECT_URI': ui_origin + '/connect',
         'TASKA_FREE_ACTIVE_VERSION': str(FREE_ALIAS_VERSION),
         'TASKA_FREE_MATCHING_VERSIONS': str(FREE_ALIAS_VERSION),

@@ -79,7 +79,11 @@ public final class TenantPersonalTokenFacts implements CapabilityEvaluator.Sourc
                 || !Set.copyOf(actor.getScopesList()).equals(c.scopes())) return Mono.error(denied());
             if (actor.getGlobalAdmin() && !actor.getWebMfa()) return Mono.error(new DomainException(
                 DomainStatus.PERMISSION_DENIED, "MFA_REQUIRED", Map.of("code", "MFA_REQUIRED")));
-            return reads.actorMembership(c).doOnError(e -> primaryFailure("membership", e)).flatMap(members ->
+            var membership =
+                "createTenantPersonalToken".equals(action)
+                    ? reads.actorMembershipForSelectedWebOperation(c, "write")
+                    : reads.actorMembership(c);
+            return membership.doOnError(e -> primaryFailure("membership", e)).flatMap(members ->
                 Mono.zip(flags.resolve(PlatformConfigurationSnapshotCache.Use.ADMISSION).doOnError(e -> primaryFailure("configuration", e)),
                         reads.entitlement(target.tenant(), 0).map(EntitlementProjection::validate).doOnError(e -> primaryFailure("billing", e)))
                     .flatMap(values -> {

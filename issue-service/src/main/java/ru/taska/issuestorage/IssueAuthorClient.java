@@ -55,14 +55,11 @@ public final class IssueAuthorClient implements TenantIssueSubresourceApi.Author
               Map<UUID, UserSummaryResponse> result = new HashMap<>();
               for (var row : response.getItemsList()) {
                 UUID id = TenantIssueMetadataApi.id(row.getUserId());
-                if (!ids.contains(id)
-                    || result.put(
-                            id,
-                            UserSummaryResponse.newBuilder()
-                                .setId(id.toString())
-                                .setDisplayName(row.getDisplayName())
-                                .build())
-                        != null)
+                var profile = UserSummaryResponse.newBuilder()
+                    .setId(id.toString())
+                    .setDisplayName(row.getDisplayName());
+                if (row.getDeleted()) profile.setDeleted(true);
+                if (!ids.contains(id) || result.put(id, profile.build()) != null)
                   throw new DomainException(DomainStatus.UNAVAILABLE, "INVALID_AUTHOR_AUTHORITY");
               }
               return Map.copyOf(result);

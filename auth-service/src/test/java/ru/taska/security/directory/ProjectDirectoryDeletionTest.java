@@ -49,7 +49,7 @@ class ProjectDirectoryDeletionTest {
     db.sql(
             "INSERT INTO taska.users(id,email,display_name,status,account_deleted_at) VALUES "
                 + "(:former,'archive@example.invalid','Private old name','BLOCKED',now()),"
-                + "(:active,'same@example.invalid','New account','ACTIVE',null),"
+                + "(:active,'same@example.invalid','Удалённый пользователь','ACTIVE',null),"
                 + "(:suspended,'hidden@example.invalid','Not visible','ACTIVE',null)")
         .bind("former", former)
         .bind("active", active)
@@ -83,11 +83,13 @@ class ProjectDirectoryDeletionTest {
             .findFirst()
             .orElseThrow();
     assertEquals("Удалённый пользователь", removed.getDisplayName());
+    assertTrue(removed.getDeleted());
     assertTrue(removed.getEmail().isEmpty());
     assertFalse(view.toString().contains("Private old name"));
     var history = directory.resolve(batch.build(), Set.of(active), false).block(WAIT);
     assertEquals(1, history.getItemsCount());
-    assertEquals("New account", history.getItems(0).getDisplayName());
+    assertEquals("Удалённый пользователь", history.getItems(0).getDisplayName());
+    assertFalse(history.getItems(0).hasDeleted());
     assertTrue(history.getItems(0).getEmail().isEmpty());
   }
 }

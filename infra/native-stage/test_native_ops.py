@@ -216,8 +216,7 @@ class NativeOpsTests(unittest.TestCase):
         self.assertEqual('https://taska.ozero.dev/connect', env['OAUTH_APPLICATION_CONNECT_URI'])
         self.assertEqual(('1', '1'), (env['TASKA_FREE_ACTIVE_VERSION'], env['TASKA_FREE_MATCHING_VERSIONS']))
         self.assertEqual(n.TENANT_IMAGE, env['TASKA_TENANT_IMAGE'])
-        self.assertRegex(env['TASKA_NATIVE_DELIVERY_TENANTS'],
-                         r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+        self.assertNotIn('TASKA_NATIVE_DELIVERY_TENANTS', env)
         passwords = [env[k] for k in n.db_password_names()]
         self.assertEqual(14, len(passwords))  # operator for tenant and billing, app and deploy for six
         self.assertEqual(14, len(set(passwords)))
@@ -501,7 +500,7 @@ class NativeOpsTests(unittest.TestCase):
 
     def test_edges_file_is_the_union_plus_the_proven_additions(self):
         edges = json.loads((HERE / 'edges.json').read_text())
-        self.assertEqual(673, len(edges))
+        self.assertEqual(674, len(edges))
         self.assertEqual(len(edges), len({n.canonical(e) for e in edges}))
         for e in edges:
             self.assertEqual(set(n.EDGE_FIELDS), set(e))
@@ -519,6 +518,18 @@ class NativeOpsTests(unittest.TestCase):
         common = dict(
             rpc=rpc, action='listConnectedApps', issuer='api-gateway', audience='auth-service',
             purpose='USER', serviceIdentities=[], tenants=[],
+        )
+        self.assertCountEqual([
+            dict(common, kinds=['WEB_GLOBAL'], scopes=['account:read', 'account:write'], tenantMode='NONE'),
+            dict(common, kinds=['WEB_TENANT'], scopes=['read', 'write'], tenantMode='BOUND'),
+        ], rules)
+
+    def test_revocation_without_tenant_has_separate_web_session_rules(self):
+        rpc = 'ru.taska.oauth.v1.ConnectedAppsService/RevokeConnectedAppWithoutTenant'
+        rules = [edge for edge in n.load_edges(HERE / 'edges.json') if edge['rpc'] == rpc]
+        common = dict(
+            rpc=rpc, action='revokeConnectedAppWithoutTenant', issuer='api-gateway',
+            audience='auth-service', purpose='USER', serviceIdentities=[], tenants=[],
         )
         self.assertCountEqual([
             dict(common, kinds=['WEB_GLOBAL'], scopes=['account:read', 'account:write'], tenantMode='NONE'),

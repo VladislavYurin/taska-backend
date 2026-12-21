@@ -1368,6 +1368,30 @@
       "writeScope": []
     },
     {
+      "id": "native-stage.compose",
+      "group": "config",
+      "tier": "static",
+      "argv": [
+        "{python}",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "infra/native-stage",
+        "-p",
+        "test_compose.py"
+      ],
+      "workdir": ".",
+      "prerequisites": [
+        "python",
+        "compose"
+      ],
+      "timeout": 180,
+      "requires": [],
+      "writeScope": []
+    },
+    {
       "id": "pgadmin.container",
       "group": "config",
       "tier": "static",

@@ -83,6 +83,33 @@ class ExportLocal(AttachmentLifecycleLocal):
         self.sql('project_db', "INSERT INTO taska.project_members(tenant_id,project_id,user_id,role,added_by,root_membership_version) VALUES('%s','%s','%s','VIEWER','%s',1);" % (tenant, project, member, actor))
         viewer, _ = self.member_client(tenant, member, 1)
         viewer.timeout = 120
+        removed = str(uuid.uuid4())
+        self.sql('auth_db', "UPDATE taska.users SET display_name='Удалённый пользователь' WHERE id='%s';"
+                 "INSERT INTO taska.users(id,email,display_name,status,account_deleted_at)"
+                 " VALUES('%s','removed-export@harness.invalid','Прежнее имя','BLOCKED',now());"
+                 % (member, removed))
+        self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status)"
+                 " VALUES('%s','%s','MEMBER','ACTIVE');" % (tenant, removed))
+        self.sql('project_db', "INSERT INTO taska.project_members"
+                 "(tenant_id,project_id,user_id,role,added_by,root_membership_version)"
+                 " VALUES('%s','%s','%s','VIEWER','%s',1);" % (tenant, project, removed, actor))
+        project_path = '/api/v1/projects/' + project
+        for endpoint in ('/members', '/context'):
+            response = owner.expect('GET', project_path + endpoint, 200).json()
+            members = {row['userId']: row for row in response['members']}
+            e.require(members[member]['displayName'] == members[removed]['displayName'] == 'Удалённый пользователь'
+                      and 'deleted' not in members[member] and members[removed].get('deleted') is True
+                      and not members[removed].get('email') and not members[removed].get('avatar'),
+                      'REST участников не отличил удалённый аккаунт от совпавшего имени')
+        self.sql('project_db', "DELETE FROM taska.project_members WHERE tenant_id='%s'"
+                 " AND project_id='%s' AND user_id='%s';" % (tenant, project, removed))
+        self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='REMOVED',removed_at=now()"
+                 " WHERE tenant_id='%s' AND user_id='%s';" % (tenant, removed))
+        self.sql('issue_db', "INSERT INTO taska.issue_comments"
+                 "(id,tenant_id,issue_id,project_id,author_user_id,body,created_at,updated_at,version)"
+                 " VALUES(gen_random_uuid(),'%s','%s','%s','%s','Действующий автор',now(),now(),1),"
+                 "(gen_random_uuid(),'%s','%s','%s','%s','Удалённый автор',now(),now(),1);"
+                 % (tenant, issue, project, member, tenant, issue, project, removed))
         root = '/api/v1/tenants/' + tenant + '/exports'
         jobs_before = self.sql('tenant_db', 'SELECT count(*) FROM taska.tenant_exports;')
         self.set_export_flag(actor, False)
@@ -104,7 +131,15 @@ class ExportLocal(AttachmentLifecycleLocal):
         meta = json.loads(archive.read('manifest.json'))
         e.require(set(meta['projects']) == {project, extra} and meta['tenantId'] == tenant, 'Tenant admin scope')
         prefix = project + '/issues/' + issue + '/'
-        e.require(json.loads(archive.read(prefix + 'issue.json'))['id'] == issue, 'Missing owned issue')
+        exported = json.loads(archive.read(prefix + 'issue.json'))
+        e.require(exported['id'] == issue, 'Missing owned issue')
+        comments = {row['authorId']: row for row in exported['comments']}
+        e.require('author' not in comments[member]
+                  and comments[member]['body'] == 'Действующий автор'
+                  and comments[removed]['author'] == 'Удалённый пользователь'
+                  and comments[removed]['body'] == 'Удалённый автор'
+                  and 'Прежнее имя' not in str(comments[removed]),
+                  'Экспорт спутал совпавшее имя с удалением или изменил комментарий')
         e.require(archive.read(prefix + 'attachments/' + file['id'] + '.bin') == content, 'Wrong file ranges')
         e.require(all(other_project not in p and foreign['id'] not in p for p in archive.namelist()),
                   'Foreign project or attachment')
@@ -123,7 +158,8 @@ class ExportLocal(AttachmentLifecycleLocal):
         owner.expect('GET', path + file['id'] + '/download-url', 200)
         return {'tenantIsolation': 'PASS', 'rootAndProjectAcl': 'PASS', 'revokedAccess': 'PASS',
                 'privateVersionedFile': 'PASS', 'expiryPreservesSource': 'PASS', 'idempotency': 'PASS',
-                'disabledFlagRefusal': 'PASS', 'disabledFlagReplay': 'PASS'}
+                'disabledFlagRefusal': 'PASS', 'disabledFlagReplay': 'PASS', 'deletedAuthorIdentity': 'PASS',
+                'deletedProjectMemberIdentity': 'PASS'}
 
 
 if __name__ == '__main__':

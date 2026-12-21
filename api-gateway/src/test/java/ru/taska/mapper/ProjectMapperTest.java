@@ -420,6 +420,28 @@ public class ProjectMapperTest {
         }
 
         @Test
+        @DisplayName("Помечает только подтверждённое удаление участника")
+        void mapsOnlyConfirmedMemberDeletion() {
+            var active = memberWithoutAvatar.toBuilder()
+                    .setDisplayName("Удалённый пользователь")
+                    .build();
+            var deleted = memberWithAvatar.toBuilder()
+                    .setDisplayName("Удалённый пользователь")
+                    .clearEmail()
+                    .clearAvatar()
+                    .setDeleted(true)
+                    .build();
+            var members = mapper.toListProjectMemberDetailsDto(ListProjectMemberResponse.newBuilder()
+                    .addMembers(active).addMembers(deleted).build()).getMembers();
+
+            Assertions.assertThat(members.get(0).getDeleted()).isNull();
+            Assertions.assertThat(members.get(1).getUserId()).isEqualTo(userId1);
+            Assertions.assertThat(members.get(1).getDeleted()).isTrue();
+            Assertions.assertThat(members.get(1).getAvatar()).isNull();
+            Assertions.assertThat(members.get(1).getEmail()).isEmpty();
+        }
+
+        @Test
         @DisplayName("Should return DTO with empty members list when Protobuf response contains no members")
         void toListProjectMemberDetailsDto_whenMembersListIsEmpty_thenReturnsDtoWithEmptyList() {
             ListProjectMemberResponse emptyListResponse = ListProjectMemberResponse.newBuilder().build();

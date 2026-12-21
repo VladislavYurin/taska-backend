@@ -4,6 +4,7 @@ Includes TAS-325 inbox regression. No shared stage, real mailbox or Telegram API
 Private producer success is tested with PostgreSQL/fake source integration, not claimed here.
 """
 import json
+import secrets
 import uuid
 from pathlib import Path
 import e2e as e
@@ -11,8 +12,17 @@ import trusted_rpc_e2e as t
 from notification_inbox_e2e import NotificationInboxLocal
 
 class NotificationDeliveryLocal(NotificationInboxLocal):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.mailbox_key = secrets.token_urlsafe(32)
+
     def smtp_environment(self):
-        return {}
+        return {'OWNED_MAILBOX_KEY': self.mailbox_key}
+
+    def mailbox(self):
+        control = e.Http('http://' + self.compose('port', 'fake-smtp', '8025').strip())
+        control.expect('GET', '/messages', 403)
+        return control.expect('GET', '/messages', 200, headers={'X-Owned-Mailbox-Key': self.mailbox_key}).json()
 
     def compose(self, *args, timeout=600, input_text=None):
         if self.compose_file.exists() and args and args[0] in ('create', 'up'):
@@ -52,10 +62,16 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
     def scenarios(self):
         report = super().scenarios()
         # Named B scope remains active after the inherited A revocation scenarios.
+        report.update(self.delivery_scenarios())
+        return report
+
+    def delivery_scenarios(self):
+        report = {}
         tenant = self.notification_fixture['tenant_b']
         project = self.notification_fixture['project_b']
         user = self.notification_fixture['recipient']
         owner = self.sql('tenant_db', "SELECT owner_id FROM taska.tenants WHERE id='%s';" % tenant).strip()
+        self.sql('tenant_db', "UPDATE taska.tenants SET name='Owned Notifications B' WHERE id='%s';" % tenant)
         self.flag(owner, 'EMAIL', True, 101)
         self.flag(owner, 'INBOX', True, 101)
         self.sql('notification_db', "INSERT INTO taska.notification_preferences(tenant_id,user_id,email_enabled,in_app_enabled,telegram_enabled) VALUES('%s','%s',true,true,false) ON CONFLICT(tenant_id,user_id) DO UPDATE SET email_enabled=true,in_app_enabled=true,telegram_enabled=false;UPDATE taska.notification_delivery_requests SET status='CANCELLED' WHERE status IN ('PENDING','ACCEPTED');UPDATE taska.account_message_deliveries SET status='CANCELLED' WHERE status IN ('PENDING','ACCEPTED');" % (tenant, user))
@@ -78,6 +94,10 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
         after = control.expect('GET', '/', 200).json()
         e.require(all(row['htmlAlternative'] for row in after['attempts']), 'Missing HTML on retry')
         e.require(len(after['attempts']) == 2 and len(after['accepted']) == 1 and after['attempts'][0]['messageId'] == after['attempts'][1]['messageId'], 'SMTP retry lost stable identity')
+        activity = self.mailbox()[0]
+        e.require('New notification' in activity['subject']
+                  and 'Company: “Owned Notifications B”.' in activity['body']
+                  and tenant not in activity['body'], 'Project email lost its scoped company name')
         e.require(int(self.sql('notification_db', 'SELECT count(*) FROM taska.notifications;').strip()) == before + 1, 'Retry duplicated inbox')
         report['signedWorkerSmtpRetryAndStableMessageId'] = 'PASS'
         self.run_worker(tenant)
@@ -93,6 +113,15 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
         denied = self.run_worker(tenant, purpose='outbox', expectedStatus='PERMISSION_DENIED')
         e.require(denied.get('status') in ('PERMISSION_DENIED', 'UNAUTHENTICATED'), 'Wrong worker purpose accepted')
         report['workerPurposeBoundary'] = 'PASS'
+        notice = self.probe('owner', 'billing-service', tenant=tenant, user=owner, eventId=str(uuid.uuid4()))
+        e.require(notice['deliveries'] == 1, 'Expected one billing email')
+        self.run_worker(tenant)
+        billing = [m for m in self.mailbox() if 'Billing update' in m['subject']]
+        e.require(len(billing) == 1 and billing[0]['htmlAlternative']
+                  and 'owned@harness.invalid' in billing[0]['to']
+                  and 'Company: “Owned Notifications B”.' in billing[0]['body']
+                  and tenant not in billing[0]['body'], 'Billing email lost its scoped company name')
+        report['projectAndBillingCompanyNames'] = 'PASS'
         return report
 
 if __name__ == '__main__':

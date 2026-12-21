@@ -147,6 +147,9 @@ public class ProjectMapper {
         dto.setRole(toRestProjectRole(proto.getRole()));
         dto.setDisplayName(proto.getDisplayName());
         dto.setEmail(proto.getEmail());
+        if (proto.getDeleted()) {
+            dto.setDeleted(true);
+        }
         if (proto.hasAvatar()) {
             dto.setAvatar(toAvatarDto(proto.getAvatar()));
         }

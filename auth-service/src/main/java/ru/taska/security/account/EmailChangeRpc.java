@@ -5,7 +5,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.grpc.server.service.GrpcService;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.*;
-import ru.taska.security.tenant.*;
+import ru.taska.security.tenant.AdministrativeAccess;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.VerifiedTenantContext;
 
 @GrpcService
 @ConditionalOnProperty(name = "taska.b2b.sessions.enabled", havingValue = "true")
@@ -44,6 +46,8 @@ public class EmailChangeRpc
                       .contains(q.getCredentialKind())
                   || !c.scopes().contains(c.tenantId() == null ? "account:write" : "write"))
                 throw EmailChangeStore.error("SESSION_REQUIRED");
+              if (AdministrativeAccess.selectedWeb(q))
+                throw EmailChangeStore.error("OPERATOR_REQUIRED");
               return new Actor(uuid(c.actorId()), uuid(q.getSessionId()));
             });
   }

@@ -117,10 +117,8 @@ public final class IssueExportGrpc
                               if (item.path("authorId").isString()) {
                                 var actor =
                                     profiles.get(UUID.fromString(item.get("authorId").asString()));
-                                // No live names persisted either: a profile may close while an
-                                // archive is READY.
-                                if (actor != null
-                                    && "Удалённый пользователь".equals(actor.getDisplayName()))
+                                // Действующие имена не сохраняются в архиве.
+                                if (actor != null && actor.getDeleted())
                                   ((ObjectNode) item).put("author", "Удалённый пользователь");
                               }
                           var issue =
