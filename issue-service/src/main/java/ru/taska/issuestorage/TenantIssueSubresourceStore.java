@@ -378,6 +378,10 @@ public final class TenantIssueSubresourceStore {
               .bind("now", now)
               .bind("v", issue.version());
       if (q.kind() == Kind.WORKLOG) update = update.bind("delta", delta);
+      Mono<Void> notification = q.kind() == Kind.COMMENT && q.operation() == Operation.CREATE
+          ? IssueNotificationOutbox.append(db, tenant, issue.id(), actor,
+              ru.taska.event.EventType.ISSUE_COMMENT_CREATED, context.requestId())
+          : Mono.empty();
       return update
           .fetch()
           .rowsUpdated()
@@ -413,7 +417,7 @@ public final class TenantIssueSubresourceStore {
                   .bind("r", context.requestId())
                   .fetch()
                   .rowsUpdated())
-          .then();
+          .then(notification);
     }
 
     Mono<Void> audit() {

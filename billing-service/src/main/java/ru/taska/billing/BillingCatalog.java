@@ -39,9 +39,16 @@ public final class BillingCatalog {
   private final DatabaseClient db;
   private final TransactionalOperator tx;
   private final CatalogCursor cursors;
+  private final boolean freeOnly;
   private final JsonMapper json = JsonMapper.builder().build();
 
   public BillingCatalog(DatabaseClient db, TransactionalOperator tx, CatalogCursor cursors) {
+    this(db, tx, cursors, false);
+  }
+
+  BillingCatalog(
+      DatabaseClient db, TransactionalOperator tx, CatalogCursor cursors, boolean freeOnly) {
+    this.freeOnly = freeOnly;
     this.db = db;
     this.tx = tx;
     this.cursors = cursors;
@@ -102,8 +109,10 @@ public final class BillingCatalog {
                       "SELECT p.*,c.kind FROM taska.catalog_plans c JOIN LATERAL (SELECT * FROM"
                           + " taska.catalog_plan_versions p WHERE p.plan_code=c.plan_code AND"
                           + " p.published_at IS NOT NULL ORDER BY p.version DESC LIMIT 1) p ON true"
-                          + " WHERE c.archived_at IS NULL AND c.plan_code>:after ORDER BY"
+                          + " WHERE c.archived_at IS NULL AND (NOT :freeOnly OR c.kind='FREE')"
+                          + " AND c.plan_code>:after ORDER BY"
                           + " c.plan_code LIMIT :limit")
+                  .bind("freeOnly", freeOnly)
                   .bind("after", after)
                   .bind("limit", limit + 1)
                   .fetch()
@@ -143,10 +152,12 @@ public final class BillingCatalog {
               return db.sql(
                       "SELECT p.*,c.kind FROM taska.catalog_plan_versions p JOIN"
                           + " taska.catalog_plans c USING(plan_code) WHERE p.id=:id AND"
-                          + " p.published_at IS NOT NULL AND c.archived_at IS NULL AND NOT EXISTS"
+                          + " (NOT :freeOnly OR c.kind='FREE') AND p.published_at IS NOT NULL"
+                          + " AND c.archived_at IS NULL AND NOT EXISTS"
                           + " (SELECT 1 FROM taska.catalog_plan_versions newer WHERE"
                           + " newer.plan_code=p.plan_code AND newer.published_at IS NOT NULL"
                           + " AND newer.version>p.version)")
+                  .bind("freeOnly", freeOnly)
                   .bind("id", id)
                   .fetch()
                   .one()
@@ -439,8 +450,9 @@ public final class BillingCatalog {
                   () ->
                       db.sql(
                               "SELECT p.*,c.kind FROM taska.catalog_plan_versions p JOIN"
-                                  + " taska.catalog_plans c USING(plan_code) WHERE p.id=:id FOR"
-                                  + " UPDATE OF p")
+                                  + " taska.catalog_plans c USING(plan_code) WHERE p.id=:id"
+                                  + " AND (NOT :freeOnly OR c.kind='FREE') FOR UPDATE OF p")
+                          .bind("freeOnly", freeOnly)
                           .bind("id", id)
                           .fetch()
                           .one()

@@ -58,8 +58,9 @@ class AdminEmailEnrollmentLocal(AdminEmailMfaLocal):
             response = mailbox.request('GET', '/messages', headers={'X-Owned-Mailbox-Key': self.mailbox_key})
             if response.status == 200:
                 codes = [match.group(1) for message in response.json()
-                         if message['to'] == recipient and message['subject'] == 'Подтверждение почты администратора Taska'
-                         for match in re.finditer(r'^Код или токен подтверждения: ([0-9]{8})\s*$', message['body'], re.M)]
+                         if message['to'] == recipient and message['htmlAlternative'] and self.product in message['body']
+                         and message['subject'] == f'Verify your {self.product} Admin email'
+                         for match in re.finditer(r'^Code: ([0-9]{8})\s*$', message['body'], re.M)]
                 if codes:
                     return codes[-1]
             time.sleep(0.5)

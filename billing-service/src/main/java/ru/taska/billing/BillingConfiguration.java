@@ -89,12 +89,15 @@ public class BillingConfiguration {
 
   @Bean
   @DependsOn("safeRuntimeRole")
-  BillingCatalog catalog(ConnectionFactory factory, CatalogCursor cursor) {
+  BillingCatalog catalog(
+      ConnectionFactory factory,
+      CatalogCursor cursor,
+      @Value("${TASKA_BILLING_FREE_ONLY:false}") boolean freeOnly) {
     return new BillingCatalog(
         org.springframework.r2dbc.core.DatabaseClient.create(factory),
         org.springframework.transaction.reactive.TransactionalOperator.create(
             new org.springframework.r2dbc.connection.R2dbcTransactionManager(factory)),
-        cursor);
+        cursor, freeOnly);
   }
 
   @Bean
@@ -211,7 +214,8 @@ public class BillingConfiguration {
       FinancialReadAuthority readers,
       SettlementEvidenceAuthority evidence,
       @Value("${BILLING_CATALOG_CURSOR_KEY:}") String cursorKey,
-      EntitlementStore entitlements) {
+      EntitlementStore entitlements,
+      @Value("${TASKA_BILLING_FREE_ONLY:false}") boolean freeOnly) {
     var clock = Clock.systemUTC();
     return new SubscriptionStore(
         new TenantTransactionExecutor(factory),
@@ -219,7 +223,8 @@ public class BillingConfiguration {
         evidence,
         clock,
         new PeriodCursor(cursorKey, clock),
-        entitlements);
+        entitlements,
+        freeOnly);
   }
 
   @Bean

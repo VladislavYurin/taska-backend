@@ -6957,6 +6957,9 @@ paths:
     post:
       operationId: createTenantExport
       summary: Запросить ZIP рабочих данных доступных проектов
+      description: >-
+        При выключенном флаге EXPORT новый запрос возвращает 403 с кодом CAPABILITY_DISABLED
+        и значением EXPORT в details.disabledFlags.
       x-pat-scope: write
       tags:
       - tenant-exports
@@ -7097,6 +7100,8 @@ paths:
         возможность запустить новый экспорт. Для запуска требуется scope write,
         в том числе у администратора с правом изменения. Если флаг EXPORT выключен и остальные
         условия запуска выполнены, действие возвращает CAPABILITY_DISABLED и disabledFlags с EXPORT.
+        При выключенном READ_WHILE_RESTRICTED пауза владельца и блокировка платформы запрещают запуск,
+        а restrictions содержит действующие причины запрета OWNER_PAUSE и PLATFORM_BLOCK.
         Ответ нельзя использовать как разрешение на операцию или сохранять в общем HTTP-кеше.
       x-pat-scope: read
       security:
@@ -7654,10 +7659,19 @@ paths:
       - name: state
         in: query
         required: false
-        description: Эффективное состояние на момент чтения.
+        description: >-
+          Эффективные состояния на момент чтения. Передайте одно значение или оба в виде
+          state=PENDING&state=EXPIRED.
+        style: form
+        explode: true
         schema:
-          type: string
-          enum: [PENDING, EXPIRED]
+          type: array
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+          items:
+            type: string
+            enum: [PENDING, EXPIRED]
       - name: cursor
         in: query
         required: false
@@ -7822,7 +7836,8 @@ paths:
         Для ожидающего приглашения освобождается резерв. Нужна актуальная версия в If-Match.
         Пауза владельца, блокировка платформой и платёжный спор запрещают отзыв обычному администратору.
         Истечение оплаты, превышение квоты и выключение INVITATIONS не мешают отзыву.
-        Проверенная административная сессия требует активной компании.
+        Код 409 TENANT_INACTIVE возможен только для проверенной административной сессии,
+        если компания существует и не активна.
         Возможные причины перечислены в x-error-reasons. Для общих ошибок reasons может быть пустым.
       x-error-reasons:
         '400': [INVITATION_INPUT]
@@ -10928,7 +10943,7 @@ components:
           description: Только причины, препятствующие приёму. Пустой список при acceptanceOpen=true.
           items:
             type: string
-            enum: [OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE, TENANT_DELETING, TENANT_INACTIVE]
+            enum: [OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE, PENDING_FIRST_PAYMENT, TENANT_DELETING, TENANT_INACTIVE]
       required:
       - acceptanceBlockedReasons
       - acceptanceOpen
@@ -10953,7 +10968,7 @@ components:
           description: >-
             Не более 72 байт UTF-8. По умолчанию обязательны заглавная буква, цифра и специальный символ
             (не буква, не цифра, не пробел). Auth применяет текущую политику. При отказе поле password
-            отмечено в violations, details.reason может содержать PASSWORD_LENGTH, PASSWORD_UTF8_LIMIT,
+            отмечено в violations, details.reason может содержать PASSWORD_REQUIRED, PASSWORD_LENGTH, PASSWORD_UTF8_LIMIT,
             PASSWORD_UPPER_REQUIRED, PASSWORD_DIGIT_REQUIRED или PASSWORD_SPECIAL_REQUIRED.
           minLength: 12
           maxLength: 128

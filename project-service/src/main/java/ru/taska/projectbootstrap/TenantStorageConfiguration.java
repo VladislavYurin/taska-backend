@@ -7,7 +7,11 @@ import io.grpc.ServerInterceptor;
 import io.grpc.Status;
 import io.r2dbc.spi.ConnectionFactory;
 import java.time.Duration;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import ru.taska.capability.ManagedDomainReads;
+import ru.taska.capability.TenantNotificationPublisher;
+import ru.taska.jobs.TenantNotificationTransport;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.DependsOn;
@@ -22,6 +26,12 @@ import tools.jackson.databind.ObjectMapper;
 @Profile("tenant-storage")
 @org.springframework.context.annotation.Import({ru.taska.projectstorage.InvitationProjectRpc.class,ru.taska.jobs.NativeTenantOutbox.class})
 public class TenantStorageConfiguration {
+  @Bean
+  TenantNotificationTransport tenantNotificationTransport(
+      ObjectProvider<ManagedDomainReads> clients, ObjectMapper json) {
+    return new TenantNotificationPublisher(clients, json);
+  }
+
   @Bean
   public liquibase.integration.spring.SpringLiquibase projectTenantLiquibase(
       @Value("${spring.liquibase.url}") String url,

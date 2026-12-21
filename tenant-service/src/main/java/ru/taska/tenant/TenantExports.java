@@ -222,7 +222,10 @@ final class TenantExports {
                             () -> {
                               if (!a.enabled())
                                 return Mono.error(
-                                    fail(DomainStatus.PERMISSION_DENIED, "CAPABILITY_DISABLED"));
+                                    new DomainException(
+                                        DomainStatus.PERMISSION_DENIED,
+                                        "CAPABILITY_DISABLED",
+                                        Map.of("code", "CAPABILITY_DISABLED", "disabledFlags", "EXPORT")));
                               return sources
                                   .projects(tenant, a.actor(), a.generation(), a.administrator())
                                   .flatMap(scope -> save(a, key, scope, files));

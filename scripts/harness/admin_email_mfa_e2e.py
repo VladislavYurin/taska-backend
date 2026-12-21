@@ -13,6 +13,7 @@ from notification_delivery_e2e import NotificationDeliveryLocal
 
 
 class AdminEmailMfaLocal(NotificationDeliveryLocal):
+    product = 'Acme'
     start = '/api/v1/auth/web-sessions'
     mfa = '/api/v1/auth/mfa/challenges/'
 
@@ -27,6 +28,7 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
         if name == 'notification-service':
+            env['NOTIFICATION_BRAND_PRODUCT_NAME'] = self.product
             props['notification.native-delivery.scheduler-enabled'] = 'true'
         if name == 'auth-service':
             provider = 'http://fake-smtp:8090'
@@ -77,8 +79,9 @@ class AdminEmailMfaLocal(NotificationDeliveryLocal):
             response = mailbox.request('GET', '/messages', headers={'X-Owned-Mailbox-Key': self.mailbox_key})
             if response.status == 200:
                 codes = [match.group(1) for message in response.json()
-                         if message['to'] == recipient and message['subject'] == 'Подтверждение входа Taska'
-                         for match in re.finditer(r'^Код или токен подтверждения: ([0-9]{8})\s*$', message['body'], re.M)]
+                         if message['to'] == recipient and message['htmlAlternative'] and self.product in message['body']
+                         and message['subject'] == f'Your {self.product} Admin sign-in code'
+                         for match in re.finditer(r'^Code: ([0-9]{8})\s*$', message['body'], re.M)]
                 if len(codes) >= count:
                     return codes[count - 1]
             time.sleep(0.5)

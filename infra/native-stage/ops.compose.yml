@@ -1,0 +1,116 @@
+# TAS-561 native-ops: a separate Dokploy raw compose, independent of backend deploys.
+# Paste this file into Dokploy and set two environment values there (neither is secret):
+#   NATIVE_OPS_REF              40-hex commit of codex/TAS-561-native-stage (never a branch name)
+#   NATIVE_OPS_MANIFEST_SHA256  sha256 of infra/native-stage/MANIFEST.sha256 at that commit:
+#                               git show <ref>:infra/native-stage/MANIFEST.sha256 | sha256sum
+# Optional: TASKA_NATIVE_UI_ORIGIN (default https://taska.ozero.dev).
+#
+# native-init     fetches the pinned files, checks every sha256, installs them into
+#                 /srv/taska-native/ops/bin and runs `native_ops.py init` (idempotent), then exits.
+# native-hsm      installs libsofthsm2 from the tenant base image packages and initialises the
+#                 FREE token once; an existing token is never touched. Exits.
+# native-trust    re-issues trust.json every 20 s, forever, from the installed copy (no network).
+#                 Its failure stops every trusted RPC within 110 s: keep it running.
+# Host paths: /srv/taska-native (TASKA_NATIVE_ROOT, host only) and /etc/dokploy/taska-native
+# (the directory the Dokploy compose CLI reads native.env and native.compose.yml from).
+
+services:
+  native-init:
+    image: python:3.12-slim
+    restart: 'no'
+    environment:
+      NATIVE_OPS_REPO: VladislavYurin/taska-backend
+      NATIVE_OPS_REF: ${NATIVE_OPS_REF:?Pin the 40-hex commit}
+      NATIVE_OPS_MANIFEST_SHA256: ${NATIVE_OPS_MANIFEST_SHA256:?Pin the sha256 of MANIFEST.sha256}
+      TASKA_NATIVE_UI_ORIGIN: ${TASKA_NATIVE_UI_ORIGIN:-https://taska.ozero.dev}
+      DEPLOY_ENVIRONMENT: stage
+    volumes:
+      - /srv/taska-native:/srv/taska-native
+      - /etc/dokploy/taska-native:/etc/dokploy/taska-native
+    entrypoint: [python3, -I, -c]
+    command:
+      - |
+        import hashlib, os, pathlib, re, shutil, sys, tempfile, urllib.request
+        repo, ref = os.environ['NATIVE_OPS_REPO'], os.environ['NATIVE_OPS_REF']
+        want = os.environ['NATIVE_OPS_MANIFEST_SHA256'].lower()
+        if not re.fullmatch('[0-9a-f]{40}', ref) or not re.fullmatch('[0-9a-f]{64}', want):
+            sys.exit('NATIVE_OPS_REF must be a 40-hex commit and NATIVE_OPS_MANIFEST_SHA256 64-hex')
+        base = 'https://raw.githubusercontent.com/' + repo + '/' + ref + '/infra/native-stage/'
+        def get(name):
+            with urllib.request.urlopen(base + name, timeout=30) as response:
+                return response.read()
+        manifest = get('MANIFEST.sha256')
+        if hashlib.sha256(manifest).hexdigest() != want:
+            sys.exit('MANIFEST.sha256 does not match NATIVE_OPS_MANIFEST_SHA256')
+        ops = pathlib.Path('/srv/taska-native/ops')
+        ops.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(ops, 0o700)
+        stage = pathlib.Path(tempfile.mkdtemp(prefix='bin.', dir=ops))
+        for line in manifest.decode().splitlines():
+            digest, name = line.split('  ', 1)
+            if not re.fullmatch('[A-Za-z0-9_][A-Za-z0-9_./-]*', name) or '..' in name:
+                sys.exit('unsafe name in manifest')
+            data = get(name)
+            if hashlib.sha256(data).hexdigest() != digest:
+                sys.exit('checksum mismatch: ' + name)
+            target = stage / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        (stage / 'REF').write_text(ref + '\n')
+        current, old = ops / 'bin', ops / 'bin.old'
+        shutil.rmtree(old, ignore_errors=True)
+        if current.exists():
+            current.rename(old)
+        stage.rename(current)
+        shutil.rmtree(old, ignore_errors=True)
+        print('native-ops files at ' + ref + ' verified and installed', flush=True)
+        os.execv(sys.executable, [sys.executable, '-I', str(current / 'native_ops.py'), 'init',
+                                  '--root', '/srv/taska-native', '--cli-dir', '/etc/dokploy/taska-native',
+                                  '--source', str(current)])
+
+  native-compile:
+    image: maven:3.9.14-eclipse-temurin-21
+    restart: 'no'
+    network_mode: none
+    depends_on:
+      native-init:
+        condition: service_completed_successfully
+    volumes:
+      - /srv/taska-native/ops/bin:/ops:ro
+      - /srv/taska-native/ops/check:/check
+    entrypoint: [javac, -d, /check, /ops/FreeKeyCheck.java]
+
+  native-hsm:
+    # Same tag as the tenant-service base (tenant-service/Dockerfile), so the library links.
+    image: eclipse-temurin:21-jre
+    restart: 'no'
+    depends_on:
+      native-compile:
+        condition: service_completed_successfully
+    environment:
+      TASKA_NATIVE_GID: '2561'
+      TASKA_FREE_KEY_MODE: ${TASKA_FREE_KEY_MODE:-verify}
+    volumes:
+      - /srv/taska-native/tenant-hsm:/run/hsm
+      - /srv/taska-native/tenant-service:/run/identity:ro
+      - /srv/taska-native/ops/bin:/ops:ro
+      - /srv/taska-native/ops/check:/check:ro
+      - /srv/taska-native/ops/free:/proof
+    entrypoint: [sh, /ops/hsm.sh]
+
+  native-trust:
+    image: python:3.12-slim
+    restart: always
+    network_mode: none
+    depends_on:
+      native-hsm:
+        condition: service_completed_successfully
+    volumes:
+      - /srv/taska-native:/srv/taska-native
+    entrypoint: [python3, -I, /srv/taska-native/ops/bin/native_ops.py, refresh, --root, /srv/taska-native,
+                 --period, '20', --ttl, '110']
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'

@@ -1,5 +1,6 @@
 package ru.taska.notificationstorage;
 
+import io.grpc.Status;
 import java.time.*;
 import java.util.*;
 import org.springframework.context.annotation.Profile;
@@ -206,9 +207,13 @@ public class NativeNotificationPolicy {
   }
 
   public Mono<Boolean> owner(UUID tenant, UUID user) {
+    return ownerCompany(tenant, user).hasElement();
+  }
+
+  Mono<String> ownerCompany(UUID tenant, UUID user) {
     return reads
         .memberships(tenant, List.of(user))
-        .map(
+        .filter(
             batch -> {
               var member = batch.getItems(0);
               return member.getFound()
@@ -217,7 +222,30 @@ public class NativeNotificationPolicy {
                   && member.getMembership().getState() == Membership.StateValue.STATE_ACTIVE
                   && batch.getTenantLifecycle() != Tenant.LifecycleValue.LIFECYCLE_DELETED;
             })
+        .map(MembershipValidationBatch::getTenantName)
         .onErrorMap(error -> unavailable());
+  }
+
+  Mono<String> projectMailCompany(UUID tenant, UUID user) {
+    return reads
+        .memberships(tenant, List.of(user))
+        .timeout(Duration.ofSeconds(1))
+        .switchIfEmpty(Mono.error(unavailable()))
+        .flatMap(batch -> {
+          var member = batch.getItems(0);
+          if (!member.hasMembership()
+              || member.getMembership().getState() != Membership.StateValue.STATE_ACTIVE
+              || batch.getTenantLifecycle() != Tenant.LifecycleValue.LIFECYCLE_ACTIVE) {
+            return Mono.empty();
+          }
+          return Mono.just(batch.getTenantName());
+        })
+        .onErrorResume(error -> {
+          // Первичная БД возвращает NOT_FOUND для отсутствующей или удалённой компании.
+          if (Status.fromThrowable(error).getCode() == Status.Code.NOT_FOUND) return Mono.empty();
+          // Сбой чтения имени не отменяет проверенный ранее доступ к проектному письму.
+          return Mono.just("");
+        });
   }
 
   public record CurrentOwner(UUID user, Instant until) {}

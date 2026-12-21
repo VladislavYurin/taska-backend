@@ -43,6 +43,7 @@ public final class SubscriptionStore {
   private final Clock clock;
   private final PeriodCursor cursor;
   private final EntitlementStore entitlements;
+  private final boolean freeOnly;
   private final JsonMapper json = JsonMapper.builder().build();
 
   public SubscriptionStore(
@@ -70,6 +71,18 @@ public final class SubscriptionStore {
       Clock clock,
       PeriodCursor cursor,
       EntitlementStore entitlements) {
+    this(transactions, readers, evidence, clock, cursor, entitlements, false);
+  }
+
+  SubscriptionStore(
+      TenantTransactionExecutor transactions,
+      FinancialReadAuthority readers,
+      SettlementEvidenceAuthority evidence,
+      Clock clock,
+      PeriodCursor cursor,
+      EntitlementStore entitlements,
+      boolean freeOnly) {
+    this.freeOnly = freeOnly;
     this.transactions = transactions;
     this.readers = readers;
     this.evidence = evidence;
@@ -230,6 +243,7 @@ public final class SubscriptionStore {
             "SELECT p.id,c.kind,(to_jsonb(p)||jsonb_build_object('kind',c.kind))::text AS snapshot"
                 + " FROM taska.catalog_plan_versions p JOIN taska.catalog_plans c USING(plan_code)"
                 + " WHERE p.id=:id AND p.published_at IS NOT NULL"
+                + (current && freeOnly ? " AND c.kind='FREE'" : "")
                 + (current
                     ? " AND c.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM"
                         + " taska.catalog_plan_versions newer WHERE newer.plan_code=p.plan_code"

@@ -79,8 +79,10 @@ class TenantDeletionLocal(AccountDeletionLocal):
             if due == 't':
                 self.probe('runAccount', 'notification-service', purpose='NOTIFICATION_DELIVERY')
             time.sleep(1)
-        messages = [m for m in self.mailbox() if 'удаления компании' in m['subject']]
+        messages = [m for m in self.mailbox() if m['htmlAlternative'] and 'Confirm company deletion' in m['subject']]
         e.require(len(messages) == 1, 'Expected one deletion notification, received %s messages' % len(messages))
+        e.require('Company: “Owned”.' in messages[0]['body']
+                  and tenant not in messages[0]['body'], 'Deletion email lost its trusted company name')
         codes = re.findall(r'(?<!\d)\d{8}(?!\d)', messages[0]['body'])
         e.require(len(codes) == 1, 'Expected one confirmation')
         code = codes[0]
@@ -89,7 +91,10 @@ class TenantDeletionLocal(AccountDeletionLocal):
             return {'Idempotency-Key': str(uuid.uuid4()), 'If-Match': '"1"'}
         wrong = '00000000' if code != '00000000' else '11111111'
         owner.expect('POST', root + '/deletion', 422, dict(action, code=wrong), mutation())
-        other.expect('POST', '/api/v1/tenants/' + other_tenant + '/deletion', 422, action, mutation())
+        other_root = '/api/v1/tenants/' + other_tenant
+        other_name = other.expect('GET', other_root, 200).json()['name']
+        other.expect('POST', other_root + '/deletion', 422,
+                     dict(action, confirmedName=other_name), mutation())
         e.require(self.sql('tenant_db', 'SELECT count(*) FROM taska.tenant_deletions;').strip() == '0',
                   'Rejected command mutated a company')
         header = mutation()
@@ -107,7 +112,7 @@ class TenantDeletionLocal(AccountDeletionLocal):
             time.sleep(1)
         e.require(self.sql('billing_db', "SELECT count(*) FROM taska.subscriptions WHERE renewal_cancelled "
                            "AND tenant_id='%s';" % tenant).strip() == '1', 'Renewal not stopped')
-        other.expect('GET', '/api/v1/tenants/' + other_tenant, 200)
+        other.expect('GET', other_root, 200)
         e.require(self.sql('auth_db', "SELECT status FROM taska.users WHERE id='%s';" % actor).strip() == 'ACTIVE',
                   'Company deletion changed global account')
         return {'challengeReplay': 'PASS', 'delivery': 'PASS', 'invalidAndCrossCompany': 'PASS',

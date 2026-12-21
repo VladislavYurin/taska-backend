@@ -32,8 +32,11 @@ class SMTP(socketserver.StreamRequestHandler):
                         return
                     chunks.append(chunk)
                 message = email.message_from_bytes(b''.join(chunks), policy=email.policy.default)
-                body = message.get_body().get_content() if message.is_multipart() else message.get_content()
-                entry = {'messageId': str(message.get('Message-ID', '')), 'tenantMarker': 'Компания:' in body}
+                # Spring may wrap multipart/alternative inside multipart/related.
+                part = message.get_body(preferencelist=('plain',))
+                body = part.get_content() if part else ''
+                entry = {'messageId': str(message.get('Message-ID', '')),
+                         'htmlAlternative': message.get_body(preferencelist=('html',)) is not None}
                 with lock:
                     state['attempts'].append(entry)
                     fail = state['fail'] > 0
@@ -41,10 +44,10 @@ class SMTP(socketserver.StreamRequestHandler):
                     if not fail:
                         state['accepted'].append(entry)
                         if mailbox_key:
-                            part = message.get_body(preferencelist=('plain',)) if message.is_multipart() else message
                             mailbox.append({'messageId': entry['messageId'], 'to': str(message.get('To', '')),
                                             'subject': str(message.get('Subject', '')),
-                                            'body': part.get_content() if part else ''})
+                                            'htmlAlternative': entry['htmlAlternative'],
+                                            'body': body})
                             del mailbox[:-100]
                 self.wfile.write(b'451 temporary owned fixture\r\n' if fail else b'250 accepted\r\n')
             elif verb == b'QUIT':

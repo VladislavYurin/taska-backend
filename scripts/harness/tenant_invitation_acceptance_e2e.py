@@ -15,6 +15,8 @@ from tenant_invitation_admission_e2e import InvitationAdmissionLocal, invitation
 class InvitationAcceptanceLocal(InvitationAdmissionLocal):
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
+        self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest', ['WEB_GLOBAL'],
+                  ['tenants:select', 'tenants:create', 'account:read', 'account:write'], mode='NONE')
         self.edge('project-service', 'tenant-service',
                   'ru.taska.b2b.v1.TenantMembershipService/BatchValidateMemberships',
                   'batchValidateMemberships', ['SERVICE'], ['memberships:read'], 'membership')

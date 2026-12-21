@@ -142,7 +142,8 @@ class NativeDeliveryIntegrationTest {
     when(policy.contact(any())).thenAnswer(i -> Mono.just(contact(i.getArgument(0), 1)));
     when(policy.recipients(any(), any(), any()))
         .thenAnswer(i -> Mono.just(Set.copyOf(i.<Collection<UUID>>getArgument(2))));
-    when(policy.owner(any(), any())).thenReturn(Mono.just(true));
+    when(policy.ownerCompany(any(), any())).thenReturn(Mono.just(""));
+    when(policy.projectMailCompany(any(), any())).thenReturn(Mono.just(""));
     flags(true);
     when(transport.send(any())).thenReturn(Mono.empty());
     TelegramProperties tg = new TelegramProperties();
@@ -315,6 +316,12 @@ class NativeDeliveryIntegrationTest {
     var tg = jobs.stream().filter(j -> j.channel().equals("TELEGRAM")).findFirst().orElseThrow();
     assertEquals("ACCEPTED", status(email));
     assertEquals("DELIVERED", status(tg));
+    var sent = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport, times(2)).send(sent.capture());
+    var telegram = sent.getAllValues().stream()
+        .filter(message -> "TELEGRAM".equals(message.channel()))
+        .findFirst().orElseThrow();
+    assertEquals("You have new activity. Open your notifications for details.", telegram.body());
     assertEquals(1, count("notifications"));
     flags(false);
     doReturn(Mono.empty()).when(transport).send(any());
@@ -371,10 +378,60 @@ class NativeDeliveryIntegrationTest {
             + j.id()
             + "'");
     j = claim(B, NativeDeliveryStore.Queue.TENANT).getFirst();
-    when(policy.owner(B, USER)).thenReturn(Mono.just(false));
+    when(policy.ownerCompany(B, USER)).thenReturn(Mono.empty());
     run(B, worker.attempt(j));
     assertEquals("CANCELLED", status(j));
     verifyNoInteractions(transport);
+  }
+
+  @Test
+  void unavailableProjectAuthorityRetriesButConfirmedRevocationCancels() {
+    enqueue(A, UUID.randomUUID(), false);
+    var job = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    doReturn(Mono.error(NativeNotificationPolicy.unavailable()), Mono.just(Set.of(USER)))
+        .when(policy).recipients(eq(A), any(), any());
+    run(A, worker.attempt(job));
+    assertEquals("PENDING", status(job));
+
+    due(job);
+    when(policy.projectMailCompany(A, USER)).thenReturn(Mono.empty());
+    var retry = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    run(A, worker.attempt(retry));
+    assertEquals("CANCELLED", status(retry));
+    verifyNoInteractions(transport);
+  }
+
+  @Test
+  void unavailableBillingAuthorityRetriesAndOldSourceDeliversWithoutName() {
+    var event = enqueue(A, UUID.randomUUID(), false);
+    sql("UPDATE taska.notification_delivery_requests SET purpose='MANDATORY' WHERE source_event_id='"
+        + event + "'");
+    var job = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    when(policy.ownerCompany(A, USER))
+        .thenReturn(Mono.error(NativeNotificationPolicy.unavailable()), Mono.just(""));
+    run(A, worker.attempt(job));
+    assertEquals("PENDING", status(job));
+    verifyNoInteractions(transport);
+
+    due(job);
+    var retry = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    run(A, worker.attempt(retry));
+    assertEquals("DELIVERED", status(retry));
+    var message = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport).send(message.capture());
+    assertNull(message.getValue().letter().company());
+  }
+
+  @Test
+  void projectEmailCanBeDeliveredWithoutCompanyNameAfterAccessCheck() {
+    enqueue(A, UUID.randomUUID(), false);
+    var job = claim(A, NativeDeliveryStore.Queue.TENANT).getFirst();
+    run(A, worker.attempt(job));
+
+    assertEquals("DELIVERED", status(job));
+    var message = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport).send(message.capture());
+    assertNull(message.getValue().letter().company());
   }
 
   @Test
@@ -582,12 +639,13 @@ class NativeDeliveryIntegrationTest {
     run(B, worker.attempt(jb));
     var messages = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
     verify(transport, times(2)).send(messages.capture());
-    assertTrue(messages.getAllValues().get(0).body().contains("Company A"));
-    assertTrue(messages.getAllValues().get(1).body().contains("Company B"));
+    assertTrue(messages.getAllValues().get(0).letter().company().contains("Company A"));
+    assertTrue(messages.getAllValues().get(1).letter().company().contains("Company B"));
     for (var message : messages.getAllValues()) {
-      assertEquals("Your invitation to Taska", message.title());
-      assertTrue(message.body().contains("Expires at:"));
-      assertFalse(message.body().contains(message.tenant().toString()));
+      assertEquals("Accept invitation", message.letter().label());
+      assertNotNull(message.letter().expires());
+      assertTrue(message.letter().url().contains("/join?token="));
+      assertFalse(message.letter().intro().contains(message.tenant().toString()));
     }
     assertFalse(messages.getAllValues().get(0).toString().contains("TOKEN"));
     assertEquals(0, count("notifications"));
@@ -639,6 +697,52 @@ class NativeDeliveryIntegrationTest {
   }
 
   @Test
+  void signupUsesTrustedRootAndSuppressesInjectedDestination() {
+    var request = privateRequest(UUID.randomUUID()).toBuilder()
+        .setPurpose(PrivateDeliveryPurpose.ACCOUNT_CONFIRMATION).build();
+    producer(null, rpc().enqueue(request, false));
+    var job = claim(null, NativeDeliveryStore.Queue.PRIVATE_ACCOUNT).getFirst();
+    var confirmation = prepared(job).toBuilder()
+        .setConfirmationKind(PreparedPrivateDelivery.ConfirmationKind.SIGNUP)
+        .setSecret("x".repeat(43)).build();
+    when(source.prepare(any())).thenReturn(Mono.just(confirmation));
+    run(null, worker.attempt(job));
+    var message = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport).send(message.capture());
+    var letter = message.getValue().registration();
+    assertEquals(ru.taska.service.EmailMessageFactory.Registration.SIGNUP, letter.kind());
+    assertEquals("https://app.example.test/?token=" + confirmation.getSecret(), letter.link());
+    assertFalse(letter.toString().contains(confirmation.getSecret()));
+    assertEquals(0, count("account_notifications"));
+    assertEquals("DELIVERED", status(job));
+
+    producer(null, rpc().enqueue(privateRequest(UUID.randomUUID()).toBuilder()
+        .setPurpose(PrivateDeliveryPurpose.ACCOUNT_CONFIRMATION).build(), false));
+    var wrong = claim(null, NativeDeliveryStore.Queue.PRIVATE_ACCOUNT).getFirst();
+    when(source.prepare(any())).thenReturn(Mono.just(prepared(wrong).toBuilder()
+        .setConfirmationKind(PreparedPrivateDelivery.ConfirmationKind.SIGNUP)
+        .setSecret("x".repeat(43)).setActionUrl("https://unrelated.invalid/").build()));
+    run(null, worker.attempt(wrong));
+    verify(transport, times(1)).send(any());
+  }
+
+  @Test
+  void signupForExistingAccountCarriesOnlyLogin() {
+    var request = privateRequest(UUID.randomUUID()).toBuilder()
+        .setPurpose(PrivateDeliveryPurpose.ACCOUNT_CONFIRMATION).build();
+    producer(null, rpc().enqueue(request, false));
+    var job = claim(null, NativeDeliveryStore.Queue.PRIVATE_ACCOUNT).getFirst();
+    when(source.prepare(any())).thenReturn(Mono.just(prepared(job).toBuilder()
+        .setConfirmationKind(PreparedPrivateDelivery.ConfirmationKind.EXISTING_ACCOUNT)
+        .clearSecret().build()));
+    run(null, worker.attempt(job));
+    var message = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
+    verify(transport).send(message.capture());
+    assertEquals("https://app.example.test/#/login", message.getValue().registration().link());
+    assertEquals("DELIVERED", status(job));
+  }
+
+  @Test
   void changedEmailCodeAndSecretlessOldAddressNoticeUseSeparatePrivatePurposes() {
     for (var purpose :
         List.of(
@@ -662,12 +766,12 @@ class NativeDeliveryIntegrationTest {
     var messages = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
     verify(transport, times(2)).send(messages.capture());
     assertEquals("new@example.test", messages.getAllValues().get(0).email());
-    assertTrue(messages.getAllValues().get(0).body().contains("12345678"));
+    assertEquals("12345678", messages.getAllValues().get(0).letter().code());
     var old = messages.getAllValues().get(1);
     assertEquals("old@example.test", old.email());
-    assertFalse(old.body().contains("12345678"));
-    assertFalse(old.body().contains("new@example.test"));
-    assertFalse(old.body().contains("https://"));
+    assertNull(old.letter().code());
+    assertFalse(old.letter().intro().contains("new@example.test"));
+    assertNull(old.letter().url());
     assertEquals(0, count("account_notifications"));
   }
 

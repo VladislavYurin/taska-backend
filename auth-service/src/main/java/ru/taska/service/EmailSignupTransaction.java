@@ -2,7 +2,9 @@ package ru.taska.service;
 
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.codec.digest.DigestUtils;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.r2dbc.core.DatabaseClient;
+import ru.taska.security.account.SignupMail;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Mono;
@@ -17,6 +19,7 @@ import java.time.Instant;
 @RequiredArgsConstructor
 public class EmailSignupTransaction {
     private final DatabaseClient database;
+    private final ObjectProvider<SignupMail> nativeMail;
     private final UserRepository users;
     private final InviteTokenRepository tokens;
     private final InviteTokenService tokenService;
@@ -26,6 +29,8 @@ public class EmailSignupTransaction {
 
     @Transactional
     public Mono<Void> signup(String email, String name, String requestId) {
+        var delivery = nativeMail.getIfAvailable();
+        if (delivery != null) delivery.requireConfigured();
         return database.sql("SELECT pg_advisory_xact_lock(hashtextextended(:email, 0))")
                 .bind("email", email).map((r,m) -> true).one()
                 .then(reserveEmail(email))
@@ -42,7 +47,7 @@ public class EmailSignupTransaction {
                         });
                     }
                     return switch (user.getStatus()) {
-                        case INVITED -> resend(user, requestId);
+                        case INVITED -> resendInvitation(user, requestId);
                         case ACTIVE, LOCKED -> alreadyRegistered(user, requestId);
                         case BLOCKED -> Mono.empty();
                     };
@@ -68,6 +73,14 @@ public class EmailSignupTransaction {
                         .status(UserStatus.INVITED).build())
                 .flatMap(user -> queueInvitation(user, requestId));
     }
+    private Mono<Void> resendInvitation(User user, String requestId) {
+        // A tenant invitee already chose a password and can resume even after the grant expires.
+        return database.sql("""
+                SELECT EXISTS (SELECT 1 FROM taska.tenant_invitation_registration_grants
+                               WHERE used_user_id=:user AND activated_at IS NULL)
+                """).bind("user", user.getId()).mapValue(Boolean.class).one()
+                .flatMap(pending -> pending ? Mono.empty() : resend(user, requestId));
+    }
     private Mono<Void> resend(User user, String requestId) {
         return tokens.findLatestByUserId(user.getId()).singleOptional().flatMap(latest -> {
             if (latest.isPresent() && latest.get().getCreatedAt().plusSeconds(60).isAfter(Instant.now())) {
@@ -77,6 +90,10 @@ public class EmailSignupTransaction {
         });
     }
     private Mono<Void> queueInvitation(User user, String requestId) {
+        var delivery = nativeMail.getIfAvailable();
+        if (delivery != null) {
+            return tokens.revokeUnusedForUser(user.getId()).then(Mono.defer(() -> delivery.queue(user)));
+        }
         return tokens.revokeUnusedForUser(user.getId()).then(tokenService.createInviteToken(user.getId()))
                 .flatMap(token -> {
                     var event = mapper.buildUserInvitedOutboxEvent(token, user.getEmail(), requestId);
@@ -86,6 +103,8 @@ public class EmailSignupTransaction {
                 }).then();
     }
     private Mono<Void> alreadyRegistered(User user, String requestId) {
+        var delivery = nativeMail.getIfAvailable();
+        if (delivery != null) return delivery.queue(user);
         return outbox.save(OutboxEvent.builder().aggregateType(AggregateType.USER.getValue())
                 .aggregateId(user.getId()).eventType(EventType.USER_SIGNUP_EXISTING_ACCOUNT.getValue())
                 .payload(json.createObjectNode().put("email", user.getEmail()))

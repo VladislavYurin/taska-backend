@@ -119,7 +119,7 @@ public class NativeNotificationEvents implements NotificationEventHandler {
   }
 
   private Mono<List<Recipient>> prepareRecipients(TaskaEvent event) {
-    List<Notification> candidates = factory.create(event, event.id());
+    List<Notification> candidates = factory.createTenant(event);
     if (candidates.size() > 1000
         || candidates.stream().anyMatch(n -> n.getProjectId() == null || n.getUserId() == null))
       return Mono.error(invalid("INVALID_NOTIFICATION_RECIPIENTS"));

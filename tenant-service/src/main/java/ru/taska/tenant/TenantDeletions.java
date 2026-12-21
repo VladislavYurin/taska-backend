@@ -24,7 +24,7 @@ final class TenantDeletions {
 
   private record Owner(UUID tenant, UUID user, String generation, VerifiedTenantContext verified) {}
 
-  private record Decision(long version, Operation existing) {}
+  private record Decision(long version, String tenantName, Operation existing) {}
 
   private static DomainException invalid() {
     return fail(DomainStatus.INVALID_ARGUMENT, "VALIDATION_FAILED");
@@ -106,7 +106,7 @@ final class TenantDeletions {
                             && !Long.toString(version).equals(q.getMutation().getExpectedVersion()))
                           return Mono.error(
                               fail(DomainStatus.FAILED_PRECONDITION, "VERSION_CONFLICT"));
-                        return Mono.just(new Decision(version, null));
+                        return Mono.just(new Decision(version, (String) row.get("name"), null));
                       });
             });
   }
@@ -123,7 +123,7 @@ final class TenantDeletions {
         .fetch()
         .one()
         .switchIfEmpty(Mono.error(fail(DomainStatus.ALREADY_EXISTS, "IDEMPOTENCY_CONFLICT")))
-        .map(row -> new Decision((Long) row.get("accepted_version"), view(row)));
+        .map(row -> new Decision((Long) row.get("accepted_version"), null, view(row)));
   }
 
   Mono<ConfirmationChallenge> start(CreateTenantDeletionChallengeRpcRequest q) {
@@ -152,6 +152,7 @@ final class TenantDeletions {
                                                     .setTenantVersion(d.version())
                                                     .setChannel(channel)
                                                     .setOperationKey(key.toString())
+                                                    .setTenantName(d.tenantName())
                                                     .build())))));
   }
 

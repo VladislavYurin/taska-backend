@@ -719,6 +719,43 @@ class BillingCatalogIntegrationTest {
   }
 
   @Test
+  void freeOnlyFiltersBeforePaginationAndRejectsPaidSelectionAndPublication() {
+    var paid = list(100, null).getItems(1);
+    var draft = create("stage-draft", payload()).block(WAIT);
+    catalog = new BillingCatalog(db, tx, cursor, true);
+    var page = list(1, null);
+    assertEquals(1, page.getItemsCount());
+    assertEquals("FREE", page.getItems(0).getCode());
+    assertTrue(page.getNextCursor().isEmpty());
+    assertEquals(page, list(100, null));
+    var service =
+        claims("resolvePublishedPlan").toBuilder()
+            .clearActorUserId()
+            .clearSessionId()
+            .setCredentialKind(CredentialKind.CREDENTIAL_KIND_SERVICE)
+            .setIssuerService("tenant-service")
+            .addScopes("catalog:resolve")
+            .build();
+    var req = ResolvePublishedPlanRpcRequest.newBuilder().setPlanVersionId(paid.getId()).build();
+    rejects(
+        DomainStatus.NOT_FOUND,
+        "RESOURCE_NOT_FOUND",
+        RegistryTestContext.withClaims(service, catalog.resolve(req)));
+    assertEquals(
+        page.getItems(0),
+        RegistryTestContext.withClaims(
+                service,
+                catalog.resolve(req.toBuilder().setPlanVersionId(page.getItems(0).getId()).build()))
+            .block(WAIT));
+    rejects(
+        DomainStatus.NOT_FOUND,
+        "RESOURCE_NOT_FOUND",
+        as("publishPlanVersion", catalog.publish(publishRequest(draft, "stage-publish"))));
+    catalog = new BillingCatalog(db, tx, cursor);
+    assertEquals(paid, list(100, null).getItems(1));
+  }
+
+  @Test
   void internalResolutionReturnsOnlyCurrentPublishedOffersToAllowlistedServices() {
     var req =
         ResolvePublishedPlanRpcRequest.newBuilder()

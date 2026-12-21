@@ -496,6 +496,7 @@
         "SPRING_SSL_BUNDLE_PEM_RPC_KEYSTORE_PRIVATE_KEY": "file:/run/identity/tls.key",
         "SPRING_SSL_BUNDLE_PEM_RPC_TRUSTSTORE_CERTIFICATE": "file:/run/identity/ca.crt",
         "SPRING_PROFILES_ACTIVE": "tenant-storage",
+        "NOTIFICATION_BRAND_PRODUCT_NAME": "${NOTIFICATION_BRAND_PRODUCT_NAME:-Taska}",
         "NOTIFICATION_NATIVE_DELIVERY_SCHEDULER_ENABLED": "true",
         "NOTIFICATION_NATIVE_DELIVERY_TENANTS": "${TASKA_NATIVE_DELIVERY_TENANTS:?Supply allowlisted tenant IDs}",
         "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",

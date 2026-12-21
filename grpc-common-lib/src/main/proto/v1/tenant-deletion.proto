@@ -13,6 +13,7 @@ message TenantConfirmationRequest {
   string channel = 5;
   string challenge_id = 6;
   string code = 7;
+  optional string tenant_name = 8; // Снимок имени из tenant-service для SMTP-подтверждения.
 }
 message TenantConfirmationResult { bool accepted = 1; }
 service TenantConfirmationService {

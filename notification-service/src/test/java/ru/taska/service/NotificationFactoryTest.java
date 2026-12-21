@@ -788,6 +788,8 @@ class NotificationFactoryTest {
                     event(EventType.UNSUPPORTED, payload), eventId);
 
             assertThat(result).isEmpty();
+            payload.putArray("recipientIds").add(userA.toString());
+            assertThat(notificationFactory.createTenant(event(EventType.UNSUPPORTED, payload))).isEmpty();
         }
 
         @Test
