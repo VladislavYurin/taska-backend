@@ -10,11 +10,12 @@ from tenant_rename_e2e import TenantRenameLocal
 
 class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
     global_client = AccountProfileLocal.global_client
+    global_scopes = ['tenants:select', 'tenants:create', 'account:read', 'account:write']
 
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
         self.edge('api-gateway', 'api-gateway', 'gatewayRequest', 'gatewayRequest', ['WEB_GLOBAL'],
-                  ['tenants:select', 'tenants:create', 'account:read', 'account:write'], mode='NONE')
+                  self.global_scopes, mode='NONE')
         for method, scope in (('ListConnectedApps', 'account:read'),
                               ('RevokeConnectedApp', 'account:write'),
                               ('RevokeConnectedAppWithoutTenant', 'account:write')):
@@ -145,7 +146,9 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
         t.wait_protected_read(owner, base, 200)
 
         def connections(client):
-            return {(row['appId'], row.get('tenantId')) for row in client.expect('GET', base, 200).json()['items']}
+            result = client.expect('GET', base, 200).json()
+            e.require(result['available'] is True, 'OAuth Server не доступен для проверки списка')
+            return {(row['appId'], row.get('tenantId')) for row in result['items']}
 
         def consent():
             return self.sql('oauth_db', "SELECT count(*) FROM oauth2_authorization_consent"
@@ -153,6 +156,12 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
 
         expected = {(app, None), (app, first), (app, second), (app, departed), (other_app, None)}
         e.require(connections(owner) == expected, 'Owned connections did not include all scopes')
+        full_global = TenantRenameLocal.web_client(self, actor, global_scopes=self.global_scopes)
+        e.require(connections(full_global) == expected,
+                  'Глобальная сессия с полным набором областей не видит своих подключений')
+        without_read = TenantRenameLocal.web_client(
+            self, actor, global_scopes=[scope for scope in self.global_scopes if scope != 'account:read'])
+        without_read.expect('GET', base, 403)
         owner.expect('DELETE', path + '/without-tenant', 204)
         owner.expect('DELETE', path + '/without-tenant', 204)
         expected.remove((app, None))
@@ -176,7 +185,8 @@ class ConnectedAppsRevokeLocal(TenantOAuthConsentLocal):
         e.require(connections(owner) == {(other_app, None)} and connections(other) == {(app, second)}
                   and consent() == '0', 'Legacy all-scope revoke changed its contract')
         self.check_selected_owner_isolation(actor, foreign, first, second, app, other_app)
-        return {'withoutTenantOnly': 'PASS', 'crossTenantOwnerRevoke': 'PASS',
+        return {'globalReadWithFullScopes': 'PASS', 'globalReadWithoutAccountReadDenied': 'PASS',
+                'withoutTenantOnly': 'PASS', 'crossTenantOwnerRevoke': 'PASS',
                 'removedMembershipRevoke': 'PASS', 'ownerIsolation': 'PASS', 'allScopes': 'PASS',
                 'nonEmptySelectedOwnerIsolationAfterRefresh': 'PASS',
                 'selectedOwnerRevocationWithAndWithoutTenant': 'PASS'}
