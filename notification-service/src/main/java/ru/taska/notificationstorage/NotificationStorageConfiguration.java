@@ -9,6 +9,7 @@ import org.springframework.context.annotation.*;
 import org.springframework.r2dbc.core.DatabaseClient;
 import ru.taska.capability.ManagedDomainReads;
 import ru.taska.capability.TenantDecisionFacts;
+import ru.taska.jobs.TenantWorkScheduler;
 import ru.taska.r2dbc.TenantTransactionExecutor;
 import ru.taska.security.tenant.RpcTrustBackend;
 
@@ -85,6 +86,12 @@ public class NotificationStorageConfiguration {
         DatabaseClient.create(factory),
         tx,
         Clock.systemUTC());
+  }
+
+  @Bean
+  @DependsOn("safeNotificationRuntime")
+  TenantWorkScheduler notificationEmailWorkScheduler(ConnectionFactory factory) {
+    return new TenantWorkScheduler(DatabaseClient.create(factory), "EMAIL");
   }
 
   @Bean

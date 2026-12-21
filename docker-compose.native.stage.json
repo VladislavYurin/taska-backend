@@ -498,7 +498,6 @@
         "SPRING_PROFILES_ACTIVE": "tenant-storage",
         "NOTIFICATION_BRAND_PRODUCT_NAME": "${NOTIFICATION_BRAND_PRODUCT_NAME:-Taska}",
         "NOTIFICATION_NATIVE_DELIVERY_SCHEDULER_ENABLED": "true",
-        "NOTIFICATION_NATIVE_DELIVERY_TENANTS": "${TASKA_NATIVE_DELIVERY_TENANTS:?Supply allowlisted tenant IDs}",
         "DEPLOY_ENVIRONMENT": "${DEPLOY_ENVIRONMENT:?Supply trust environment matching the service identities}",
         "SPRING_GRPC_SERVER_PORT": "9090",
         "AUTH_GRPC_PORT": "9090",
