@@ -626,7 +626,7 @@ WHERE tenant_id=:t AND user_id=:a AND operation_code=:op AND key=:k AND state='S
                                                               delete ? now : null);
                                                       return TypeMigrationFence.requireFree(db,tenant,c.projectId(),
                                                               List.of(before.issueType(),c.issueType()))
-                                                          .then(writeMutation(result, event))
+                                                          .then(writeMutation(before, result, event))
                                                           .then(audit(permit, id))
                                                           .then(finishMutation(key, result))
                                                           .thenReturn(result);
@@ -716,7 +716,7 @@ WHERE tenant_id=:t AND user_id=:a AND operation_code=:op AND key=:k AND state='P
       }
     }
 
-    private Mono<Void> writeMutation(Snapshot r, String event) {
+    private Mono<Void> writeMutation(Snapshot before, Snapshot r, String event) {
       var q =
           db.sql(
                   """
@@ -750,6 +750,13 @@ WHERE tenant_id=:t AND id=:id AND version=:previous AND deleted_at IS NULL
                   .put("statusKey", r.statusKey())
                   .put("issueKey", r.identity().key())
                   .put("version", r.identity().version()));
+      UUID actorId = UUID.fromString(actor);
+      Mono<Void> assignment = Objects.equals(before.assigneeId(), r.assigneeId()) ? Mono.empty()
+          : IssueNotificationOutbox.append(db, tenant, r.identity().id(),
+              actorId, ru.taska.event.EventType.ISSUE_ASSIGNED, requestId);
+      Mono<Void> transition = before.statusKey().equals(r.statusKey()) ? Mono.empty()
+          : IssueNotificationOutbox.append(db, tenant, r.identity().id(),
+              actorId, ru.taska.event.EventType.ISSUE_TRANSITIONED, requestId);
       return q.fetch()
           .rowsUpdated()
           .doOnNext(
@@ -785,7 +792,8 @@ VALUES(:t,'ISSUE',:id,:e,CAST(:payload AS jsonb),'TENANT',:v,1,:r)
                   .bind("r", requestId)
                   .fetch()
                   .rowsUpdated())
-          .then();
+          .then(assignment)
+          .then(transition);
     }
 
     public Mono<Created> find(UUID id) {

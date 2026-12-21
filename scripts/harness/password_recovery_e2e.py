@@ -5,7 +5,6 @@ Proofs are read only from the nonce-protected owned fake mailbox, not from SQL.
 """
 import base64
 from concurrent.futures import ThreadPoolExecutor
-import json
 import re
 import secrets
 import time
@@ -19,7 +18,6 @@ from account_profile_e2e import AccountProfileLocal
 class PasswordRecoveryLocal(NotificationDeliveryLocal):
     def __init__(self, *args):
         super().__init__(*args)
-        self.mailbox_key = secrets.token_urlsafe(32)
         self.recovery_key = base64.b64encode(secrets.token_bytes(32)).decode()
 
     def start_applications(self):
@@ -36,14 +34,6 @@ class PasswordRecoveryLocal(NotificationDeliveryLocal):
                     raise e.Blocked('Owned application-network database DNS is unavailable')
                 time.sleep(1)
         super().start_applications()
-
-    def compose(self, *args, timeout=600, input_text=None):
-        if self.compose_file.exists() and args and args[0] in ('create', 'up'):
-            config = json.loads(self.compose_file.read_text())
-            if 'fake-smtp' in config['services']:
-                config['services']['fake-smtp']['environment'] = {'OWNED_MAILBOX_KEY': self.mailbox_key}
-                self.compose_file.write_text(json.dumps(config))
-        return super().compose(*args, timeout=timeout, input_text=input_text)
 
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
@@ -77,11 +67,6 @@ class PasswordRecoveryLocal(NotificationDeliveryLocal):
     def dispatch(self):
         self.probe('recoveryOutbox', 'auth-service', purpose='ACCOUNT_RECOVERY')
         self.probe('runAccount', 'notification-service', purpose='NOTIFICATION_DELIVERY')
-
-    def mailbox(self):
-        control = e.Http('http://' + self.compose('port', 'fake-smtp', '8025').strip())
-        control.expect('GET', '/messages', 403)
-        return control.expect('GET', '/messages', 200, headers={'X-Owned-Mailbox-Key': self.mailbox_key}).json()
 
     def proof(self, email):
         self.dispatch()

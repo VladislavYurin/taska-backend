@@ -457,6 +457,22 @@ class TenantCapabilitiesIntegrationTest {
   }
 
   @Test
+  void selectedWebOwnerCanIssueTenantTokenOnlyWhenPlanAllows() {
+    administrative.set(true);
+    var claims = claims(OWNER, A, "1").toBuilder().clearMembershipGeneration()
+        .setAdministrativeScope(AdminScope.newBuilder().setKind(AdminScope.KindValue.KIND_TENANT_SET)
+            .addTenantIds(A.toString())).setAdministrativeLevel(AdminGrant.LevelValue.LEVEL_MODIFY).build();
+    var allowed = RegistryTestContext.withClaims(claims, capabilities.get(A.toString())).block(WAIT);
+    assertTrue(item(allowed, Action.PAT_CREATE).getAllowed());
+
+    planKind.set(PlanKind.FREE);
+    disableFlag("FREE_PERSONAL_API_TOKENS");
+    var denied = RegistryTestContext.withClaims(claims, capabilities.get(A.toString())).block(WAIT);
+    assertFalse(item(denied, Action.PAT_CREATE).getAllowed());
+    assertEquals(List.of("FREE_PERSONAL_API_TOKENS"), item(denied, Action.PAT_CREATE).getDisabledFlagsList());
+  }
+
+  @Test
   void invalidTargetPrecedesSourcesAndFutureDatabaseClockCannotMoveEffectiveTime() {
     var invalid =
         assertThrows(

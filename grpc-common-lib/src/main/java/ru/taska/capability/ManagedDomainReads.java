@@ -17,6 +17,7 @@ import java.util.function.Function;
 import reactor.core.publisher.Mono;
 import ru.taska.api.b2b.v1.BatchValidateMembershipsRpcRequest;
 import ru.taska.api.b2b.v1.BillingServiceGrpc;
+import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.Entitlement;
 import ru.taska.api.b2b.v1.EntitlementServiceGrpc;
 import ru.taska.api.b2b.v1.GetEntitlementSnapshotRequest;
@@ -37,6 +38,7 @@ import ru.taska.api.b2b.v1.RestrictionCode;
 import ru.taska.api.b2b.v1.TenantMembershipServiceGrpc;
 import ru.taska.exception.DomainException;
 import ru.taska.exception.DomainStatus;
+import ru.taska.security.tenant.AdministrativeAccess;
 import ru.taska.security.tenant.ManagedServiceContexts;
 import ru.taska.security.tenant.RpcContextBridge;
 import ru.taska.security.tenant.RpcContextSecurity;
@@ -174,17 +176,43 @@ public final class ManagedDomainReads implements AutoCloseable {
   }
 
   public Mono<MembershipValidationBatch> actorMembership(VerifiedTenantContext actor) {
+    return actorMembership(actor, false);
+  }
+
+  /** Для чтений, которым нужно фактическое членство выбранного администратора. */
+  public Mono<MembershipValidationBatch> actorMembershipForSelectedWebRead(
+      VerifiedTenantContext actor) {
+    return actorMembershipForSelectedWebOperation(actor, "read");
+  }
+
+  /** Актуальное членство для собственной операции в выбранной web-сессии. */
+  public Mono<MembershipValidationBatch> actorMembershipForSelectedWebOperation(
+      VerifiedTenantContext actor, String requiredScope) {
+    var claims = RpcContextBridge.details(actor).getContext();
+    // У выбранной административной сессии нет поколения членства. Состояние берём из Root.
+    if (claims.getCredentialKind() == CredentialKind.CREDENTIAL_KIND_WEB_TENANT
+        && AdministrativeAccess.selectedWeb(claims)
+        && actor.scopes().contains(requiredScope)) return actorMembership(actor, true);
+    return actorMembership(actor);
+  }
+
+  private Mono<MembershipValidationBatch> actorMembership(
+      VerifiedTenantContext actor, boolean selectedAdministrativeOperation) {
     if (actor.actorId() == null || actor.tenantId() == null) return Mono.error(denied());
     return memberships(UUID.fromString(actor.tenantId()), List.of(UUID.fromString(actor.actorId())))
         .map(
             result -> {
               var row = result.getItems(0);
               var claims = RpcContextBridge.details(actor).getContext();
-              if (!row.getFound()
-                  || !row.hasMembership()
-                  || row.getMembership().getState() != Membership.StateValue.STATE_ACTIVE
-                  || !row.getMembership().getVersion().equals(claims.getMembershipGeneration())
-                  || !actor.tenantId().equals(row.getMembership().getTenantId())) throw denied();
+              if (!row.getFound() || !row.hasMembership()) throw denied();
+              var member = row.getMembership();
+              boolean validVersion =
+                  selectedAdministrativeOperation
+                      ? positive(member.getVersion())
+                      : member.getVersion().equals(claims.getMembershipGeneration());
+              if (member.getState() != Membership.StateValue.STATE_ACTIVE
+                  || !validVersion
+                  || !actor.tenantId().equals(member.getTenantId())) throw denied();
               return result;
             });
   }

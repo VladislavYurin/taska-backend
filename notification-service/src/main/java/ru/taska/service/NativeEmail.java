@@ -43,6 +43,11 @@ public record NativeEmail(String title, String intro, String code, String url, S
     }
 
     public static NativeEmail confirmation(PrivateDeliveryPurpose purpose, String code, Instant expiry) {
+        return confirmation(purpose, code, expiry, "");
+    }
+
+    public static NativeEmail confirmation(PrivateDeliveryPurpose purpose, String code, Instant expiry,
+                                           String companyName) {
         if (code == null || code.isBlank()) throw new IllegalArgumentException("Missing confirmation");
         return switch (purpose) {
             case ADMIN_LOGIN -> code("Your %1$s Admin sign-in code",
@@ -56,11 +61,23 @@ public record NativeEmail(String title, String intro, String code, String url, S
             case DELETE_ACCOUNT -> code("Confirm account deletion",
                     "Only enter this code if you want to delete your %1$s account.", code, expiry);
             case DELETE_TENANT -> code("Confirm company deletion",
-                    "Check the company name in %1$s before you enter this code to delete it.", code, expiry);
+                    "Check the company name in %1$s before you enter this code to delete it.", code, expiry)
+                    .withCompany(companyName);
             case ACCOUNT_RECOVERY -> code("Reset your %1$s password",
                     "Use this code to continue resetting your password.", code, expiry);
             default -> throw new IllegalArgumentException("Unexpected confirmation purpose");
         };
+    }
+
+    public NativeEmail withCompany(String companyName) {
+        String display = displayCompany(companyName);
+        if (display.isEmpty()) return this;
+        return new NativeEmail(title, intro + " Company: “%2$s”.", code, url, label, expires, footer,
+                display);
+    }
+
+    private static String displayCompany(String name) {
+        return name.replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " ").strip();
     }
 
     private static NativeEmail code(String title, String intro, String code, Instant expiry) {
@@ -77,11 +94,17 @@ public record NativeEmail(String title, String intro, String code, String url, S
     }
 
     public static NativeEmail invitation(String name, String url, Instant expiry) {
-        String company = name.replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " ").strip();
+        String company = displayCompany(name);
         String intro = company.isEmpty() ? "You have been invited to join a company on %1$s."
                 : "You have been invited to join “%2$s” on %1$s.";
         return new NativeEmail("Your invitation to %1$s", intro + LINK_WARNING, null, url, "Accept invitation", expiry,
                 "If you weren’t expecting this invitation, you can ignore this email.", company);
+    }
+
+    public static NativeEmail activity(String activity) {
+        return new NativeEmail("New notification in %1$s",
+                activity + " Open your notifications in %1$s for details.",
+                null, null, null, null, "You can manage email notifications in your %1$s settings.");
     }
 
     public enum Notice {
@@ -109,6 +132,10 @@ public record NativeEmail(String title, String intro, String code, String url, S
 
         public NativeEmail content() {
             return content;
+        }
+
+        public NativeEmail content(String companyName) {
+            return this == BILLING || this == ACTIVITY ? content.withCompany(companyName) : content;
         }
     }
 

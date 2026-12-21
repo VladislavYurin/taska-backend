@@ -17,7 +17,7 @@ tenant-storage. При `TASKA_BILLING_FREE_ONLY=true` billing-service разре
 | `hsm.sh` | Ставит `libsofthsm2` из пакетов базового образа tenant-service и один раз создаёт FREE-токен. |
 | `native.compose.yml` | Последний `-f` команды: tenant-db, billing-db, роли БД, группа 2561, SoftHSM, trust для mcp-server. |
 | `initdb/*.sql` | Роли `taska_<svc>_*` для project/workflow/issue/notification (для issue ещё `pg_trgm`). |
-| `edges.json` | 673 ребра доверия. В набор входят 664 ребра из объединения фикстур и 9 из `edges-added.json`. |
+| `edges.json` | 674 ребра доверия. В набор входят 664 ребра из объединения фикстур и 10 из `edges-added.json`. |
 | `ops.compose.yml` | Отдельный raw compose «native-ops» в Dokploy: init, SoftHSM и обновление trust. |
 | `JavaTrustCheck.java` | Проверяет материал настоящим `ManagedRpcTrust`. |
 | `MANIFEST.sha256` | Хэши файлов, которые забирает native-init. |
@@ -131,10 +131,15 @@ FREE: в тестовом токене SoftHSM ключ HmacSHA256 `taska-free-e
    и сохраните его отдельно, если сброс Kafka не согласован.
 4. В Dokploy → compose → Advanced → Command вставьте `NATIVE_COMMAND` из
    `infra/oauth-stage/configure.py`, без префикса `docker`. `configure.py sync-command`
-   эту команду сохраняет. Ветка Dokploy должна быть develop не старше 38459ba2: overlay
+   сохраняет native-режим и обновляет известную прежнюю команду. Ветка Dokploy должна быть develop не старше 38459ba2: overlay
    `docker-compose.native.stage.json` и `infra/{tenant,billing}/init.sql` берутся из checkout.
-5. Deploy. tenant-service и billing-service собираются из того же checkout и получают теги
-   `taska-native/*:stage`. Базы поднимаются на чистых томах, роли создают initdb-скрипты.
+5. Deploy. Compose собирает по одному образу за вызов. Сервисы обновляются только после
+   успеха всех сборок. При ошибке сборки исправьте причину и повторите deploy, Compose
+   использует кэш предыдущей попытки. tenant-service и billing-service собираются из того же
+   checkout и получают теги `taska-native/*:stage`. Базы поднимаются на чистых томах, роли
+   создают initdb-скрипты. При выкладке на уже работающий стенд проверьте готовность по TAS-606,
+   доступность API и Dokploy, память, swap и диск во время сборки. После попытки проверьте
+   журнал ядра на события OOM в интервале сборки.
 6. Дождитесь кода выхода 0 у `admin-ro-roles` и `admin-ro-grants` и суммарно шести
    сообщений `admin reader ready`. Первый шаг настраивает логины и пароли. Перед
    миграциями четырёх сервисов компаний он снимает старые права `admin_ro_<service>`
@@ -193,10 +198,9 @@ docker run --rm --network container:taska-auth-service \
 
 ## Компании для доставки уведомлений
 
-`TASKA_NATIVE_DELIVERY_TENANTS` сначала стоит заглушкой UUID. Когда появится первая
-компания, впишите её UUID (несколько — через запятую) в
-`/etc/dokploy/taska-native/native.env`, затем Redeploy backend. Следующий `init` перенесёт
-правку в `ops/native.env`: правки в каталоге Dokploy имеют приоритет.
+Notification-service автоматически обрабатывает сигналы готовой доставки для новых компаний.
+Для приёмки создайте FREE-компанию, пригласите участника на тестовый адрес и проверьте письмо.
+При откате на старую версию используйте сохранённый `native.env` той версии с её списком UUID.
 
 ## Откат
 
@@ -257,7 +261,8 @@ python3 native_ops.py manifest
 ```
 
 `edges-added.json` содержит два ребра из readiness-документа (`docs/b2b/native-rollout-readiness.md:73-80`)
-и правило TAS-602 для чтения своих подключённых приложений из выбранной компании.
+и правила TAS-602 и TAS-607 для чтения своих подключённых приложений и отзыва
+своего подключения без компании из выбранной web-сессии.
 Ещё шесть правил для `ADMIN_PAT` и `ADMIN_OAUTH` разрешают на уровне RPC управление
 глобальными аккаунтами (`accounts:manage` без компании), журнал платформы (`read`)
 и повтор outbox (`write` для auth на платформе либо для project/issue в компании).

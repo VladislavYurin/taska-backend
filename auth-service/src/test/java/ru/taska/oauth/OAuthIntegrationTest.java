@@ -12,6 +12,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -23,6 +24,7 @@ import ru.taska.exception.DomainException;
 import ru.taska.repository.*;
 import ru.taska.security.session.TenantAccessIssuer;
 import ru.taska.security.session.WebSessionStore;
+import ru.taska.security.tenant.InvitationRegistrationFixture;
 import ru.taska.service.AuthService;
 import ru.taska.transport.kafka.OutboxEventScheduler;
 import java.net.URI;
@@ -39,6 +41,7 @@ import static org.assertj.core.api.Assertions.*;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = "taska.signup.enabled=true")
 @ExtendWith(OutputCaptureExtension.class)
+@Import(InvitationRegistrationFixture.class)
 class OAuthIntegrationTest extends AbstractIT {
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
     @MockitoBean OutboxEventScheduler scheduler;
@@ -55,6 +58,7 @@ class OAuthIntegrationTest extends AbstractIT {
     @Autowired WebSessionStore webSessions;
     @Autowired KeyPair socialSigningKeys;
     @Autowired ru.taska.service.AdminInviteUserService invitations;
+    @Autowired InvitationRegistrationFixture companyRegistration;
     private FakeOAuthProvider fake;
     private static final UUID SOCIAL_COMPANY = UUID.randomUUID();
 
@@ -152,6 +156,45 @@ class OAuthIntegrationTest extends AbstractIT {
                     .isZero();
         } finally {
             org.springframework.test.util.ReflectionTestUtils.setField(accounts, "nativeWebSessions", false);
+        }
+    }
+
+    @Test
+    void pendingCompanyRegistrationPreservesAccountUntilActivation() throws Exception {
+        var tenant = UUID.randomUUID();
+        var invitation = UUID.randomUUID();
+        var email = UUID.randomUUID() + "@example.test";
+        var grant = companyRegistration.stage(tenant, invitation, email).block(TIMEOUT);
+        companyRegistration.register(tenant, grant.getGrantId(), "OwnedFixturePassword37!").block(TIMEOUT);
+        var user = users.findByEmail(email).block(TIMEOUT);
+        var userId = user.getId();
+        var password = credentials.findByUserIdAndCredentialType(userId, CredentialType.PASSWORD).block(TIMEOUT);
+        var identity = new OAuthIdentity("google", UUID.randomUUID().toString(), email, "Owned fixture");
+
+        ReflectionTestUtils.setField(accounts, "nativeWebSessions", true);
+        try {
+            reason(() -> accounts.signInWeb(identity, "owned-sign-in").block(TIMEOUT),
+                    "INVITATION_REGISTRATION_PENDING");
+            assertThat(users.findById(userId).block(TIMEOUT).getStatus()).isEqualTo(UserStatus.INVITED);
+            var retained = credentials.findByUserIdAndCredentialType(userId, CredentialType.PASSWORD).block(TIMEOUT);
+            assertThat(retained.getId()).isEqualTo(password.getId());
+            assertThat(retained.getSecretHash().equals(password.getSecretHash())).isTrue();
+            assertThat(count("SELECT count(*) FROM taska.credentials WHERE user_id=:id", userId)).isOne();
+            assertThat(count("SELECT count(*) FROM taska.web_sessions WHERE user_id=:id", userId)).isZero();
+            assertThat(count("SELECT count(*) FROM taska.refresh_tokens WHERE user_id=:id", userId)).isZero();
+            assertThat(count("""
+                    SELECT count(*) FROM taska.tenant_invitation_registration_grants
+                    WHERE used_user_id=:id AND activated_at IS NULL
+                    """, userId)).isOne();
+            assertThat(count("SELECT count(*) FROM taska.outbox_events WHERE aggregate_id=:id", userId)).isZero();
+
+            companyRegistration.activate(tenant, invitation, grant.getGrantId(), userId).block(TIMEOUT);
+            assertThat(accounts.signInSubject(identity, "owned-active-sign-in").block(TIMEOUT).getId())
+                    .isEqualTo(userId);
+        } finally {
+            ReflectionTestUtils.setField(accounts, "nativeWebSessions", false);
+            database.sql("DELETE FROM taska.tenant_invitation_registration_grants WHERE used_user_id=:id")
+                    .bind("id", userId).then().block(TIMEOUT);
         }
     }
 

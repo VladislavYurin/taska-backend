@@ -135,15 +135,25 @@ public class OAuthAccountService {
                 // Проверка второго фактора не должна создавать новую привязку провайдера.
                 return Mono.just(Optional.of(current));
             }
-            Mono<User> active;
-            if (current.getStatus() == UserStatus.INVITED) {
-                current.setStatus(UserStatus.ACTIVE);
-                active = users.save(current).flatMap(saved -> invitations.revokeUnusedForUser(saved.getId())
-                        .then(activated(saved, requestId)).thenReturn(saved));
-            } else active = Mono.just(current);
+            Mono<User> active = current.getStatus() == UserStatus.INVITED
+                    ? activateInvited(current, requestId) : Mono.just(current);
             return active.flatMap(saved -> (link ? link(saved, identity) : Mono.<Void>empty()).thenReturn(saved)).map(Optional::of);
         });
     }
+    private Mono<User> activateInvited(User user, String requestId) {
+        // Вызывается под блокировкой пользователя, общей с завершением регистрации по приглашению.
+        return database.sql("""
+                SELECT EXISTS (SELECT 1 FROM taska.tenant_invitation_registration_grants
+                               WHERE used_user_id=:user AND activated_at IS NULL)
+                """).bind("user", user.getId()).mapValue(Boolean.class).one()
+                .flatMap(pending -> {
+                    if (pending) return Mono.error(OAuthErrors.failure("INVITATION_REGISTRATION_PENDING"));
+                    user.setStatus(UserStatus.ACTIVE);
+                    return users.save(user).flatMap(saved -> invitations.revokeUnusedForUser(saved.getId())
+                            .then(activated(saved, requestId)).thenReturn(saved));
+                });
+    }
+
     private boolean requiresAdminMfa(User user) {
         return nativeWebSessions && user.getGlobalRole() == GlobalRole.GLOBAL_ADMIN;
     }
