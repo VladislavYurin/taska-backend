@@ -68,7 +68,7 @@ Harness объединяет инструкции, доступные инстр
 
 **Реализует TAS-453:** CLI `scripts/harness.py` с doctor/plan/check/docs-check, versioned verification manifest, консервативный impact по POM и event rules, контроль свежих Maven XML-отчётов, единые проверки локально и в PR CI. Команды и ограничения — в [матрице](verification.md).
 
-**TAS-454:** [E2E/cleanup runner](e2e.md) с изолированным Compose, защищённым run-state и opt-in stage. Автоматизированы поднаборы E2E-01/08 с честным PARTIAL; остальные сценарии manual/BLOCKED.
+**TAS-454:** [E2E/cleanup runner](e2e.md) с изолированным Compose, защищённым run-state и opt-in stage. Автоматизированы поднаборы E2E-01, stage E2E-08 и local classic E2E-24 (TAS-210) с честным PARTIAL; остальные сценарии manual/BLOCKED. Local E2E-08 блокируется до provisioning.
 
 **TAS-455:** пять repo-local skills, инструкции настройки, Codex adapter smoke и offline handoff validator. Фактическое обнаружение клиентом проверяется отдельно в новой сессии; Claude Code/Cursor не заявлены проверенными.
 

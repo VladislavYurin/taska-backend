@@ -31,6 +31,8 @@ python3 scripts/harness.py check --all
 
 `docs-check` проверяет POM modules, ссылки точки входа, наличие выбранных классов, согласованность argv/report selectors, no-test exemptions и привязку CI к manifest. Не обращается к внешним ссылкам и не доказывает семантическую полноту документации. AGENTS и сценарии остаются предметом review.
 
+TAS-210: список уведомлений и массовая отметка прочитанными проверяются через `python3 -B scripts/harness.py e2e --tier local --scenario E2E-24` в собственном Compose. [Поднабор шага 4 и ограничения](e2e.md#classic-inbox-и-read-all-tas-210) сохраняют PARTIAL для всего E2E-24. Регрессионные проверки изоляции local/stage, пагинации, счётчиков, сохранности состояния, ошибочных ответов и очистки входят в `harness.tests`; код Java-сервисов не меняется.
+
 ## Предварительная проверка
 
 Запускать из корня checkout. `git status --short --branch`, `java -version`, `./mvnw -version` устанавливают рабочую ветку и используемый JDK. Для Testcontainers и Compose нужны доступный Docker daemon и Compose v2. Проверить `docker version` и `docker compose version`; отсутствие daemon — отсутствие предпосылки, а не успешный тест.

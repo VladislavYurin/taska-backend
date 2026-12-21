@@ -493,6 +493,36 @@ class Local:
             time.sleep(1)
         raise Blocked('Local service readiness deadline exceeded')
 
+    def seed_notifications(self, actors):
+        # This fixture is never available to stage or an arbitrary database/actor.
+        if (self.state.get('tier') != 'local' or self.state.get('environment') != 'isolated-compose'
+                or self.state.get('composeProject') != self.project
+                or any(actors[role]['id'] != self.state.get('actors', {}).get(role) for role in ('M', 'O'))):
+            raise Invalid('Notification seed requires owned local Compose actors')
+        member, other = (str(uuid.UUID(actors[role]['id'])) for role in ('M', 'O'))
+        if member == other:
+            raise Invalid('Notification fixture actors must be distinct')
+        if 'database' not in self.revisions():  # existing daemon/container/ownership checks before SQL
+            raise Invalid('Notification seed requires an observed owned database container')
+        unread = [str(uuid.uuid4()) for _ in range(41)]
+        read_id = str(uuid.uuid4())
+        other_ids = [str(uuid.uuid4()) for _ in range(3)]
+        rows = []
+        for actor, ids in ((member, [read_id, *unread]), (other, other_ids)):
+            for index, notification_id in enumerate(ids):
+                read_at = "'2026-01-02T00:00:00Z'" if index == 0 else 'NULL'
+                rows.append("('%s','%s','ISSUE_ASSIGNED','Owned inbox fixture','Fixture body',"
+                            "'2026-01-01T00:00:00Z'::timestamptz + %d * interval '1 second',%s,'%s')" %
+                            (notification_id, actor, index, read_at, uuid.uuid4()))
+        sql = ("BEGIN; DO $$ BEGIN IF EXISTS (SELECT 1 FROM taska.notifications WHERE user_id IN ('%s','%s')) "
+               "THEN RAISE EXCEPTION 'Notification fixture actors must have empty inboxes'; END IF; END $$; " % (member, other))
+        sql += ('INSERT INTO taska.notifications(id,user_id,notification_type,title,body,created_at,read_at,source_event_id) VALUES '
+                + ','.join(rows) + '; COMMIT;')
+        self.compose('exec', '-T', 'database', 'psql', '-U', 'taska', '-d', 'notification_db',
+                     '-v', 'ON_ERROR_STOP=1', input_text=sql)
+        return {'unreadIds': list(reversed(unread)), 'readId': read_id,
+                'otherIds': list(reversed(other_ids))}
+
     def verify_daemon(self):
         expected = self.state.get('dockerDaemon')
         if self.state.get('composeProject') and not expected:
@@ -718,6 +748,104 @@ def scenario_08(store, state, clients, actors):
             'operations': sorted(set().union(*(c.operations for c in clients.values())))}
 
 
+def inbox_json(response):
+    try:
+        value = response.json()
+    except ValueError:
+        raise Failure('Invalid notification response JSON') from None
+    require(isinstance(value, dict), 'Notification response must be an object')
+    return value
+
+
+def inbox_item(value):
+    require(isinstance(value, dict), 'Notification item must be an object')
+    require(all(isinstance(value.get(field), str)
+                for field in ('id', 'notificationType', 'title', 'body', 'createdAt', 'sourceEventId')),
+            'Invalid or missing notification fields')
+    require(value.get('readAt') is None or (isinstance(value['readAt'], str) and bool(value['readAt'])),
+            'Invalid notification readAt')
+    try:
+        uuid.UUID(value['id'])
+        uuid.UUID(value['sourceEventId'])
+    except ValueError:
+        raise Failure('Invalid notification UUID') from None
+    return value
+
+
+def inbox_page(client, path, ids, unread_count):
+    value = inbox_json(client.expect('GET', path, 200))
+    require(type(value.get('unreadCount')) is int and value['unreadCount'] == unread_count,
+            'Notification unreadCount differs from the full inbox')
+    require(isinstance(value.get('items'), list), 'Notification items must be an array')
+    items = [inbox_item(item) for item in value['items']]
+    require([item['id'] for item in items] == ids, 'Notification page IDs/order differ')
+    return value
+
+
+def scenario_24(local, clients, actors):
+    initial_assertions = ASSERTIONS
+    fixture = local.seed_notifications(actors)
+    member, other = (clients[actors[role]['id']] for role in ('M', 'O'))
+    path = '/api/v1/notifications'
+    unread_ids = fixture['unreadIds']
+    ids = unread_ids + [fixture['readId']]
+    snapshot_path = path + '?pageSize=100&offset=0'
+    before = inbox_page(member, snapshot_path, ids, 41)
+    inbox_page(member, path, ids[:20], 41)  # bell UI uses the default page without query parameters
+    foreign = inbox_page(other, snapshot_path, fixture['otherIds'], 2)
+    by_id = {item['id']: item for item in before['items']}
+    require(all(by_id[item].get('readAt') is None for item in unread_ids), 'Seeded unread rows are read')
+    old_read_at = by_id[fixture['readId']].get('readAt')
+    require(isinstance(old_read_at, str), 'Seeded read notification has no readAt')
+    require(re.fullmatch(r'2026-01-02T00:00:00(?:\.0{1,9})?(?:Z|\+00:00)', old_read_at), 'Seeded readAt differs')
+    # Traverse exact pages, including the first empty page: no duplicates or gaps.
+    for offset in (0, 20, 40, 42):
+        inbox_page(member, path + '?pageSize=20&offset=' + str(offset), ids[offset:offset + 20], 41)
+    inbox_page(member, path + '?unreadOnly=true&pageSize=3&offset=2', unread_ids[2:5], 41)
+    inbox_page(member, path + '?unreadOnly=true&pageSize=3&offset=39', unread_ids[39:], 41)
+    inbox_page(member, path + '?unreadOnly=true&pageSize=3&offset=100', [], 41)
+
+    read_path = path + '/' + unread_ids[0] + '/read'
+    other.expect('PATCH', read_path, 404)
+    require(inbox_page(member, snapshot_path, ids, 41) == before, 'Foreign PATCH changed member inbox')
+    require(inbox_page(other, snapshot_path, fixture['otherIds'], 2) == foreign, 'Foreign PATCH changed outsider inbox')
+    marked = inbox_item(inbox_json(member.expect('PATCH', read_path, 200)))
+    require(marked.get('readAt') is not None, 'PATCH did not mark notification read')
+    require({k: v for k, v in marked.items() if k != 'readAt'}
+            == {k: v for k, v in by_id[unread_ids[0]].items() if k != 'readAt'}, 'PATCH changed notification content')
+    require(inbox_item(inbox_json(member.expect('PATCH', read_path, 200))) == marked,
+            'Repeated PATCH changed notification or readAt')
+    inbox_page(member, path + '?unreadOnly=true&pageSize=3&offset=0', unread_ids[1:4], 40)
+    inbox_page(member, path + '?unreadOnly=true&pageSize=3&offset=39', unread_ids[40:], 40)
+    inbox_page(member, path + '?unreadOnly=true&pageSize=3&offset=40', [], 40)
+    after_patch = inbox_page(member, snapshot_path, ids, 40)
+    expected = dict(before, unreadCount=40, items=[marked, *before['items'][1:]])
+    require(after_patch == expected, 'PATCH changed other notifications')
+
+    for expected_count in (40, 0):
+        result = inbox_json(member.expect('POST', path + '/read-all', 200))
+        require(type(result.get('updatedCount')) is int and result['updatedCount'] == expected_count,
+                'read-all updatedCount differs from remaining unread notifications')
+        inbox_page(member, path + '?unreadOnly=true&pageSize=3&offset=0', [], 0)
+        after = inbox_page(member, snapshot_path, ids, 0)
+        for item, original in zip(after['items'], after_patch['items']):
+            require(item.get('readAt') is not None, 'read-all left an unread notification')
+            if original.get('readAt') is not None:
+                require(item == original, 'read-all changed existing readAt or content')
+            else:
+                require({k: v for k, v in item.items() if k != 'readAt'}
+                        == {k: v for k, v in original.items() if k != 'readAt'}, 'read-all changed notification content')
+        require(inbox_page(other, snapshot_path, fixture['otherIds'], 2) == foreign, 'read-all changed outsider inbox')
+        if expected_count == 40:
+            after_patch = after  # the repeat must preserve every readAt, including bulk updates
+    return {'status': 'PARTIAL',
+            'reason': 'Step 4 classic inbox subset only; preferences, event generation, email/Telegram delivery and backlog remain unverified',
+            'testCount': ASSERTIONS - initial_assertions,
+            'assertionScope': ['classic-inbox-pagination', 'global-unread-count', 'read-one-ownership-idempotency',
+                               'single-request-read-all', 'read-at-and-foreign-inbox-preservation'],
+            'operations': sorted(member.operations | other.operations)}
+
+
 def catalog(root):
     path = Path(root) / 'docs/testing/backend-e2e-scenarios.md'
     return {m[0]: m[1] for m in re.findall(r'^## (E2E-\d+)\. (.+)$', path.read_text(), re.M)}
@@ -826,7 +954,7 @@ def _handle(args, root):
             if args.tier == 'local' and i in LOCAL_SCENARIO_BLOCKERS:
                 report['results'].append({'scenarioId': i, 'checkId': i + '.backend', 'status': 'BLOCKED',
                     'reason': LOCAL_SCENARIO_BLOCKERS[i], 'testCount': 0, 'assertionScope': []})
-            elif i in ('E2E-01', 'E2E-08'):
+            elif i in ('E2E-01', 'E2E-08') or (args.tier == 'local' and i == 'E2E-24'):
                 runnable.append(i)
             else:
                 report['results'].append({'scenarioId': i, 'checkId': i + '.manual', 'status': 'BLOCKED',
@@ -849,9 +977,14 @@ def _handle(args, root):
             for scenario in runnable:
                 initial_assertions = ASSERTIONS
                 try:
-                    result = scenario_01(clients[actors['A']['id']]) if scenario == 'E2E-01' else scenario_08(store, state, clients, actors)
+                    if scenario == 'E2E-01':
+                        result = scenario_01(clients[actors['A']['id']])
+                    elif scenario == 'E2E-24':
+                        result = scenario_24(local, clients, actors)
+                    else:
+                        result = scenario_08(store, state, clients, actors)
                 except Blocked as exc:
-                    result = {'status': 'BLOCKED', 'reason': str(exc), 'testCount': 0}
+                    result = {'status': 'BLOCKED', 'reason': str(exc), 'testCount': ASSERTIONS - initial_assertions}
                 except (Failure, KeyError, ValueError) as exc:
                     result = {'status': 'FAIL', 'reason': str(exc) if isinstance(exc, Failure) else 'Unexpected response schema: ' + (str(exc.args[0]) if isinstance(exc, KeyError) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', str(exc.args[0])) else type(exc).__name__), 'testCount': ASSERTIONS - initial_assertions}
                 report['results'].append(dict(result, scenarioId=scenario, checkId=scenario + '.backend'))

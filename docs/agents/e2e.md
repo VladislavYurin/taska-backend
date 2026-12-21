@@ -25,7 +25,7 @@ python3 scripts/harness.py e2e --tier local --scenario E2E-01 --scenario E2E-08
 
 Report содержит source head/tree, dirty marker, revisions до/после, scenario/check ID, фактическое число выполненных assertions, scope, cleanup и остаточные ресурсы. Для dirty checkout `sourceTree` — Git tree HEAD, **не снимок незакоммиченных файлов**; такой прогон нельзя выдавать за проверку чистого SHA. HTTP operation coverage отдельно от количества полностью пройденных сценариев.
 
-Коды: `0` полный PASS; `1` FAIL/ошибка cleanup; `2` неверный вызов; `3` BLOCKED (предпосылка/неавтоматизированный выбранный сценарий); `4` PARTIAL. Исполнимые E2E-01 и stage E2E-08 выполняют содержательные поднаборы и возвращают PARTIAL, даже если все реализованные assertions прошли. Local E2E-08 возвращает BLOCKED до provisioning. Смена revision также PARTIAL; BLOCKED имеет приоритет над PARTIAL. Это не «зелёная полная приёмка» всех backend-сценариев.
+Коды: `0` полный PASS; `1` FAIL/ошибка cleanup; `2` неверный вызов; `3` BLOCKED (предпосылка/неавтоматизированный выбранный сценарий); `4` PARTIAL. Исполнимые E2E-01, local E2E-24 и stage E2E-08 выполняют содержательные поднаборы и возвращают PARTIAL, даже если все реализованные assertions прошли. Local E2E-08 возвращает BLOCKED до provisioning. Смена revision также PARTIAL; BLOCKED имеет приоритет над PARTIAL. Это не «зелёная полная приёмка» всех backend-сценариев.
 
 ## Cleanup и восстановление
 
@@ -148,6 +148,7 @@ HTTP redirects не следуются, origin строго HTTPS и точно 
 |---|---|---|---|
 | E2E-01 | A; только чтение; cleanup не нужен | Контракт JSON/YAML доступен, meta auth, ETag/304/invalid ETag, no-store auth methods | Семантическое равенство YAML/JSON, полные словари, fault fixture неизвестных downstream enum, Swagger UI |
 | E2E-08 | Local: BLOCKED до provisioning/записи. Stage: A/M/V/O/G; 2 проекта, 2 членства, 4 отказа создания; archive | Stage subset: создание/дубликат/валидация, сохранность после отказа, PATCH omit/null, роли, отзыв, последний ADMIN, outsider/global-admin ACL, список/context/stats | Local legacy fixture без verified tenant несовместима с outbox v2; stage требует согласованных capabilities. Неактивный signup/BLOCKED membership; содержательная сверка stats/context; cross-project issue/label/link/search isolation |
+| E2E-24 | Только local classic; M/O собственного RUN; seed 45 уведомлений в owned notification_db; общий Compose cleanup | Шаг 4: default GET, точные страницы/offset, общий unreadCount, чужой PATCH 404 без изменений, свой PATCH/повтор, read-all 40/0, пустой unread, сохранность readAt и inbox O | Настройки, создание уведомлений из событий, email/Telegram send и backlog; stage остаётся manual BLOCKED |
 
 Все остальные IDs из исходного документа runner распознаёт, но возвращает **BLOCKED / manual**, не молча пропускает. Список ниже generated из заголовков документа при реализации; при добавлении сценария обновлять эту карту и tests.
 
@@ -174,7 +175,6 @@ HTTP redirects не следуются, origin строго HTTPS и точно 
 | E2E-21 | Связи, метки и наблюдатели |
 | E2E-22 | Вложения и аватар через object storage |
 | E2E-23 | Удаление задач и архив проекта |
-| E2E-24 | Inbox и настройки доставки |
 | E2E-25 | Подключение Telegram и webhook |
 | E2E-26 | Глобальное администрирование пользователя |
 | E2E-27 | Data, аудит и outbox |
@@ -197,6 +197,32 @@ HTTP redirects не следуются, origin строго HTTPS и точно 
 | E2E-44 | Квота выдачи PAT и независимость владельцев |
 
 Email/Telegram/social позитивные пути остаются непроверенными без реально согласованных mailbox/bot/provider. Действие с отсутствующей capability не подменяется отказом API или локальным mock. Полные quota/lockout/concurrency/fault сценарии выполняются только в собственном fixture environment, не на shared stage.
+
+## Classic inbox и read-all (TAS-210)
+
+```sh
+python3 -B scripts/harness.py e2e --tier local --scenario E2E-24
+```
+
+Существующий `Local` создаёт собственный classic Compose. Перед заполнением
+фикстуры runner сверяет локальную среду и пользователей с подписанным состоянием
+RUN. Штатная проверка `Local.revisions()` подтверждает Docker daemon, версии и
+владение контейнерами, включая контейнер базы данных. В пустые списки уведомлений M/O вставляются
+41 непрочитанное и одно прочитанное уведомление M, два непрочитанных и одно
+прочитанное O. Значения createdAt различаются в пределах каждого пользователя.
+SQL выполняется только через собственный
+Compose; общего стенда и существующего `.env` сценарий не касается.
+
+Поведение проверяется публичным REST: GET без параметров как у UI, точные страницы
+20/20/2 и offset за концом, маленькие unreadOnly-страницы и общий счётчик 41.
+Чужой PATCH возвращает 404 без побочных эффектов; свой PATCH и повтор сохраняют
+readAt. Один POST read-all обновляет оставшиеся 40, повтор возвращает 0.
+Проверяются пустой unread, неизменность старых readAt и полного inbox O.
+Очистка удаляет только собственный Compose со всеми 45 тестовыми записями.
+
+Результат всего E2E-24 остаётся PARTIAL/4: шаги 1–3, 5–6 (настройки, генерация,
+реальная email/Telegram-доставка и backlog) этим прогоном не подтверждаются.
+Stage E2E-24 сохраняет manual BLOCKED и не выполняет заполнение БД или HTTP-записи.
 
 ## Проверка и расширение runner
 
