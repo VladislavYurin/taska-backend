@@ -1,4 +1,5 @@
 """Merged configuration only. No live .env, services, ports, credentials or Docker daemon."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,10 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
+CONFIGURE_PATH = HERE.parent / 'oauth-stage' / 'configure.py'
+SPEC = importlib.util.spec_from_file_location('configure', CONFIGURE_PATH)
+configure = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(configure)
 
 
 @unittest.skipUnless(shutil.which('docker'), 'run from checkout with Docker Compose installed')
@@ -41,6 +46,11 @@ class ComposeTest(unittest.TestCase):
             result = subprocess.run(args + ['config', '--format', 'json'], cwd=temp, env=env,
                                     text=True, capture_output=True, check=True)
             services = json.loads(result.stdout)['services']
+            build_services = [name for name, service in services.items() if 'build' in service]
+            self.assertCountEqual(build_services, configure.NATIVE_BUILD_SERVICES)
+            for name in build_services:
+                additional_contexts = services[name]['build'].get('additional_contexts') or {}
+                self.assertFalse(any(context.startswith('service:') for context in additional_contexts.values()))
             for name in tenant_dbs:
                 app = services[name + '-service']['environment']
                 self.assertFalse(set(app) & {'POSTGRES_USER', 'POSTGRES_PASSWORD', 'UNRELATED_SECRET'})
