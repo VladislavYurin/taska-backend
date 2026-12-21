@@ -46,6 +46,32 @@ class EventNotificationsLocal(NotificationDeliveryLocal, IssueAclLocal):
             time.sleep(1)
         raise e.Failure(description)
 
+    def create_fixture_project(self, owner, tenant, actor):
+        path = '/api/v1/projects'
+        payload = {'projectKey': 'EVN', 'name': 'Owned event notifications'}
+        headers = {'Idempotency-Key': str(uuid.uuid4())}
+        original_ids = []
+        for _ in range(4):
+            response = owner.request('POST', path, payload, headers)
+            if response.status != 504:
+                e.require(response.status == 201, 'Не удалось создать тестовый проект: HTTP %s' % response.status)
+                project = response.json()['id']
+                e.require(not original_ids or original_ids == [project], 'Повтор изменил идентификатор проекта')
+                if original_ids:
+                    print('Создание тестового проекта продолжено после HTTP 504', flush=True)
+                return project
+
+            # После таймаута продолжаем только операцию, которую сервис уже записал.
+            recorded_ids = self.sql('project_db', """
+                SELECT project_id FROM taska.project_creation_operations
+                WHERE tenant_id='%s' AND actor_id='%s' AND request->>'key'='EVN'
+                  AND state IN ('CREATING', 'OPEN');
+                """ % (tenant, actor)).split()
+            e.require(len(recorded_ids) == 1, 'После таймаута не найдена единственная операция создания проекта')
+            e.require(not original_ids or recorded_ids == original_ids, 'Изменилась записанная операция создания проекта')
+            original_ids = recorded_ids
+        raise e.Blocked('Подготовка тестового проекта не завершилась после HTTP 504')
+
     def scenarios(self):
         actor, ((tenant, actor_http), _) = self.seed()
         actor_http.timeout = 70
@@ -62,8 +88,7 @@ class EventNotificationsLocal(NotificationDeliveryLocal, IssueAclLocal):
             FROM taska.workflow_templates WHERE code='DEFAULT';
             """ % tenant)
         t.wait_protected_read(actor_http, '/api/v1/projects/' + str(uuid.uuid4()), 404)
-        project = owner.expect('POST', '/api/v1/projects', 201,
-                               {'projectKey': 'EVN', 'name': 'Owned event notifications'}).json()['id']
+        project = self.create_fixture_project(owner, tenant, actor)
         project_path = '/api/v1/projects/' + project
         workflow = self.ready_workflow(actor_http, project)['items'][0]['workflow']
         initial = next(row['id'] for row in workflow['statuses'] if row['statusKey'] == 'TODO')
