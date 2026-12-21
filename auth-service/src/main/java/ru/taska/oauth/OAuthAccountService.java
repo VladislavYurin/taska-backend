@@ -25,6 +25,8 @@ import ru.taska.repository.UserRepository;
 import ru.taska.security.JwtService;
 import ru.taska.security.RefreshTokenService;
 import ru.taska.security.session.AdminMfaStore;
+import ru.taska.security.session.TenantAccessIssuer;
+import ru.taska.security.session.WebSessionStore;
 import ru.taska.service.AccountLockService;
 import ru.taska.util.DisplayNames;
 
@@ -45,6 +47,8 @@ public class OAuthAccountService {
     private final Clock clock;
     private final ru.taska.config.props.SignupProperties signup;
     private final ObjectProvider<AdminMfaStore> adminMfa;
+    private final ObjectProvider<WebSessionStore> webSessions;
+    private final ObjectProvider<TenantAccessIssuer> accessIssuer;
 
     record WebSignIn(AuthResponseDto session, MfaChallenge challenge) {}
 
@@ -131,15 +135,25 @@ public class OAuthAccountService {
                 // Проверка второго фактора не должна создавать новую привязку провайдера.
                 return Mono.just(Optional.of(current));
             }
-            Mono<User> active;
-            if (current.getStatus() == UserStatus.INVITED) {
-                current.setStatus(UserStatus.ACTIVE);
-                active = users.save(current).flatMap(saved -> invitations.revokeUnusedForUser(saved.getId())
-                        .then(activated(saved, requestId)).thenReturn(saved));
-            } else active = Mono.just(current);
+            Mono<User> active = current.getStatus() == UserStatus.INVITED
+                    ? activateInvited(current, requestId) : Mono.just(current);
             return active.flatMap(saved -> (link ? link(saved, identity) : Mono.<Void>empty()).thenReturn(saved)).map(Optional::of);
         });
     }
+    private Mono<User> activateInvited(User user, String requestId) {
+        // Вызывается под блокировкой пользователя, общей с завершением регистрации по приглашению.
+        return database.sql("""
+                SELECT EXISTS (SELECT 1 FROM taska.tenant_invitation_registration_grants
+                               WHERE used_user_id=:user AND activated_at IS NULL)
+                """).bind("user", user.getId()).mapValue(Boolean.class).one()
+                .flatMap(pending -> {
+                    if (pending) return Mono.error(OAuthErrors.failure("INVITATION_REGISTRATION_PENDING"));
+                    user.setStatus(UserStatus.ACTIVE);
+                    return users.save(user).flatMap(saved -> invitations.revokeUnusedForUser(saved.getId())
+                            .then(activated(saved, requestId)).thenReturn(saved));
+                });
+    }
+
     private boolean requiresAdminMfa(User user) {
         return nativeWebSessions && user.getGlobalRole() == GlobalRole.GLOBAL_ADMIN;
     }
@@ -161,6 +175,23 @@ public class OAuthAccountService {
         return database.sql("SELECT pg_advisory_xact_lock(hashtextextended(:email, 0))").bind("email", value).map((row, metadata) -> true).one().then();
     }
     private Mono<AuthResponseDto> session(User user) {
+        if (nativeWebSessions) {
+            WebSessionStore sessions = webSessions.getIfAvailable();
+            TenantAccessIssuer issuer = accessIssuer.getIfAvailable();
+            if (sessions == null || issuer == null) {
+                return Mono.error(OAuthErrors.failure("PROVIDER_UNAVAILABLE"));
+            }
+            return sessions.openGlobal(user.getId(), "SOCIAL", UUID.randomUUID(), user.getAuthVersion())
+                    .map(issued -> AuthResponseDto.builder()
+                            .accessToken(issuer.issue(issued))
+                            .refreshToken(issued.refreshToken())
+                            .expiresIn(issuer.expiresIn(issued))
+                            .sessionId(issued.sessionId())
+                            .userId(issued.userId())
+                            .mfaVerified(issued.mfaVerified())
+                            .administrative(issued.administrative())
+                            .build());
+        }
         return jwt.generateAccessToken(user).zipWith(refresh.createRefreshToken(user)).zipWith(jwt.getExpiresIn())
                 .map(value -> AuthResponseDto.builder().accessToken(value.getT1().getT1()).refreshToken(value.getT1().getT2()).expiresIn(value.getT2()).build());
     }
