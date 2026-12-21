@@ -40,6 +40,15 @@ public class NativeNotificationPolicy {
   }
 
   public Mono<Principal> self(UUID user, String scope, boolean tenantRequired) {
+    return self(user, scope, tenantRequired, false);
+  }
+
+  public Mono<Principal> readPreferences(UUID user) {
+    return self(user, "read", true, true);
+  }
+
+  private Mono<Principal> self(
+      UUID user, String scope, boolean tenantRequired, boolean readPreferences) {
     return VerifiedTenantContext.current()
         .onErrorMap(
             IllegalStateException.class,
@@ -75,8 +84,11 @@ public class NativeNotificationPolicy {
                         Instant until = expiry.isBefore(shortExpiry) ? expiry : shortExpiry;
                         if (!tenantRequired)
                           return Mono.just(new Principal(c, user, null, false, until));
-                        return reads
-                            .actorMembership(c)
+                        var membership =
+                            readPreferences
+                                ? reads.actorMembershipForSelectedWebRead(c)
+                                : reads.actorMembership(c);
+                        return membership
                             .map(
                                 batch -> {
                                   if (batch.getTenantLifecycle()

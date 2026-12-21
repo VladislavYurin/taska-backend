@@ -1,4 +1,4 @@
-"""TAS-345: current global administrator across native REST and owned service databases."""
+"""TAS-345 и TAS-602: доступ глобального администратора через native REST."""
 import json
 import uuid
 import e2e as e
@@ -14,7 +14,26 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
         self.edge('api-gateway', 'tenant-service',
             'ru.taska.b2b.v1.TenantService/ListAdministrativeTenants',
             'listAdministrativeTenants', ['WEB_GLOBAL'], ['tenants:select'], mode='NONE')
+        self.edge('api-gateway', 'auth-service',
+            'ru.taska.auth.v1.PersonalAccessTokenService/ListPersonalAccessTokens',
+            'listPersonalAccessTokens', ['WEB_TENANT'], ['read', 'write'])
+        self.edge('api-gateway', 'auth-service',
+            'ru.taska.oauth.v1.ConnectedAppsService/ListConnectedApps',
+            'listConnectedApps', ['WEB_TENANT'], ['read', 'write'])
         self.refresh()
+
+    def board_reads(self, client, project_path):
+        client.expect('GET', project_path + '/context', 200)
+        client.expect('GET', project_path + '/board?issueType=TASK', 200)
+
+    def owner_reads(self, credentials, project_path, tenant):
+        client = e.Http(self.state['origin'], credentials['accessToken'])
+        self.board_reads(client, project_path)
+        entitlement = client.expect('GET', '/api/v1/tenants/' + tenant + '/billing/entitlement', 200).json()
+        e.require(entitlement['tenantId'] == tenant, 'Тариф получен для чужой компании')
+        for path_suffix in ('access-tokens', 'connected-apps'):
+            data = client.expect('GET', '/api/v1/users/me/' + path_suffix, 200).json()
+            e.require(data['items'] == [], 'Пустой личный список содержит посторонние записи')
 
     def scenarios(self):
         actor, clients = self.seed()
@@ -43,6 +62,9 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
         current.timeout = 60
         current.expect('GET', root, 200)
         current.expect('GET', root + '/members', 200)
+        current.expect('GET', root + '/billing/entitlement', 403)
+        e.require(owner.expect('GET', root + '/billing/entitlement', 200).json()['tenantId'] == tenant,
+                  'Чтение тарифа обычным владельцем изменилось')
         e.require(current.request('GET', '/api/v1/tenants/' + foreign + '/members').status in (401,403), 'Selected target escaped')
         e.require(current.request('GET', root, headers={'X-Tenant-Id': foreign}).status in (401,403), 'Header switched target')
         self.sql('tenant_db', "INSERT INTO taska.tenant_restrictions(tenant_id,kind,source_id,active,version,created_by,reason_code,created_at) VALUES('%s','OWNER_PAUSE','00000000-0000-4000-8000-000000000001',true,1,'%s','OWNER_PAUSE',now());" % (tenant, actor))
@@ -55,6 +77,12 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
         path = '/api/v1/projects/' + project
         current.expect('GET', path, 200)
         self.ready_workflow(current, project)
+        self.board_reads(current, path)
+        outsider_id = self.user('admin-project-outsider@harness.invalid')
+        self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('%s','%s','MEMBER','ACTIVE');" % (foreign, outsider_id))
+        outsider, _ = self.member_client(foreign, outsider_id, 1)
+        e.require(outsider.request('GET', path + '/context').status in (403, 404),
+                  'Пользователь другой компании прочитал контекст')
         current.expect('POST', '/api/v1/projects', 201,
             {'projectKey': 'OVER', 'name': 'Honest over-quota usage'},
             {'Idempotency-Key': str(uuid.uuid4())})
@@ -90,15 +118,34 @@ class GlobalAdminAccessLocal(TenantManagementLocal):
         refreshed = public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
             {'refreshToken': selected['refreshToken']}, self.headers()).json()
         e.require(refreshed['administrative'], 'Refresh lost administrative session identity')
-        e.Http(self.state['origin'], refreshed['accessToken']).expect('GET', path, 200)
+        refreshed_admin = e.Http(self.state['origin'], refreshed['accessToken'])
+        self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('%s','%s','MEMBER','ACTIVE');" % (tenant, admin_id))
+        refreshed_admin.expect('GET', root + '/billing/entitlement', 200)
+        self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='SUSPENDED',version=version+1 WHERE tenant_id='%s' AND user_id='%s';" % (tenant, admin_id))
+        refreshed_admin.expect('GET', root + '/billing/entitlement', 403)
+        self.board_reads(refreshed_admin, path)
         self.sql('auth_db', "UPDATE taska.users SET global_role='USER' WHERE id='%s';" % admin_id)
         e.require(current.request('GET', path).status in (401,403), 'Revoked global role retained access')
         e.require(public.request('POST', '/api/v1/auth/web-sessions/refresh',
             {'refreshToken': refreshed['refreshToken']}, self.headers()).status in (401,403),
             'Revoked global role retained administrative refresh')
         admin.expect('GET', '/api/v1/admin/tenants', 403)
+        self.sql('auth_db', "UPDATE taska.users SET global_role='GLOBAL_ADMIN' WHERE id='%s';" % actor)
+        own_admin = self.web_client(actor, assurance='ADMIN_EMAIL_MFA')
+        own_selection = own_admin.expect('POST', '/api/v1/auth/tenant-sessions', 201,
+                                         {'tenantId': tenant}, self.headers()).json()
+        e.require(own_selection['administrative'], 'Владелец потерял административный канал')
+        self.owner_reads(own_selection, path, tenant)
+        own_selected = e.Http(self.state['origin'], own_selection['accessToken'])
+        for path_suffix in ('access-tokens', 'connected-apps'):
+            refused = own_selected.request('GET', '/api/v1/users/me/' + path_suffix, headers={'X-Tenant-Id': foreign})
+            e.require(refused.status in (401, 403), 'Подмена компании не закрыла личный список')
+        own_refreshed = public.expect('POST', '/api/v1/auth/web-sessions/refresh', 200,
+                                      {'refreshToken': own_selection['refreshToken']}, self.headers()).json()
+        self.owner_reads(own_refreshed, path, tenant)
         return {'currentRoleMfaAndSelectedTarget':'PASS', 'nonMemberProjectIssueWorkflow':'PASS',
             'membershipAndQuotaReads':'PASS', 'honestFinanceRestrictionsAndAudit':'PASS',
+            'administrativeBoardAndOwnerReads':'PASS', 'administrativeSessionMembershipRevocation':'PASS',
             'scope':'Owned fixture sessions; actual MFA delivery/enrollment is covered by TAS-481.'}
 
 if __name__ == '__main__':

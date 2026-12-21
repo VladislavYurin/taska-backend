@@ -31,7 +31,7 @@ class EntitlementReadAuthorityTest {
                 beans.getBeanProvider(ManagedRpcTrust.class),
                 beans.getBeanProvider(ManagedDomainReads.class));
     when(security.authorize(any(), any(), any())).thenAnswer(i -> VerifiedTenantContext.current());
-    when(reads.actorMembership(any()))
+    when(reads.actorMembershipForSelectedWebRead(any()))
         .thenReturn(Mono.just(MembershipValidationBatch.getDefaultInstance()));
   }
 
@@ -57,11 +57,21 @@ class EntitlementReadAuthorityTest {
     assertThat(allowed(claims().clearScopes().addScopes("write"))).isFalse();
     assertThat(allowed(claims().setCredentialKind(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL)))
         .isFalse();
-    when(reads.actorMembership(any()))
+    when(reads.actorMembershipForSelectedWebRead(any()))
         .thenReturn(
             Mono.error(new DomainException(DomainStatus.PERMISSION_DENIED, "MEMBERSHIP_INACTIVE")));
     assertThatThrownBy(() -> allowed(claims()))
         .isInstanceOf(DomainException.class)
         .hasMessageContaining("MEMBERSHIP_INACTIVE");
+  }
+
+  @Test
+  void deniedRpcDoesNotReadMembership() {
+    when(security.authorize(any(), any(), any()))
+        .thenReturn(Mono.error(new DomainException(DomainStatus.PERMISSION_DENIED, "RPC_DENIED")));
+    assertThatThrownBy(() -> allowed(claims()))
+        .isInstanceOf(DomainException.class)
+        .hasMessageContaining("RPC_DENIED");
+    verifyNoInteractions(reads);
   }
 }
