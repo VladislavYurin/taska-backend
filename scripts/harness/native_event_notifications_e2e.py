@@ -53,7 +53,8 @@ class EventNotificationsLocal(NotificationDeliveryLocal, IssueAclLocal):
         tenant_id = uuid.UUID(tenant)
         actor_id = uuid.UUID(actor)
         original_project = None
-        for _ in range(4):
+        max_attempts = 4
+        for attempt in range(1, max_attempts + 1):
             response = owner.request('POST', path, payload, headers)
             if response.status != 504:
                 e.require(response.status == 201, 'Не удалось создать тестовый проект: HTTP %s' % response.status)
@@ -64,17 +65,20 @@ class EventNotificationsLocal(NotificationDeliveryLocal, IssueAclLocal):
                 return str(project)
 
             # После таймаута продолжаем только операцию, которую сервис уже записал.
-            recorded_ids = self.sql('project_db', """
-                SELECT project_id FROM taska.project_creation_operations
-                WHERE tenant_id='%s' AND actor_id='%s' AND request->>'key'='EVN'
-                  AND state IN ('CREATING', 'OPEN');
-                """ % (tenant_id, actor_id)).split()
-            e.require(len(recorded_ids) == 1, 'После таймаута не найдена единственная операция создания проекта')
-            recorded_project = uuid.UUID(recorded_ids[0])
+            rows = self.sql('project_db', """
+                SELECT project_id, state FROM taska.project_creation_operations
+                WHERE tenant_id='%s' AND actor_id='%s' AND request->>'key'='EVN';
+                """ % (tenant_id, actor_id)).splitlines()
+            timeout = f'HTTP 504 при подготовке проекта, попытка {attempt} из {max_attempts}'
+            e.require(rows, f'{timeout}: операция создания не записана')
+            e.require(len(rows) == 1, f'{timeout}: найдено несколько операций создания')
+            project_id, state = rows[0].split('|')
+            e.require(state in ('CREATING', 'OPEN'), f'{timeout}: состояние операции {state}')
+            recorded_project = uuid.UUID(project_id)
             if original_project is not None:
                 e.require(recorded_project == original_project, 'Изменилась записанная операция создания проекта')
             original_project = recorded_project
-        raise e.Blocked('Подготовка тестового проекта не завершилась после HTTP 504')
+        raise e.Blocked(f'Подготовка тестового проекта не завершилась после {max_attempts} ответов HTTP 504')
 
     def scenarios(self):
         actor, ((tenant, actor_http), _) = self.seed()
