@@ -46,6 +46,46 @@ class EventNotificationsLocal(NotificationDeliveryLocal, IssueAclLocal):
             time.sleep(1)
         raise e.Failure(description)
 
+    def create_fixture_project(self, owner, tenant, actor):
+        path = '/api/v1/projects'
+        payload = {'projectKey': 'EVN', 'name': 'Owned event notifications'}
+        headers = {'Idempotency-Key': str(uuid.uuid4())}
+        tenant_id = uuid.UUID(tenant)
+        actor_id = uuid.UUID(actor)
+        original_project = None
+        max_attempts = 4
+        for attempt in range(1, max_attempts + 1):
+            response = owner.request('POST', path, payload, headers)
+            if response.status != 504:
+                e.require(response.status == 201, 'Не удалось создать тестовый проект: HTTP %s' % response.status)
+                project = uuid.UUID(response.json()['id'])
+                if original_project is not None:
+                    e.require(project == original_project, 'Повтор изменил идентификатор проекта')
+                    print('Создание тестового проекта продолжено после HTTP 504', flush=True)
+                return str(project)
+
+            # После таймаута продолжаем только операцию, которую сервис уже записал.
+            raw_rows = self.sql('project_db', """
+                SELECT project_id, state FROM taska.project_creation_operations
+                WHERE tenant_id='%s' AND actor_id='%s' AND request->>'key'='EVN';
+                """ % (tenant_id, actor_id))
+            rows = [row for row in raw_rows.splitlines() if row.strip()]
+            timeout = f'HTTP 504 при подготовке проекта, попытка {attempt} из {max_attempts}'
+            e.require(rows, f'{timeout}: операция создания не записана')
+            e.require(len(rows) == 1, f'{timeout}: найдено несколько операций создания')
+            project_id, state = rows[0].split('|')
+            e.require(state in ('CREATING', 'OPEN'), f'{timeout}: состояние операции {state}')
+            recorded_project = uuid.UUID(project_id)
+            if original_project is not None:
+                e.require(recorded_project == original_project, 'Изменилась записанная операция создания проекта')
+            if state == 'OPEN':
+                project = owner.expect('GET', f'{path}/{recorded_project}', 200).json()
+                e.require(uuid.UUID(project['id']) == recorded_project, 'Ответ чтения содержит другой проект')
+                print('Тестовый проект уже создан к моменту HTTP 504', flush=True)
+                return str(recorded_project)
+            original_project = recorded_project
+        raise e.Blocked(f'Подготовка тестового проекта не завершилась после {max_attempts} ответов HTTP 504')
+
     def scenarios(self):
         actor, ((tenant, actor_http), _) = self.seed()
         actor_http.timeout = 70
@@ -62,8 +102,7 @@ class EventNotificationsLocal(NotificationDeliveryLocal, IssueAclLocal):
             FROM taska.workflow_templates WHERE code='DEFAULT';
             """ % tenant)
         t.wait_protected_read(actor_http, '/api/v1/projects/' + str(uuid.uuid4()), 404)
-        project = owner.expect('POST', '/api/v1/projects', 201,
-                               {'projectKey': 'EVN', 'name': 'Owned event notifications'}).json()['id']
+        project = self.create_fixture_project(owner, tenant, actor)
         project_path = '/api/v1/projects/' + project
         workflow = self.ready_workflow(actor_http, project)['items'][0]['workflow']
         initial = next(row['id'] for row in workflow['statuses'] if row['statusKey'] == 'TODO')
