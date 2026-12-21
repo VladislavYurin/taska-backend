@@ -623,6 +623,7 @@ message MembershipValidationBatch {
   Tenant.LifecycleValue tenant_lifecycle = 4;
   repeated RestrictionCode independent_restrictions = 5;
   string restriction_version = 6;
+  optional string tenant_name = 7; // Имя только для доверенного запроса notification-service в области компании.
 }
 service TenantMembershipService {
   rpc GetMembership(GetMembershipRpcRequest) returns (MembershipSnapshot);

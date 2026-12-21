@@ -133,7 +133,7 @@ message PreparedPrivateDelivery {
   string channel = 13; // empty is EMAIL for existing producers
   string user_id = 14; // global binding owner for TELEGRAM only
   string binding_version = 15;
-  optional string tenant_name = 16; // current name for private tenant invitation only
+  optional string tenant_name = 16; // Имя для приватного письма приглашения или удаления компании.
   // ACCOUNT_CONFIRMATION only. EXISTING_ACCOUNT never carries an activation proof.
   enum ConfirmationKind {
     CONFIRMATION_KIND_UNSPECIFIED = 0;
