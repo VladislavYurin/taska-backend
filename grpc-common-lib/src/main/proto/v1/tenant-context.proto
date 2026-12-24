@@ -24,6 +24,10 @@ message AdminGrant {
   string version = 8;
   string expires_at = 9;
   bool revoked = 10;
+  // Публичный идентификатор OAuth-клиента; секрет сюда не включается.
+  optional string oauth_client_id = 11;
+  // Действительность разрешения на момент чтения; отсутствие означает старого производителя.
+  optional bool active = 12;
 }
 
 message TrustedTenantContext {
