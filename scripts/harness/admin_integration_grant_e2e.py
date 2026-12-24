@@ -58,7 +58,7 @@ class AdminIntegrationLocal(AdminReadLocal):
         password = self.web_client(actor, global_scopes=web)
         t.wait_protected_read(admin, '/api/v1/tenants', 200)
         root = '/api/v1/admin/integration-grants'
-        t.wait_protected_read(admin, root, 200, timeout=120)
+        t.wait_protected_read(admin, root, 200)
         key = {'Idempotency-Key': str(uuid.uuid4())}
         payload = {'kind': 'PAT', 'name': 'own', 'level': 'READ', 'manageGlobalAccounts': False,
                    'scope': {'kind': 'TENANT_SET', 'tenantIds': [first]}, 'expiresInDays': 1}
