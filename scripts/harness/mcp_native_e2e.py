@@ -72,6 +72,9 @@ class NativeMcpLocal(NativeMcpTokens, IssueSubresourcesLocal):
                      "name,graph_schema_version,graph) SELECT '%s',id,code,version,name,graph_schema_version,graph "
                      "FROM taska.workflow_templates WHERE code='DEFAULT';" % tenant)
             t.wait_protected_read(client, '/api/v1/projects/' + str(uuid.uuid4()), 404)
+            # Отдельное чтение проверяет холодный workflow RPC до первой команды.
+            t.wait_protected_read(client, '/api/v1/projects/' + str(uuid.uuid4()) + '/workflows', 404,
+                                  timeout=120)
             project = client.expect('POST', '/api/v1/projects', 201,
                                     {'projectKey': key, 'name': 'MCP isolated project'},
                                     {'Idempotency-Key': str(uuid.uuid4())}).json()
