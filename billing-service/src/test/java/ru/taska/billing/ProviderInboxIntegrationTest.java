@@ -343,6 +343,9 @@ class ProviderInboxIntegrationTest {
     observe("open-2", "OPEN");
     var first = dispute();
     assertTrue(first.getAffectsCurrentCoverage());
+    assertTrue(first.hasExternalReference());
+    assertFalse(first.hasEvidenceReference());
+    assertTrue(first.getHasActivePaidCoverage());
     assertThrows(
         DomainException.class,
         () -> RefundPrincipal.lockForSubmission(operator, A, base.invoice).block(WAIT));
@@ -407,6 +410,10 @@ class ProviderInboxIntegrationTest {
     var lost = record(q);
     assertEquals(lost, record(q));
     assertEquals(Dispute.StateValue.STATE_LOST, lost.getState());
+    assertTrue(lost.hasHasActivePaidCoverage());
+    assertFalse(lost.getHasActivePaidCoverage());
+    assertEquals(review.getExternalReference(), lost.getExternalReference());
+    assertTrue(lost.hasEvidenceReference());
     assertEquals("REVOKED", base.column("subscription_periods", "status"));
     assertEquals("LOST", base.column("settlement_cases", "dispute_state"));
     assertEquals(2, count("payment_facts"));
@@ -426,6 +433,7 @@ class ProviderInboxIntegrationTest {
     assertEquals(end, base.instantColumn("ends_at"));
     assertFalse(done.getAffectsCurrentCoverage());
     assertEquals("UNPAID", coverage());
+    assertFalse(done.getHasActivePaidCoverage());
   }
 
   @org.junit.jupiter.params.ParameterizedTest
@@ -516,6 +524,9 @@ class ProviderInboxIntegrationTest {
     assertEquals(Dispute.StateValue.STATE_LOST, lost.getState());
     assertEquals(current.getCurrentPeriodId(), f.get(OWNER_A, A).getCurrentPeriodId());
     assertEquals("PAID", coverage());
+    assertTrue(lost.hasHasActivePaidCoverage());
+    assertTrue(lost.getHasActivePaidCoverage());
+    assertTrue(lost.hasEvidenceReference());
     assertEquals(2, count("payment_facts"));
     assertEquals(0, count("invoice_refund_requests"));
   }

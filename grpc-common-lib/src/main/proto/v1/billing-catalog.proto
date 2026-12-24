@@ -570,6 +570,9 @@ message Dispute {
  Money amount = 11;
  Money chargeback_amount = 12;
  bool affects_current_coverage = 13;
+ optional string external_reference = 14;
+ optional string evidence_reference = 15;
+ optional bool has_active_paid_coverage = 16;
 }
 message DisputePage { repeated Dispute items = 1; optional string next_cursor = 2; }
 message DisputeOutcomeRequest {

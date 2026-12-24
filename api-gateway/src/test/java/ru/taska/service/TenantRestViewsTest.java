@@ -14,6 +14,22 @@ class TenantRestViewsTest {
   }
 
   @Test
+  void disputeReferencesAndCoverageAreAdditiveOptionalFields() {
+    var previous = Dispute.newBuilder().setState(Dispute.StateValue.STATE_OPEN).build();
+    assertThat(view(previous))
+        .doesNotContainKeys("externalReference", "evidenceReference", "hasActivePaidCoverage");
+    var dispute = previous.toBuilder()
+        .setExternalReference("verified-dispute")
+        .setEvidenceReference("verified-outcome")
+        .setHasActivePaidCoverage(false)
+        .build();
+    assertThat(view(dispute))
+        .containsEntry("externalReference", "verified-dispute")
+        .containsEntry("evidenceReference", "verified-outcome")
+        .containsEntry("hasActivePaidCoverage", false);
+  }
+
+  @Test
   void falseZeroAndEmptyCollectionsArePublicValuesWhileAbsentOptionalLimitStaysAbsent() {
     var bounded =
         view(

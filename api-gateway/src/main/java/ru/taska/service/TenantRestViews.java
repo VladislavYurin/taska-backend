@@ -52,7 +52,7 @@ public final class TenantRestViews {
           Map.entry(
               "PlanTermsNotice",
               "id plan inbox_created_at effective_at state warning_seconds source"),
-          Map.entry("Dispute","id tenant_id payment_id invoice_id state opened_at resolved_at version final_outcome confirmed_money_fact_id amount chargeback_amount affects_current_coverage"),
+          Map.entry("Dispute","id tenant_id payment_id invoice_id state opened_at resolved_at version final_outcome confirmed_money_fact_id amount chargeback_amount affects_current_coverage external_reference evidence_reference has_active_paid_coverage"),
           Map.entry("DisputePage","items next_cursor"),
           Map.entry("RefundPage","items next_cursor"),
           Map.entry("Refund","id tenant_id invoice_id payment_id payment_ids kind state amount version source_method requested_at requested_by reason_code reason decided_at submitted_at confirmed_at evidence_completed_at business_calendar_id calendar_version sla_policy_version sla_snapshot decision_due_at send_due_at fee_bearer awaiting_evidence overdue"),

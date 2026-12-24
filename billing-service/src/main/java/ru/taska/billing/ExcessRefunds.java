@@ -58,7 +58,13 @@ final class ExcessRefunds {
             .setSourceMethod(Refund.SourceMethodValue.SOURCE_METHOD_WIRE)
             .setAmount(money((long) row.get("principal_minor") - (long) row.get("offset_minor")))
             .setReasonCode(RefundReasonCode.REFUND_REASON_CODE_EXCESS)
-            .setReason("Переплата по первому счёту")
+            .setReason(
+                switch ((String) row.get("return_reason")) {
+                  case "LATE_INITIAL" -> "Поздняя оплата первого счёта";
+                  case "CLOSED_CREATION" -> "Оплата закрытого создания компании";
+                  case "EXPIRED_PARTIAL" -> "Частичная оплата после истечения срока";
+                  default -> "Переплата по первому счёту";
+                })
             .setFeeBearer(RefundSlaSnapshot.FeeBearerValue.FEE_BEARER_TASKA)
             .setEvidenceCompletedAt(time)
             .setDecisionDueAt(at(row, "decision_due_at").toString())

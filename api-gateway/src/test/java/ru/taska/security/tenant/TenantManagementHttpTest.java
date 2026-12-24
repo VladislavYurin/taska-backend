@@ -347,14 +347,18 @@ class TenantManagementHttpTest {
     var amount=Money.newBuilder().setAmountMinor("1200").setCurrencyValue(1).setExponent(2);
     var open=Dispute.newBuilder().setId(dispute.toString()).setTenantId(tenant.toString())
         .setInvoiceId(invoice.toString()).setPaymentId(UUID.randomUUID().toString()).setAmount(amount)
-        .setChargebackAmount(amount).setAffectsCurrentCoverage(true).setStateValue(5).setVersion("2").build();
+        .setChargebackAmount(amount).setAffectsCurrentCoverage(true).setStateValue(5).setVersion("2")
+        .setExternalReference("psp-dispute").setEvidenceReference("psp-event")
+        .setHasActivePaidCoverage(true).build();
     when(client.listDisputes(eq(tenant),eq(invoice),any(),any()))
         .thenReturn(Mono.just(DisputePage.newBuilder().addItems(open).build()));
     http.get().uri(path+"?invoiceId="+invoice).exchange().expectStatus().isOk()
         .expectHeader().valueEquals("Cache-Control","private, no-store").expectBody()
         .jsonPath("$.items[0].state").isEqualTo("NEEDS_REVIEW")
         .jsonPath("$.items[0].affectsCurrentCoverage").isEqualTo(true)
-        .jsonPath("$.items[0].externalReference").doesNotExist();
+        .jsonPath("$.items[0].externalReference").isEqualTo("psp-dispute")
+        .jsonPath("$.items[0].evidenceReference").isEqualTo("psp-event")
+        .jsonPath("$.items[0].hasActivePaidCoverage").isEqualTo(true);
     path="/api/v1/admin/tenants/"+tenant+"/disputes/"+dispute+"/outcome";
     var fields=new java.util.HashMap<String,Object>();
     fields.put("confirmed",true);

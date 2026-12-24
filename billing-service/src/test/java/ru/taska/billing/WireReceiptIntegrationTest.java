@@ -13,6 +13,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -592,6 +594,64 @@ class WireReceiptIntegrationTest {
     assertEquals(result, confirm(fact));
     assertEquals(0, p.count("payment_allocations"));
     assertEquals(0, p.count("subscription_periods"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"LATE_INITIAL", "CLOSED_CREATION", "EXPIRED_PARTIAL"})
+  void lateReturnCanBeListedDecidedAndConfirmedExactlyOnce(String reason) {
+    if ("CLOSED_CREATION".equals(reason)) {
+      p.root.set(p.root.get().toBuilder()
+          .setLifecycle(Tenant.LifecycleValue.LIFECYCLE_OWNER_CANCELLED).build());
+    } else {
+      p.f.f.time.set(NOW.plus(Duration.ofDays(12)));
+    }
+    int amount = "EXPIRED_PARTIAL".equals(reason) ? 500 : 2000;
+    var receipt = receipt(amount, "return-" + reason);
+    receipt.getPayloadBuilder().setOccurredAt(p.f.f.time.get().toString());
+    var payment = register(receipt.build()).block(WAIT);
+    var reconciliation = confirmation(payment).build();
+    var reconciled = confirm(reconciliation).block(WAIT);
+    var first = p.f.as("getRefund", refunds.getRefund(GetRefundRpcRequest.newBuilder()
+        .setTenantId(A.toString()).setRefundId(reconciled.getRefundId()).build())).block(WAIT);
+    assertEquals(reconciled.getRefundId(), first.getId());
+    assertEquals(Integer.toString(amount), first.getAmount().getAmountMinor());
+    var list = p.f.as("listRefunds", refunds.listRefunds(ListRefundsRpcRequest.newBuilder()
+        .setTenantId(A.toString()).setInvoiceId(p.invoice.toString()).build())).block(WAIT);
+    assertEquals(List.of(first), list.getItemsList());
+    assertThrows(DomainException.class, () -> p.f.as("getRefund",
+        refunds.getRefund(GetRefundRpcRequest.newBuilder()
+            .setTenantId(B.toString()).setRefundId(first.getId()).build())).block(WAIT));
+    assertThrows(DomainException.class, () -> operatorAction("decideRefund",
+        refunds.decideRefund(DecideRefundRpcRequest.newBuilder()
+            .setTenantId(A.toString()).setRefundId(first.getId())
+            .setMutation(key().toBuilder().setExpectedVersion("999"))
+            .setPayload(RefundDecisionRequest.newBuilder().setConfirmed(true).setReason("Устаревшая версия")
+                .setDecision(RefundDecisionRequest.DecisionValue.DECISION_APPROVE)).build())));
+    assertEquals(1, p.count("refunds"));
+    var approved = operatorAction("decideRefund", refunds.decideRefund(DecideRefundRpcRequest.newBuilder()
+        .setTenantId(A.toString()).setRefundId(first.getId())
+        .setMutation(key().toBuilder().setExpectedVersion(first.getVersion()))
+        .setPayload(RefundDecisionRequest.newBuilder().setConfirmed(true).setReason("Проверено")
+            .setDecision(RefundDecisionRequest.DecisionValue.DECISION_APPROVE)).build()));
+    var sent = operatorAction("submitRefund", refunds.submitRefund(SubmitRefundRpcRequest.newBuilder()
+        .setTenantId(A.toString()).setRefundId(first.getId())
+        .setMutation(key().toBuilder().setExpectedVersion(approved.getVersion()))
+        .setPayload(RefundSubmissionRequest.newBuilder().setConfirmed(true)
+            .setExternalReference("outgoing-" + reason).setEvidenceReference("submission")).build()));
+    var command = ConfirmRefundRpcRequest.newBuilder().setTenantId(A.toString()).setRefundId(first.getId())
+        .setMutation(key().toBuilder().setExpectedVersion(sent.getVersion()))
+        .setPayload(RefundConfirmationRequest.newBuilder().setConfirmed(true)
+            .setExternalReference("outgoing-" + reason).setEvidenceReference("confirmation")
+            .setConfirmedAt(p.f.f.clock.instant().toString())).build();
+    var done = operatorAction("confirmRefund", refunds.confirmRefund(command));
+    assertEquals(done, operatorAction("confirmRefund", refunds.confirmRefund(command)));
+    assertEquals(Refund.StateValue.STATE_CONFIRMED, done.getState());
+    assertEquals(first.getSendDueAt(), done.getSendDueAt());
+    assertEquals(0, p.count("payment_allocations"));
+    assertEquals(0, p.count("subscription_periods"));
+    assertEquals(1, p.count("refunds"));
+    assertEquals(2, p.count("payment_facts"));
+    assertEquals(reconciled, confirm(reconciliation).block(WAIT));
   }
 
   @Test

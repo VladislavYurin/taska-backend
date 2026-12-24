@@ -986,6 +986,21 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "billing-late-wire-return-view-0095",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0095-late-wire-return-view.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }
