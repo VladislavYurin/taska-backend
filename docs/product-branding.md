@@ -32,5 +32,10 @@ OAuth-коды, cookie, scopes, домены, ссылки и callback-адре�
 `NativeDeliveryIntegrationTest`, `OAuthProductBrandTest`, `ProductBrandScriptControllerTest`,
 `OAuthProtocolIntegrationTest`, `ProductBrandMcpTest` и снимки каталога MCP.
 Node-проверки `infra/tests/product-brand.test.js` входят в harness `infra.node`.
-Локальные `notification_delivery_e2e.py` и `mcp_native_e2e.py` проверяют собственные
-данные, общее имя, безопасные повторы и неизменяемые идентификаторы протоколов.
+Локальные прогоны проверяют собственные данные, общее имя, безопасные повторы
+и неизменяемые идентификаторы протоколов:
+
+```sh
+python3 -B scripts/harness/notification_delivery_e2e.py
+python3 -B mcp-server/src/test/compose/run.py
+```
