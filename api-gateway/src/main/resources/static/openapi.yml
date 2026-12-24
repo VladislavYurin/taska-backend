@@ -12369,6 +12369,15 @@ components:
         chargebackAmount:
           $ref: '#/components/schemas/MoneyDto'
         affectsCurrentCoverage: {type: boolean}
+        externalReference:
+          type: string
+          description: Проверенная ссылка провайдера на этот спор.
+        evidenceReference:
+          type: string
+          description: Идентификатор проверенного итогового события провайдера. До получения такого события поле отсутствует.
+        hasActivePaidCoverage:
+          type: boolean
+          description: Наличие действующего оплаченного периода на момент формирования ответа. В результате команды учитывает её применение.
         state: {type: string, enum: [OPEN, NEEDS_REVIEW, WON, WITHDRAWN, LOST]}
         openedAt: {type: string, format: date-time}
         resolvedAt: {type: string, format: date-time}

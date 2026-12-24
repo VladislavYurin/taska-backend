@@ -1,8 +1,17 @@
 package ru.taska.security.tenant;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import io.grpc.Status;
 import java.util.Map;
@@ -13,14 +22,55 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.AutopayConsentRequest;
+import ru.taska.api.b2b.v1.AutopayMandate;
+import ru.taska.api.b2b.v1.BillingAddress;
+import ru.taska.api.b2b.v1.BillingOption;
+import ru.taska.api.b2b.v1.BillingProfile;
+import ru.taska.api.b2b.v1.BuyerDetails;
+import ru.taska.api.b2b.v1.ChangeMemberRoleRequest;
+import ru.taska.api.b2b.v1.ChangePlanRequest;
+import ru.taska.api.b2b.v1.Checkout;
+import ru.taska.api.b2b.v1.CheckoutRequest;
+import ru.taska.api.b2b.v1.CreateInvitationRequest;
+import ru.taska.api.b2b.v1.CreateInvoiceRequest;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.Dispute;
+import ru.taska.api.b2b.v1.DisputeOutcomeRequest;
+import ru.taska.api.b2b.v1.DisputePage;
+import ru.taska.api.b2b.v1.Invitation;
+import ru.taska.api.b2b.v1.InvitationPage;
+import ru.taska.api.b2b.v1.Invoice;
+import ru.taska.api.b2b.v1.InvoicePage;
+import ru.taska.api.b2b.v1.Membership;
+import ru.taska.api.b2b.v1.Money;
+import ru.taska.api.b2b.v1.MutationOptions;
+import ru.taska.api.b2b.v1.Operation;
+import ru.taska.api.b2b.v1.PlanChange;
+import ru.taska.api.b2b.v1.PlanTermsNotice;
+import ru.taska.api.b2b.v1.PlanVersion;
+import ru.taska.api.b2b.v1.ProjectGrant;
+import ru.taska.api.b2b.v1.Refund;
+import ru.taska.api.b2b.v1.RefundRequest;
+import ru.taska.api.b2b.v1.RequestContext;
+import ru.taska.api.b2b.v1.Subscription;
+import ru.taska.api.b2b.v1.SubscriptionPeriodPage;
+import ru.taska.api.b2b.v1.TrustedTenantContext;
+import ru.taska.api.b2b.v1.WireInstructions;
 import ru.taska.controller.TenantController;
 import ru.taska.controller.TenantManagementController;
 import ru.taska.controller.TenantOperationController;
-import ru.taska.domain.*;
-import ru.taska.error.*;
-import ru.taska.filter.*;
-import ru.taska.service.*;
+import ru.taska.domain.ActionChannel;
+import ru.taska.domain.GatewayContext;
+import ru.taska.error.GatewayErrorHandler;
+import ru.taska.error.RestErrorMapper;
+import ru.taska.filter.GatewayContextFactory;
+import ru.taska.filter.GatewayRequestExecutor;
+import ru.taska.filter.RequestIdProvider;
+import ru.taska.service.ProjectDeletionClient;
+import ru.taska.service.TenantManagementClient;
+import ru.taska.service.TenantRegistryClient;
+import ru.taska.service.TenantRestViews;
 
 class TenantManagementHttpTest {
   UUID tenant = UUID.randomUUID(), user = UUID.randomUUID(), operation = UUID.randomUUID();
@@ -347,14 +397,18 @@ class TenantManagementHttpTest {
     var amount=Money.newBuilder().setAmountMinor("1200").setCurrencyValue(1).setExponent(2);
     var open=Dispute.newBuilder().setId(dispute.toString()).setTenantId(tenant.toString())
         .setInvoiceId(invoice.toString()).setPaymentId(UUID.randomUUID().toString()).setAmount(amount)
-        .setChargebackAmount(amount).setAffectsCurrentCoverage(true).setStateValue(5).setVersion("2").build();
+        .setChargebackAmount(amount).setAffectsCurrentCoverage(true).setStateValue(5).setVersion("2")
+        .setExternalReference("psp-dispute").setEvidenceReference("psp-event")
+        .setHasActivePaidCoverage(true).build();
     when(client.listDisputes(eq(tenant),eq(invoice),any(),any()))
         .thenReturn(Mono.just(DisputePage.newBuilder().addItems(open).build()));
     http.get().uri(path+"?invoiceId="+invoice).exchange().expectStatus().isOk()
         .expectHeader().valueEquals("Cache-Control","private, no-store").expectBody()
         .jsonPath("$.items[0].state").isEqualTo("NEEDS_REVIEW")
         .jsonPath("$.items[0].affectsCurrentCoverage").isEqualTo(true)
-        .jsonPath("$.items[0].externalReference").doesNotExist();
+        .jsonPath("$.items[0].externalReference").isEqualTo("psp-dispute")
+        .jsonPath("$.items[0].evidenceReference").isEqualTo("psp-event")
+        .jsonPath("$.items[0].hasActivePaidCoverage").isEqualTo(true);
     path="/api/v1/admin/tenants/"+tenant+"/disputes/"+dispute+"/outcome";
     var fields=new java.util.HashMap<String,Object>();
     fields.put("confirmed",true);

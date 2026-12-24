@@ -1339,6 +1339,10 @@ latePaymentAfterRestore.
 событий и оба вида проигрыша отдельно проверяет `ProviderInboxIntegrationTest`.
 [Правила разрешения споров](../../billing-service/PAYMENT-DISPUTES.md).
 
+TAS-616 дополнительно проверяет, что externalReference и evidenceReference из ответа
+можно передать в команду результата, а hasActivePaidCoverage сохраняет независимое
+покрытие. Отсутствие итогового события и оба результата покрытия проверяются на PostgreSQL.
+
 ### TAS-358 — полный возврат подписки
 
 `python3 scripts/harness/subscription_refunds_e2e.py` повторяет TAS-356 на том же изолированном

@@ -1,15 +1,30 @@
 package ru.taska.billing;
 
-import static ru.taska.billing.CatalogErrors.*;
+import static ru.taska.billing.CatalogErrors.fail;
+import static ru.taska.billing.CatalogErrors.invalid;
 import static ru.taska.billing.RefundHistory.id;
 
-import java.time.*;
-import java.util.*;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.AdminGrant;
+import ru.taska.api.b2b.v1.Dispute;
+import ru.taska.api.b2b.v1.DisputeOutcomeRequest;
+import ru.taska.api.b2b.v1.DisputePage;
+import ru.taska.api.b2b.v1.FinalDisputeOutcome;
+import ru.taska.api.b2b.v1.ListDisputesRpcRequest;
+import ru.taska.api.b2b.v1.Money;
+import ru.taska.api.b2b.v1.RecordDisputeOutcomeRpcRequest;
 import ru.taska.exception.DomainStatus;
-import ru.taska.security.tenant.*;
+import ru.taska.security.tenant.AdministrativeAccess;
+import ru.taska.security.tenant.RpcContextBridge;
 
 /**
  * Verified inbox observations and immutable financial facts are separate from an operator decision.
@@ -201,6 +216,13 @@ public final class PaymentDisputes {
           + CURRENT
           + """
           ) AND d.final_outcome IS NULL affected,
+          EXISTS(SELECT 1 FROM taska.subscription_periods p WHERE p.tenant_id=d.tenant_id
+            AND p.status='GRANTED' AND p.starts_at<=:now AND p.ends_at>:now) active_paid_coverage,
+          (SELECT o.event_id FROM taska.dispute_observations o
+             JOIN taska.provider_inbox i ON i.id=o.inbox_id AND i.signature_verified
+             WHERE o.tenant_id=d.tenant_id AND o.dispute_id=d.id AND o.observed_outcome<>'OPEN'
+               AND (d.terminal_inbox_id IS NULL OR o.inbox_id=d.terminal_inbox_id)
+             ORDER BY o.occurred_at DESC,o.inbox_id DESC LIMIT 1) evidence_reference,
           (SELECT coalesce(sum(CASE WHEN f.fact_kind='CHARGEBACK' THEN f.amount_minor::numeric ELSE -f.amount_minor::numeric END),0)
              FROM taska.payment_facts f WHERE f.tenant_id=d.tenant_id AND f.allocation_id=d.allocation_id
              AND f.fact_kind IN ('CHARGEBACK','CHARGEBACK_REVERSAL')) net_loss
@@ -228,7 +250,11 @@ public final class PaymentDisputes {
             .setOpenedAt(((OffsetDateTime) row.get("opened_at")).toInstant().toString())
             .setAmount(money(currency, row.get("amount_minor").toString()))
             .setChargebackAmount(money(currency, row.get("net_loss").toString()))
-            .setAffectsCurrentCoverage(Boolean.TRUE.equals(row.get("affected")));
+            .setAffectsCurrentCoverage(Boolean.TRUE.equals(row.get("affected")))
+            .setHasActivePaidCoverage(Boolean.TRUE.equals(row.get("active_paid_coverage")))
+            .setExternalReference(row.get("external_reference").toString());
+    if (row.get("evidence_reference") != null)
+      value.setEvidenceReference(row.get("evidence_reference").toString());
     if (row.get("resolved_at") != null)
       value
           .setResolvedAt(((OffsetDateTime) row.get("resolved_at")).toInstant().toString())

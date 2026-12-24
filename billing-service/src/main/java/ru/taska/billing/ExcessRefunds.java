@@ -1,16 +1,31 @@
 package ru.taska.billing;
 
-import static ru.taska.api.b2b.v1.ManageSettlementCaseRequest.Action.*;
-import static ru.taska.billing.CatalogErrors.*;
-import static ru.taska.billing.SettlementCases.*;
-import static ru.taska.billing.WireBook.*;
+import static ru.taska.api.b2b.v1.ManageSettlementCaseRequest.Action.CLAIM;
+import static ru.taska.api.b2b.v1.ManageSettlementCaseRequest.Action.RECONCILE;
+import static ru.taska.api.b2b.v1.ManageSettlementCaseRequest.Action.REQUEST_RETURN;
+import static ru.taska.billing.SettlementCases.conflict;
+import static ru.taska.billing.SettlementCases.uuid;
+import static ru.taska.billing.WireBook.HEX;
+import static ru.taska.billing.WireBook.at;
+import static ru.taska.billing.WireBook.hash;
+import static ru.taska.billing.WireBook.money;
 
-import java.time.*;
-import java.util.*;
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
 import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
-import ru.taska.billing.FinancialLedgerDependencies.*;
+import ru.taska.api.b2b.v1.ManageSettlementCaseRequest;
+import ru.taska.api.b2b.v1.Refund;
+import ru.taska.api.b2b.v1.RefundConfirmationRequest;
+import ru.taska.api.b2b.v1.RefundReasonCode;
+import ru.taska.api.b2b.v1.RefundSlaSnapshot;
+import ru.taska.billing.FinancialLedgerDependencies.Kind;
+import ru.taska.billing.FinancialLedgerDependencies.Method;
+import ru.taska.billing.FinancialLedgerDependencies.Movement;
+import ru.taska.billing.FinancialLedgerDependencies.Occurrence;
+import ru.taska.billing.FinancialLedgerDependencies.Precision;
+import ru.taska.billing.FinancialLedgerDependencies.Source;
 import ru.taska.security.tenant.VerifiedTenantContext;
 
 /**
@@ -58,7 +73,13 @@ final class ExcessRefunds {
             .setSourceMethod(Refund.SourceMethodValue.SOURCE_METHOD_WIRE)
             .setAmount(money((long) row.get("principal_minor") - (long) row.get("offset_minor")))
             .setReasonCode(RefundReasonCode.REFUND_REASON_CODE_EXCESS)
-            .setReason("Переплата по первому счёту")
+            .setReason(
+                switch ((String) row.get("return_reason")) {
+                  case "LATE_INITIAL" -> "Поздняя оплата первого счёта";
+                  case "CLOSED_CREATION" -> "Оплата закрытого создания компании";
+                  case "EXPIRED_PARTIAL" -> "Частичная оплата после истечения срока";
+                  default -> "Переплата по первому счёту";
+                })
             .setFeeBearer(RefundSlaSnapshot.FeeBearerValue.FEE_BEARER_TASKA)
             .setEvidenceCompletedAt(time)
             .setDecisionDueAt(at(row, "decision_due_at").toString())

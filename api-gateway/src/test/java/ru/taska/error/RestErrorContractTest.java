@@ -51,6 +51,16 @@ class RestErrorContractTest {
   }
 
   @Test
+  void unallocatedReturnErrorsUseProblemContract() {
+    var exchange = MockServerWebExchange.from(
+        MockServerHttpRequest.post("/api/v1/admin/billing/unallocated-returns"));
+    assertThat(RestErrorContract.usesProblemContract(exchange, Map.of())).isTrue();
+    var other = MockServerWebExchange.from(
+        MockServerHttpRequest.post("/api/v1/admin/billing/unallocated-returns-extra"));
+    assertThat(RestErrorContract.usesProblemContract(other, Map.of())).isFalse();
+  }
+
+  @Test
   void webLogoutUsesProblemContractOnlyOnPublishedPath() {
     var current = MockServerWebExchange.from(MockServerHttpRequest.delete("/api/v1/auth/web-sessions/current"));
     var other = MockServerWebExchange.from(MockServerHttpRequest.delete("/api/v1/auth/web-sessions/another"));

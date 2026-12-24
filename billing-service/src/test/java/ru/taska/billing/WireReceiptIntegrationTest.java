@@ -1,18 +1,53 @@
 package ru.taska.billing;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
-import static ru.taska.api.b2b.v1.OccurrencePrecision.*;
-import static ru.taska.api.b2b.v1.WireReconciliationResult.OutcomeValue.*;
-import static ru.taska.billing.SubscriptionIntegrationTest.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static ru.taska.api.b2b.v1.OccurrencePrecision.OCCURRENCE_PRECISION_DAY;
+import static ru.taska.api.b2b.v1.OccurrencePrecision.OCCURRENCE_PRECISION_EXACT;
+import static ru.taska.api.b2b.v1.WireReconciliationResult.OutcomeValue.OUTCOME_CLOSED_CREATION_REFUND_REQUIRED;
+import static ru.taska.api.b2b.v1.WireReconciliationResult.OutcomeValue.OUTCOME_EXCESS_REFUND_REQUIRED;
+import static ru.taska.api.b2b.v1.WireReconciliationResult.OutcomeValue.OUTCOME_LATE_INITIAL_REFUND_AND_REINVOICE;
+import static ru.taska.api.b2b.v1.WireReconciliationResult.OutcomeValue.OUTCOME_LATE_RENEWAL_NEW_PERIOD;
+import static ru.taska.api.b2b.v1.WireReconciliationResult.OutcomeValue.OUTCOME_MANUAL_REVIEW;
+import static ru.taska.api.b2b.v1.WireReconciliationResult.OutcomeValue.OUTCOME_PAID;
+import static ru.taska.api.b2b.v1.WireReconciliationResult.OutcomeValue.OUTCOME_PARTIAL_WAITING;
+import static ru.taska.billing.SubscriptionIntegrationTest.A;
+import static ru.taska.billing.SubscriptionIntegrationTest.ADMIN;
+import static ru.taska.billing.SubscriptionIntegrationTest.B;
+import static ru.taska.billing.SubscriptionIntegrationTest.NOW;
+import static ru.taska.billing.SubscriptionIntegrationTest.OWNER_A;
+import static ru.taska.billing.SubscriptionIntegrationTest.WAIT;
+import static ru.taska.billing.SubscriptionIntegrationTest.db;
+import static ru.taska.billing.SubscriptionIntegrationTest.operator;
+import static ru.taska.billing.SubscriptionIntegrationTest.pool;
+import static ru.taska.billing.SubscriptionIntegrationTest.sql;
 
-import java.time.*;
-import java.util.*;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -21,10 +56,52 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
-import ru.taska.api.b2b.v1.*;
-import ru.taska.billing.FinancialLedgerDependencies.*;
+import ru.taska.api.b2b.v1.AdminGrant;
+import ru.taska.api.b2b.v1.AdminScope;
+import ru.taska.api.b2b.v1.AppendWireEvidenceRefinementRpcRequest;
+import ru.taska.api.b2b.v1.AssignUnmatchedWireReceiptRequest;
+import ru.taska.api.b2b.v1.AssignUnmatchedWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.ConfirmRefundRpcRequest;
+import ru.taska.api.b2b.v1.ConfirmWireReceiptRequest;
+import ru.taska.api.b2b.v1.ConfirmWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.DecideRefundRpcRequest;
+import ru.taska.api.b2b.v1.FinancialEvidenceRefinementRequest;
+import ru.taska.api.b2b.v1.GetRefundRpcRequest;
+import ru.taska.api.b2b.v1.Invoice;
+import ru.taska.api.b2b.v1.ListRefundsRpcRequest;
+import ru.taska.api.b2b.v1.ListSettlementCasesRequest;
+import ru.taska.api.b2b.v1.ListUnmatchedWireReceiptsRpcRequest;
+import ru.taska.api.b2b.v1.ListWireReceiptsRpcRequest;
+import ru.taska.api.b2b.v1.MutationOptions;
+import ru.taska.api.b2b.v1.NotificationAdmission;
+import ru.taska.api.b2b.v1.PaymentFact;
+import ru.taska.api.b2b.v1.RecordUnmatchedWireReceiptRequest;
+import ru.taska.api.b2b.v1.RecordUnmatchedWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.RecordWireReceiptRequest;
+import ru.taska.api.b2b.v1.RecordWireReceiptRpcRequest;
+import ru.taska.api.b2b.v1.Refund;
+import ru.taska.api.b2b.v1.RefundConfirmationRequest;
+import ru.taska.api.b2b.v1.RefundDecisionRequest;
+import ru.taska.api.b2b.v1.RefundReasonCode;
+import ru.taska.api.b2b.v1.RefundSubmissionRequest;
+import ru.taska.api.b2b.v1.RequestContext;
+import ru.taska.api.b2b.v1.RestrictionCode;
+import ru.taska.api.b2b.v1.ReturnUnallocatedReceiptRpcRequest;
+import ru.taska.api.b2b.v1.RpcActorFacts;
+import ru.taska.api.b2b.v1.SubmitRefundRpcRequest;
+import ru.taska.api.b2b.v1.Tenant;
+import ru.taska.api.b2b.v1.TrustedTenantContext;
+import ru.taska.api.b2b.v1.UnallocatedReturnRequest;
+import ru.taska.api.b2b.v1.WireReceiptServiceGrpc;
+import ru.taska.api.b2b.v1.WireReconciliationResult;
+import ru.taska.billing.FinancialLedgerDependencies.Method;
 import ru.taska.exception.DomainException;
-import ru.taska.security.tenant.*;
+import ru.taska.security.tenant.AdministrativeAccess;
+import ru.taska.security.tenant.RegistryTestContext;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.RpcContextSecurity;
+import ru.taska.security.tenant.RpcTrustBackend;
 
 @Testcontainers
 @Timeout(90)
@@ -592,6 +669,64 @@ class WireReceiptIntegrationTest {
     assertEquals(result, confirm(fact));
     assertEquals(0, p.count("payment_allocations"));
     assertEquals(0, p.count("subscription_periods"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"LATE_INITIAL", "CLOSED_CREATION", "EXPIRED_PARTIAL"})
+  void lateReturnCanBeListedDecidedAndConfirmedExactlyOnce(String reason) {
+    if ("CLOSED_CREATION".equals(reason)) {
+      p.root.set(p.root.get().toBuilder()
+          .setLifecycle(Tenant.LifecycleValue.LIFECYCLE_OWNER_CANCELLED).build());
+    } else {
+      p.f.f.time.set(NOW.plus(Duration.ofDays(12)));
+    }
+    int amount = "EXPIRED_PARTIAL".equals(reason) ? 500 : 2000;
+    var receipt = receipt(amount, "return-" + reason);
+    receipt.getPayloadBuilder().setOccurredAt(p.f.f.time.get().toString());
+    var payment = register(receipt.build()).block(WAIT);
+    var reconciliation = confirmation(payment).build();
+    var reconciled = confirm(reconciliation).block(WAIT);
+    var first = p.f.as("getRefund", refunds.getRefund(GetRefundRpcRequest.newBuilder()
+        .setTenantId(A.toString()).setRefundId(reconciled.getRefundId()).build())).block(WAIT);
+    assertEquals(reconciled.getRefundId(), first.getId());
+    assertEquals(Integer.toString(amount), first.getAmount().getAmountMinor());
+    var list = p.f.as("listRefunds", refunds.listRefunds(ListRefundsRpcRequest.newBuilder()
+        .setTenantId(A.toString()).setInvoiceId(p.invoice.toString()).build())).block(WAIT);
+    assertEquals(List.of(first), list.getItemsList());
+    assertThrows(DomainException.class, () -> p.f.as("getRefund",
+        refunds.getRefund(GetRefundRpcRequest.newBuilder()
+            .setTenantId(B.toString()).setRefundId(first.getId()).build())).block(WAIT));
+    assertThrows(DomainException.class, () -> operatorAction("decideRefund",
+        refunds.decideRefund(DecideRefundRpcRequest.newBuilder()
+            .setTenantId(A.toString()).setRefundId(first.getId())
+            .setMutation(key().toBuilder().setExpectedVersion("999"))
+            .setPayload(RefundDecisionRequest.newBuilder().setConfirmed(true).setReason("Устаревшая версия")
+                .setDecision(RefundDecisionRequest.DecisionValue.DECISION_APPROVE)).build())));
+    assertEquals(1, p.count("refunds"));
+    var approved = operatorAction("decideRefund", refunds.decideRefund(DecideRefundRpcRequest.newBuilder()
+        .setTenantId(A.toString()).setRefundId(first.getId())
+        .setMutation(key().toBuilder().setExpectedVersion(first.getVersion()))
+        .setPayload(RefundDecisionRequest.newBuilder().setConfirmed(true).setReason("Проверено")
+            .setDecision(RefundDecisionRequest.DecisionValue.DECISION_APPROVE)).build()));
+    var sent = operatorAction("submitRefund", refunds.submitRefund(SubmitRefundRpcRequest.newBuilder()
+        .setTenantId(A.toString()).setRefundId(first.getId())
+        .setMutation(key().toBuilder().setExpectedVersion(approved.getVersion()))
+        .setPayload(RefundSubmissionRequest.newBuilder().setConfirmed(true)
+            .setExternalReference("outgoing-" + reason).setEvidenceReference("submission")).build()));
+    var command = ConfirmRefundRpcRequest.newBuilder().setTenantId(A.toString()).setRefundId(first.getId())
+        .setMutation(key().toBuilder().setExpectedVersion(sent.getVersion()))
+        .setPayload(RefundConfirmationRequest.newBuilder().setConfirmed(true)
+            .setExternalReference("outgoing-" + reason).setEvidenceReference("confirmation")
+            .setConfirmedAt(p.f.f.clock.instant().toString())).build();
+    var done = operatorAction("confirmRefund", refunds.confirmRefund(command));
+    assertEquals(done, operatorAction("confirmRefund", refunds.confirmRefund(command)));
+    assertEquals(Refund.StateValue.STATE_CONFIRMED, done.getState());
+    assertEquals(first.getSendDueAt(), done.getSendDueAt());
+    assertEquals(0, p.count("payment_allocations"));
+    assertEquals(0, p.count("subscription_periods"));
+    assertEquals(1, p.count("refunds"));
+    assertEquals(2, p.count("payment_facts"));
+    assertEquals(reconciled, confirm(reconciliation).block(WAIT));
   }
 
   @Test

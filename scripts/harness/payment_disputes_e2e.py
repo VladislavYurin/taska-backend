@@ -73,9 +73,13 @@ class DisputeLocal(BillingProfileLocal):
         ordinary.expect('GET', path, 403)
         items = self.uncached(owner.expect('GET', path, 200))['items']
         e.require(len(items) == 1 and items[0]['id'] == dispute and items[0]['affectsCurrentCoverage']
-                  and items[0]['state'] == 'OPEN' and 'externalReference' not in items[0], 'Unsafe dispute view')
+                  and items[0]['state'] == 'OPEN'
+                  and items[0]['externalReference'] == 'owned-dispute'
+                  and items[0]['evidenceReference'] == 'owned-event'
+                  and items[0]['hasActivePaidCoverage'], 'Неполный ответ спора')
         admin = '/api/v1/admin/tenants/' + tenant + '/disputes/' + dispute + '/outcome'
-        data = dict(outcome='WON', confirmed=True, externalReference='owned-dispute', evidenceReference='owned-event')
+        data = dict(outcome='WON', confirmed=True, externalReference=items[0]['externalReference'],
+                    evidenceReference=items[0]['evidenceReference'])
         owner.expect('POST', admin, 403, data, self.headers('1'))
         operator.expect('POST', admin, 409, dict(data, evidenceReference='missing'), self.headers('1'))
         e.require(items == self.uncached(owner.expect('GET', path, 200))['items'], 'Unverified decision persisted')
@@ -83,7 +87,8 @@ class DisputeLocal(BillingProfileLocal):
         won = self.uncached(operator.expect('POST', admin, 200, data, key))
         again = self.uncached(operator.expect('POST', admin, 200, data, key))
         e.require(won == again and won['finalOutcome'] == 'WON' and won['state'] == 'WON'
-                  and not won['affectsCurrentCoverage'] and 'confirmedMoneyFactId' not in won, 'Outcome changed')
+                  and not won['affectsCurrentCoverage'] and won['hasActivePaidCoverage']
+                  and 'confirmedMoneyFactId' not in won, 'Outcome changed')
         e.require([won] == self.uncached(owner.expect('GET', path, 200))['items'], 'Owner cannot see outcome')
         e.require(before and before == self.coverage(tenant, invoice), 'Payment, period or autopay changed')
         return dict(report, disputeAccess='PASS', disputeEvidence='PASS', disputeReplayAndCoverage='PASS')

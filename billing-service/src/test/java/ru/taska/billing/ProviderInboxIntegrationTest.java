@@ -1,7 +1,25 @@
 package ru.taska.billing;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static ru.taska.billing.SubscriptionIntegrationTest.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static ru.taska.billing.SubscriptionIntegrationTest.A;
+import static ru.taska.billing.SubscriptionIntegrationTest.ADMIN;
+import static ru.taska.billing.SubscriptionIntegrationTest.B;
+import static ru.taska.billing.SubscriptionIntegrationTest.NOW;
+import static ru.taska.billing.SubscriptionIntegrationTest.OWNER_A;
+import static ru.taska.billing.SubscriptionIntegrationTest.PAID;
+import static ru.taska.billing.SubscriptionIntegrationTest.WAIT;
+import static ru.taska.billing.SubscriptionIntegrationTest.count;
+import static ru.taska.billing.SubscriptionIntegrationTest.db;
+import static ru.taska.billing.SubscriptionIntegrationTest.operator;
+import static ru.taska.billing.SubscriptionIntegrationTest.rejects;
+import static ru.taska.billing.SubscriptionIntegrationTest.sql;
+import static ru.taska.billing.SubscriptionIntegrationTest.tx;
 
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -11,7 +29,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -19,8 +42,27 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
-import ru.taska.api.b2b.v1.*;
-import ru.taska.billing.ingress.*;
+import ru.taska.api.b2b.v1.AdminGrant;
+import ru.taska.api.b2b.v1.AdminScope;
+import ru.taska.api.b2b.v1.CreateInvoiceRequest;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.Dispute;
+import ru.taska.api.b2b.v1.DisputeOutcomeRequest;
+import ru.taska.api.b2b.v1.FinalDisputeOutcome;
+import ru.taska.api.b2b.v1.Invoice;
+import ru.taska.api.b2b.v1.ListDisputesRpcRequest;
+import ru.taska.api.b2b.v1.MutationOptions;
+import ru.taska.api.b2b.v1.PaymentSettlementResult;
+import ru.taska.api.b2b.v1.RecordDisputeOutcomeRpcRequest;
+import ru.taska.api.b2b.v1.RestrictionCode;
+import ru.taska.api.b2b.v1.Tenant;
+import ru.taska.api.b2b.v1.TenantInitialPaymentResult;
+import ru.taska.api.b2b.v1.TrustedTenantContext;
+import ru.taska.billing.ingress.InboxCipher;
+import ru.taska.billing.ingress.ProviderInbox;
+import ru.taska.billing.ingress.ProviderInboxStore;
+import ru.taska.billing.ingress.ProviderPaymentEvidence;
+import ru.taska.billing.ingress.ProviderWebhookRegistry;
 import ru.taska.billing.payment.FakePaymentProvider;
 import ru.taska.billing.payment.PaymentProvider;
 import ru.taska.exception.DomainException;
@@ -343,6 +385,9 @@ class ProviderInboxIntegrationTest {
     observe("open-2", "OPEN");
     var first = dispute();
     assertTrue(first.getAffectsCurrentCoverage());
+    assertTrue(first.hasExternalReference());
+    assertFalse(first.hasEvidenceReference());
+    assertTrue(first.getHasActivePaidCoverage());
     assertThrows(
         DomainException.class,
         () -> RefundPrincipal.lockForSubmission(operator, A, base.invoice).block(WAIT));
@@ -407,6 +452,10 @@ class ProviderInboxIntegrationTest {
     var lost = record(q);
     assertEquals(lost, record(q));
     assertEquals(Dispute.StateValue.STATE_LOST, lost.getState());
+    assertTrue(lost.hasHasActivePaidCoverage());
+    assertFalse(lost.getHasActivePaidCoverage());
+    assertEquals(review.getExternalReference(), lost.getExternalReference());
+    assertTrue(lost.hasEvidenceReference());
     assertEquals("REVOKED", base.column("subscription_periods", "status"));
     assertEquals("LOST", base.column("settlement_cases", "dispute_state"));
     assertEquals(2, count("payment_facts"));
@@ -426,6 +475,7 @@ class ProviderInboxIntegrationTest {
     assertEquals(end, base.instantColumn("ends_at"));
     assertFalse(done.getAffectsCurrentCoverage());
     assertEquals("UNPAID", coverage());
+    assertFalse(done.getHasActivePaidCoverage());
   }
 
   @org.junit.jupiter.params.ParameterizedTest
@@ -516,6 +566,9 @@ class ProviderInboxIntegrationTest {
     assertEquals(Dispute.StateValue.STATE_LOST, lost.getState());
     assertEquals(current.getCurrentPeriodId(), f.get(OWNER_A, A).getCurrentPeriodId());
     assertEquals("PAID", coverage());
+    assertTrue(lost.hasHasActivePaidCoverage());
+    assertTrue(lost.getHasActivePaidCoverage());
+    assertTrue(lost.hasEvidenceReference());
     assertEquals(2, count("payment_facts"));
     assertEquals(0, count("invoice_refund_requests"));
   }
