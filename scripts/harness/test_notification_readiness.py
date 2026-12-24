@@ -5,10 +5,11 @@ from types import SimpleNamespace
 import unittest
 
 from notification_inbox_e2e import wait_notification_dependencies
+from mcp_native_e2e import wait_issue_readiness
 
 
 class NotificationReadinessContractTest(unittest.TestCase):
-    def test_preflight_gets_match_the_gateway_contract(self):
+    def assert_preflight_routes(self, prepare, expected):
         spec = Path(__file__).resolve().parents[2] / 'api-gateway/src/main/resources/static/openapi.yml'
         routes, current = {}, None
         for line in spec.read_text().splitlines():
@@ -36,9 +37,16 @@ class NotificationReadinessContractTest(unittest.TestCase):
             self.assertEqual(1, len(matched), 'Preflight route is absent or ambiguous in OpenAPI: ' + path)
             return SimpleNamespace(status=200)
 
-        wait_notification_dependencies(SimpleNamespace(request=request),
-            '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222')
-        self.assertEqual(2, len(observed))
+        prepare(SimpleNamespace(request=request))
+        self.assertEqual(expected, len(observed))
+
+    def test_notification_preflight_gets_match_the_gateway_contract(self):
+        self.assert_preflight_routes(lambda client: wait_notification_dependencies(client,
+            '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'), 2)
+
+    def test_mcp_issue_preflight_get_matches_the_gateway_contract(self):
+        self.assert_preflight_routes(lambda client: wait_issue_readiness(client,
+            '22222222-2222-4222-8222-222222222222'), 1)
 
 
 if __name__ == '__main__':

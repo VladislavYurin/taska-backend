@@ -203,7 +203,7 @@ class NotificationInboxLocal(ProjectAclLocal):
         inbox = '/api/v1/notifications'
         for (tenant, _), client, project in zip(owners, clients, projects):
             client.timeout = 90
-            t.wait_protected_read(client, prefs, 200)
+            t.wait_protected_read(client, prefs, 200, timeout=120)
             # До первой публикации проверяем холодные primary/RPC только чтением.
             wait_notification_dependencies(client, tenant, project)
         self.probe('contact', 'notification-service', user=member, purpose='NOTIFICATION_CONTACT',

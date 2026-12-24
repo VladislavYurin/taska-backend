@@ -12,6 +12,11 @@ from issue_subresources_e2e import IssueSubresourcesLocal
 from mcp_native_tokens import NativeMcpTokens
 
 
+def wait_issue_readiness(client, project):
+    """Проверяет холодный issue RPC чтением до первой SDK-команды."""
+    t.wait_protected_read(client, '/api/v1/projects/' + project + '/issues', 200, timeout=120)
+
+
 def create_owned_project(client, payload, *, timeout=60):
     """Восстанавливает только идемпотентную подготовку со строго прежними телом и ключом."""
     headers = {'Idempotency-Key': str(uuid.uuid4())}
@@ -109,6 +114,7 @@ class NativeMcpLocal(NativeMcpTokens, IssueSubresourcesLocal):
             e.require(quota == '1/0', 'Project preparation duplicated or leaked quota')
             self.ready_workflow(client, project['id'])
             t.wait_protected_read(client, '/api/v1/projects/' + project['id'] + '/members', 200)
+            wait_issue_readiness(client, project['id'])
         self.verify_sdk(fixture)
         a, b = [tenant for tenant, _ in clients]
         for table, expected in [('issues', '2|1'), ('issue_comments', '1|0'), ('issue_worklogs', '1|0')]:
