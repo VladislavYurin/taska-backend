@@ -10,9 +10,9 @@ public record GatewayWriteOptions(Integer version, UUID idempotencyKey, Long acc
 
   public GatewayWriteOptions {
     if (accountVersion != null && (version != null || idempotencyKey == null || accountVersion < 1))
-      throw ToolArguments.invalid("Укажите положительную версию аккаунта и ключ повтора.");
+      throw ToolArguments.invalid("Provide a positive account version and a retry key.");
     if (version != null && version < 1)
-      throw ToolArguments.invalid("version должна быть положительной.");
+      throw ToolArguments.invalid("version must be positive.");
   }
 
   public static GatewayWriteOptions none() {

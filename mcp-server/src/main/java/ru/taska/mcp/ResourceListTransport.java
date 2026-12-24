@@ -42,8 +42,8 @@ public final class ResourceListTransport implements McpStatelessServerTransport 
                                 && !(params.get("_meta") instanceof Map<?, ?>)))
                           return Mono.error(
                               ToolArguments.invalid(
-                                  "resources/list отдаёт только последние 20 доступных задач без"
-                                      + " cursor; используйте search_issues для страниц."));
+                                  "resources/list returns only the latest 20 accessible issues without a"
+                                      + " cursor; use search_issues for pagination."));
                       }
                       return resources
                           .list(context)
@@ -60,7 +60,7 @@ public final class ResourceListTransport implements McpStatelessServerTransport 
                             McpSchema.JSONRPCResponse.error(
                                 request.id(),
                                 McpError.builder(McpSchema.ErrorCodes.INTERNAL_ERROR)
-                                    .message("Ресурсы временно недоступны; повторите чтение позже.")
+                                    .message("Resources are temporarily unavailable; retry the read later.")
                                     .build()
                                     .getJsonRpcError())));
           }

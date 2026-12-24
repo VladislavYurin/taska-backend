@@ -32,7 +32,7 @@ class ProductBrandMcpTest {
           assertThat(error.path("error").path("message").asText())
               .isEqualTo("A&B <Lab> 10% returned an invalid identifier.");
           assertThat(error.path("error").path("code").asText()).isEqualTo("upstream_error");
-          var original = "Taska migration: user-provided text";
+          var original = "Taska миграция: пользовательский текст";
           var preserved = json.valueToTree(results.error(request,
               new GatewayToolException("custom_error", original)).structuredContent());
           assertThat(preserved.path("error").path("message").asText()).isEqualTo(original);

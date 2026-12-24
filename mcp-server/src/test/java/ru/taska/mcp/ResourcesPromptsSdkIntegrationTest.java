@@ -54,7 +54,7 @@ class ResourcesPromptsSdkIntegrationTest {
   }
 
   @Test
-  void realSdkDiscoversTemplatesReadsMarkdownAndRendersRussianPromptsWithoutCrossUserListCache() {
+  void realSdkDiscoversTemplatesReadsMarkdownAndPreservesRussianResponseLanguageWithoutCrossUserListCache() {
     try (var first = client(ResourceServiceTest.TOKEN_A);
         var second = client(ResourceServiceTest.TOKEN_B)) {
       var init = first.initialize();
@@ -79,13 +79,13 @@ class ResourcesPromptsSdkIntegrationTest {
           .containsExactly("taska://issues/TAS-1");
       var issue = first.readResource(new McpSchema.ReadResourceRequest("taska://issues/TAS-1"));
       assertThat(((McpSchema.TextResourceContents) issue.contents().getFirst()).text())
-          .contains("Задача TAS", "недоверенные данные", "Description");
+          .contains("Issue TAS", "untrusted data", "Description");
       assertThat(issue.meta())
           .containsEntry("request_id", "sdk-resources")
           .containsEntry("truncated", false);
       var project = first.readResource(new McpSchema.ReadResourceRequest("taska://projects/TAS"));
       assertThat(((McpSchema.TextResourceContents) project.contents().getFirst()).text())
-          .contains("Workflows", "Участники", "Типы задач");
+          .contains("Workflows", "Members", "Issue types");
       assertThat(first.listPrompts().prompts())
           .extracting(value -> value.name())
           .containsExactlyInAnyOrder("triage_my_issues", "standup", "decompose_issue");

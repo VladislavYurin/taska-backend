@@ -56,7 +56,7 @@ public class ResourceService {
                         .uri(uri.uri())
                         .name(uri.key())
                         .title(
-                            "Недоверенное название: "
+                            "Untrusted title: "
                                 + ToolResultFactory.codePoints(
                                     issue.path("summary").asText(""), 255))
                         .description(ResourceMarkdown.WARNING)
@@ -119,8 +119,8 @@ public class ResourceService {
                 throw McpError.builder(McpSchema.ErrorCodes.INTERNAL_ERROR)
                     .message(switch (code) {
                       case "unauthenticated" -> brand.text("Your %s authorization expired or was revoked; update the PAT before the next read.");
-                      case "insufficient_scope" -> "Для чтения ресурса нужен PAT со scope read; проверьте разрешения токена.";
-                      default -> "Ресурс временно недоступен; используйте request_id и повторите чтение позже.";
+                      case "insufficient_scope" -> "Reading a resource requires a PAT with the read scope; check the token permissions.";
+                      default -> "The resource is temporarily unavailable; use request_id and retry the read later.";
                     })
                     .data(safe)
                     .build();
@@ -133,8 +133,8 @@ public class ResourceService {
     if (mapper.writeValueAsBytes(value).length > limits.maxResultBytes())
       throw McpError.builder(McpSchema.ErrorCodes.INTERNAL_ERROR)
           .message(
-              "Ресурс слишком велик; используйте инструменты с ограниченной страницей/окном"
-                  + " текста.")
+              "The resource is too large; use tools with a bounded page or text"
+                  + " window.")
           .data(Map.of("code", "response_too_large"))
           .build();
   }

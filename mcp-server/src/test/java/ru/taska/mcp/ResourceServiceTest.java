@@ -123,15 +123,28 @@ class ResourceServiceTest {
     var issue = service.read(context(TOKEN_A), "taska://issues/tas-1").block();
     assertThat(issue.contents()).hasSize(1);
     String text = ((McpSchema.TextResourceContents) issue.contents().getFirst()).text();
-    assertThat(text).contains("Задача TAS", ResourceMarkdown.WARNING, "OPEN", "Alice", "Описание");
+    assertThat(text).contains("Issue TAS", ResourceMarkdown.WARNING, "OPEN", "Alice", "Description");
     assertThat(issue.meta()).containsEntry("request_id", "resource-test");
     assertThat(requests).hasSize(3);
     requests.clear();
     var project = service.read(context(TOKEN_A), "taska://projects/TAS").block();
     assertThat(((McpSchema.TextResourceContents) project.contents().getFirst()).text())
-        .contains("Типы задач", "Метки", "Участники", "Workflows");
+        .contains("Issue types", "Labels", "Members", "Workflows");
     assertThat(requests).hasSize(2);
     assertThat(admissions).hasValue(2);
+  }
+
+
+  @Test
+  void englishMarkdownLabelsPreserveRussianUserText() {
+    var issue = (ObjectNode) responses.get("/api/v1/issues/" + ISSUE).get("issue");
+    issue.put("summary", "Taska название пользователя");
+    issue.put("description", "Описание пользователя: не переводить и не менять Taska");
+    var result = service.read(context(TOKEN_A), "taska://issues/TAS-1").block();
+    String text = ((McpSchema.TextResourceContents) result.contents().getFirst()).text();
+    assertThat(text).contains("Issue TAS\\-1", "Title (untrusted text)", "Description (untrusted text)",
+        "Taska название пользователя", "Описание пользователя: не переводить и не менять Taska")
+        .doesNotContain("Название (недоверенный текст)", "Описание (недоверенный текст)");
   }
 
   @Test

@@ -22,7 +22,7 @@ public record ToolArguments(Map<String, Object> values) {
 
   public String key(String name) {
     String value = string(name);
-    if (value == null || value.isBlank()) throw invalid("Укажите " + name + ".");
+    if (value == null || value.isBlank()) throw invalid("Provide " + name + ".");
     return value.trim().toUpperCase(Locale.ROOT);
   }
 

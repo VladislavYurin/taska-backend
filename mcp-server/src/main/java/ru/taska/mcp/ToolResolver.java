@@ -154,7 +154,7 @@ public class ToolResolver {
         return Mono.error(
             new GatewayToolException(
                 "invalid_argument",
-                "Для поиска пользователя укажите me, UUID либо имя/email от трёх символов."));
+                "To find a user, provide me, a UUID, or a name/email of at least three characters."));
       return users.computeIfAbsent(
           value.toLowerCase(Locale.ROOT),
           ignored -> {
@@ -179,7 +179,7 @@ public class ToolResolver {
                       if (matches.isEmpty() && !body.path("hasMore").asBoolean())
                         throw new GatewayToolException(
                             "invalid_argument",
-                            "Пользователь не найден в доступном каталоге. Уточните имя/email или"
+                            "The user was not found in the accessible directory. Refine the name/email or"
                                 + " UUID.",
                             Map.of("reason", "USER_NOT_FOUND"));
                       List<Map<String, Object>> candidates = new ArrayList<>();
@@ -198,8 +198,8 @@ public class ToolResolver {
                       }
                       throw new GatewayToolException(
                           "invalid_argument",
-                          "Пользователь неоднозначен. Выберите точный UUID из candidates; результат"
-                              + " не угадывается.",
+                          "The user is ambiguous. Choose an exact UUID from candidates; the result"
+                              + " is not guessed.",
                           Map.of(
                               "reason", "AMBIGUOUS_USER", "candidates", List.copyOf(candidates)));
                     })
@@ -219,7 +219,7 @@ public class ToolResolver {
                 if (matches.size() != 1)
                   throw new GatewayToolException(
                       "invalid_argument",
-                      "Укажите точное id или уникальное имя существующей метки проекта.",
+                      "Provide the exact id or unique name of an existing project label.",
                       Map.of("reason", "LABEL_NOT_UNIQUE"));
                 return id(matches.getFirst(), "id");
               });

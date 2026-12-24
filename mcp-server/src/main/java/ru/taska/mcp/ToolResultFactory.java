@@ -85,8 +85,8 @@ public class ToolResultFactory {
       if (next != null
           && call.definition().inputSchema().get("properties") instanceof Map<?, ?> properties
           && properties.containsKey("text_offset"))
-        text += " Текст обрезан; продолжение: text_offset=" + next + ".";
-      else text += " Показан ограниченный предпросмотр пользовательского текста.";
+        text += " Text was truncated; continue with text_offset=" + next + ".";
+      else text += " A bounded preview of user text is shown.";
     }
     var result = result(envelope, text, false);
     return mapper.writeValueAsBytes(result).length > limits.maxResultBytes()
@@ -96,8 +96,8 @@ public class ToolResultFactory {
                 ? tooLarge()
                 : new GatewayToolException(
                     "response_too_large",
-                    "Изменение выполнено, но ответ слишком велик. Не повторяйте запись; прочитайте"
-                        + " get_issue с окном текста, list_comments или list_worklogs."))
+                    "The change completed, but the response is too large. Do not retry the write; read"
+                        + " get_issue with a text window, list_comments or list_worklogs."))
         : result;
   }
 
@@ -138,7 +138,7 @@ public class ToolResultFactory {
   private static GatewayToolException tooLarge() {
     return new GatewayToolException(
         "response_too_large",
-        "Ответ слишком велик. Уточните запрос или уменьшите page_size, page_size_per_column либо"
+        "The response is too large. Refine the query or reduce page_size, page_size_per_column or"
             + " text_limit.");
   }
 

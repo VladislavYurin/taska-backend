@@ -34,7 +34,7 @@ public record ResourceUri(boolean issue, String key) {
   public static io.modelcontextprotocol.spec.McpError notFound() {
     return io.modelcontextprotocol.spec.McpError.builder(
             io.modelcontextprotocol.spec.McpSchema.ErrorCodes.RESOURCE_NOT_FOUND)
-        .message("Ресурс не найден или недоступен; попробуйте search_issues.")
+        .message("The resource was not found or is inaccessible; try search_issues.")
         .build();
   }
 }

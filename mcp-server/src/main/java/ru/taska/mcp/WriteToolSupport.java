@@ -64,8 +64,8 @@ public class WriteToolSupport {
           "current_status", ToolResultFactory.codePoints(current.path("status").asText(), 64));
     return new GatewayToolException(
         "conflict",
-        "Задача изменена другим действием. Перечитайте её и согласуйте изменение; автоматического"
-            + " перезаписывания нет.",
+        "The issue was changed by another action. Read it again and confirm the change; automatic"
+            + " overwriting is not performed.",
         details);
   }
 
@@ -86,7 +86,7 @@ public class WriteToolSupport {
     if (archived != null && !archived.isNull())
       throw new GatewayToolException(
           "failed_precondition",
-          "Проект архивирован; изменение не выполнялось.",
+          "The project is archived; no change was made.",
           Map.of("reason", "PROJECT_ARCHIVED"));
   }
 
@@ -98,7 +98,7 @@ public class WriteToolSupport {
     if (requested != null && allowed.contains(requested)) return requested;
     throw new GatewayToolException(
         "invalid_argument",
-        "Выберите тип из реестра проекта; неизвестный тип не заменяется на TASK.",
+        "Choose a type from the project registry; unknown types are not replaced with TASK.",
         Map.of(
             "reason",
             "ISSUE_TYPE_NOT_ALLOWED",
@@ -118,7 +118,7 @@ public class WriteToolSupport {
     if (matches.size() == 1) return matches.getFirst();
     throw new GatewayToolException(
         "invalid_argument",
-        "Укажите id или уникальное имя существующей метки проекта; новая метка не создаётся.",
+        "Provide the id or unique name of an existing project label; a new label is not created.",
         Map.of(
             "reason", "LABEL_NOT_UNIQUE", "allowed_values", allowed.stream().limit(50).toList()));
   }
@@ -130,9 +130,9 @@ public class WriteToolSupport {
   }
 
   public static String summary(JsonNode issue) {
-    return "задача "
+    return "issue "
         + issue.path("issueKey").asText()
-        + ", статус="
+        + ", status="
         + issue.path("status").asText()
         + ", version="
         + issue.path("version").asText();

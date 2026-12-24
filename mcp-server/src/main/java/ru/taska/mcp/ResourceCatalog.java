@@ -17,12 +17,12 @@ public class ResourceCatalog {
         template(
             "taska://issues/{key}",
             "issue",
-            "Карточка задачи в Markdown. " + ResourceMarkdown.WARNING,
+            "Issue details in Markdown. " + ResourceMarkdown.WARNING,
             resources),
         template(
             "taska://projects/{key}",
             "project",
-            "Workflow, типы, метки и участники проекта в Markdown. " + ResourceMarkdown.WARNING,
+            "Project workflows, types, labels and members in Markdown. " + ResourceMarkdown.WARNING,
             resources));
   }
 

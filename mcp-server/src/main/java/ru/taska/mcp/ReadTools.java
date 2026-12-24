@@ -42,47 +42,47 @@ public class ReadTools implements ToolContributor {
             this::whoami),
         tool(
             "list_projects",
-            "Доступные проекты пользователя. Страница стабильного списка проектов.",
+            "Projects accessible to the user. A page of a stable project list.",
             this::listProjects),
         tool(
             "get_project",
-            "Контекст проекта по ключу: участники, типы, метки, workflows со статусами и"
-                + " переходами.",
+            "Project context by key: members, types, labels and workflows with statuses and"
+                + " transitions.",
             this::getProject),
         tool(
             "search_issues",
-            "Поиск задач. Для «мои задачи в работе в TAS» задайте project_key=TAS, assignee=me и"
-                + " при необходимости status. Без status поиск не ограничивает состояния.",
+            "Search issues. For my in-progress issues in TAS, set project_key=TAS, assignee=me and"
+                + " optionally status. Without status, the search does not restrict states.",
             this::searchIssues),
         tool(
             "get_issue",
-            "Карточка задачи по ключу с авторами, метками, связями, наблюдателями и последними 20"
-                + " событиями истории. Описание читается окнами text_offset/text_limit.",
+            "Issue details by key with authors, labels, links, watchers and the latest 20"
+                + " history events. Read the description in text_offset/text_limit windows.",
             this::getIssue),
         tool(
             "list_comments",
-            "Страница комментариев задачи; длинные тексты читаются окнами text_offset/text_limit,"
-                + " продолжение списка через page.",
+            "A page of issue comments; read long text in text_offset/text_limit windows,"
+                + " continue the list using page.",
             this::listComments),
         tool(
             "list_worklogs",
-            "Страница трудозатрат задачи с авторами, включая бывших участников; текст comment"
-                + " читается окнами.",
+            "A page of issue worklogs with authors, including former members; read comment text"
+                + " in windows.",
             this::listWorklogs),
         tool(
             "get_board",
-            "Первая страница каждой колонки доски проекта. Учитывает workflow собственного типа;"
-                + " продолжение задач — search_issues по статусу.",
+            "The first page of each project board column. Respects custom issue type workflows;"
+                + " continue issues using search_issues by status.",
             this::getBoard),
         tool(
             "search_users",
-            "Поиск доступных пользователей по имени/email от трёх символов; при неоднозначности"
-                + " используйте точный UUID.",
+            "Search accessible users by name/email of at least three characters; on ambiguity,"
+                + " use an exact UUID.",
             this::searchUsers),
         tool(
             "list_notifications",
-            "Страница собственных уведомлений, фильтр unread_only; unreadCount относится ко всем"
-                + " уведомлениям пользователя.",
+            "A page of your own notifications, filtered by unread_only; unreadCount covers all"
+                + " notifications of the user.",
             this::listNotifications));
   }
 
@@ -113,7 +113,7 @@ public class ReadTools implements ToolContributor {
                               .toString()));
               return new ToolData(
                   data,
-                  "пользователь получен; token_kind=" + call.context().authorizationKind().name() + ", scopes="
+                  "user retrieved; token_kind=" + call.context().authorizationKind().name() + ", scopes="
                       + String.join(",", call.context().user().getScopesList()));
             });
   }
@@ -158,7 +158,7 @@ public class ReadTools implements ToolContributor {
                             new ToolData(
                                 data,
                                 project.context(),
-                                "проект " + project.key() + ", контекст получен")));
+                                "project " + project.key() + ", context retrieved")));
   }
 
   private Mono<ToolData> searchIssues(ToolInvocation call) {
@@ -221,13 +221,13 @@ public class ReadTools implements ToolContributor {
                           }
                           JsonNode card = copy.get("issue");
                           String summary =
-                              "задача "
+                              "issue "
                                   + issue.key()
-                                  + ", статус="
+                                  + ", status="
                                   + card.path("status").asText()
                                   + ", version="
                                   + card.path("version").asText()
-                                  + (truncated ? "; показаны последние 20 событий истории" : "");
+                                  + (truncated ? "; the latest 20 history events are shown" : "");
                           return new ToolData(copy, issue.context(), summary, truncated);
                         }));
   }
@@ -301,9 +301,9 @@ public class ReadTools implements ToolContributor {
                           new ToolData(
                               data,
                               project.context(),
-                              "доска "
+                              "board "
                                   + project.key()
-                                  + "; продолжение колонок через search_issues со status"));
+                                  + "; continue columns using search_issues with status"));
             });
   }
 
@@ -311,7 +311,7 @@ public class ReadTools implements ToolContributor {
     Map<String, Object> query = page(call.arguments());
     String text = call.arguments().string("query").trim();
     if (text.codePointCount(0, text.length()) < 3)
-      return Mono.error(ToolArguments.invalid("Поиск пользователей требует минимум три символа."));
+      return Mono.error(ToolArguments.invalid("User search requires at least three characters."));
     query.put("query", text);
     return gateway
         .get(GatewayEndpoint.USERS, call.context(), Map.of(), query)
@@ -380,21 +380,21 @@ public class ReadTools implements ToolContributor {
                 ? ((long) page + 1) * size < data.get("totalCount").asLong()
                 : count == size;
     if (approximate && more)
-      return "элементов="
+      return "items="
           + count
           + ", page="
           + page
-          + "; чтобы проверить наличие следующей страницы, вызовите page="
+          + "; to check for another page, call page="
           + ((long) page + 1)
-          + ". unreadCount не является общим числом элементов списка.";
+          + ". unreadCount is not the total number of list items.";
     return pageSummary(count, page, more);
   }
 
   private static String pageSummary(int count, int page, boolean more) {
-    return "элементов="
+    return "items="
         + count
         + ", page="
         + page
-        + (more ? "; следующая страница: page=" + ((long) page + 1) : "; конец списка");
+        + (more ? "; next page: page=" + ((long) page + 1) : "; end of list");
   }
 }

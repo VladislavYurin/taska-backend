@@ -141,11 +141,11 @@ public class GatewayClient {
               if (!unknown) return error;
               String message =
                   options.idempotencyKey() != null
-                      ? "Результат создания неизвестен. Повтор допустим только с тем же"
-                          + " idempotency_key и аргументами."
-                      : "Результат записи неизвестен. Не повторяйте автоматически: перечитайте"
-                          + " объект, комментарии, worklogs или связи и уточните намерение при"
-                          + " неоднозначности.";
+                      ? "The creation outcome is unknown. A retry is allowed only with the same"
+                          + " idempotency_key and arguments."
+                      : "The write outcome is unknown. Do not retry automatically: read the"
+                          + " object, comments, worklogs or links again and confirm the intent if the outcome is"
+                          + " ambiguous.";
               return new GatewayToolException(
                   isTimeout(error) ? "timeout" : "upstream_error",
                   message,
@@ -217,24 +217,24 @@ public class GatewayClient {
       details.put("retry_after_seconds", Integer.parseInt(retry));
     if (status == 403 && "INSUFFICIENT_SCOPE".equals(reason))
       return new GatewayToolException(
-          "insufficient_scope", "Подключите токен с требуемым scope.", details);
+          "insufficient_scope", "Connect a token with the required scope.", details);
     return switch (status) {
       case 400 ->
           new GatewayToolException(
               body != null && "FAILED_PRECONDITION".equals(text(body, "code"))
                   ? "failed_precondition"
                   : "invalid_argument",
-              "Проверьте аргументы и условия операции.",
+              "Check the arguments and operation preconditions.",
               details);
       case 401 ->
           new GatewayToolException("unauthenticated", ProductMessage.TOKEN_REQUIRED);
       case 403, 404 -> notFound();
       case 409 ->
           new GatewayToolException(
-              "conflict", "Обновите объект перед повторным изменением.", details);
+              "conflict", "Refresh the object before attempting another change.", details);
       case 429 ->
           new GatewayToolException(
-              "rate_limited", "Достигнут лимит запросов. Повторите позже.", details);
+              "rate_limited", "The request rate limit was reached. Retry later.", details);
       default ->
           new GatewayToolException("upstream_error", ProductMessage.UNAVAILABLE);
     };
@@ -242,7 +242,7 @@ public class GatewayClient {
 
   public static GatewayToolException notFound() {
     return new GatewayToolException(
-        "not_found", "Объект не найден или недоступен; попробуйте search_issues.");
+        "not_found", "The object was not found or is inaccessible; try search_issues.");
   }
 
   private static String text(JsonNode node, String name) {
