@@ -13,6 +13,11 @@ import ru.taska.billing.payment.PaymentProviderRegistry;
 @ConditionalOnProperty(name = "taska.owned-fixture.autopay", havingValue = "true")
 public class OwnedAutopayConfiguration {
   @Bean OwnedAutopayProvider ownedAutopayProvider() { return new OwnedAutopayProvider(); }
+  @Bean
+  @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(OwnedAutopayControl.class)
+  OwnedAutopayControl ownedAutopayControl(OwnedAutopayProvider provider) {
+    return new OwnedAutopayControl(provider);
+  }
   @Bean PaymentProviderRegistry ownedAutopayRegistry(OwnedAutopayProvider provider) {
     var identity = new PaymentProviderRegistry.Identity("stripe",
         new PaymentProvider.Merchant("owned", PaymentProvider.Environment.TEST));
