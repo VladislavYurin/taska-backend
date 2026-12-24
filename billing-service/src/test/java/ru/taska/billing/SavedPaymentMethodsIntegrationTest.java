@@ -62,6 +62,7 @@ class SavedPaymentMethodsIntegrationTest {
   final AtomicBoolean oldRoot = new AtomicBoolean();
   OwnedAutopayProvider provider;
   SavedPaymentMethods methods;
+  SubscriptionStore bindingSubscriptions;
   AutopayStore consent;
 
   @BeforeAll static void setup() throws Exception { SubscriptionIntegrationTest.setup(); }
@@ -80,7 +81,8 @@ class SavedPaymentMethodsIntegrationTest {
       public Mono<MerchantConfigurationSnapshot> version(String ignored) { return current(); }
     };
     var policy = new ManagedAutopayPolicy(this::root, configs, this::flags, fixture.f.clock, fixture.f.readers);
-    methods = new SavedPaymentMethods(fixture.f.store, policy, registry, fixture.f.clock);
+    bindingSubscriptions = org.mockito.Mockito.spy(fixture.f.store);
+    methods = new SavedPaymentMethods(bindingSubscriptions, policy, registry, fixture.f.clock);
     consent = new AutopayStore(fixture.f.store, policy, registry, fixture.f.clock, this::root, methods);
   }
 
@@ -254,6 +256,22 @@ class SavedPaymentMethodsIntegrationTest {
     assertFalse(result.hasConsentSnapshot()); assertFalse(result.hasConsentChannel());
     assertFalse(result.toString().contains(method.getPaymentMethodId()));
     assertEquals(result, ru.taska.security.tenant.RegistryTestContext.withClaims(claims, consent.consent(off)).block(WAIT));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void lossOfAuthorityWhileWaitingForSubscriptionLockDoesNotPersistTheBinding() {
+    var setup = as("createPaymentMethodSetup", methods.start(A, "before-lock"));
+    var id = UUID.fromString(setup.getSetupId()); provider.approve(id);
+    org.mockito.Mockito.doAnswer(invocation -> {
+      var actual = (Mono<Map<String,Object>>) invocation.callRealMethod();
+      return actual.doOnNext(row -> fixture.f.active.clear());
+    }).when(bindingSubscriptions).lock(org.mockito.ArgumentMatchers.any(org.springframework.r2dbc.core.DatabaseClient.class),
+        org.mockito.ArgumentMatchers.eq(A));
+    fails("OWNER_REQUIRED", "confirmPaymentMethodSetup", methods.confirm(A,id));
+    assertEquals(0, count("payment_methods"));
+    assertEquals(0, count("autopay_mandates"));
+    assertEquals(1, count("subscriptions WHERE tenant_id='" + A + "' AND version=1"));
   }
 
   @Test void methodRevocationInvalidatesOneActiveMandateAndKeepsItsEventIdentity() {

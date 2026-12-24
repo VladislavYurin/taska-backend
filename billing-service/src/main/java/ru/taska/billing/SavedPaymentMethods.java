@@ -151,7 +151,8 @@ public final class SavedPaymentMethods {
                 if (proof.lastFour() == null || !proof.lastFour().matches("[0-9]{4}"))
                   return Mono.error(fail(DomainStatus.UNAVAILABLE, "PAYMENT_METHOD_EVIDENCE_INVALID"));
                 return unchanged(c, Use.OPTIONS, g).then(transactions.execute(db ->
-                    subscriptions.lock(db, tenant).then(setupRow(db, tenant, operation))
+                    subscriptions.lock(db, tenant).then(unchanged(c, Use.OPTIONS, g))
+                        .then(setupRow(db, tenant, operation))
                         .doOnNext(row -> check(row, g))
                         .then(db.sql("INSERT INTO taska.payment_methods(id,tenant_id,owner_id,owner_version,provider,provider_customer_ref,provider_method_ref,"
                                 + "status,created_at,merchant_account,provider_environment,merchant_profile_version,display_name,setup_id)"
