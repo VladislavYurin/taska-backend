@@ -74,5 +74,12 @@ class McpCatalogSnapshotTest {
                 + " snapshot")
         .isEqualTo(mapper.readTree(Files.readString(snapshot)));
     assertThat(actual.path("tools")).hasSize(24);
+    for (String section : new String[] {"tools", "prompts", "resourceTemplates"}) {
+      for (JsonNode entry : actual.path(section)) {
+        assertThat(entry.path("description").asText()).isNotBlank()
+            .doesNotMatch("(?s).*[А-Яа-яЁё].*");
+      }
+    }
+
   }
 }

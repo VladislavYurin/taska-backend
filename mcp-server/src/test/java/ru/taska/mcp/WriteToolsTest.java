@@ -397,7 +397,7 @@ class WriteToolsTest {
                 .path("message")
                 .asText()
                 .toLowerCase(java.util.Locale.ROOT))
-        .contains("не повторяйте", "автоматически");
+        .contains("do not retry", "automatically");
   }
 
   @Test

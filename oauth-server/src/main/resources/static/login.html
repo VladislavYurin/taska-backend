@@ -5,12 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#4f46e5" />
-    <title>Sign in · Taska</title>
+    <title data-product-text="Sign in · {product}">Sign in · Ladzu</title>
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32x32.png" />
     <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
     <link rel="preload" href="/assets/fonts/hanken-grotesk-latin-wght.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/assets/oauth.css" />
+    <script src="/assets/product-name.js" defer></script>
+    <script src="/assets/product-brand.js" defer></script>
     <script src="/assets/login.js" defer></script>
   </head>
   <body>
@@ -37,11 +39,11 @@
       <div class="auth-card-wrap">
         <div class="logo">
           <span class="logo-mark"><span></span></span>
-          <span class="logo-text">Taska</span>
+          <span class="logo-text"><span data-product-text="{product}">Ladzu</span></span>
         </div>
         <section class="auth-card" id="card">
-          <h1 class="auth-title" id="signin-title">Sign in to Taska</h1>
-          <p class="auth-lead">An app wants to connect to your Taska account. After you sign in, you’ll see what it’s asking for.</p>
+          <h1 class="auth-title" id="signin-title"><span data-product-text="Sign in to {product}">Sign in to Ladzu</span></h1>
+          <p class="auth-lead"><span data-product-text="An app wants to connect to your {product} account. After you sign in, you’ll see what it’s asking for.">An app wants to connect to your Ladzu account. After you sign in, you’ll see what it’s asking for.</span></p>
           <form class="form-stack" id="signin-form" method="post" action="/login">
             <input type="hidden" id="signin-csrf" name="_csrf" value="" />
             <label class="field">
@@ -89,7 +91,7 @@
                 <p class="error-note-sentence">Signing in here needs JavaScript. Turn it on for this site, then reload this page.</p>
               </div>
             </noscript>
-            <p class="auth-hint">Forgot your password? Taska has no password reset yet.</p>
+            <p class="auth-hint"><span data-product-text="Forgot your password? {product} has no password reset yet.">Forgot your password? Ladzu has no password reset yet.</span></p>
           </form>
           <nav class="social-signin" id="signin-providers" aria-label="Sign in with a provider" hidden>
             <p class="auth-hint">Or continue with</p>
@@ -111,7 +113,7 @@
          to return to, so there is no request left to sign in for. -->
     <template id="card-signed-out">
       <section class="auth-card">
-        <h1 class="auth-title" id="signed-out-title">You’re signed out of Taska</h1>
+        <h1 class="auth-title" id="signed-out-title"><span data-product-text="You’re signed out of {product}">You’re signed out of Ladzu</span></h1>
         <p class="auth-body">To connect the app with a different account, go back to the app and start again. The app did not get access.</p>
       </section>
     </template>
@@ -119,8 +121,8 @@
     <!-- T3: GET /login/context failed. -->
     <template id="card-unavailable">
       <section class="auth-card">
-        <h1 class="auth-title" id="unavailable-title">Taska could not finish connecting the app</h1>
-        <p class="auth-body">Something went wrong on Taska’s side. Go back to the app and try again. The app did not get access.</p>
+        <h1 class="auth-title" id="unavailable-title"><span data-product-text="{product} could not finish connecting the app">Ladzu could not finish connecting the app</span></h1>
+        <p class="auth-body"><span data-product-text="Something went wrong on {product}’s side. Go back to the app and try again. The app did not get access.">Something went wrong on Ladzu’s side. Go back to the app and try again. The app did not get access.</span></p>
       </section>
     </template>
   </body>

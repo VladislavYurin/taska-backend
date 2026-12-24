@@ -48,7 +48,7 @@ public class ToolExecutor {
                 call,
                 Mono.error(
                     ToolArguments.invalid(
-                        "Неверные аргументы " + definition.name() + "; проверьте tools/list.")),
+                        "Invalid arguments for " + definition.name() + "; check tools/list.")),
                 started);
           if (!context.user().getScopesList().contains(definition.scope()))
             return observed(
@@ -58,7 +58,7 @@ public class ToolExecutor {
                         context,
                         new GatewayToolException(
                             "insufficient_scope",
-                            "Требуется scope " + definition.scope() + ".",
+                            "Required scope: " + definition.scope() + ".",
                             Map.of("required_scope", definition.scope())))),
                 started);
           Supplier<Mono<ToolData>> pipeline = () -> registration.handler().apply(call);
@@ -74,7 +74,7 @@ public class ToolExecutor {
                   .switchIfEmpty(
                       Mono.error(
                           new GatewayToolException(
-                              "upstream_error", "Taska вернула пустой результат операции.")))
+                              "upstream_error", ProductMessage.EMPTY_RESULT)))
                   .map(data -> results.success(call, data))
                   .onErrorResume(
                       error -> {
@@ -86,8 +86,8 @@ public class ToolExecutor {
                             toolError =
                                 new GatewayToolException(
                                     toolError.code(),
-                                    "Ответ записи не получен. Сначала перечитайте объект; не"
-                                        + " повторяйте запись автоматически.",
+                                    "The write response was not received. Read the object again first; do not"
+                                        + " retry the write automatically.",
                                     toolError.details());
                           return Mono.just(results.error(context, toolError));
                         }
@@ -100,9 +100,8 @@ public class ToolExecutor {
                                         ? "timeout"
                                         : "upstream_error",
                                     definition.readOnly()
-                                        ? "Taska временно недоступна. Повторите чтение позже."
-                                        : "Ответ записи не получен. Сначала перечитайте объект; не"
-                                            + " повторяйте запись автоматически.")));
+                                        ? ProductMessage.UNAVAILABLE
+                                        : ProductMessage.WRITE_UNCONFIRMED)));
                       }),
               started);
         });

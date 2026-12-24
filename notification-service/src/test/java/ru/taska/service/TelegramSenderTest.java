@@ -9,8 +9,9 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 import ru.taska.config.props.TelegramProperties;
 import ru.taska.domain.Notification;
+import ru.taska.brand.ProductBrand;
 import ru.taska.domain.NotificationType;
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
 
 class TelegramSenderTest {
     private TelegramProperties properties() {
@@ -46,9 +47,9 @@ class TelegramSenderTest {
         AtomicReference<org.springframework.web.reactive.function.client.ClientRequest> seen=new AtomicReference<>();
         var client=WebClient.builder().exchangeFunction(request -> { seen.set(request);return Mono.just(ClientResponse.create(HttpStatus.OK)
                 .header("Content-Type","application/json").body("{\"ok\":true}").build()); }).build();
-        var n=Notification.builder().notificationType(NotificationType.ISSUE_COMMENT_CREATED).title("Comment <script>")
+        var n=Notification.builder().notificationType(NotificationType.ISSUE_COMMENT_CREATED).title("Taska migration <script>")
                 .body("DELETED COMMENT SECRET").issueKey("TAS-387").issueId(java.util.UUID.randomUUID()).projectId(java.util.UUID.randomUUID()).build();
-        new TelegramSender(properties(),"https://taska.ozero.dev/#",client).notification(123,n).block();
+        new TelegramSender(properties(),"https://taska.ozero.dev/#",client, new ProductBrand("A&B <Lab> 10%")).notification(123,n).block();
         // Render the actual BodyInserter into a mock request, then inspect the serialized wire payload.
         var output=new org.springframework.mock.http.client.reactive.MockClientHttpRequest(org.springframework.http.HttpMethod.POST,"http://localhost/");
         seen.get().body().insert(output,new org.springframework.web.reactive.function.BodyInserter.Context() {
@@ -59,6 +60,6 @@ class TelegramSenderTest {
             public java.util.Map<String,Object> hints() { return java.util.Map.of(); }
         }).block();
         String json=output.getBodyAsString().block();
-        assertThat(json).doesNotContain("DELETED COMMENT SECRET","parse_mode").contains("Comment <script>","https://taska.ozero.dev/#/browse/TAS-387");
+        assertThat(json).doesNotContain("DELETED COMMENT SECRET","parse_mode").contains("Taska migration <script>","Open in A&B <Lab> 10%","https://taska.ozero.dev/#/browse/TAS-387");
     }
 }

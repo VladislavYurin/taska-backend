@@ -371,7 +371,7 @@ class ReadToolsTest {
     assertThat(requests).containsExactly("/api/v1/projects");
     assertThat(tools)
         .allSatisfy(
-            tool -> assertThat(tool.definition().description()).contains("недоверенные данные"));
+            tool -> assertThat(tool.definition().description()).contains("untrusted data"));
   }
 
   @Test
@@ -520,8 +520,8 @@ class ReadToolsTest {
       assertThat(result.isError()).isFalse();
       assertThat(content(result).path("truncated").asBoolean()).isTrue();
       assertThat(((McpSchema.TextContent) result.content().getFirst()).text())
-          .contains("ограниченный предпросмотр")
-          .doesNotContain("text_offset", "продолжение:");
+          .contains("bounded preview")
+          .doesNotContain("text_offset", "continue with");
       var tool =
           tools.stream()
               .filter(value -> name.equals(value.definition().name()))
@@ -543,8 +543,8 @@ class ReadToolsTest {
       var result = call("search_users", Map.of("query", "Alice", "page_size", more ? 50 : 1));
       assertThat(result.isError()).isFalse();
       String text = ((McpSchema.TextContent) result.content().getFirst()).text();
-      assertThat(text.contains("следующая страница")).isEqualTo(more);
-      assertThat(text.contains("конец списка")).isEqualTo(!more);
+      assertThat(text.contains("next page")).isEqualTo(more);
+      assertThat(text.contains("end of list")).isEqualTo(!more);
     }
   }
 
@@ -553,8 +553,8 @@ class ReadToolsTest {
     var result = call("list_notifications", Map.of("page_size", 1));
     assertThat(result.isError()).isFalse();
     assertThat(((McpSchema.TextContent) result.content().getFirst()).text())
-        .contains("чтобы проверить наличие следующей страницы, вызовите page=1")
-        .doesNotContain("следующая страница:");
+        .contains("to check for another page, call page=1")
+        .doesNotContain("next page:");
   }
 
   @Test

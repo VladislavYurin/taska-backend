@@ -674,6 +674,10 @@ class OAuthProtocolIntegrationTest {
 
   @Test
   void loginContextRawCsrfAndCanonicalSavedRequest() throws Exception {
+    mvc.perform(get("/assets/product-name.js")).andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(content().string(org.hamcrest.Matchers.containsString("window.productBrandName = \"Ladzu\";")));
+    mvc.perform(get("/assets/product-brand.js")).andExpect(status().isOk());
     var user = ru.taska.api.common.v1.UserContext.newBuilder().setUserId(ACTOR).setEmail("actor@example.invalid")
         .setDisplayName("Actor").setStatus(ru.taska.api.common.v1.UserStatus.USER_STATUS_ACTIVE).build();
     when(identity.authenticate(any(), any())).thenReturn(user);

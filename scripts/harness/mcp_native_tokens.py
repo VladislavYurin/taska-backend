@@ -49,7 +49,8 @@ class NativeMcpTokens:
                 SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p
                 WHERE id='00000000-0000-8000-8000-000000000001';
             """ % tenant)
-            t.wait_protected_read(client, capabilities % tenant, 200)
+            # Прогреваем только чтение; выдача PAT ниже не получает автоматических повторов.
+            t.wait_protected_read(client, capabilities % tenant, 200, timeout=120)
 
         path = '/api/v1/account/tenant-tokens'
         owned = '/api/v1/users/me/access-tokens'

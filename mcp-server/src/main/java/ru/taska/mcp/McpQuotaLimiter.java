@@ -80,7 +80,7 @@ public class McpQuotaLimiter {
   private static GatewayToolException rejected(String reason, long seconds) {
     return new GatewayToolException(
         "rate_limited",
-        "Превышен лимит MCP. Повторите вызов позже.",
+        "The MCP quota was exceeded. Retry the call later.",
         Map.of("reason", reason, "retry_after_seconds", seconds));
   }
 

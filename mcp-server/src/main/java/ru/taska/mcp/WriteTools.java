@@ -43,84 +43,84 @@ public class WriteTools implements ToolContributor {
     return List.of(
         tool(
             "create_issue",
-            "Создать одну задачу после разрешения пользователя. Обязательный idempotency_key —"
-                + " новый UUID на новое намерение; при повторе те же UUID и аргументы."
-                + " Назначение/метки отдельными шагами; partial_success возвращает созданный ключ и"
-                + " оставшиеся шаги.",
+            "Create one issue after user authorization. The required idempotency_key is a"
+                + " new UUID for each new intent; retries keep the same UUID and arguments."
+                + " Assignment and labels are separate steps; partial_success returns the created key and"
+                + " the remaining steps.",
             true,
             this::createIssue),
         tool(
             "update_issue",
-            "Условно изменить поля задачи. PATCH сохраняет отсутствующие поля, явный null очищает"
-                + " допустимые поля. При конфликте перечитать текущую версию; не перезаписывать"
-                + " автоматически.",
+            "Conditionally update issue fields. PATCH preserves absent fields; explicit null clears"
+                + " nullable fields. On conflict, read the current version again; do not overwrite"
+                + " automatically.",
             false,
             this::updateIssue),
         tool(
             "transition_issue",
-            "Перевести одну задачу в точный целевой статус/key её workflow с If-Match. Уже"
-                + " достигнутый статус — без записи. При отсутствии перехода показаны разрешённые"
-                + " варианты.",
+            "Transition one issue to an exact target status/key of its workflow using If-Match. An"
+                + " already reached status performs no write. If a transition is unavailable, allowed"
+                + " alternatives are shown.",
             true,
             this::transitionIssue),
         tool(
             "assign_issue",
-            "Условно назначить одного исполнителя (me, UUID, точное имя/email); null снимает"
-                + " исполнителя. Неоднозначность возвращает candidates. Тот же исполнитель — без"
-                + " записи.",
+            "Conditionally assign one assignee (me, UUID, exact name/email); null removes the"
+                + " assignee. Ambiguity returns candidates. The same assignee performs no"
+                + " write.",
             true,
             this::assignIssue),
         tool(
             "add_comment",
-            "Добавить один комментарий (до 10000 символов). Обязателен idempotency_key: новый UUID"
-                + " для новой команды. Native tenant-storage поддерживает повтор с прежним ключом и"
-                + " аргументами; на legacy после обрыва сначала перечитайте комментарии.",
+            "Add one comment (up to 10000 characters). idempotency_key is required: a new UUID"
+                + " for a new command. Native tenant-storage supports retrying with the same key and"
+                + " arguments; after a disconnect on legacy, read comments again first.",
             false,
             call ->
                 issueWrite(
                     call,
                     GatewayMutation.COMMENT,
                     Map.of("body", call.arguments().string("body")),
-                    "комментарий добавлен")),
+                    "comment added")),
         tool(
             "log_work",
-            "Добавить один worklog за дату, 1..1440 минут, comment до 2000 символов. Обязателен"
-                + " idempotency_key. Native tenant-storage поддерживает повтор с прежним ключом и"
-                + " аргументами; на legacy после обрыва сначала перечитайте worklogs.",
+            "Add one worklog for a date, 1..1440 minutes, with comment up to 2000 characters. Requires"
+                + " idempotency_key. Native tenant-storage supports retrying with the same key and"
+                + " arguments; after a disconnect on legacy, read worklogs again first.",
             false,
             this::logWork),
         tool(
             "add_label",
-            "Привязать существующую метку проекта к одной задаче; существующая привязка не создаёт"
-                + " событие повторно.",
+            "Attach an existing project label to one issue; an existing attachment does not create"
+                + " another event.",
             true,
             call -> label(call, true)),
         tool(
             "remove_label",
-            "Снять только привязку метки к задаче; сама метка не удаляется. Отсутствующая привязка"
-                + " — без записи.",
+            "Remove only the label attachment from an issue; the label itself is not deleted. A missing attachment"
+                + " performs no write.",
             true,
             call -> label(call, false)),
         tool(
             "link_issues",
-            "Связать две доступные задачи. Durable idempotency отсутствует: после обрыва перечитать"
-                + " связи через get_issue, не повторять автоматически при неоднозначности.",
+            "Link two accessible issues. Durable idempotency is unavailable: after a disconnect, read"
+                + " links again through get_issue; do not retry automatically if the outcome is ambiguous.",
             false,
             this::linkIssues),
         tool(
             "watch_issue",
-            "Подписать текущего пользователя на одну задачу; повтор безопасен.",
+            "Watch one issue as the current user; retrying is safe.",
             true,
-            call -> issueWrite(call, GatewayMutation.WATCH, null, "подписка установлена")),
+            call -> issueWrite(call, GatewayMutation.WATCH, null, "watching enabled")),
         tool(
             "unwatch_issue",
-            "Отписать текущего пользователя от одной задачи; повтор безопасен.",
+            "Stop watching one issue as the current user; retrying is safe.",
             true,
-            call -> issueWrite(call, GatewayMutation.UNWATCH, null, "подписка снята")),
+            call -> issueWrite(call, GatewayMutation.UNWATCH, null, "watching disabled")),
         tool(
             "mark_notifications_read",
-            "Отметить прочитанным ровно одно собственное уведомление по UUID; массовой операции"
-                + " нет, повтор безопасен.",
+            "Mark exactly one of your own notifications read by UUID; a bulk operation is"
+                + " unavailable, retrying is safe.",
             true,
             this::markNotification));
   }
@@ -138,7 +138,7 @@ public class WriteTools implements ToolContributor {
 
   private Mono<ToolData> updateIssue(ToolInvocation call) {
     if (call.arguments().has("summary") && call.arguments().string("summary").isBlank())
-      return Mono.error(ToolArguments.invalid("summary не может состоять из пробелов."));
+      return Mono.error(ToolArguments.invalid("summary must not contain only whitespace."));
     return call.resolver()
         .issue(call.arguments().key("issue_key"))
         .flatMap(
@@ -190,7 +190,7 @@ public class WriteTools implements ToolContributor {
                               issue.value(),
                               issue.context(),
                               WriteToolSupport.summary(issue.value())
-                                  + "; исполнитель уже установлен"));
+                                  + "; the assignee is already set"));
                     ObjectNode body = mapper.createObjectNode();
                     if (requested == null) body.putNull("assigneeId");
                     else body.put("assigneeId", id);
@@ -227,14 +227,14 @@ public class WriteTools implements ToolContributor {
                               if (workflow != null)
                                 return Mono.error(
                                     new GatewayToolException(
-                                        "upstream_error", "Workflow типа задачи неоднозначен."));
+                                        "upstream_error", "The issue type workflow is ambiguous."));
                               workflow = entry.get("workflow");
                             }
                           if (workflow == null)
                             return Mono.error(
                                 new GatewayToolException(
                                     "failed_precondition",
-                                    "Для собственного типа задачи нет workflow.",
+                                    "The custom issue type has no workflow.",
                                     Map.of("reason", "WORKFLOW_NOT_CONFIGURED")));
                           String target = call.arguments().string("target_status").trim();
                           List<JsonNode> targets = new ArrayList<>();
@@ -281,13 +281,13 @@ public class WriteTools implements ToolContributor {
                                         Map.of("issue", issue.value(), "history", List.of())),
                                     issue.context(),
                                     WriteToolSupport.summary(issue.value())
-                                        + "; целевой статус уже достигнут"));
+                                        + "; the target status has already been reached"));
                           if (targets.size() != 1 || matches.size() != 1)
                             return Mono.error(
                                 new GatewayToolException(
                                     "invalid_argument",
-                                    "Нет однозначного разрешённого перехода из текущего статуса."
-                                        + " Выберите доступный целевой статус.",
+                                    "No unambiguous allowed transition exists from the current status."
+                                        + " Choose an available target status.",
                                     Map.of(
                                         "reason",
                                         "TRANSITION_NOT_AVAILABLE",
@@ -314,19 +314,19 @@ public class WriteTools implements ToolContributor {
       java.time.LocalDate.parse(call.arguments().string("work_date"));
     } catch (java.time.format.DateTimeParseException error) {
       return Mono.error(
-          ToolArguments.invalid("work_date должна быть существующей датой YYYY-MM-DD."));
+          ToolArguments.invalid("work_date must be a valid YYYY-MM-DD date."));
     }
     if (call.arguments().has("comment") && call.arguments().string("comment").length() > 2000)
       return Mono.error(
           new GatewayToolException(
               "invalid_argument",
-              "comment: максимум 2000 символов UTF-16.",
+              "comment: at most 2000 UTF-16 characters.",
               Map.of("reason", "TEXT_LIMIT")));
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("spentMinutes", call.arguments().integer("spent_minutes", 0));
     body.put("workDate", call.arguments().string("work_date"));
     if (call.arguments().has("comment")) body.put("comment", call.arguments().string("comment"));
-    return issueWrite(call, GatewayMutation.WORKLOG, body, "worklog добавлен");
+    return issueWrite(call, GatewayMutation.WORKLOG, body, "worklog added");
   }
 
   private Mono<ToolData> issueWrite(
@@ -337,7 +337,7 @@ public class WriteTools implements ToolContributor {
       return Mono.error(
           new GatewayToolException(
               "invalid_argument",
-              "body: от 1 до 10000 символов UTF-16, не только пробелы.",
+              "body: 1 to 10000 UTF-16 characters, not only whitespace.",
               Map.of("reason", "TEXT_LIMIT")));
     return call.resolver()
         .issue(call.arguments().key("issue_key"))
@@ -355,7 +355,7 @@ public class WriteTools implements ToolContributor {
                     .map(
                         data ->
                             new ToolData(
-                                data, issue.context(), summary + "; задача " + issue.key())));
+                                data, issue.context(), summary + "; issue " + issue.key())));
   }
 
   private Mono<ToolData> label(ToolInvocation call, boolean add) {
@@ -405,7 +405,7 @@ public class WriteTools implements ToolContributor {
                         target -> {
                           if (source.id().equals(target.id()))
                             return Mono.error(
-                                ToolArguments.invalid("Нельзя связать задачу с самой собой."));
+                                ToolArguments.invalid("An issue cannot be linked to itself."));
                           call.auditTarget().record(source.key());
                           return gateway
                               .write(
@@ -424,11 +424,11 @@ public class WriteTools implements ToolContributor {
                                       new ToolData(
                                           data,
                                           source.context(),
-                                          "связь "
+                                          "link "
                                               + source.key()
                                               + " → "
                                               + target.key()
-                                              + " создана"));
+                                              + " created"));
                         }));
   }
 
@@ -448,12 +448,12 @@ public class WriteTools implements ToolContributor {
                   || !notification.path("readAt").isString())
                 throw new GatewayToolException(
                     "upstream_error",
-                    "Состояние уведомления не подтверждено. Не повторяйте запись автоматически;"
-                        + " перечитайте list_notifications.",
+                    "The notification state is unconfirmed. Do not retry the write automatically;"
+                        + " read list_notifications again.",
                     Map.of("reason", "WRITE_OUTCOME_UNKNOWN"));
               return new ToolData(
                   mapper.valueToTree(Map.of("notification_id", id, "read", true)),
-                  "уведомление отмечено прочитанным");
+                  "notification marked read");
             });
   }
 
@@ -462,7 +462,7 @@ public class WriteTools implements ToolContributor {
 
   private Mono<ToolData> createIssue(ToolInvocation call) {
     if (call.arguments().string("summary").isBlank())
-      return Mono.error(ToolArguments.invalid("summary не может состоять из пробелов."));
+      return Mono.error(ToolArguments.invalid("summary must not contain only whitespace."));
     return call.resolver()
         .project(call.arguments().key("project_key"))
         .flatMap(
@@ -613,12 +613,12 @@ public class WriteTools implements ToolContributor {
                 details.put("current_status", status);
               return new GatewayToolException(
                   "partial_success",
-                  "Задача "
+                  "Issue "
                       + key
-                      + " создана, дополнительные шаги завершены не полностью. Не создавайте новую"
-                      + " задачу: тот же idempotency_key и аргументы завершат только отсутствующие"
-                      + " шаги. При конфликте исполнителя используйте assign_issue после"
-                      + " согласования.",
+                      + " was created, but additional steps are incomplete. Do not create a new"
+                      + " issue: the same idempotency_key and arguments will complete only the missing"
+                      + " steps. On an assignee conflict, use assign_issue after"
+                      + " confirmation.",
                   details);
             });
   }

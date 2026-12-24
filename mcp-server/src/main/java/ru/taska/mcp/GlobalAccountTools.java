@@ -20,8 +20,8 @@ public record GlobalAccountTools(GatewayClient gateway, ToolSchemas schemas, Jso
             schemas.definition(
                 "/schemas/read-tools.json",
                 "get_global_account",
-                "Роль, состояние и версия аккаунта без профиля. Требуется управление аккаунтами"
-                    + " платформы.",
+                "Account role, state and version without the profile. Requires platform account"
+                    + " management.",
                 SCOPE,
                 true,
                 true),
@@ -30,9 +30,9 @@ public record GlobalAccountTools(GatewayClient gateway, ToolSchemas schemas, Jso
             schemas.definition(
                 "/schemas/write-tools.json",
                 "change_global_account",
-                "Изменить глобальную роль или блокировку. Получите явное подтверждение"
-                    + " пользователя. Укажите причину, версию из get_global_account и уникальный"
-                    + " UUID повтора.",
+                "Change a global role or block status. Obtain explicit user"
+                    + " confirmation. Supply a reason, the version from get_global_account and a unique"
+                    + " retry UUID.",
                 SCOPE,
                 false,
                 true),
@@ -45,26 +45,26 @@ public record GlobalAccountTools(GatewayClient gateway, ToolSchemas schemas, Jso
       if (id.toString().equalsIgnoreCase(text)) return id;
     } catch (IllegalArgumentException ignored) {
     }
-    throw ToolArguments.invalid("Нужен корректный UUID.");
+    throw ToolArguments.invalid("A valid UUID is required.");
   }
 
   private Mono<ToolData> read(ToolInvocation call) {
     var path = Map.of("userId", uuid(call.arguments().string("user_id")));
     return gateway
         .get(GatewayEndpoint.GLOBAL_ACCOUNT, call.context(), path, Map.of())
-        .map(data -> new ToolData(data, "Состояние аккаунта получено."));
+        .map(data -> new ToolData(data, "Account state retrieved."));
   }
 
   private Mono<ToolData> change(ToolInvocation call) {
     var args = call.arguments();
     var path = Map.of("userId", uuid(args.string("user_id")));
     if (!args.bool("confirmed", false) || args.string("reason").isBlank())
-      throw ToolArguments.invalid("Укажите подтверждение и причину.");
+      throw ToolArguments.invalid("Provide confirmation and a reason.");
     long version;
     try {
       version = Long.parseLong(args.string("version"));
     } catch (NumberFormatException ex) {
-      throw ToolArguments.invalid("Нужна версия из get_global_account.");
+      throw ToolArguments.invalid("The version from get_global_account is required.");
     }
     var body =
         mapper
@@ -79,6 +79,6 @@ public record GlobalAccountTools(GatewayClient gateway, ToolSchemas schemas, Jso
             path,
             body,
             new GatewayWriteOptions(null, uuid(args.string("idempotency_key")), version))
-        .map(data -> new ToolData(data, "Команда управления аккаунтом выполнена."));
+        .map(data -> new ToolData(data, "Account management command completed."));
   }
 }

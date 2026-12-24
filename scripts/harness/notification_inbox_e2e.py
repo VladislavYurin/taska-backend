@@ -17,6 +17,13 @@ from project_acl_e2e import ProjectAclLocal
 from tenant_rename_e2e import TenantRenameLocal
 
 
+
+def wait_notification_dependencies(client, tenant, project):
+    """Проверяет доступные текущему участнику primary перед первой публикацией."""
+    t.wait_protected_read(client, '/api/v1/tenants/' + tenant + '/capabilities', 200, timeout=120)
+    t.wait_protected_read(client, '/api/v1/projects/' + project + '/members', 200, timeout=120)
+
+
 class NotificationInboxLocal(ProjectAclLocal):
     modules = ProjectAclLocal.modules + ('notification-service',)
 
@@ -194,9 +201,13 @@ class NotificationInboxLocal(ProjectAclLocal):
         self.notification_fixture = {'tenant_a': a, 'tenant_b': b, 'project_b': projects[1], 'recipient': member}
         prefs = '/api/v1/users/me/notification-preferences'
         inbox = '/api/v1/notifications'
-        for client in clients:
+        for (tenant, _), client, project in zip(owners, clients, projects):
             client.timeout = 90
-            t.wait_protected_read(client, prefs, 200)
+            t.wait_protected_read(client, prefs, 200, timeout=120)
+            # До первой публикации проверяем холодные primary/RPC только чтением.
+            wait_notification_dependencies(client, tenant, project)
+        self.probe('contact', 'notification-service', user=member, purpose='NOTIFICATION_CONTACT',
+                   expectedEmail='inbox@harness.invalid')
         e.require(first.expect('GET', prefs, 200).json()['inAppEnabled'], 'Default inbox disabled')
         event_a, event_b = self.event(a, projects[0], member), self.event(b, projects[1], member)
         admitted = self.publish(event_a)
@@ -224,7 +235,6 @@ class NotificationInboxLocal(ProjectAclLocal):
         self.publish(conflict, expectedStatus='ALREADY_EXISTS')
         self.publish(self.event(a, projects[0], member), purpose='outbox', expectedStatus='PERMISSION_DENIED')
         self.publish(self.event(a, projects[0], member), issuer='project-service', expectedStatus='PERMISSION_DENIED')
-        self.probe('contact', 'notification-service', user=member, purpose='NOTIFICATION_CONTACT', expectedEmail='inbox@harness.invalid')
         self.probe('contact', 'notification-service', user=member, purpose='outbox', expectedStatus='PERMISSION_DENIED')
         self.probe('contact', 'issue-service', user=member, purpose='NOTIFICATION_CONTACT', expectedStatus='PERMISSION_DENIED')
         self.probe('contact', 'notification-service', user=member, purpose='NOTIFICATION_CONTACT',

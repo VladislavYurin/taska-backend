@@ -1,1 +1,2 @@
 ru.taska.configuration.R2dbcJsonConvertersAutoConfiguration
+ru.taska.configuration.ProductBrandAutoConfiguration

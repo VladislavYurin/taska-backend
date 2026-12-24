@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 root = Path(__file__).resolve().parents[4]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -15,6 +16,8 @@ parser.add_argument('--skip-package', action='store_true', help='Use already pac
 parser.add_argument('--jre-image', help='Optional existing Java 21 JRE image')
 parser.add_argument('--cleanup', type=Path, help='Remove the isolated project recorded in state.json or old credentials.json')
 args = parser.parse_args()
+if not args.cleanup and sys.version_info < (3, 10):
+    parser.error("MCP E2E requires Python 3.10 or newer; select a compatible interpreter")
 if args.cleanup and args.cleanup.name == 'credentials.json':
     fixture = args.cleanup.resolve()
     expected_root = root / 'mcp-server/target/mcp-e2e'
@@ -35,7 +38,6 @@ if args.cleanup and args.cleanup.name == 'credentials.json':
     if jars.exists():
         shutil.rmtree(jars)
 else:
-    import sys
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(root / 'scripts/harness'))
     import mcp_native_e2e

@@ -1,5 +1,7 @@
 package ru.taska.service;
 
+import ru.taska.brand.ProductBrand;
+
 import io.netty.channel.ChannelOption;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -24,18 +26,24 @@ public class TelegramSender {
     private final TelegramProperties properties;
     private final WebClient client;
     private final String appUrl;
+    private final ProductBrand brand;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public TelegramSender(TelegramProperties properties, @Value("${notification.app-url:http://localhost:5173}") String appUrl) {
+    public TelegramSender(ProductBrand brand, TelegramProperties properties, @Value("${notification.app-url:http://localhost:5173}") String appUrl) {
         this(properties, appUrl, WebClient.builder()
                 // No observations/wiretap: Bot API puts its credential in the URI path.
                 .clientConnector(new ReactorClientHttpConnector(HttpClient.create().wiretap(false)
                         .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 10000)))
                 .codecs(c -> c.defaultCodecs().maxInMemorySize(65536))
-                .baseUrl("https://api.telegram.org").build());
+                .baseUrl("https://api.telegram.org").build(), brand);
     }
 
     TelegramSender(TelegramProperties properties, String appUrl, WebClient client) {
+        this(properties, appUrl, client, new ProductBrand(null));
+    }
+
+    TelegramSender(TelegramProperties properties, String appUrl, WebClient client, ProductBrand brand) {
+        this.brand = brand;
         this.properties = properties;
         this.client = client;
         this.appUrl = appUrl.replaceAll("/+$", "");
@@ -49,7 +57,9 @@ public class TelegramSender {
     }
 
     public Mono<Void> notification(long chat, Notification notification) {
-        String title = notification.getTitle() == null ? "Taska" : notification.getTitle();
+        String title = notification.getNotificationType() == NotificationType.USER_INVITED
+                ? brand.text("Welcome to %s")
+                : notification.getTitle() == null ? brand.name() : notification.getTitle();
         String body = NotificationMapper.safeBody(notification);
         String text = TelegramUpdateService.clipped(title, 256)
                 + (body == null || body.isBlank() ? "" : "\n\n" + TelegramUpdateService.clipped(body, 1600));
@@ -70,7 +80,7 @@ public class TelegramSender {
         // Plain text avoids all HTML/Markdown injection and escaping ambiguities.
         payload.put("link_preview_options", Map.of("is_disabled", true));
         if (url != null) payload.put("reply_markup", Map.of("inline_keyboard",
-                List.of(List.of(Map.of("text", "Open in Taska", "url", url)))));
+                List.of(List.of(Map.of("text", brand.text("Open in %s"), "url", url)))));
         return client.post().uri("/bot" + properties.getBotToken() + "/sendMessage").bodyValue(payload)
                 .exchangeToMono(response -> response.bodyToMono(JsonNode.class)
                         .switchIfEmpty(Mono.error(new DeliveryFailure("TELEGRAM_INVALID_RESPONSE", false, false, 30)))

@@ -29,12 +29,14 @@
 (() => {
   "use strict";
 
+  const brandText = window.ProductBrand?.text || ((template) => template.split("{product}").join("Ladzu"));
+
   const EMAIL_KEY = "taska.oauth.email";
   const TIMEOUT_MS = 15000;
   const TERMINAL = {
-    expired: { template: "card-expired", title: "Request no longer valid · Taska" },
-    unavailable: { template: "card-unavailable", title: "Connection failed · Taska" },
-    "signed-out": { template: "card-signed-out", title: "Signed out · Taska" },
+    expired: { template: "card-expired", title: brandText("Request no longer valid · {product}") },
+    unavailable: { template: "card-unavailable", title: brandText("Connection failed · {product}") },
+    "signed-out": { template: "card-signed-out", title: brandText("Signed out · {product}") },
   };
   const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 
@@ -174,7 +176,7 @@
       const taska = document.createElement("a");
       taska.className = "auth-link";
       taska.id = "signup-taska-link";
-      taska.textContent = "Taska";
+      taska.textContent = brandText("{product}");
       refusal.append(taska, ", then return to the app and start connecting again.");
       focus = email;
     } else if (code === "PROVIDER_CANCELLED") {
@@ -187,7 +189,7 @@
       refusal.textContent = "Verify your email address with the provider, then try again.";
       focus = email;
     } else if (code === "ACCOUNT_BLOCKED") {
-      refusal.textContent = "This Taska account is blocked. Contact your administrator.";
+      refusal.textContent = brandText("This {product} account is blocked. Contact your administrator.");
       focus = email;
     } else if (code === "RATE_LIMITED") {
       refusal.textContent = "Too many sign-in attempts. Try again later.";
@@ -202,7 +204,7 @@
     }
     refusalBox.hidden = false;
     restoreEmail();
-    document.title = "Sign-in failed · Taska";
+    document.title = brandText("Sign-in failed · {product}");
     focus.setAttribute("aria-describedby", "signin-refusal");
     return focus;
   }

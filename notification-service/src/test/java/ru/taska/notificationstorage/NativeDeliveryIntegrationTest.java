@@ -1,32 +1,66 @@
 package ru.taska.notificationstorage;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import static ru.taska.security.tenant.NotificationTestContext.as;
 import static ru.taska.security.tenant.NotificationTestContext.service;
 
 import io.grpc.Status;
-import io.r2dbc.pool.*;
-import io.r2dbc.spi.*;
-import java.time.*;
-import java.util.*;
+import io.r2dbc.pool.ConnectionPool;
+import io.r2dbc.pool.ConnectionPoolConfiguration;
+import io.r2dbc.spi.ConnectionFactories;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryOptions;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import mapper.GrpcErrorDetails;
-import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.*;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.MountableFile;
-import reactor.core.publisher.*;
-import ru.taska.api.b2b.v1.*;
+import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.EnqueuePrivateDeliveryRequest;
 import ru.taska.api.b2b.v1.NotificationContact;
+import ru.taska.api.b2b.v1.PreparedPrivateDelivery;
+import ru.taska.api.b2b.v1.PrivateDeliveryPurpose;
 import ru.taska.api.b2b.v1.ReadTenantInvitationDeliveryRequest;
 import ru.taska.api.b2b.v1.TenantInvitationDeliveryState;
 import ru.taska.capability.CapabilityFacts.Flag;
 import ru.taska.config.props.TelegramProperties;
 import ru.taska.configuration.PlatformConfigurationSnapshotCache;
-import ru.taska.domain.*;
+import ru.taska.domain.Notification;
+import ru.taska.domain.NotificationType;
 import ru.taska.exception.DomainException;
 import ru.taska.r2dbc.TenantTransactionExecutor;
 import tools.jackson.databind.ObjectMapper;
@@ -152,7 +186,7 @@ class NativeDeliveryIntegrationTest {
     tg.setBotToken("fake-only");
     tg.setWebhookSecret("fake-only");
     worker = new NativeDeliveryWorker(deliveries, store, policy, transport, source, tg,
-        "https://app.example.test/join");
+        "https://app.example.test/join", new ru.taska.brand.ProductBrand("A&B <Lab> 10%"));
   }
 
   NotificationContact contact(UUID user, long v) {
@@ -1172,6 +1206,8 @@ class NativeDeliveryIntegrationTest {
     var message = org.mockito.ArgumentCaptor.forClass(NativeDeliveryTransport.Message.class);
     verify(transport).send(message.capture());
     assertEquals("TELEGRAM", message.getValue().channel());
+    assertEquals("Confirm account deletion in A&B <Lab> 10%", message.getValue().title());
+    assertTrue(message.getValue().body().startsWith("Account deletion confirmation code: 12345678\nExpires: "));
     assertNull(message.getValue().email());
     assertEquals(123L, message.getValue().chat());
     verify(policy, never()).flags();

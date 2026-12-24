@@ -146,10 +146,13 @@ class McpComposeE2EIT {
     try (var writer = client(write);
         var reader = client(read);
         var outsider = client(other)) {
-      writer.initialize();
+      var initialization = writer.initialize();
+      assertThat(initialization.serverInfo().name()).isEqualTo("taska");
       reader.initialize();
       outsider.initialize();
       assertThat(writer.listTools().tools()).hasSize(24);
+      assertThat(writer.listTools().tools().stream().filter(tool -> tool.name().equals("whoami"))
+          .findFirst().orElseThrow().description()).contains(fixture.path("productName").asText("Ladzu"));
       assertThat(writer.listPrompts().prompts()).hasSize(3);
       assertThat(writer.listResourceTemplates().resourceTemplates()).hasSize(2);
       var first =

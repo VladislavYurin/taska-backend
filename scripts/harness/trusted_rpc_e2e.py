@@ -29,9 +29,9 @@ def instant(delta=0):
     return (datetime.now(timezone.utc) + timedelta(seconds=delta)).isoformat()
 
 
-def wait_protected_read(client, path, expected):
+def wait_protected_read(client, path, expected, *, timeout=45):
     """Read-only readiness for lazy mTLS/control channels; never retry a mutation."""
-    deadline, attempts = time.monotonic() + 45, 0
+    deadline, attempts = time.monotonic() + timeout, 0
     while time.monotonic() < deadline:
         attempts += 1
         try:
@@ -44,7 +44,7 @@ def wait_protected_read(client, path, expected):
             return attempts
         e.require(status in (503, 504), 'Protected readiness returned unexpected status %s' % status)
         time.sleep(1)
-    raise e.Blocked('Protected RPC readiness deadline exceeded')
+    raise e.Blocked('Protected RPC readiness deadline exceeded after %s attempts (budget %ss)' % (attempts, timeout))
 
 
 class TrustedLocal(e.Local):

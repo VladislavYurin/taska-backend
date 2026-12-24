@@ -1,5 +1,7 @@
 package ru.taska.mcp;
 
+import ru.taska.brand.ProductBrand;
+
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.spec.McpSchema;
 import java.util.ArrayList;
@@ -33,8 +35,15 @@ public class ToolResultFactory {
           "remaining_steps");
   private final JsonMapper mapper;
   private final ToolLimits limits;
+  private final ProductBrand brand;
 
   public ToolResultFactory(JsonMapper mapper, ToolLimits limits) {
+    this(mapper, limits, new ProductBrand(null));
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public ToolResultFactory(JsonMapper mapper, ToolLimits limits, ProductBrand brand) {
+    this.brand = brand;
     this.mapper = mapper;
     this.limits = limits;
   }
@@ -62,9 +71,8 @@ public class ToolResultFactory {
           new GatewayToolException(
               "upstream_error",
               call.definition().readOnly()
-                  ? "Taska вернула ответ, несовместимый с контрактом."
-                  : "Ответ записи не подтверждён контрактом. Не повторяйте запись автоматически;"
-                      + " перечитайте объект, комментарии или worklogs."));
+                  ? ProductMessage.RESPONSE_INCOMPATIBLE
+                  : ProductMessage.WRITE_UNCONFIRMED));
     }
     String text = call.definition().name() + ": " + codePoints(data.summary(), 800);
     if (!windows.isEmpty()) {
@@ -77,8 +85,8 @@ public class ToolResultFactory {
       if (next != null
           && call.definition().inputSchema().get("properties") instanceof Map<?, ?> properties
           && properties.containsKey("text_offset"))
-        text += " Текст обрезан; продолжение: text_offset=" + next + ".";
-      else text += " Показан ограниченный предпросмотр пользовательского текста.";
+        text += " Text was truncated; continue with text_offset=" + next + ".";
+      else text += " A bounded preview of user text is shown.";
     }
     var result = result(envelope, text, false);
     return mapper.writeValueAsBytes(result).length > limits.maxResultBytes()
@@ -88,8 +96,8 @@ public class ToolResultFactory {
                 ? tooLarge()
                 : new GatewayToolException(
                     "response_too_large",
-                    "Изменение выполнено, но ответ слишком велик. Не повторяйте запись; прочитайте"
-                        + " get_issue с окном текста, list_comments или list_worklogs."))
+                    "The change completed, but the response is too large. Do not retry the write; read"
+                        + " get_issue with a text window, list_comments or list_worklogs."))
         : result;
   }
 
@@ -101,7 +109,7 @@ public class ToolResultFactory {
             (key, value) -> {
               if (DETAILS.contains(key)) details.put(key, value);
             });
-    String message = codePoints(failure.getMessage(), 512);
+    String message = codePoints(failure.publicMessage(brand), 512);
     var result =
         result(
             Map.of(
@@ -130,7 +138,7 @@ public class ToolResultFactory {
   private static GatewayToolException tooLarge() {
     return new GatewayToolException(
         "response_too_large",
-        "Ответ слишком велик. Уточните запрос или уменьшите page_size, page_size_per_column либо"
+        "The response is too large. Refine the query or reduce page_size, page_size_per_column or"
             + " text_limit.");
   }
 
@@ -146,13 +154,13 @@ public class ToolResultFactory {
   private JsonNode project(
       JsonNode node, JsonNode schema, JsonNode definitions, boolean required, int depth) {
     if (depth > 64)
-      throw new GatewayToolException("upstream_error", "Слишком глубокая структура ответа Taska.");
+      throw new GatewayToolException("upstream_error", ProductMessage.STRUCTURE_TOO_DEEP);
     schema = resolve(schema, definitions);
     if (node == null || node.isNull()) {
       if (allowsNull(schema, definitions)) return mapper.nullNode();
       if (!required) return null;
       throw new GatewayToolException(
-          "upstream_error", "В обязательном поле ответа Taska отсутствует значение.");
+          "upstream_error", ProductMessage.REQUIRED_VALUE_MISSING);
     }
     if (schema != null && schema.has("anyOf")) {
       for (JsonNode candidate : schema.get("anyOf")) {
@@ -228,7 +236,7 @@ public class ToolResultFactory {
       List<Map<String, Object>> windows,
       int depth) {
     if (depth > 64)
-      throw new GatewayToolException("upstream_error", "Слишком глубокая структура ответа Taska.");
+      throw new GatewayToolException("upstream_error", ProductMessage.STRUCTURE_TOO_DEEP);
     if (node.isObject()) {
       var fields = new ArrayList<>(node.properties());
       for (var field : fields) {
