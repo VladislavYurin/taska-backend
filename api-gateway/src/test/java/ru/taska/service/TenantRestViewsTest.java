@@ -1,11 +1,20 @@
 package ru.taska.service;
 
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.AccessSession;
+import ru.taska.api.b2b.v1.Dispute;
+import ru.taska.api.b2b.v1.Money;
+import ru.taska.api.b2b.v1.PlanVersion;
+import ru.taska.api.b2b.v1.PlanVersionPage;
+import ru.taska.api.b2b.v1.QuotaSnapshot;
+import ru.taska.api.b2b.v1.QuotaUsage;
+import ru.taska.api.b2b.v1.TenantInvitationPreview;
+import ru.taska.api.b2b.v1.TrustedTenantContext;
 
 class TenantRestViewsTest {
   @SuppressWarnings("unchecked")
