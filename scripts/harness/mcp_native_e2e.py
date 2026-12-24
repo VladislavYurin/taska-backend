@@ -43,7 +43,7 @@ class NativeMcpLocal(NativeMcpTokens, IssueSubresourcesLocal):
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
         env['APP_PRODUCT_NAME'] = 'Owned Ladzu 10%'
-        env['JAVA_TOOL_OPTIONS'] = env.get('JAVA_TOOL_OPTIONS', '') + ' -XX:TieredStopAtLevel=1'
+        env['JAVA_TOOL_OPTIONS'] = env.get('JAVA_TOOL_OPTIONS', '') + ' -Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1'
         if name in ('api-gateway', 'mcp-server'):
             env['MCP_GATEWAY_SIGNING_SECRET'] = self.marker
         if name == 'api-gateway':
