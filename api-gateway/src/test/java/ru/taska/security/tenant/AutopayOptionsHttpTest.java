@@ -47,7 +47,8 @@ class AutopayOptionsHttpTest {
       when(fixture.client.confirmPaymentMethodSetup(eq(fixture.tenant),eq(id),any()))
           .thenReturn(Mono.error(mapper.GrpcExceptionMapper.toStatusRuntimeException(error)));
       fixture.http.post().uri(path).contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of()).exchange()
-          .expectStatus().isEqualTo(code.equals("UNRELATED_PRECONDITION") ? 400 : 422)
+          .expectStatus().value(status -> org.assertj.core.api.Assertions.assertThat(status)
+              .isEqualTo(code.equals("UNRELATED_PRECONDITION") ? 400 : 422))
           .expectBody().jsonPath("$.code").isEqualTo(code);
     }
   }
