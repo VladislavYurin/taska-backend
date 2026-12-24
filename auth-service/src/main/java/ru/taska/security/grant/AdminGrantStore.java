@@ -1,23 +1,48 @@
 package ru.taska.security.grant;
 
-import static ru.taska.exception.DomainStatus.*;
-import static ru.taska.security.grant.AdminGrantCommands.*;
+import static ru.taska.exception.DomainStatus.ABORTED;
+import static ru.taska.exception.DomainStatus.NOT_FOUND;
+import static ru.taska.exception.DomainStatus.UNAVAILABLE;
+import static ru.taska.security.grant.AdminGrantCommands.checked;
+import static ru.taska.security.grant.AdminGrantCommands.denied;
+import static ru.taska.security.grant.AdminGrantCommands.fail;
+import static ru.taska.security.grant.AdminGrantCommands.id;
+import static ru.taska.security.grant.AdminGrantCommands.invalid;
+import static ru.taska.security.grant.AdminGrantCommands.version;
+import ru.taska.security.grant.AdminGrantCommands.Actor;
+import ru.taska.security.grant.AdminGrantCommands.Grant;
 
 import java.nio.charset.StandardCharsets;
-import java.security.*;
-import java.time.*;
-import java.util.*;
-import javax.crypto.*;
-import javax.crypto.spec.*;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import org.apache.commons.codec.digest.DigestUtils;
-import org.springframework.beans.factory.annotation.*;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.AdminGrant;
+import ru.taska.api.b2b.v1.AdminGrantCreated;
+import ru.taska.api.b2b.v1.AdminGrantPage;
+import ru.taska.api.b2b.v1.AdminGrantRequest;
+import ru.taska.api.b2b.v1.AdminScope;
+import ru.taska.api.b2b.v1.MutationOptions;
+import ru.taska.api.b2b.v1.PageRequest;
 
 @Component
 @ConditionalOnProperty(name = "taska.rpc.context.enabled", havingValue = "true")
@@ -26,8 +51,12 @@ final class AdminGrantStore {
       """
       SELECT g.id,g.user_id,d.kind,d.name,d.issued_auth_version,g.scope_type,g.access_level,g.version,g.expires_at,g.revoked_at,
         'ACCOUNT_ADMIN'=ANY(g.permissions) AS accounts,d.oauth_client_id,
+        (g.revoked_at IS NULL AND g.expires_at>clock_timestamp()
+          AND d.issued_auth_version=u.auth_version AND u.status='ACTIVE' AND u.global_role='GLOBAL_ADMIN'
+          AND ((g.scope_type='TENANT_SET')=EXISTS(SELECT 1 FROM taska.integration_grant_tenants t WHERE t.grant_id=g.id))) AS active,
         ARRAY(SELECT tenant_id FROM taska.integration_grant_tenants t WHERE t.grant_id=g.id ORDER BY tenant_id) AS tenants
       FROM taska.integration_grants g JOIN taska.admin_integration_details d ON g.id=d.grant_id
+        JOIN taska.users u ON u.id=g.user_id
       WHERE g.kind='ADMIN' AND g.user_id=:user
       """;
   private static final SecureRandom RANDOM = new SecureRandom();
@@ -69,7 +98,7 @@ final class AdminGrantStore {
     for (var tenant : (UUID[]) row.get("tenants")) scope.addTenantIds(tenant.toString());
     if (scope.getKind() == AdminScope.KindValue.KIND_PLATFORM != (scope.getTenantIdsCount() == 0))
       throw denied();
-    return AdminGrant.newBuilder()
+    var result = AdminGrant.newBuilder()
         .setId(row.get("id").toString())
         .setActorUserId(row.get("user_id").toString())
         .setScope(scope)
@@ -80,7 +109,9 @@ final class AdminGrantStore {
         .setVersion(row.get("version").toString())
         .setExpiresAt(((OffsetDateTime) row.get("expires_at")).toInstant().toString())
         .setRevoked(row.get("revoked_at") != null)
-        .build();
+        .setActive(Boolean.TRUE.equals(row.get("active")));
+    if (row.get("oauth_client_id") instanceof String client) result.setOauthClientId(client);
+    return result.build();
   }
 
   Mono<AdminGrantPage> list(Actor actor, PageRequest p) {
@@ -243,9 +274,10 @@ final class AdminGrantStore {
                             .rowsUpdated())
                     .thenReturn("");
               }
-              if (!value.kind().equals(row.get("kind"))
-                  || !value.client().equals(Objects.toString(row.get("oauth_client_id"), ""))
-                  || !((OffsetDateTime) row.get("expires_at")).toInstant().isAfter(Instant.now()))
+              if (!value.kind().equals(row.get("kind"))) throw invalid("kind");
+              if (!value.client().equals(Objects.toString(row.get("oauth_client_id"), "")))
+                throw invalid("oauthClientId");
+              if (!((OffsetDateTime) row.get("expires_at")).toInstant().isAfter(Instant.now()))
                 throw invalid();
               return db.sql(
                       """

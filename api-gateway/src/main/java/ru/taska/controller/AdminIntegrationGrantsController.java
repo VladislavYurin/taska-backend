@@ -5,25 +5,43 @@ import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.stub.MetadataUtils;
 import java.time.OffsetDateTime;
-import java.util.*;
-import java.util.function.*;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 import ru.taska.api.AdminIntegrationGrantsApi;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.AdminGrant;
+import ru.taska.api.b2b.v1.AdminGrantRequest;
+import ru.taska.api.b2b.v1.AdminIntegrationGrantServiceGrpc;
+import ru.taska.api.b2b.v1.AdminScope;
+import ru.taska.api.b2b.v1.CreateAdminIntegrationGrantRpcRequest;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.ListAdminIntegrationGrantsRpcRequest;
+import ru.taska.api.b2b.v1.MutationOptions;
+import ru.taska.api.b2b.v1.PageRequest;
+import ru.taska.api.b2b.v1.ReactorAdminIntegrationGrantServiceGrpc;
+import ru.taska.api.b2b.v1.ReplaceAdminIntegrationGrantRpcRequest;
+import ru.taska.api.b2b.v1.RequestContext;
+import ru.taska.api.b2b.v1.RevokeAdminIntegrationGrantRpcRequest;
 import ru.taska.api.b2b.v1.ReactorAdminIntegrationGrantServiceGrpc.ReactorAdminIntegrationGrantServiceStub;
 import ru.taska.config.GrpcClientConfig;
-import ru.taska.domain.*;
+import ru.taska.domain.EndpointSecurity;
+import ru.taska.domain.GatewayContext;
 import ru.taska.domain.dto.AdminGrantCreatedDto;
 import ru.taska.domain.dto.AdminGrantDto;
 import ru.taska.domain.dto.AdminGrantPageDto;
 import ru.taska.domain.dto.AdminGrantRequestDto;
 import ru.taska.domain.dto.AdminScopeDto;
 import ru.taska.filter.GatewayRequestExecutor;
-import ru.taska.security.tenant.*;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.RpcContextSecurity;
 
 @RestController
 public class AdminIntegrationGrantsController implements AdminIntegrationGrantsApi {
@@ -43,6 +61,16 @@ public class AdminIntegrationGrantsController implements AdminIntegrationGrantsA
   private static io.grpc.StatusRuntimeException invalid() {
     return Status.INVALID_ARGUMENT.asRuntimeException(
         mapper.GrpcErrorDetails.encode(Map.of("code", "VALIDATION_FAILED")));
+  }
+
+  private static io.grpc.StatusRuntimeException invalid(String field) {
+    return Status.INVALID_ARGUMENT.asRuntimeException(
+        mapper.GrpcErrorDetails.encode(Map.of("code", "VALIDATION_FAILED", "field", field)));
+  }
+
+  private static io.grpc.StatusRuntimeException required(String field) {
+    return Status.INVALID_ARGUMENT.asRuntimeException(mapper.GrpcErrorDetails.encode(
+        Map.of("code", "VALIDATION_FAILED", "field", field, "violation", "REQUIRED")));
   }
 
   private <T> Mono<ResponseEntity<T>> web(
@@ -97,7 +125,7 @@ public class AdminIntegrationGrantsController implements AdminIntegrationGrantsA
   private static MutationOptions mutation(ServerWebExchange exchange, UUID key, boolean expected) {
     var headers = exchange.getRequest().getHeaders();
     if (key == null || !headers.getOrEmpty("Idempotency-Key").equals(List.of(key.toString())))
-      throw invalid();
+      throw invalid("Idempotency-Key");
     var out = MutationOptions.newBuilder().setIdempotencyKey(key.toString());
     if (expected) {
       var versions = headers.getOrEmpty("If-Match");
@@ -105,27 +133,32 @@ public class AdminIntegrationGrantsController implements AdminIntegrationGrantsA
         throw Status.FAILED_PRECONDITION.asRuntimeException(
             mapper.GrpcErrorDetails.encode(Map.of("code", "VERSION_CONFLICT")));
       if (versions.size() != 1 || !versions.getFirst().matches("\"[1-9][0-9]{0,18}\""))
-        throw invalid();
+        throw invalid("If-Match");
+      try {
+        Long.parseLong(versions.getFirst().substring(1, versions.getFirst().length() - 1));
+      } catch (NumberFormatException overflow) {
+        throw invalid("If-Match");
+      }
       out.setExpectedVersion(versions.getFirst().substring(1, versions.getFirst().length() - 1));
     }
     return out.build();
   }
 
   private static AdminGrantRequest payload(AdminGrantRequestDto value) {
-    if (value.getScope() == null
-        || value.getScope().getKind() == null
-        || value.getKind() == null
-        || value.getLevel() == null
-        || value.getName() == null
-        || value.getManageGlobalAccounts() == null
-        || value.getExpiresInDays() == null) throw invalid();
+    if (value.getScope() == null) throw required("scope");
+    if (value.getScope().getKind() == null) throw required("scope.kind");
+    if (value.getKind() == null) throw required("kind");
+    if (value.getLevel() == null) throw required("level");
+    if (value.getName() == null) throw required("name");
+    if (value.getManageGlobalAccounts() == null) throw required("manageGlobalAccounts");
+    if (value.getExpiresInDays() == null) throw required("expiresInDays");
     var scope =
         AdminScope.newBuilder()
             .setKind(AdminScope.KindValue.valueOf("KIND_" + value.getScope().getKind().name()));
     var ids = value.getScope().getTenantIds();
     if (ids != null)
       for (var id : ids) {
-        if (id == null) throw invalid();
+        if (id == null) throw invalid("scope.tenantIds");
         scope.addTenantIds(id.toString());
       }
     var out =
@@ -140,13 +173,13 @@ public class AdminIntegrationGrantsController implements AdminIntegrationGrantsA
     return out.build();
   }
 
-  private static AdminGrantDto grant(AdminGrant g) {
+  static AdminGrantDto grant(AdminGrant g) {
     var scope =
         new AdminScopeDto()
             .kind(AdminScopeDto.KindEnum.valueOf(g.getScope().getKind().name().substring(5)));
     if (g.getScope().getTenantIdsCount() > 0)
       scope.tenantIds(g.getScope().getTenantIdsList().stream().map(UUID::fromString).toList());
-    return new AdminGrantDto()
+    var result = new AdminGrantDto()
         .id(UUID.fromString(g.getId()))
         .actorUserId(UUID.fromString(g.getActorUserId()))
         .name(g.getName())
@@ -157,6 +190,9 @@ public class AdminIntegrationGrantsController implements AdminIntegrationGrantsA
         .expiresAt(OffsetDateTime.parse(g.getExpiresAt()))
         .version(g.getVersion())
         .revoked(g.getRevoked());
+    if (g.hasOauthClientId()) result.oauthClientId(g.getOauthClientId());
+    if (g.hasActive()) result.active(g.getActive());
+    return result;
   }
 
   @Override

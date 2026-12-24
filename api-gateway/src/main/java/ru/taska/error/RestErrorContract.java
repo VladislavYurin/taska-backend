@@ -13,6 +13,7 @@ final class RestErrorContract {
           "/api/v1/tenants(?:/.*)?",
           "/api/v1/tenant-invitations/(?:preview|accept)",
           "/api/v1/admin/tenants(?:/.*)?",
+          "/api/v1/admin/integration-grants(?:/[^/]+)?",
           "/api/v1/admin/billing/(?:unmatched-)?wire-receipts(?:/.*)?",
           "/api/v1/admin/accounts/[^/]+(?:/actions|/deletion)?",
           "/api/v1/auth/tenant-sessions(?:/.*)?",

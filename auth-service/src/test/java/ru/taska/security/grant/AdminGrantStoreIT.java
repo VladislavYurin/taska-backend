@@ -1,21 +1,40 @@
 package ru.taska.security.grant;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
-import static ru.taska.security.grant.AdminGrantCommands.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
-import io.r2dbc.spi.*;
-import java.time.*;
-import java.util.*;
-import org.junit.jupiter.api.*;
+import io.r2dbc.spi.ConnectionFactories;
+import io.r2dbc.spi.ConnectionFactory;
+import io.r2dbc.spi.ConnectionFactoryOptions;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.r2dbc.connection.R2dbcTransactionManager;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.*;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.AdminGrantCreated;
+import ru.taska.api.b2b.v1.AdminGrantRequest;
+import ru.taska.api.b2b.v1.AdminScope;
+import ru.taska.api.b2b.v1.MutationOptions;
+import ru.taska.api.b2b.v1.PageRequest;
+import ru.taska.api.b2b.v1.TrustedTenantContext;
 import ru.taska.exception.DomainException;
+import ru.taska.security.grant.AdminGrantCommands.Actor;
 import ru.taska.security.oauth.AdminGrantAuthority;
 import ru.taska.security.oauth.OAuthIntrospectionClient;
 import ru.taska.security.tenant.AdminIntegrationAccess;
@@ -238,5 +257,72 @@ class AdminGrantStoreIT {
         () -> issue(key(), request().setScope(all.addTenantIds(first.toString()))));
     assertEquals(
         0, count("SELECT count(*) FROM taska.integration_grants WHERE user_id='" + user + "'"));
+  }
+
+  @Test
+  void oauthMetadataReflectsGenerationLossAndCannotReactivateOldGrant() {
+    String client = "https://owned.invalid/oauth-client";
+    var payload = request().setKind(AdminGrantRequest.KindValue.KIND_OAUTH).setOauthClientId(client);
+    var created = issue(key(), payload);
+    assertFalse(created.hasSecret());
+    assertTrue(created.getGrant().hasActive());
+    assertTrue(created.getGrant().getActive());
+    assertEquals(client, created.getGrant().getOauthClientId());
+    sql("UPDATE taska.users SET auth_version=2 WHERE id='" + user + "'");
+    assertThrows(DomainException.class, () -> store.list(actor, PageRequest.getDefaultInstance()).block(WAIT));
+    UUID freshSession = UUID.randomUUID();
+    sql("INSERT INTO taska.web_sessions(id,user_id,state,assurance,auth_version,created_at,expires_at) "
+        + "VALUES('%s','%s','ACTIVE','ADMIN_EMAIL_MFA',2,now(),now()+interval '1 hour')".formatted(freshSession, user));
+    var fresh = new Actor(user, freshSession, 2);
+    var current = store.list(fresh, PageRequest.getDefaultInstance()).block(WAIT).getItems(0);
+    assertFalse(current.getActive());
+    assertFalse(current.getRevoked());
+    assertEquals(client, current.getOauthClientId());
+    long before = count("SELECT count(*) FROM taska.admin_grant_audit WHERE actor_id='" + user + "'");
+    assertThrows(DomainException.class, () -> store.mutate(fresh, "REPLACE", current.getId(), payload.build(),
+        key().toBuilder().setExpectedVersion(current.getVersion()).build()).block(WAIT));
+    assertEquals(before, count("SELECT count(*) FROM taska.admin_grant_audit WHERE actor_id='" + user + "'"));
+    assertEquals(current, store.list(fresh, PageRequest.getDefaultInstance()).block(WAIT).getItems(0));
+  }
+
+  @Test
+  void listDistinguishesActiveExpiredAndRevokedWithoutChangingStateOrLeakingSecrets() {
+    var active = issue(key(), request());
+    var expired = issue(key(), request());
+    var revoked = issue(key(), request());
+    sql("UPDATE taska.integration_grants SET created_at=now()-interval '2 days',expires_at=now()-interval '1 second' WHERE id='"
+        + expired.getGrant().getId() + "'");
+    store.mutate(actor, "REVOKE", revoked.getGrant().getId(), null,
+        key().toBuilder().setExpectedVersion("1").build()).block(WAIT);
+    var page = store.list(actor, PageRequest.getDefaultInstance()).block(WAIT);
+    for (var item : page.getItemsList()) {
+      assertTrue(item.hasActive());
+      assertEquals(item.getId().equals(active.getGrant().getId()), item.getActive());
+      assertEquals(item.getId().equals(revoked.getGrant().getId()), item.getRevoked());
+      assertFalse(item.hasOauthClientId());
+    }
+    assertEquals(3, page.getItemsCount());
+    assertEquals(4, count("SELECT count(*) FROM taska.admin_grant_audit WHERE actor_id='" + user + "'"));
+    assertEquals(page, store.list(actor, PageRequest.getDefaultInstance()).block(WAIT));
+    for (var issued : List.of(active, expired, revoked)) assertFalse(page.toString().contains(issued.getSecret()));
+  }
+
+  @Test
+  void invalidClientIdNamesFieldAndLeavesNoPartialGrantReceiptOrAudit() {
+    for (String client : List.of("", " ", " leading", "line\nbreak", "x".repeat(301))) {
+      var error = assertThrows(DomainException.class, () -> issue(key(),
+          request().setKind(AdminGrantRequest.KindValue.KIND_OAUTH).setOauthClientId(client)));
+      assertEquals("oauthClientId", error.getDetails().get("field"));
+      assertEquals("VALIDATION_FAILED", error.getDetails().get("code"));
+      assertEquals(2, error.getDetails().size());
+    }
+    var missing = assertThrows(DomainException.class,
+        () -> issue(key(), request().setKind(AdminGrantRequest.KindValue.KIND_OAUTH)));
+    assertEquals("oauthClientId", missing.getDetails().get("field"));
+    assertEquals("REQUIRED", missing.getDetails().get("violation"));
+    for (String table : List.of("integration_grants", "admin_grant_receipts", "admin_grant_audit")) {
+      String owner = table.equals("integration_grants") ? "user_id" : "actor_id";
+      assertEquals(0, count("SELECT count(*) FROM taska." + table + " WHERE " + owner + "='" + user + "'"));
+    }
   }
 }

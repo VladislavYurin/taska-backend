@@ -57,7 +57,8 @@ public class GatewayValidationExceptionHandler {
   public ResponseEntity<RestErrorResponse> handleValidationException(
       Exception error, ServerWebExchange exchange) {
     String requestId = requestIdProvider.resolve(exchange);
-    if (isTenantRegistryRoute(exchange) || isTenantTokenRoute(exchange)) {
+    boolean adminGrants = isAdminGrantRoute(exchange);
+    if (isTenantRegistryRoute(exchange) || isTenantTokenRoute(exchange) || adminGrants) {
       boolean missingVersion =
           (exchange.getRequest().getMethod() == HttpMethod.PATCH
                   || exchange.getRequest().getMethod() == HttpMethod.POST)
@@ -73,6 +74,16 @@ public class GatewayValidationExceptionHandler {
       problem.setStatus(status.value());
       problem.setTitle(status.getReasonPhrase());
       problem.setRequestId(requestId);
+      if (adminGrants) {
+        String field = validationField(error);
+        if (field != null && field.matches("[A-Za-z][A-Za-z0-9._-]{0,199}")) {
+          String violation = requiredValue(error) ? "REQUIRED" : "INVALID_VALUE";
+          problem.setDetails(java.util.Map.of("code", problem.getCode(), "field", field,
+              "violation", violation));
+          problem.setViolations(java.util.List.of(new ru.taska.domain.dto.FieldViolation(
+              field, violation, violation.equals("REQUIRED") ? "This field is required" : "Invalid value")));
+        }
+      }
       return ResponseEntity.status(status)
           .header(REQUEST_ID, requestId)
           .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
@@ -86,6 +97,61 @@ public class GatewayValidationExceptionHandler {
     return ResponseEntity.status(HttpStatus.BAD_REQUEST)
         .header(REQUEST_ID, requestId)
         .body(response);
+  }
+
+  private static String validationField(Exception error) {
+    if (error instanceof MissingRequestValueException missing) return missing.getName();
+    if (error instanceof WebExchangeBindException binding && binding.hasFieldErrors())
+      return binding.getFieldError().getField();
+    if (error instanceof HandlerMethodValidationException validation) {
+      for (var result : validation.getParameterValidationResults()) {
+        if (result instanceof org.springframework.validation.method.ParameterErrors fields
+            && fields.hasFieldErrors()) return fields.getFieldError().getField();
+        var parameter = result.getMethodParameter();
+        var header = parameter.getParameterAnnotation(org.springframework.web.bind.annotation.RequestHeader.class);
+        if (header != null) return header.name().isEmpty() ? header.value() : header.name();
+        return administrativeField(parameter.getParameterName());
+      }
+    }
+    if (error instanceof ConstraintViolationException constraints) {
+      for (var violation : constraints.getConstraintViolations()) {
+        String path = violation.getPropertyPath().toString();
+        return administrativeField(path.substring(path.lastIndexOf('.') + 1));
+      }
+    }
+    return null;
+  }
+
+  private static boolean requiredValue(Exception error) {
+    if (error instanceof MissingRequestValueException) return true;
+    if (error instanceof WebExchangeBindException binding && binding.hasFieldErrors())
+      return binding.getFieldError().getRejectedValue() == null;
+    if (error instanceof HandlerMethodValidationException validation) {
+      for (var result : validation.getParameterValidationResults()) {
+        if (result instanceof org.springframework.validation.method.ParameterErrors fields
+            && fields.hasFieldErrors()) return fields.getFieldError().getRejectedValue() == null;
+        return result.getArgument() == null;
+      }
+    }
+    if (error instanceof ConstraintViolationException constraints)
+      return constraints.getConstraintViolations().stream().findFirst()
+          .map(value -> value.getInvalidValue() == null).orElse(false);
+    return false;
+  }
+
+  private static String administrativeField(String field) {
+    if (field == null) return null;
+    return switch (field) {
+      case "version", "ifMatch" -> "If-Match";
+      case "key", "idempotencyKey" -> "Idempotency-Key";
+      case "grant" -> "grantId";
+      default -> field;
+    };
+  }
+
+  static boolean isAdminGrantRoute(ServerWebExchange exchange) {
+    return exchange.getRequest().getPath().pathWithinApplication().value()
+        .matches("/api/v1/admin/integration-grants(?:/[^/]+)?");
   }
 
   static boolean isTenantTokenRoute(ServerWebExchange exchange) {

@@ -560,6 +560,10 @@ message AdminGrant {
   string version = 8;
   string expires_at = 9;
   bool revoked = 10;
+  // Публичный client ID без секрета; только OAuth-разрешение.
+  optional string oauth_client_id = 11;
+  // Действительность разрешения на момент чтения; отсутствие означает неизвестное состояние.
+  optional bool active = 12;
 }
 
 message AdminGrantPage {
