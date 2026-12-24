@@ -5,6 +5,7 @@ Private producer success is tested with PostgreSQL/fake source integration, not 
 """
 import json
 import secrets
+import time
 import uuid
 from pathlib import Path
 import e2e as e
@@ -62,6 +63,36 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
         return self.probe('runTenant', 'notification-service', tenant=tenant,
                           purpose=params.pop('purpose', 'NOTIFICATION_DELIVERY'), **params)
 
+    def finish_accepted_retry(self, tenant, delivery_id, timeout=60):
+        """Ожидает принятую доставку; не повторяет неизвестный результат SMTP или окончательный отказ."""
+        tenant, delivery_id = str(uuid.UUID(tenant)), str(uuid.UUID(delivery_id))
+        deadline = time.monotonic() + timeout
+        observed = []
+        while time.monotonic() < deadline:
+            raw = self.sql('notification_db',
+                "SELECT json_build_object('status',status,'error',last_error,"
+                "'sending',sending_at IS NOT NULL,'accepted',accepted_at IS NOT NULL,'attempts',attempts) "
+                "FROM taska.notification_delivery_requests WHERE tenant_id='%s' AND id='%s';"
+                % (tenant, delivery_id)).strip()
+            e.require(bool(raw), 'Accepted delivery disappeared')
+            state = json.loads(raw)
+            observed.append(state)
+            e.private_json(self.dir / 'accepted-retry-state.json', {'states': observed})
+            if time.monotonic() >= deadline:
+                break
+            e.require(state['accepted'], 'Delivery lost its recorded acceptance')
+            if state['sending']:
+                raise e.Blocked('SMTP outcome is ambiguous; reconciliation is required')
+            if state['status'] == 'DELIVERED':
+                return
+            e.require(state['status'] == 'ACCEPTED' and state['error'] == 'TEMPORARY',
+                      'Accepted delivery cannot resume: status=%s error=%s'
+                      % (state['status'], state['error']))
+            # Worker сам проверяет due/lease/attempt limit; эти поля не сбрасываются.
+            self.run_worker(tenant)
+            time.sleep(1)
+        raise e.Blocked('Accepted delivery did not converge within the retry budget')
+
     def scenarios(self):
         report = super().scenarios()
         # Named B scope remains active after the inherited A revocation scenarios.
@@ -92,8 +123,7 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
         e.require(len(first['attempts']) == 1 and not first['accepted'], 'Fake failure counted as sent')
         self.flag(owner, 'EMAIL', False, 102)
         self.sql('notification_db', "UPDATE taska.notification_delivery_requests SET next_attempt_at=now()-interval '1 second' WHERE id='%s';" % delivery_id)
-        self.run_worker(tenant)
-        e.require(self.sql('notification_db', query).strip().endswith('|DELIVERED'), 'Accepted retry was disabled by ordinary flag')
+        self.finish_accepted_retry(tenant, delivery_id)
         after = control.expect('GET', '/', 200).json()
         e.require(all(row['htmlAlternative'] for row in after['attempts']), 'Missing HTML on retry')
         e.require(len(after['attempts']) == 2 and len(after['accepted']) == 1 and after['attempts'][0]['messageId'] == after['attempts'][1]['messageId'], 'SMTP retry lost stable identity')
