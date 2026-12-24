@@ -7,10 +7,10 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import e2e as e
-from mcp_native_e2e import NativeMcpLocal
+from mcp_native_e2e import NativeMcpLocal, create_owned_project
 
 
 class NativeMcpRunnerTest(unittest.TestCase):
@@ -78,3 +78,37 @@ class NativeMcpRunnerTest(unittest.TestCase):
                     self.local.verify_sdk(self.fixture)
                 self.assertNotIn(self.key, os.environ)
                 self.assertFalse(self.file.exists())
+
+
+class ProjectPreparationTest(unittest.TestCase):
+    def test_ambiguous_responses_keep_the_same_payload_and_key(self):
+        created = {'id': 'owned-project'}
+        client = Mock()
+        client.request.side_effect = [e.Blocked('network outcome unknown'), Mock(status=504),
+                                      Mock(status=503), Mock(status=201, json=lambda: created)]
+        payload = {'projectKey': 'E2E', 'name': 'Owned project'}
+        with patch('mcp_native_e2e.time.monotonic', return_value=0), patch('mcp_native_e2e.time.sleep'):
+            self.assertEqual(created, create_owned_project(client, payload))
+        calls = client.request.call_args_list
+        self.assertEqual(4, len(calls))
+        self.assertTrue(all(call == calls[0] for call in calls))
+        self.assertEqual(('POST', '/api/v1/projects', payload), calls[0].args[:3])
+        self.assertTrue(calls[0].args[3]['Idempotency-Key'])
+
+    def test_business_denials_and_server_errors_are_not_retried(self):
+        for status in (400, 401, 403, 409, 500):
+            with self.subTest(status=status):
+                client = Mock()
+                client.request.return_value = Mock(status=status)
+                with patch('mcp_native_e2e.time.monotonic', return_value=0), self.assertRaises(e.Failure):
+                    create_owned_project(client, {})
+                self.assertEqual(1, client.request.call_count)
+
+    def test_exhausted_budget_and_late_success_cannot_pass(self):
+        for status in (201, 504):
+            with self.subTest(status=status):
+                client = Mock()
+                client.request.return_value = Mock(status=status)
+                with patch('mcp_native_e2e.time.monotonic', side_effect=[0, 0, 60]), self.assertRaises(e.Blocked):
+                    create_owned_project(client, {})
+                self.assertEqual(1, client.request.call_count)

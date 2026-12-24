@@ -2,6 +2,7 @@
 import base64
 import os
 import secrets
+import time
 import uuid
 import xml.etree.ElementTree as ET
 
@@ -9,6 +10,25 @@ import e2e as e
 import trusted_rpc_e2e as t
 from issue_subresources_e2e import IssueSubresourcesLocal
 from mcp_native_tokens import NativeMcpTokens
+
+
+def create_owned_project(client, payload, *, timeout=60):
+    """Восстанавливает только идемпотентную подготовку со строго прежними телом и ключом."""
+    headers = {'Idempotency-Key': str(uuid.uuid4())}
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            response = client.request('POST', '/api/v1/projects', payload, headers)
+            status = response.status
+        except e.Blocked:
+            status = 503
+        if time.monotonic() >= deadline:
+            break
+        if status == 201:
+            return response.json()
+        e.require(status in (503, 504), 'Owned project preparation returned unexpected status %s' % status)
+        time.sleep(1)
+    raise e.Blocked('Idempotent project preparation deadline exceeded')
 
 
 class NativeMcpLocal(NativeMcpTokens, IssueSubresourcesLocal):
@@ -78,9 +98,15 @@ class NativeMcpLocal(NativeMcpTokens, IssueSubresourcesLocal):
             # Отдельное чтение проверяет холодный workflow RPC до первой команды.
             t.wait_protected_read(client, '/api/v1/projects/' + str(uuid.uuid4()) + '/workflows', 404,
                                   timeout=120)
-            project = client.expect('POST', '/api/v1/projects', 201,
-                                    {'projectKey': key, 'name': 'MCP isolated project'},
-                                    {'Idempotency-Key': str(uuid.uuid4())}).json()
+            project = create_owned_project(client, {'projectKey': key, 'name': 'MCP isolated project'})
+            counts = self.sql('project_db', "SELECT (SELECT count(*) FROM taska.projects WHERE tenant_id='%s'),"
+                              "(SELECT count(*) FROM taska.project_creation_operations WHERE tenant_id='%s'),"
+                              "(SELECT count(*) FROM taska.outbox_events WHERE tenant_id='%s' AND event_type='ProjectCreated');"
+                              % (tenant, tenant, tenant)).strip()
+            e.require(counts == '1|1|1', 'Project preparation duplicated a project, operation or domain event')
+            quota = self.sql('tenant_db', "SELECT used||'/'||reserved FROM taska.quota_counters "
+                             "WHERE tenant_id='%s' AND resource='PROJECT';" % tenant).strip()
+            e.require(quota == '1/0', 'Project preparation duplicated or leaked quota')
             self.ready_workflow(client, project['id'])
             t.wait_protected_read(client, '/api/v1/projects/' + project['id'] + '/members', 200)
         self.verify_sdk(fixture)
@@ -97,7 +123,7 @@ class NativeMcpLocal(NativeMcpTokens, IssueSubresourcesLocal):
             e.private_json(credentials, {k: fixture[k] for k in ('mcp', 'gateway', 'read', 'write', 'tenantA')})
             print('MCP credentials file: ' + str(credentials), flush=True)
             input('Press Enter after client checks to clean up this stack. ')
-        return {'nativeProjects': 'PASS', 'scopedPat': 'PASS', 'sdk': 'PASS',
+        return {'nativeProjects': 'PASS', 'idempotentProjectPreparation': 'PASS', 'scopedPat': 'PASS', 'sdk': 'PASS',
                 'sharedProductNameAndProtocolIdentity': 'PASS',
                 'tenantIsolation': 'PASS', 'credentialPrivacy': 'PASS'}
 
