@@ -3,6 +3,7 @@ package ru.taska.service;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.UUID;
+import ru.taska.brand.ProductBrand;
 import lombok.RequiredArgsConstructor;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
@@ -23,6 +24,7 @@ public class TelegramUpdateService {
     private final NotificationSettingsService settings;
     private final TelegramProperties telegram;
     private final ObjectMapper mapper;
+    private final ProductBrand brand;
 
   @org.springframework.beans.factory.annotation.Value("${notification.native-enabled:false}")
   private boolean nativeEnabled;
@@ -98,8 +100,7 @@ public class TelegramUpdateService {
               reply(
                   updateId,
                   chatId,
-                  "Telegram notifications are disconnected. You can reconnect from your Taska"
-                      + " profile."));
+                  brand.text("Telegram notifications are disconnected. You can reconnect from your %s profile.")));
         }
         if (text.startsWith("/start ")) {
             String token = text.substring(7).strip();
@@ -142,8 +143,7 @@ public class TelegramUpdateService {
                                   ? reply(
                                       updateId,
                                       chatId,
-                                      "Return to your Taska profile and confirm this Telegram"
-                                          + " account. Notifications are not enabled yet.")
+                                      brand.text("Return to your %s profile and confirm this Telegram account. Notifications are not enabled yet."))
                                   : invalidLink(updateId, chatId))
                       .thenReturn(true))
           .switchIfEmpty(Mono.defer(() -> invalidLink(updateId, chatId).thenReturn(false)))
@@ -153,8 +153,7 @@ public class TelegramUpdateService {
       return reply(
           updateId,
           chatId,
-          "Connect this bot from Taska: Settings → My profile → Notifications → Connect Telegram."
-              + " Use /stop to disconnect.");
+          brand.text("Connect this bot from %s: Settings → My profile → Notifications → Connect Telegram. Use /stop to disconnect."));
         }
         return Mono.empty();
     }
@@ -163,8 +162,7 @@ public class TelegramUpdateService {
     return reply(
         updateId,
         chatId,
-        "This connection link is expired, already used or unavailable. Create a new link in your"
-            + " Taska profile.");
+        brand.text("This connection link is expired, already used or unavailable. Create a new link in your %s profile."));
     }
 
     private Mono<Void> reply(long updateId, long chatId, String text) {

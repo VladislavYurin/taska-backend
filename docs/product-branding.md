@@ -1,0 +1,36 @@
+# Единое имя продукта — TAS-615
+
+Общая настройка `app.product-name`, переменная окружения `APP_PRODUCT_NAME`, задаёт
+имя в принадлежащих бэкенду текстах. По умолчанию используется **Ladzu**.
+Передавайте одно значение notification-service, auth-service, oauth-server и mcp-server.
+Настройка применяется при запуске процесса; этот PR не изменяет общий стенд.
+
+Порядок выбора: непустое `app.product-name`/`APP_PRODUCT_NAME`, затем прежние
+`notification.brand.product-name`/`NOTIFICATION_BRAND_PRODUCT_NAME`, затем Ladzu.
+Старый почтовый параметр сохраняется как alias для совместимости. При переходе
+на общую настройку её значение имеет приоритет; отдельное имя для почты не требуется.
+Управляющие символы, включая переносы строк и Unicode-разделители строк, отклоняются
+без вывода значения в ошибку. Пробелы по краям имени удаляются.
+
+Настройка используется в приветствиях classic, native-уведомлениях безопасности,
+почтовых шаблонах, кнопке и системных сообщениях Telegram, отказе OAuth `SIGNUP_REQUIRED`,
+собственных страницах OAuth AS и брендированных сообщениях/описаниях/промптах MCP.
+Брендированные тексты — на английском. Промпты MCP сохраняют прежние правила доверия,
+чтения до записи, подтверждения пользователя и язык ответа агента.
+
+HTML получает имя через экранируемые поля шаблона либо `textContent`.
+OAuth AS отдаёт публичную JS-конфигурацию `/assets/product-name.js` с JSON-экранированием,
+UTF-8 и `Cache-Control: no-store`; в ней есть только имя продукта.
+Пользовательские названия, тела, имена компаний и ссылки не проходят общую замену строк.
+Сохранённые данные массово не переписываются.
+
+Имя сервера MCP `taska`, URI `taska://`, имена инструментов и ресурсов, JSON-ключи,
+OAuth-коды, cookie, scopes, домены, ссылки и callback-адреса сохраняются.
+Настройка не меняет ACL, токены, idempotency, доставочные квитанции и Message-ID.
+
+Проверки: `ProductBrandAutoConfigurationTest`, `EmailProductNameTest`, `TelegramSenderTest`,
+`NativeDeliveryIntegrationTest`, `OAuthProductBrandTest`, `ProductBrandScriptControllerTest`,
+`OAuthProtocolIntegrationTest`, `ProductBrandMcpTest` и снимки каталога MCP.
+Node-проверки `infra/tests/product-brand.test.js` входят в harness `infra.node`.
+Локальные `notification_delivery_e2e.py` и `mcp_native_e2e.py` проверяют собственные
+данные, общее имя, безопасные повторы и неизменяемые идентификаторы протоколов.

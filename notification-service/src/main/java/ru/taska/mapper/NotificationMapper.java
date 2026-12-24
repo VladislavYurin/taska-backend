@@ -1,10 +1,11 @@
 package ru.taska.mapper;
 
+import ru.taska.brand.ProductBrand;
+
 import com.google.protobuf.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import ru.taska.api.notification.v1.ListNotificationsResponse;
 import ru.taska.api.notification.v1.MarkAllAsReadResponse;
@@ -18,10 +19,20 @@ import ru.taska.event.IssueInfo;
 import ru.taska.event.TaskaEvent;
 
 @Component
-@RequiredArgsConstructor
 public class NotificationMapper {
 
     private final NotificationProperties notificationProperties;
+    private final ProductBrand brand;
+
+    public NotificationMapper(NotificationProperties notificationProperties) {
+        this(notificationProperties, new ProductBrand(null));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public NotificationMapper(NotificationProperties notificationProperties, ProductBrand brand) {
+        this.notificationProperties = notificationProperties;
+        this.brand = brand;
+    }
 
     public Notification toIssueCreated(TaskaEvent event, UUID userId, IssueInfo issueInfo) {
         return Notification.builder()
@@ -169,7 +180,7 @@ public class NotificationMapper {
     return Notification.builder()
         .userId(event.aggregateId())
         .notificationType(NotificationType.USER_INVITED)
-        .title("Welcome to Taska")
+        .title(brand.text("Welcome to %s"))
         .body("Finish signing up: set your password with the link in your invitation email.")
         .createdAt(Instant.now())
         .sourceEventId(event.id())

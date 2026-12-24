@@ -79,7 +79,7 @@ public class ToolResolver {
                               requiredText(item, "projectKey").toUpperCase(Locale.ROOT))) continue;
                           if (found != null)
                             throw new GatewayToolException(
-                                "upstream_error", "Ключ проекта неоднозначен в ответе Taska.");
+                                "upstream_error", ProductMessage.PROJECT_KEY_AMBIGUOUS);
                           found =
                               new Project(
                                   id(item, "id"),
@@ -229,14 +229,14 @@ public class ToolResolver {
   public static String requiredText(JsonNode node, String field) {
     JsonNode value = node == null ? null : node.get(field);
     if (value == null || !value.isString() || value.asText().isBlank())
-      throw new GatewayToolException("upstream_error", "Taska вернула неполный ответ.");
+      throw new GatewayToolException("upstream_error", ProductMessage.INCOMPLETE_RESPONSE);
     return value.asText();
   }
 
   public static JsonNode requiredArray(JsonNode node, String field) {
     JsonNode value = node == null ? null : node.get(field);
     if (value == null || !value.isArray())
-      throw new GatewayToolException("upstream_error", "Taska вернула неполный список.");
+      throw new GatewayToolException("upstream_error", ProductMessage.INCOMPLETE_LIST);
     return value;
   }
 
@@ -244,7 +244,7 @@ public class ToolResolver {
     try {
       return java.util.UUID.fromString(requiredText(node, field)).toString();
     } catch (IllegalArgumentException error) {
-      throw new GatewayToolException("upstream_error", "Taska вернула некорректный идентификатор.");
+      throw new GatewayToolException("upstream_error", ProductMessage.INVALID_ID);
     }
   }
 }

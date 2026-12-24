@@ -1,20 +1,38 @@
 package ru.taska.notificationstorage;
 
+import ru.taska.brand.ProductBrand;
+
 import java.security.MessageDigest;
 import java.time.Instant;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
-import reactor.core.publisher.*;
-import ru.taska.api.b2b.v1.*;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.CreateOwnerNoticeRequest;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.NotificationAdmission;
 import ru.taska.capability.CapabilityFacts.Flag;
 import ru.taska.config.props.TelegramProperties;
 import ru.taska.configuration.PlatformConfigurationSnapshotCache;
-import ru.taska.domain.*;
-import ru.taska.event.*;
-import ru.taska.exception.*;
-import ru.taska.security.tenant.*;
-import ru.taska.service.*;
+import ru.taska.domain.Notification;
+import ru.taska.domain.NotificationType;
+import ru.taska.event.EventScopeKind;
+import ru.taska.event.EventType;
+import ru.taska.event.TaskaEvent;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.VerifiedTenantContext;
+import ru.taska.service.NotificationEventHandler;
+import ru.taska.service.NotificationFactory;
 import ru.taska.transport.kafka.TaskaEventRegistry;
 import tools.jackson.databind.ObjectMapper;
 
@@ -29,6 +47,7 @@ public class NativeNotificationEvents implements NotificationEventHandler {
   private final NotificationFactory factory;
   private final ObjectMapper json;
   private final TelegramProperties telegram;
+  private final ProductBrand brand;
 
   public NativeNotificationEvents(
       NativeNotificationStore store,
@@ -36,6 +55,13 @@ public class NativeNotificationEvents implements NotificationEventHandler {
       NotificationFactory factory,
       ObjectMapper json,
       TelegramProperties telegram) {
+    this(store, policy, factory, json, telegram, new ProductBrand(null));
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public NativeNotificationEvents(NativeNotificationStore store, NativeNotificationPolicy policy,
+      NotificationFactory factory, ObjectMapper json, TelegramProperties telegram, ProductBrand brand) {
+    this.brand = brand;
     this.store = store;
     this.policy = policy;
     this.factory = factory;
@@ -382,8 +408,7 @@ public class NativeNotificationEvents implements NotificationEventHandler {
                           .title("Account security update")
                           .body(
                               type == EventType.USER_PASSWORD_CHANGED
-                                  ? "Your Taska password was changed. If you did not make this change,"
-                                      + " recover your account and review your security settings."
+                                  ? brand.text("Your %s password was changed. If you did not make this change, recover your account and review your security settings.")
                                   : "Open your account security settings to review the changes.")
                           .build();
                   return policy

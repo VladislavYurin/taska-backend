@@ -1,5 +1,7 @@
 package ru.taska.mcp;
 
+import ru.taska.brand.ProductBrand;
+
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -19,6 +21,7 @@ public class ResourceService {
   private final ResourceMarkdown markdown;
   private final JsonMapper mapper;
   private final ToolLimits limits;
+  private final ProductBrand brand;
 
   public ResourceService(
       ToolRegistry registry,
@@ -26,6 +29,13 @@ public class ResourceService {
       ResourceMarkdown markdown,
       JsonMapper mapper,
       ToolLimits limits) {
+    this(registry, executor, markdown, mapper, limits, new ProductBrand(null));
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public ResourceService(ToolRegistry registry, ToolExecutor executor, ResourceMarkdown markdown,
+      JsonMapper mapper, ToolLimits limits, ProductBrand brand) {
+    this.brand = brand;
     this.registry = registry;
     this.executor = executor;
     this.markdown = markdown;
@@ -108,7 +118,7 @@ public class ResourceService {
                       error.path("details").path("retry_after_seconds").asInt());
                 throw McpError.builder(McpSchema.ErrorCodes.INTERNAL_ERROR)
                     .message(switch (code) {
-                      case "unauthenticated" -> "Авторизация Taska истекла или отозвана; обновите PAT перед следующим чтением.";
+                      case "unauthenticated" -> brand.text("Your %s authorization expired or was revoked; update the PAT before the next read.");
                       case "insufficient_scope" -> "Для чтения ресурса нужен PAT со scope read; проверьте разрешения токена.";
                       default -> "Ресурс временно недоступен; используйте request_id и повторите чтение позже.";
                     })

@@ -1,6 +1,7 @@
 package ru.taska.oauth;
 
 import java.time.Clock;
+import ru.taska.brand.ProductBrand;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +36,7 @@ import ru.taska.util.DisplayNames;
 public class OAuthAccountService {
     @org.springframework.beans.factory.annotation.Value("${taska.b2b.sessions.enabled:false}")
     private boolean nativeWebSessions;
+    private final ProductBrand brand;
     private final UserRepository users;
     private final CredentialRepository credentials;
     private final InviteTokenRepository invitations;
@@ -88,7 +90,7 @@ public class OAuthAccountService {
     @Transactional
     public Mono<User> signInSubject(OAuthIdentity identity, String requestId) {
         return resolve(identity, null, requestId, false, false).flatMap(user -> user.map(Mono::just)
-                .orElseGet(() -> Mono.error(OAuthErrors.failure("SIGNUP_REQUIRED"))));
+                .orElseGet(() -> Mono.error(OAuthErrors.failure("SIGNUP_REQUIRED", brand))));
     }
     private Mono<Optional<User>> resolve(OAuthIdentity identity, String displayName, String requestId, boolean allowCreate, boolean allowAdminChallenge) {
         return resolveSubject(identity, displayName, requestId, allowCreate, allowAdminChallenge)

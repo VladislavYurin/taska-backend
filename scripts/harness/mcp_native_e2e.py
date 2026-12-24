@@ -22,6 +22,7 @@ class NativeMcpLocal(NativeMcpTokens, IssueSubresourcesLocal):
 
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
+        env['APP_PRODUCT_NAME'] = 'Owned Ladzu 10%'
         env['JAVA_TOOL_OPTIONS'] = env.get('JAVA_TOOL_OPTIONS', '') + ' -XX:TieredStopAtLevel=1'
         if name in ('api-gateway', 'mcp-server'):
             env['MCP_GATEWAY_SIGNING_SECRET'] = self.marker
@@ -65,7 +66,7 @@ class NativeMcpLocal(NativeMcpTokens, IssueSubresourcesLocal):
     def scenarios(self):
         actor, clients = self.seed()
         fixture = self.prepare_mcp_tokens(actor, clients)
-        fixture.update(mcp=self.mcp_origin, gateway=self.state['origin'])
+        fixture.update(mcp=self.mcp_origin, gateway=self.state['origin'], productName='Owned Ladzu 10%')
         for (tenant, client), key in zip(clients, ('E2E', 'OTHER'), strict=True):
             self.sql('workflow_db', "INSERT INTO taska.tenant_workflow_templates(tenant_id,template_id,code,version,"
                      "name,graph_schema_version,graph) SELECT '%s',id,code,version,name,graph_schema_version,graph "
@@ -91,6 +92,7 @@ class NativeMcpLocal(NativeMcpTokens, IssueSubresourcesLocal):
             print('MCP credentials file: ' + str(credentials), flush=True)
             input('Press Enter after client checks to clean up this stack. ')
         return {'nativeProjects': 'PASS', 'scopedPat': 'PASS', 'sdk': 'PASS',
+                'sharedProductNameAndProtocolIdentity': 'PASS',
                 'tenantIsolation': 'PASS', 'credentialPrivacy': 'PASS'}
 
 

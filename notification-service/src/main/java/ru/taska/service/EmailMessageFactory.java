@@ -1,5 +1,7 @@
 package ru.taska.service;
 
+import ru.taska.brand.ProductBrand;
+
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import java.net.URI;
@@ -39,21 +41,21 @@ public class EmailMessageFactory {
 
     EmailMessageFactory(JavaMailSender sender, SpringTemplateEngine engine, String appUrl,
                         String accent, String workspaceName, String fromAddress) {
-        this(sender, engine, appUrl, accent, workspaceName, fromAddress, "Taska");
+        this(sender, engine, appUrl, accent, workspaceName, fromAddress, ProductBrand.DEFAULT_NAME);
     }
 
     @Autowired
-    public EmailMessageFactory(JavaMailSender sender, SpringTemplateEngine emailTemplateEngine,
+    public EmailMessageFactory(ProductBrand brand, JavaMailSender sender, SpringTemplateEngine emailTemplateEngine,
             @Value("${notification.app-url:http://localhost:5173}") String appUrl,
             @Value("${notification.brand.accent:#4f46e5}") String accent,
             @Value("${notification.brand.workspace-name:}") String workspaceName,
-            @Value("${notification.email.from:${spring.mail.username:}}") String fromAddress,
-            @Value("${notification.brand.product-name:Taska}") String productName) {
-        if (productName != null && productName.codePoints().anyMatch(c ->
-                Character.isISOControl(c) || c == 0x2028 || c == 0x2029)) {
-            throw new IllegalArgumentException("Invalid notification product name");
-        }
-        this.productName = productName == null || productName.isBlank() ? "Taska" : productName.strip();
+            @Value("${notification.email.from:${spring.mail.username:}}") String fromAddress) {
+        this(sender, emailTemplateEngine, appUrl, accent, workspaceName, fromAddress, brand.name());
+    }
+
+    public EmailMessageFactory(JavaMailSender sender, SpringTemplateEngine emailTemplateEngine,
+            String appUrl, String accent, String workspaceName, String fromAddress, String productName) {
+        this.productName = new ProductBrand(productName).name();
         URI uri = URI.create(appUrl);
         boolean local = "localhost".equals(uri.getHost()) || "127.0.0.1".equals(uri.getHost())
                 || "[::1]".equals(uri.getHost());
@@ -79,7 +81,6 @@ public class EmailMessageFactory {
         var context = context();
         var values = new LinkedHashMap<String, String>();
         String title = notification.getNotificationType() == ru.taska.domain.NotificationType.USER_INVITED
-                && "Welcome to Taska".equals(notification.getTitle())
                 ? "Welcome to " + productName : notification.getTitle();
         values.put("title", clipped(title, 256));
         values.put("body", clipped(NotificationMapper.safeBody(notification), 1600));
@@ -152,7 +153,7 @@ public class EmailMessageFactory {
             helper.setText(engine.process(template + ".txt", context), engine.process(template + ".html", context));
             return message;
         } catch (MessagingException error) {
-            throw new MailPreparationException("Could not build Taska email", error);
+            throw new MailPreparationException("Could not build " + productName + " email", error);
         }
     }
 

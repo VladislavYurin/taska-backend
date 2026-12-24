@@ -74,7 +74,7 @@ public class ToolExecutor {
                   .switchIfEmpty(
                       Mono.error(
                           new GatewayToolException(
-                              "upstream_error", "Taska вернула пустой результат операции.")))
+                              "upstream_error", ProductMessage.EMPTY_RESULT)))
                   .map(data -> results.success(call, data))
                   .onErrorResume(
                       error -> {
@@ -100,9 +100,8 @@ public class ToolExecutor {
                                         ? "timeout"
                                         : "upstream_error",
                                     definition.readOnly()
-                                        ? "Taska временно недоступна. Повторите чтение позже."
-                                        : "Ответ записи не получен. Сначала перечитайте объект; не"
-                                            + " повторяйте запись автоматически.")));
+                                        ? ProductMessage.UNAVAILABLE
+                                        : ProductMessage.WRITE_UNCONFIRMED)));
                       }),
               started);
         });

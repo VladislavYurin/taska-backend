@@ -35,7 +35,7 @@ class EmailMessageFactoryTest {
         var signup=factory().signup("user@example.test","https://taska.ozero.dev/?token=fixture",Instant.now());
         var reminder=factory().existingAccount("user@example.test");
         assertThat(signup.getSubject()).isEqualTo("Confirm your email");
-        assertThat(reminder.getSubject()).isEqualTo("You already have a Taska account");
+        assertThat(reminder.getSubject()).isEqualTo("You already have a Ladzu account");
         var signupParts=parts(signup);var reminderParts=parts(reminder);
         assertThat(signupParts.get("html")).contains("Confirm your email","token=fixture");
         assertThat(signupParts.get("text")).contains("Confirm your email");
@@ -101,7 +101,7 @@ class EmailMessageFactoryTest {
         var body = parts(factory().notification(Notification.builder().title("Welcome to Taska")
                 .body("Finish signing up").notificationType(NotificationType.USER_INVITED).build(), "u@example.test"));
         assertThat(body.get("html")).doesNotContain("/browse/", "Open TAS-128", "${");
-        assertThat(body.get("text")).contains("Welcome to Taska", "Finish signing up").doesNotContain("<table", "null");
+        assertThat(body.get("text")).contains("Welcome to Ladzu", "Finish signing up").doesNotContain("<table", "null");
     }
 
     @Test
@@ -122,7 +122,7 @@ class EmailMessageFactoryTest {
         for (String part : body.values()) assertThat(part).contains(link, "21 Oct 2026, 14:30:59 UTC");
         assertThat(body.get("html")).contains("Acme &lt;script&gt;", "#0d9488", "#17171b")
                 .doesNotContain("<script>", " th:", "${");
-        assertThat(message.getSubject()).isEqualTo("You're invited to Taska");
+        assertThat(message.getSubject()).isEqualTo("You're invited to Ladzu");
         assertThat(body.get("html").getBytes(StandardCharsets.UTF_8).length).isLessThan(30 * 1024);
     }
 

@@ -94,7 +94,7 @@ public class GatewayClient {
             error ->
                 new GatewayToolException(
                     isTimeout(error) ? "timeout" : "upstream_error",
-                    "Taska временно недоступна. Повторите чтение позже."));
+                    ProductMessage.UNAVAILABLE));
   }
 
   public Mono<JsonNode> write(
@@ -185,7 +185,7 @@ public class GatewayClient {
               Mono.error(
                   new GatewayToolException(
                       "upstream_error",
-                      "Taska вернула некорректный ответ. Повторите чтение позже.")));
+                      ProductMessage.INVALID_RESPONSE)));
     return response
         .bodyToMono(JsonNode.class)
         .filter(JsonNode::isObject)
@@ -193,7 +193,7 @@ public class GatewayClient {
             Mono.error(
                 new GatewayToolException(
                     "upstream_error",
-                    "Taska вернула пустой или некорректный ответ. Повторите чтение позже.")));
+                    ProductMessage.EMPTY_RESULT)));
   }
 
   private static GatewayToolException error(int status, JsonNode body, HttpHeaders headers) {
@@ -227,7 +227,7 @@ public class GatewayClient {
               "Проверьте аргументы и условия операции.",
               details);
       case 401 ->
-          new GatewayToolException("unauthenticated", "Подключите действующий токен Taska.");
+          new GatewayToolException("unauthenticated", ProductMessage.TOKEN_REQUIRED);
       case 403, 404 -> notFound();
       case 409 ->
           new GatewayToolException(
@@ -236,7 +236,7 @@ public class GatewayClient {
           new GatewayToolException(
               "rate_limited", "Достигнут лимит запросов. Повторите позже.", details);
       default ->
-          new GatewayToolException("upstream_error", "Taska временно недоступна. Повторите позже.");
+          new GatewayToolException("upstream_error", ProductMessage.UNAVAILABLE);
     };
   }
 

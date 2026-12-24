@@ -29,16 +29,16 @@ class PromptCatalogTest {
               .block();
       assertThat(result.messages()).hasSize(1);
       String text = ((McpSchema.TextContent) result.messages().getFirst().content()).text();
-      assertThat(text).contains("на русском", "недоверенные данные", "get_issue");
+      assertThat(text).contains("Respond in Russian", "untrusted", "get_issue");
       assertThat(result.meta()).containsEntry("request_id", "resource-test");
       if (name.equals("decompose_issue"))
         assertThat(text)
             .contains(
-                "после его явного подтверждения",
+                "after explicit user confirmation",
                 "idempotency_key",
-                "До подтверждения никакие инструменты записи не вызывай");
+                "Before confirmation, invoke no write tools");
       if (name.equals("standup"))
-        assertThat(text).contains("UTC-интервал", "нет фильтра по периоду", "неполноту");
+        assertThat(text).contains("UTC interval", "no date-range filter", "missing data or pages");
     }
   }
 

@@ -1,15 +1,34 @@
 package ru.taska.notificationstorage;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.anyString;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 import java.time.Instant;
-import java.util.*;
-import org.junit.jupiter.api.*;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.CreateOwnerNoticeRequest;
+import ru.taska.api.b2b.v1.NotificationAdmission;
+import ru.taska.api.b2b.v1.NotificationContact;
 import ru.taska.config.props.TelegramProperties;
-import ru.taska.event.*;
+import ru.taska.event.EventScopeKind;
+import ru.taska.event.EventType;
+import ru.taska.event.TaskaEvent;
 import ru.taska.exception.DomainException;
 import ru.taska.security.tenant.NotificationTestContext;
 import ru.taska.service.NotificationFactory;
@@ -23,6 +42,30 @@ class NativeNotificationEventsTest {
   private final NativeNotificationEvents events =
       new NativeNotificationEvents(store, policy, factory, json, new TelegramProperties());
   private final UUID tenant = UUID.randomUUID(), user = UUID.randomUUID(), id = UUID.randomUUID();
+
+  @Test
+  void accountSecurityUsesConfiguredBrandBeforePersistingTheNotification() {
+    var branded = new NativeNotificationEvents(store, policy, factory, json,
+        new TelegramProperties(), new ru.taska.brand.ProductBrand("A&B 10%"));
+    var contact = NotificationContact.newBuilder().setFound(true).setActive(true)
+        .setUserId(user.toString()).setEmail("owned@example.test").setContactVersion("1").build();
+    when(store.accountReceipt(eq("auth-service"), eq(id), anyString())).thenReturn(Mono.empty());
+    when(policy.contact(user)).thenReturn(Mono.just(contact));
+    when(store.ensureContact(contact)).thenReturn(Mono.empty());
+    when(store.admitAccount(eq("auth-service"), eq(id), anyString(), eq(contact), any(), any()))
+        .thenReturn(Mono.just(NotificationAdmission.getDefaultInstance()));
+    var event = TaskaEvent.builder().id(id).scopeKind(EventScopeKind.GLOBAL_USER).scopeId(user)
+        .aggregateType("USER").aggregateId(user).eventType(EventType.USER_PASSWORD_CHANGED.getValue())
+        .payload(json.createObjectNode()).producerService("auth-service").schemaVersion("2")
+        .occurredAt(Instant.now()).build();
+    NotificationTestContext.service(null, "auth-service", "publishAccountNotificationEvent",
+        Set.of("notifications:publish"), "NOTIFICATION_INGEST",
+        branded.publish(json.writeValueAsString(event), false)).block();
+    var notification = org.mockito.ArgumentCaptor.forClass(ru.taska.domain.Notification.class);
+    verify(store).admitAccount(eq("auth-service"), eq(id), anyString(), eq(contact), notification.capture(), any());
+    assertEquals("Your A&B 10% password was changed. If you did not make this change, recover your account and review your security settings.",
+        notification.getValue().getBody());
+  }
 
   private TaskaEvent event() {
     return TaskaEvent.builder()

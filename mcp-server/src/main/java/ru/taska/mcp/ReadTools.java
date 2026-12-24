@@ -1,5 +1,7 @@
 package ru.taska.mcp;
 
+import ru.taska.brand.ProductBrand;
+
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,8 +19,15 @@ public class ReadTools implements ToolContributor {
   private final GatewayClient gateway;
   private final ToolSchemas schemas;
   private final JsonMapper mapper;
+  private final ProductBrand brand;
 
   public ReadTools(GatewayClient gateway, ToolSchemas schemas, JsonMapper mapper) {
+    this(gateway, schemas, mapper, new ProductBrand(null));
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public ReadTools(GatewayClient gateway, ToolSchemas schemas, JsonMapper mapper, ProductBrand brand) {
+    this.brand = brand;
     this.gateway = gateway;
     this.schemas = schemas;
     this.mapper = mapper;
@@ -29,7 +38,7 @@ public class ReadTools implements ToolContributor {
     return List.of(
         tool(
             "whoami",
-            "Текущий пользователь Taska, тип токена, scopes и срок действия.",
+            brand.text("The current %s user, token type, scopes and expiration."),
             this::whoami),
         tool(
             "list_projects",

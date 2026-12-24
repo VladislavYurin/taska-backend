@@ -1,5 +1,7 @@
 package ru.taska.notificationstorage;
 
+import ru.taska.brand.ProductBrand;
+
 import ru.taska.jobs.TenantWorkMetrics;
 import ru.taska.jobs.TenantWorkMetrics.Lane;
 import ru.taska.jobs.TenantWorkMetrics.Failure;
@@ -42,6 +44,7 @@ public class NativeDeliveryWorker {
   private final NativePrivateDeliverySource privateSource;
   private final TelegramProperties telegram;
   private final URI invitationJoinUrl;
+  private final ProductBrand brand;
 
   public NativeDeliveryWorker(
       NativeDeliveryStore store,
@@ -50,7 +53,18 @@ public class NativeDeliveryWorker {
       NativeDeliveryTransport transport,
       NativePrivateDeliverySource privateSource,
       TelegramProperties telegram,
-      @Value("${notification.native-delivery.invitation-join-url:}") String invitationJoinUrl) {
+      String invitationJoinUrl) {
+    this(store, inbox, policy, transport, privateSource, telegram, invitationJoinUrl, new ProductBrand(null));
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public NativeDeliveryWorker(
+      NativeDeliveryStore store, NativeNotificationStore inbox, NativeNotificationPolicy policy,
+      NativeDeliveryTransport transport, NativePrivateDeliverySource privateSource,
+      TelegramProperties telegram,
+      @Value("${notification.native-delivery.invitation-join-url:}") String invitationJoinUrl,
+      ProductBrand brand) {
+    this.brand = brand;
     this.store = store;
     this.inbox = inbox;
     this.policy = policy;
@@ -211,7 +225,7 @@ public class NativeDeliveryWorker {
               "TELEGRAM",
               null,
               j.replyChat(),
-              "Taska",
+              brand.name(),
               Objects.toString(j.replyText(), ""),
               until));
     }
@@ -265,20 +279,15 @@ public class NativeDeliveryWorker {
                                           c.getEmail(),
                                           d.chat(),
                                           j.purpose().equals("MANDATORY")
-                                              ? "Финансовое уведомление Taska"
+                                              ? brand.text("%s billing notification")
                                               : j.queue() == NativeDeliveryStore.Queue.ACCOUNT
-                                                  ? "Безопасность аккаунта Taska"
-                                                  : "Новое уведомление Taska",
+                                                  ? brand.text("%s account security")
+                                                  : brand.text("New %s notification"),
                                           j.tenant() == null
                                               ? "USER_PASSWORD_CHANGED".equals(j.notificationType())
-                                                  ? "Пароль аккаунта Taska изменён. Если это"
-                                                      + " сделали не вы, восстановите доступ и"
-                                                      + " проверьте настройки безопасности."
-                                                  : "Откройте настройки безопасности аккаунта в"
-                                                      + " Taska для проверки изменений."
-                                              : "Откройте уведомления в Taska. Компания: "
-                                                  + j.tenant()
-                                                  + ".",
+                                                  ? brand.text("Your %s password was changed. If you did not make this change, recover your account and review your security settings.")
+                                                  : brand.text("Open your %s account security settings to review the changes.")
+                                              : brand.text("Open your notifications in %s. Company: ") + j.tenant() + ".",
                                           until));
                             });
                   }));
@@ -374,7 +383,7 @@ public class NativeDeliveryWorker {
                 return Mono.just(registration(j, p, expiry, deadline));
               if (telegramPrivate) {
                 String title = p.getPurpose() == PrivateDeliveryPurpose.DELETE_TENANT
-                    ? "Подтверждение удаления компании Taska" : "Подтверждение удаления аккаунта Taska";
+                    ? brand.text("Confirm company deletion in %s") : brand.text("Confirm account deletion in %s");
                 UUID user;
                 try {
                   user = UUID.fromString(p.getUserId());
@@ -403,9 +412,9 @@ public class NativeDeliveryWorker {
                                   null,
                                   d.chat(),
                                   title,
-                                  (p.getPurpose()==PrivateDeliveryPurpose.DELETE_TENANT ? "Код подтверждения удаления компании — " : "Код подтверждения удаления аккаунта: ")
+                                  (p.getPurpose()==PrivateDeliveryPurpose.DELETE_TENANT ? "Company deletion confirmation code: " : "Account deletion confirmation code: ")
                                       + p.getSecret()
-                                      + "\nСрок действия: "
+                                      + "\nExpires: "
                                       + expiry,
                                   deadline));
                         });

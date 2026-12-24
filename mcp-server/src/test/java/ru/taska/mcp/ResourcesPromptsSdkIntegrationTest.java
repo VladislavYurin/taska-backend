@@ -97,7 +97,7 @@ class ResourcesPromptsSdkIntegrationTest {
                     name,
                     name.equals("decompose_issue") ? Map.of("issue_key", "TAS-1") : Map.of()));
         assertThat(((McpSchema.TextContent) result.messages().getFirst().content()).text())
-            .contains("недоверенные", "get_issue");
+            .contains("Respond in Russian", "untrusted", "get_issue");
         assertThat(GATEWAY.requests).hasSize(calls);
       }
       assertThatThrownBy(

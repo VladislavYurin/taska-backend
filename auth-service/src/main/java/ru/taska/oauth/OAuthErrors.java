@@ -1,6 +1,7 @@
 package ru.taska.oauth;
 
 import ru.taska.exception.DomainException;
+import ru.taska.brand.ProductBrand;
 import ru.taska.exception.DomainStatus;
 import java.util.Map;
 import java.util.Set;
@@ -10,6 +11,9 @@ public final class OAuthErrors {
     public static final Set<String> REASONS = Set.of("PROVIDER_CANCELLED", "STATE_INVALID", "EMAIL_NOT_VERIFIED", "ACCOUNT_BLOCKED", "ACCOUNT_LOCKED", "SIGNUP_DISABLED", "PROVIDER_UNAVAILABLE", "SIGNUP_REQUIRED",
             "INVITATION_REGISTRATION_PENDING", "MFA_REQUIRED");
     public static DomainException failure(String reason) {
+        return failure(reason, new ProductBrand(null));
+    }
+    public static DomainException failure(String reason, ProductBrand brand) {
         DomainStatus status = switch (reason) {
             case "STATE_INVALID" -> DomainStatus.UNAUTHENTICATED;
             case "PROVIDER_UNAVAILABLE" -> DomainStatus.UNAVAILABLE;
@@ -21,10 +25,10 @@ public final class OAuthErrors {
             case "EMAIL_NOT_VERIFIED" -> "A verified email address is required";
             case "ACCOUNT_BLOCKED" -> "This account is blocked";
             case "ACCOUNT_LOCKED" -> "This account is temporarily locked";
-            case "MFA_REQUIRED" -> "Требуется подтверждение MFA";
+            case "MFA_REQUIRED" -> "MFA verification is required";
             case "SIGNUP_DISABLED" -> "Registration is disabled";
-            case "INVITATION_REGISTRATION_PENDING" -> "Завершите регистрацию по приглашению в компанию";
-            case "SIGNUP_REQUIRED" -> "Create a Taska account before connecting this application";
+            case "INVITATION_REGISTRATION_PENDING" -> "Complete registration using your company invitation";
+            case "SIGNUP_REQUIRED" -> brand.text("Create a %s account before connecting this application");
             case "PROVIDER_CANCELLED" -> "Authentication was cancelled";
             default -> "The authentication provider is unavailable";
         }, Map.of("reason", reason));

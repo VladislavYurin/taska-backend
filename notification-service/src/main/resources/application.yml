@@ -87,7 +87,7 @@ notification:
     link-ttl: ${NOTIFICATION_TELEGRAM_LINK_TTL:10m}
   app-url: ${NOTIFICATION_APP_URL:http://localhost:5173}
   brand:
-    product-name: ${NOTIFICATION_BRAND_PRODUCT_NAME:Taska}
+    product-name: ${NOTIFICATION_BRAND_PRODUCT_NAME:}
     accent: ${NOTIFICATION_BRAND_ACCENT:#4f46e5}
     workspace-name: ${NOTIFICATION_BRAND_WORKSPACE_NAME:}
   invitation:

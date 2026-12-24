@@ -29,7 +29,7 @@ public class WriteToolSupport {
         || !version.canConvertToInt()
         || version.asInt() < 1)
       throw new GatewayToolException(
-          "upstream_error", "Taska не вернула допустимую версию задачи; запись не выполнялась.");
+          "upstream_error", ProductMessage.MISSING_VERSION);
     return version.asInt();
   }
 

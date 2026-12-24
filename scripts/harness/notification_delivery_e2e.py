@@ -40,6 +40,7 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
 
     def configure_service(self, name, env, props):
         super().configure_service(name, env, props)
+        env['APP_PRODUCT_NAME'] = 'Owned Ladzu 10%'
         if name == 'notification-service':
             props.update({'spring.mail.host': 'fake-smtp', 'spring.mail.port': '2525',
                           'spring.mail.properties.mail.smtp.auth': 'false',
@@ -71,7 +72,7 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
         project = self.notification_fixture['project_b']
         user = self.notification_fixture['recipient']
         owner = self.sql('tenant_db', "SELECT owner_id FROM taska.tenants WHERE id='%s';" % tenant).strip()
-        self.sql('tenant_db', "UPDATE taska.tenants SET name='Owned Notifications B' WHERE id='%s';" % tenant)
+        self.sql('tenant_db', "UPDATE taska.tenants SET name='Owned Taska Notifications B' WHERE id='%s';" % tenant)
         self.flag(owner, 'EMAIL', True, 101)
         self.flag(owner, 'INBOX', True, 101)
         self.sql('notification_db', "INSERT INTO taska.notification_preferences(tenant_id,user_id,email_enabled,in_app_enabled,telegram_enabled) VALUES('%s','%s',true,true,false) ON CONFLICT(tenant_id,user_id) DO UPDATE SET email_enabled=true,in_app_enabled=true,telegram_enabled=false;UPDATE taska.notification_delivery_requests SET status='CANCELLED' WHERE status IN ('PENDING','ACCEPTED');UPDATE taska.account_message_deliveries SET status='CANCELLED' WHERE status IN ('PENDING','ACCEPTED');" % (tenant, user))
@@ -96,7 +97,7 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
         e.require(len(after['attempts']) == 2 and len(after['accepted']) == 1 and after['attempts'][0]['messageId'] == after['attempts'][1]['messageId'], 'SMTP retry lost stable identity')
         activity = self.mailbox()[0]
         e.require('New notification' in activity['subject']
-                  and 'Company: “Owned Notifications B”.' in activity['body']
+                  and 'Company: “Owned Taska Notifications B”.' in activity['body']
                   and tenant not in activity['body'], 'Project email lost its scoped company name')
         e.require(int(self.sql('notification_db', 'SELECT count(*) FROM taska.notifications;').strip()) == before + 1, 'Retry duplicated inbox')
         report['signedWorkerSmtpRetryAndStableMessageId'] = 'PASS'
@@ -119,9 +120,12 @@ class NotificationDeliveryLocal(NotificationInboxLocal):
         billing = [m for m in self.mailbox() if 'Billing update' in m['subject']]
         e.require(len(billing) == 1 and billing[0]['htmlAlternative']
                   and 'owned@harness.invalid' in billing[0]['to']
-                  and 'Company: “Owned Notifications B”.' in billing[0]['body']
+                  and 'Company: “Owned Taska Notifications B”.' in billing[0]['body']
                   and tenant not in billing[0]['body'], 'Billing email lost its scoped company name')
         report['projectAndBillingCompanyNames'] = 'PASS'
+        e.require(all('Owned Ladzu 10%' in message['body'] for message in (activity, billing[0])),
+                  'SMTP messages ignored the shared product setting')
+        report['sharedProductNameAndPreservedCompany'] = 'PASS'
         return report
 
 if __name__ == '__main__':

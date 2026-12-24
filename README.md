@@ -4,6 +4,8 @@ Backend системы управления проектами и задачам
 
 Для агентной разработки: [AGENTS.md](AGENTS.md), [карта репозитория](docs/agents/README.md), [команды проверок](docs/agents/verification.md) и [спецификация harness](docs/agents/harness-spec.md). Существующие команды и проектируемые компоненты описаны отдельно.
 
+Имя в текстах писем, Telegram, OAuth и MCP: [единая настройка продукта](docs/product-branding.md), `APP_PRODUCT_NAME`, по умолчанию Ladzu. Технические идентификаторы Taska сохраняются.
+
 Настройка harness на новом компьютере: [инструкция для человека](docs/agents/setup.md); [процедуры агента и handoff](docs/agents/workflows.md).
 
 [Первый инкремент](docs/testing/first-increment-release.md) — сценарии приёмки, требования к среде и порядок проверки выпуска. В репозитории есть и [модули компаний и подписок](docs/b2b/README.md). Для их работы нужны отдельная конфигурация и [проверка готовности окружения](docs/b2b/native-rollout-readiness.md). В обычном профиле `classic` часть операций записи недоступна без проверенного контекста компании.

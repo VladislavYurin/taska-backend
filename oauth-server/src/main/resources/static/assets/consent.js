@@ -19,6 +19,8 @@
 (() => {
   "use strict";
 
+  const brandText = window.ProductBrand?.text || ((template) => template.split("{product}").join("Ladzu"));
+
   const wrap = document.getElementById("wrap");
   let card = document.getElementById("card");
   let pending = false;
@@ -166,7 +168,7 @@
       }
       fresh.append(detail);
     }
-    document.title = kind === "expired" ? "Request no longer valid · Taska" : "Connection failed · Taska";
+    document.title = kind === "expired" ? brandText("Request no longer valid · {product}") : brandText("Connection failed · {product}");
     place(fresh);
   }
 
@@ -176,11 +178,11 @@
     // Who.
     const title = slot(fresh, "title");
     if (request.name === "") {
-      title.textContent = "An app wants to access your Taska account";
+      title.textContent = brandText("An app wants to access your {product} account");
     } else if (request.verified) {
-      title.append(nameBdi(request.name), " wants to access your Taska account");
+      title.append(nameBdi(request.name), brandText(" wants to access your {product} account"));
     } else {
-      title.append("An app named “", nameBdi(request.name), "” wants to access your Taska account");
+      title.append("An app named “", nameBdi(request.name), brandText("” wants to access your {product} account"));
     }
 
     // Where.
@@ -199,10 +201,10 @@
       allow.setAttribute("aria-describedby", "consent-destination");
     } else if (request.device) {
       unverified.textContent =
-        "Taska has not verified this app — its name is set by whoever made it. Allow only if you just started connecting it on this device.";
+        brandText("{product} has not verified this app — its name is set by whoever made it. Allow only if you just started connecting it on this device.");
     } else {
       unverified.append(
-        "Taska has not verified this app — its name is set by whoever made it. Allow only if you trust ",
+        brandText("{product} has not verified this app — its name is set by whoever made it. Allow only if you trust "),
         hostSpan(request.host),
         ".",
       );
@@ -276,7 +278,7 @@
       markPending();
     });
 
-    document.title = "Connect an app · Taska";
+    document.title = brandText("Connect an app · {product}");
     place(fresh);
   }
 

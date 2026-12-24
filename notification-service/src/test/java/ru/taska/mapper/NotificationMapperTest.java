@@ -35,6 +35,16 @@ class NotificationMapperTest {
     private IssueInfo issueInfo;
     private TaskaEvent event;
 
+    @org.junit.jupiter.api.Test
+    void welcomeUsesSharedBrandAndKeepsSourceIdentity() {
+        var props = new NotificationProperties(new NotificationProperties.Comment(200));
+        var custom = new NotificationMapper(props, new ru.taska.brand.ProductBrand("A&B 10%"));
+        var notification = custom.toUserInvited(event);
+        assertThat(notification.getTitle()).isEqualTo("Welcome to A&B 10%");
+        assertThat(notification.getSourceEventId()).isEqualTo(EVENT_ID);
+        assertThat(mapper.toUserInvited(event).getTitle()).isEqualTo("Welcome to Ladzu");
+    }
+
     @BeforeEach
     void setUp() {
         NotificationProperties props = new NotificationProperties(

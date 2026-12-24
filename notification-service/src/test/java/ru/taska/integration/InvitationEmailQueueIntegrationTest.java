@@ -31,7 +31,13 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @org.springframework.test.context.TestPropertySource(properties = "management.health.mail.enabled=false")
 class InvitationEmailQueueIntegrationTest extends AbstractIT {
@@ -73,7 +79,7 @@ class InvitationEmailQueueIntegrationTest extends AbstractIT {
         queue.dispatchBatch().block(TIMEOUT);
         var messages=ArgumentCaptor.forClass(MimeMessage.class);verify(mail,times(2)).send(messages.capture());
         assertThat(messages.getAllValues()).extracting(m -> { try { return m.getSubject(); } catch(Exception e){ throw new RuntimeException(e); } })
-                .containsExactlyInAnyOrder("Confirm your email","You already have a Taska account");
+                .containsExactlyInAnyOrder("Confirm your email","You already have a Ladzu account");
         assertThat(status(signup.aggregateId())).isEqualTo("SENT");assertThat(status(reminder.aggregateId())).isEqualTo("SENT");
     }
 

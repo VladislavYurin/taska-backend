@@ -5,12 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#4f46e5" />
-    <title>Connect an app · Taska</title>
+    <title data-product-text="Connect an app · {product}">Connect an app · Ladzu</title>
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32x32.png" />
     <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
     <link rel="preload" href="/assets/fonts/hanken-grotesk-latin-wght.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/assets/oauth.css" />
+    <script src="/assets/product-name.js" defer></script>
+    <script src="/assets/product-brand.js" defer></script>
     <script src="/assets/consent.js" defer></script>
   </head>
   <body>
@@ -33,7 +35,7 @@
         <div class="auth-card-wrap">
           <div class="logo">
             <span class="logo-mark"><span></span></span>
-            <span class="logo-text">Taska</span>
+            <span class="logo-text"><span data-product-text="{product}">Ladzu</span></span>
           </div>
           <section class="auth-card">
             <h1 class="auth-title">Turn on JavaScript to connect an app</h1>
@@ -44,7 +46,7 @@
       <div class="auth-card-wrap" id="wrap" hidden>
         <div class="logo">
           <span class="logo-mark"><span></span></span>
-          <span class="logo-text">Taska</span>
+          <span class="logo-text"><span data-product-text="{product}">Ladzu</span></span>
         </div>
         <section class="auth-card" id="card"></section>
       </div>
@@ -89,7 +91,7 @@
           </div>
         </fieldset>
 
-        <p class="consent-limit">It never gets more access than you have in Taska.</p>
+        <p class="consent-limit"><span data-product-text="It never gets more access than you have in {product}.">It never gets more access than you have in Ladzu.</span></p>
         <p class="consent-limit" data-slot="company"></p>
         <p class="consent-offline" data-slot="offline">It can stay connected for up to 30 days without asking you again.</p>
 
@@ -142,8 +144,8 @@
     <!-- T3: the read failed on Taska's side or never arrived. -->
     <template id="card-unavailable">
       <section class="auth-card">
-        <h1 class="auth-title">Taska could not finish connecting the app</h1>
-        <p class="auth-body">Something went wrong on Taska’s side. Go back to the app and try again. The app did not get access.</p>
+        <h1 class="auth-title"><span data-product-text="{product} could not finish connecting the app">Ladzu could not finish connecting the app</span></h1>
+        <p class="auth-body"><span data-product-text="Something went wrong on {product}’s side. Go back to the app and try again. The app did not get access.">Something went wrong on Ladzu’s side. Go back to the app and try again. The app did not get access.</span></p>
       </section>
     </template>
   </body>

@@ -1,8 +1,12 @@
 package ru.taska.mcp;
 
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -128,7 +132,7 @@ class McpToolPolicyTest {
         .assertNext(
             result -> {
               assertThat(code(result)).isEqualTo("timeout");
-              assertThat(JSON.writeValueAsString(result)).contains("не повторяйте");
+              assertThat(JSON.writeValueAsString(result)).contains("do not retry");
             })
         .verifyComplete();
     assertThat(starts).hasValue(1);
