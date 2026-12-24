@@ -17,6 +17,22 @@ class TrustedReadinessTest(unittest.TestCase):
         self.assertEqual(client.request.call_args_list,
                          [unittest.mock.call('GET', '/api/v1/issues/owned')] * 4)
 
+    def test_explicit_cold_start_budget_retries_only_reads(self):
+        client = Mock()
+        client.request.side_effect = [SimpleNamespace(status=503), SimpleNamespace(status=200)]
+        with patch.object(t.time, 'monotonic', side_effect=[0, 0, 50, 51, 60]), patch.object(t.time, 'sleep'):
+            self.assertEqual(t.wait_protected_read(client, '/api/v1/capabilities', 200, timeout=120), 2)
+        self.assertEqual(client.request.call_args_list,
+                         [unittest.mock.call('GET', '/api/v1/capabilities')] * 2)
+
+    def test_late_success_after_explicit_budget_is_not_a_pass(self):
+        client = Mock()
+        client.request.return_value.status = 200
+        with patch.object(t.time, 'monotonic', side_effect=[0, 0, 121]):
+            with self.assertRaises(t.e.Blocked):
+                t.wait_protected_read(client, '/api/v1/capabilities', 200, timeout=120)
+        self.assertEqual(client.request.call_count, 1)
+
     def test_authorization_denial_is_an_immediate_failure(self):
         for status in (400, 401, 403, 500):
             client = Mock()
