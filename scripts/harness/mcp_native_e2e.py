@@ -26,6 +26,9 @@ class NativeMcpLocal(NativeMcpTokens, IssueSubresourcesLocal):
         env['JAVA_TOOL_OPTIONS'] = env.get('JAVA_TOOL_OPTIONS', '') + ' -XX:TieredStopAtLevel=1'
         if name in ('api-gateway', 'mcp-server'):
             env['MCP_GATEWAY_SIGNING_SECRET'] = self.marker
+        if name == 'api-gateway':
+            # Восемь локальных JVM делят CPU; бюджет чтения совпадает с issue RPC фикстуры.
+            env['PROJECT_GRPC_DEADLINE'] = '12000ms'
         if name == 'mcp-server':
             env.update(MCP_GATEWAY_URL='http://api-gateway:8080', AUTH_GRPC_HOST='auth-service',
                        AUTH_GRPC_PORT='9090', MCP_RESPONSE_TIMEOUT='15s', MCP_TOOL_TIMEOUT='45s')
