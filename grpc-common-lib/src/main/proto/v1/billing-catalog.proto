@@ -366,6 +366,32 @@ message GetEntitlementRpcRequest {
   RequestContext context = 1;
   string tenant_id = 2;
 }
+// Публичные проекции не содержат идентификаторов PSP или реквизитов.
+message AutopayPaymentMethod { string payment_method_id = 1; string display_name = 2; }
+message AutopayOptions {
+ bool available = 1;
+ repeated AutopayPaymentMethod payment_methods = 2;
+ string terms_version = 3;
+ string terms_text = 4;
+ optional string unavailable_reason = 5;
+}
+message GetAutopayOptionsRpcRequest { RequestContext context = 1; string tenant_id = 2; }
+message PaymentMethodSetup {
+ string setup_id = 1;
+ string state = 2;
+ optional string redirect_url = 3;
+ optional string expires_at = 4;
+}
+message CreatePaymentMethodSetupRpcRequest {
+ RequestContext context = 1; string tenant_id = 2; MutationOptions mutation = 3;
+}
+message ConfirmPaymentMethodSetupRpcRequest {
+ RequestContext context = 1; string tenant_id = 2; string setup_id = 3;
+}
+message RevokePaymentMethodRpcRequest {
+ RequestContext context = 1; string tenant_id = 2; string payment_method_id = 3;
+}
+message PaymentMethodRevocation { string payment_method_id = 1; string state = 2; }
 message AutopayConsentRequest {
   bool consent = 1;
   optional string payment_method_id = 2;
@@ -601,6 +627,10 @@ service BillingService {
  rpc DecideRefund(DecideRefundRpcRequest) returns (Refund);
  rpc SubmitRefund(SubmitRefundRpcRequest) returns (Refund);
  rpc ConfirmRefund(ConfirmRefundRpcRequest) returns (Refund);
+ rpc GetAutopayOptions(GetAutopayOptionsRpcRequest) returns (AutopayOptions);
+ rpc CreatePaymentMethodSetup(CreatePaymentMethodSetupRpcRequest) returns (PaymentMethodSetup);
+ rpc ConfirmPaymentMethodSetup(ConfirmPaymentMethodSetupRpcRequest) returns (AutopayPaymentMethod);
+ rpc RevokePaymentMethod(RevokePaymentMethodRpcRequest) returns (PaymentMethodRevocation);
  rpc SetAutopayConsent(SetAutopayConsentRpcRequest) returns (AutopayMandate);
  rpc ChangeSubscriptionPlan(ChangeSubscriptionPlanRpcRequest) returns (PlanChange);
  rpc CancelSubscriptionRenewal(CancelSubscriptionRenewalRpcRequest) returns (Subscription);

@@ -20,7 +20,7 @@ public class RestErrorMapper {
     };
   }
 
-  /** Blueprint section 6 distinguishes several errors sharing one transport status. */
+  /** Бизнес-коды различают ошибки с одинаковым транспортным статусом. */
   public HttpStatus problemStatus(Status.Code transport, String code) {
     if (transport == Status.Code.DEADLINE_EXCEEDED && "DEPENDENCY_UNAVAILABLE".equals(code))
       return HttpStatus.SERVICE_UNAVAILABLE;
@@ -34,7 +34,13 @@ public class RestErrorMapper {
                 "INVITATION_EXPIRED",
                 "INVITATION_EMAIL_MISMATCH",
                 "CONFIRMATION_REQUIRED",
-                "CONFIRMATION_EXPIRED")
+                "CONFIRMATION_EXPIRED",
+                "PAYMENT_METHOD_SETUP_PENDING",
+                "PAYMENT_METHOD_SETUP_CHANGED",
+                "PAYMENT_METHOD_REVOKED",
+                "CONSENT_TERMS_CHANGED",
+                "RECURRING_UNSUPPORTED",
+                "AUTOPAY_UNAVAILABLE")
             .contains(code)) return HttpStatus.UNPROCESSABLE_ENTITY;
     if ((transport == Status.Code.ABORTED || transport == Status.Code.FAILED_PRECONDITION)
         && java.util.Set.of(

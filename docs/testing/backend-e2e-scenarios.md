@@ -1583,6 +1583,25 @@ Kafka, tenant-service, auth-service и gateway. В компании A созда
 и чужая компания. Попытки подменить сумму и отозвать согласие без версии отклоняются,
 список счетов остаётся пустым. Внешний платёж не создаётся.
 
+### TAS-622. Первый автоплатёж после доверенной привязки
+
+`python3 scripts/harness/autopay_options_e2e.py` поднимает собственные Auth, Gateway,
+Root, Billing и PostgreSQL. [Контракт и порядок](../../billing-service/AUTOPAY-OPTIONS.md).
+Тестовая модель PSP загружается отдельным JAR только из test classpath; её нет в
+production артефакте. Финансовые операции этой модели запрещены. Fixture revision
+входит в отчёт вместе с хешами сервисных JAR.
+
+Сценарии `autopayFirstConsent`, `autopaySetupRecovery`, `autopayNoDuplicateEffects`,
+`autopayIsolationAndRevocation`: API привязки → подтверждение тестовым PSP → options
+с точными условиями → первый consent → чтение CONSENTED → отзыв без работающего PSP.
+Клиент не вводит UUID метода вручную, payment_methods не заполняется SQL-fixture.
+Проверяются повтор setup/confirm/consent, конфликт тела и версий, конкурентное
+согласие, owner/admin/чужая компания, отсутствие финансового эффекта при чтении,
+подтверждении привязки и отказах. Отзыв метода с активным согласием создаёт ровно
+один AUTOPAY_INVALIDATED с mandateId и не восстанавливается повторным confirm.
+Состояние и outbox проверяются в собственной БД. Cleanup использует подписанный
+run-state и ownership labels. Общий стенд и живой PSP не вызываются.
+
 ### TAS-575. Повторный вход в платёжную форму
 
 `python3 scripts/harness/hosted_checkout_e2e.py` поднимает отдельные Gateway, Auth, Tenant,

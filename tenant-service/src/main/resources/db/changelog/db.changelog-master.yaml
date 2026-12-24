@@ -903,6 +903,21 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "autopay-financial-barrier-0095",
+        "author": "taska",
+        "changes": [
+          {
+            "sqlFile": {
+              "path": "0095-autopay-financial-barrier.sql",
+              "relativeToChangelogFile": true,
+              "splitStatements": false
+            }
+          }
+        ]
+      }
     }
   ]
 }

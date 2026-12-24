@@ -135,6 +135,10 @@ public class BillingConfiguration {
         case "changeSubscriptionPlan" -> BillingServiceGrpc.getChangeSubscriptionPlanMethod();
         case "cancelSubscriptionRenewal" -> BillingServiceGrpc.getCancelSubscriptionRenewalMethod();
         case "resumeSubscriptionRenewal" -> BillingServiceGrpc.getResumeSubscriptionRenewalMethod();
+        case "getAutopayOptions" -> BillingServiceGrpc.getGetAutopayOptionsMethod();
+        case "createPaymentMethodSetup" -> BillingServiceGrpc.getCreatePaymentMethodSetupMethod();
+        case "confirmPaymentMethodSetup" -> BillingServiceGrpc.getConfirmPaymentMethodSetupMethod();
+        case "revokePaymentMethod" -> BillingServiceGrpc.getRevokePaymentMethodMethod();
         case "setAutopayConsent" -> BillingServiceGrpc.getSetAutopayConsentMethod();
         case "getBillingProfile" -> BillingServiceGrpc.getGetBillingProfileMethod();
         case "putBillingProfile" -> BillingServiceGrpc.getPutBillingProfileMethod();
@@ -149,6 +153,7 @@ public class BillingConfiguration {
       boolean mutation = java.util.Set.of(
           "changeSubscriptionPlan", "cancelSubscriptionRenewal", "resumeSubscriptionRenewal",
           "createCheckout",
+          "createPaymentMethodSetup", "confirmPaymentMethodSetup", "revokePaymentMethod",
           "setAutopayConsent", "recordDisputeOutcome","putBillingProfile","requestFullSubscriptionRefund","decideRefund","submitRefund","confirmRefund").contains(context.action()) || "createInvoice".equals(context.action());
       if (method == null
           || guard == null
@@ -749,6 +754,10 @@ public class BillingConfiguration {
                   ru.taska.api.b2b.v1.AutopayWorkerServiceGrpc.getDispatchAutopayMethod()
                       .getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getGetAutopayOptionsMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, false)),
+              Map.entry(BillingServiceGrpc.getCreatePaymentMethodSetupMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getConfirmPaymentMethodSetupMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
+              Map.entry(BillingServiceGrpc.getRevokePaymentMethodMethod().getFullMethodName(), new RpcContextSecurity.Policy(true, true)),
               Map.entry(
                   BillingServiceGrpc.getSetAutopayConsentMethod().getFullMethodName(),
                   new RpcContextSecurity.Policy(true, true)),

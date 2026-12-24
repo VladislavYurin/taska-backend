@@ -1,9 +1,12 @@
 package ru.taska.security.tenant;
 
 import java.util.Set;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.AdminGrant;
+import ru.taska.api.b2b.v1.AdminScope;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.TrustedTenantContext;
 
-/** A selected target is a constraint; current role/MFA/session are always primary facts. */
+/** Выбранная компания ограничивает контекст; роль, MFA и сессия проверяются по первичным данным. */
 public final class AdministrativeAccess {
   private AdministrativeAccess() {}
 
@@ -21,11 +24,11 @@ public final class AdministrativeAccess {
   public static boolean readOnlyTarget(String action) {
     return Set.of("getTenant", "getTenantQuotas", "getProjectDeletion", "listSubscriptionPeriods", "listInvoices",
             "getInvoice", "getCheckout", "getBillingProfile", "getRefund", "listRefunds", "listDisputes",
-            "downloadInvoiceDocument", "getTenantExport", "downloadTenantExport")
+            "downloadInvoiceDocument", "getAutopayOptions", "getTenantExport", "downloadTenantExport")
         .contains(action);
   }
 
-  /** Checkout is reserved to a member session. Billing checks the current owner independently. */
+  /** Checkout требует сессии участника. Биллинг отдельно проверяет текущего владельца. */
   public static boolean rejectsCheckoutTarget(String action, TrustedTenantContext c) {
     return ("getCheckout".equals(action) || "createCheckout".equals(action))
         && (c.getCredentialKind() != CredentialKind.CREDENTIAL_KIND_WEB_TENANT
@@ -38,7 +41,7 @@ public final class AdministrativeAccess {
             || c.getManageGlobalAccounts());
   }
 
-  /** For verified tenant operations only. Never substitutes for an MFA-required web session. */
+  /** Только для проверенных операций компании; не заменяет обязательную проверку MFA web-сессии. */
   public static boolean selectedTarget(TrustedTenantContext c) {
     return selectedWeb(c) || AdminIntegrationAccess.tenant(c);
   }
@@ -95,6 +98,10 @@ public final class AdministrativeAccess {
             java.util.Map.entry("BillingService/ChangeSubscriptionPlan", "changeSubscriptionPlan"),
             java.util.Map.entry("BillingService/CancelSubscriptionRenewal", "cancelSubscriptionRenewal"),
             java.util.Map.entry("BillingService/ResumeSubscriptionRenewal", "resumeSubscriptionRenewal"),
+            java.util.Map.entry("BillingService/GetAutopayOptions", "getAutopayOptions"),
+            java.util.Map.entry("BillingService/CreatePaymentMethodSetup", "createPaymentMethodSetup"),
+            java.util.Map.entry("BillingService/ConfirmPaymentMethodSetup", "confirmPaymentMethodSetup"),
+            java.util.Map.entry("BillingService/RevokePaymentMethod", "revokePaymentMethod"),
             java.util.Map.entry("BillingService/SetAutopayConsent", "setAutopayConsent"),
             java.util.Map.entry("BillingService/GetBillingProfile", "getBillingProfile"),
             java.util.Map.entry("BillingService/PutBillingProfile", "putBillingProfile"),

@@ -219,7 +219,9 @@ class AutopayIntegrationTest {
     long written = count("autopay_authorization_audit");
     denied(store.consent(request(false, "remove", 2)), DomainStatus.FAILED_PRECONDITION);
     assertEquals(written, count("autopay_authorization_audit"));
-    assertEquals(withdrawn, consent(false, "remove", 2));
+    // TAS-622: новое поколение владельца не получает квитанцию прежнего поколения даже после возврата того же UUID.
+    var staleReceipt = denied(store.consent(request(false, "remove", 2)), DomainStatus.PERMISSION_DENIED);
+    assertEquals("AUTOPAY_AUTHORITY_CHANGED", staleReceipt.getDetails().get("code"));
     assertEquals(2, count("idempotency_records"));
     assertEquals(3, version());
   }

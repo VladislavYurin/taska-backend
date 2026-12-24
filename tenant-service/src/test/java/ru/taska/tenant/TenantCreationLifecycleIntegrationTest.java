@@ -35,16 +35,22 @@ import org.testcontainers.utility.MountableFile;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.ApplyTenantInitialPaymentDecisionRequest;
+import ru.taska.api.b2b.v1.CancelTenantCreationRpcRequest;
+import ru.taska.api.b2b.v1.ConfirmedAction;
+import ru.taska.api.b2b.v1.CreateTenantResponse;
 import ru.taska.api.b2b.v1.CredentialKind;
 import ru.taska.api.b2b.v1.GetTenantOperationRpcRequest;
+import ru.taska.api.b2b.v1.MutationOptions;
 import ru.taska.api.b2b.v1.Operation;
 import ru.taska.api.b2b.v1.Tenant;
+import ru.taska.api.b2b.v1.TenantInitialPaymentResult;
 import ru.taska.api.b2b.v1.TrustedTenantContext;
 import ru.taska.exception.DomainException;
 import ru.taska.r2dbc.TenantTransactionExecutor;
 import ru.taska.security.tenant.RegistryTestContext;
-import ru.taska.tenant.TenantCreationDecisions.*;
+import ru.taska.tenant.TenantCreationDecisions.InitialPayment;
+import ru.taska.tenant.TenantCreationDecisions.Precision;
 
 @Testcontainers
 @Timeout(90)
@@ -214,6 +220,28 @@ class TenantCreationLifecycleIntegrationTest {
     assertFalse(state.getOwnershipTransferPending());
     assertThrows(DomainException.class,
         () -> service(c, "api-gateway", "getTenantPaymentState", lifecycle.paymentState(id(c))).block(WAIT));
+  }
+
+  @Test
+  void financialBarrierSurvivesResolutionButPauseDoesNotChangeIt() {
+    var c = create("autopay-barrier", FREE);
+    String tenant = id(c).toString();
+    java.util.function.Supplier<String> barrier = () -> service(c, "billing-service", "getTenantPaymentState",
+        lifecycle.paymentState(id(c))).block(WAIT).getFinancialRevocationVersion();
+    assertEquals("0", barrier.get());
+    sql("INSERT INTO taska.tenant_restrictions(tenant_id,kind,source_id,active,version,reason_code,created_at)"
+        + " VALUES('" + tenant + "','OWNER_PAUSE','" + tenant + "',true,1,'OWNER_PAUSE',now())");
+    assertEquals("0", barrier.get());
+    String source = UUID.randomUUID().toString();
+    sql("INSERT INTO taska.tenant_restrictions(tenant_id,kind,source_id,active,version,reason_code,created_at)"
+        + " VALUES('" + tenant + "','FINANCIAL_DISPUTE','" + source + "',true,1,'FINANCIAL_DISPUTE',now())");
+    assertEquals("1", barrier.get());
+    sql("UPDATE taska.tenant_restrictions SET active=false,resolved_at=now(),version=2"
+        + " WHERE tenant_id='" + tenant + "' AND kind='FINANCIAL_DISPUTE'");
+    assertEquals("2", barrier.get());
+    sql("UPDATE taska.tenant_restrictions SET active=false,resolved_at=now(),version=3"
+        + " WHERE tenant_id='" + tenant + "' AND kind='OWNER_PAUSE'");
+    assertEquals("2", barrier.get());
   }
 
   CreateTenantResponse create(String key, UUID plan) {

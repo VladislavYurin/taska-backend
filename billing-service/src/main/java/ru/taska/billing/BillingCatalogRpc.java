@@ -21,6 +21,39 @@ import ru.taska.security.tenant.RpcContextBridge;
 public final class BillingCatalogRpc extends ReactorBillingServiceGrpc.BillingServiceImplBase {
   private final BillingCatalog catalog;
   private final HostedCheckouts hosted;
+  private SavedPaymentMethods savedMethods;
+
+  @org.springframework.beans.factory.annotation.Autowired
+  void savedMethods(SavedPaymentMethods methods) { this.savedMethods = methods; }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.AutopayOptions> getAutopayOptions(
+      Mono<ru.taska.api.b2b.v1.GetAutopayOptionsRpcRequest> request) {
+    return inbound(request.flatMap(q -> methods().options(AutopayStore.uuid(q.getTenantId()))));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.PaymentMethodSetup> createPaymentMethodSetup(
+      Mono<ru.taska.api.b2b.v1.CreatePaymentMethodSetupRpcRequest> request) {
+    return inbound(request.flatMap(q -> methods().start(AutopayStore.uuid(q.getTenantId()), q.getMutation().getIdempotencyKey())));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.AutopayPaymentMethod> confirmPaymentMethodSetup(
+      Mono<ru.taska.api.b2b.v1.ConfirmPaymentMethodSetupRpcRequest> request) {
+    return inbound(request.flatMap(q -> methods().confirm(AutopayStore.uuid(q.getTenantId()), AutopayStore.uuid(q.getSetupId()))));
+  }
+
+  @Override
+  public Mono<ru.taska.api.b2b.v1.PaymentMethodRevocation> revokePaymentMethod(
+      Mono<ru.taska.api.b2b.v1.RevokePaymentMethodRpcRequest> request) {
+    return inbound(request.flatMap(q -> methods().revoke(AutopayStore.uuid(q.getTenantId()), AutopayStore.uuid(q.getPaymentMethodId()))));
+  }
+
+  private SavedPaymentMethods methods() {
+    if (savedMethods == null) throw CatalogErrors.fail(ru.taska.exception.DomainStatus.UNAVAILABLE, "AUTOPAY_POLICY_NOT_CONFIGURED");
+    return savedMethods;
+  }
 
   private final SubscriptionStore subscriptions;
   private final InvoiceStore invoices;
