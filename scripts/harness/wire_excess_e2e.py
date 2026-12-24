@@ -96,8 +96,13 @@ class ExcessLocal(RefundLocal):
             INSERT INTO taska.invoices
               SELECT (jsonb_populate_record(NULL::taska.invoices, to_jsonb(i) ||
                 jsonb_build_object('id','{invoice}','number','OWNED-{invoice}',
-                  'operation_id','{invoice}','target_key','{invoice}','state','OPEN'))).*
+                  'operation_id','{invoice}','target_key','{invoice}','state','DRAFT','version',1))).*
               FROM taska.invoices i WHERE tenant_id='{tenant}' AND id='{source['invoiceId']}';
+            INSERT INTO taska.invoice_lines
+              SELECT (jsonb_populate_record(NULL::taska.invoice_lines, to_jsonb(l) ||
+                jsonb_build_object('invoice_id','{invoice}'))).*
+              FROM taska.invoice_lines l WHERE tenant_id='{tenant}' AND invoice_id='{source['invoiceId']}';
+            UPDATE taska.invoices SET state='OPEN' WHERE tenant_id='{tenant}' AND id='{invoice}';
             INSERT INTO taska.payment_facts
               SELECT (jsonb_populate_record(NULL::taska.payment_facts, to_jsonb(p) ||
                 jsonb_build_object('id','{payment}','root_payment_id','{payment}',
