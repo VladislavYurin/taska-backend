@@ -194,9 +194,14 @@ class NotificationInboxLocal(ProjectAclLocal):
         self.notification_fixture = {'tenant_a': a, 'tenant_b': b, 'project_b': projects[1], 'recipient': member}
         prefs = '/api/v1/users/me/notification-preferences'
         inbox = '/api/v1/notifications'
-        for client in clients:
+        for client, project in zip(clients, projects):
             client.timeout = 90
             t.wait_protected_read(client, prefs, 200)
+            # До первой публикации проверяем холодные primary/RPC только чтением.
+            t.wait_protected_read(client, '/api/v1/capabilities', 200, timeout=120)
+            t.wait_protected_read(client, '/api/v1/projects/' + project + '/members', 200, timeout=120)
+        self.probe('contact', 'notification-service', user=member, purpose='NOTIFICATION_CONTACT',
+                   expectedEmail='inbox@harness.invalid')
         e.require(first.expect('GET', prefs, 200).json()['inAppEnabled'], 'Default inbox disabled')
         event_a, event_b = self.event(a, projects[0], member), self.event(b, projects[1], member)
         admitted = self.publish(event_a)
@@ -224,7 +229,6 @@ class NotificationInboxLocal(ProjectAclLocal):
         self.publish(conflict, expectedStatus='ALREADY_EXISTS')
         self.publish(self.event(a, projects[0], member), purpose='outbox', expectedStatus='PERMISSION_DENIED')
         self.publish(self.event(a, projects[0], member), issuer='project-service', expectedStatus='PERMISSION_DENIED')
-        self.probe('contact', 'notification-service', user=member, purpose='NOTIFICATION_CONTACT', expectedEmail='inbox@harness.invalid')
         self.probe('contact', 'notification-service', user=member, purpose='outbox', expectedStatus='PERMISSION_DENIED')
         self.probe('contact', 'issue-service', user=member, purpose='NOTIFICATION_CONTACT', expectedStatus='PERMISSION_DENIED')
         self.probe('contact', 'notification-service', user=member, purpose='NOTIFICATION_CONTACT',
