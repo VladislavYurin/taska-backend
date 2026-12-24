@@ -28,6 +28,8 @@ message TenantPaymentState {
  string owner_id = 9;
  string owner_version = 10;
  optional bool ownership_transfer_pending = 11;
+ // Монотонный барьер споров; пауза компании его не меняет. Отсутствие означает старый Root.
+ optional string financial_revocation_version = 12;
 }
 service PaymentSettlementService {
  rpc ApplyVerifiedPayment(ApplyVerifiedPaymentRequest) returns (PaymentSettlementResult);

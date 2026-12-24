@@ -14,11 +14,21 @@ import ru.taska.exception.DomainStatus;
 public class AutopayConfiguration {
   @Bean
   @ConditionalOnMissingBean
-  AutopayDependencies.Policy autopayPolicy(ObjectProvider<PaymentSettlementDependencies.TenantAuthority> roots) {
-    return new ClosedPolicy(roots.getIfAvailable());
+  AutopayDependencies.Policy autopayPolicy(
+      ObjectProvider<PaymentSettlementDependencies.TenantAuthority> roots,
+      ObjectProvider<ru.taska.billing.commercial.CommercialDependencies.ConfigurationSource> sources,
+      ObjectProvider<ru.taska.capability.ManagedDomainReads> reads,
+      ObjectProvider<SubscriptionDependencies.FinancialReadAuthority> authorities) {
+    var root = roots.getIfAvailable();
+    var source = sources.getIfAvailable();
+    var primary = reads.getIfAvailable();
+    var authority = authorities.getIfAvailable();
+    if (root != null && source != null && primary != null && authority != null)
+      return new ManagedAutopayPolicy(root, source, primary::configuration, Clock.systemUTC(), authority);
+    return new ClosedPolicy(root);
   }
 
-  /** No consent or charge without an approved policy. Existing consent can still be withdrawn. */
+  /** Без утверждённой политики новое согласие закрыто; существующее можно отозвать. */
   static final class ClosedPolicy implements AutopayDependencies.Policy {
     private final CurrentSubscriptionPolicy current;
 
@@ -40,18 +50,24 @@ public class AutopayConfiguration {
   }
 
   @Bean
+  SavedPaymentMethods savedPaymentMethods(SubscriptionStore subscriptions, AutopayDependencies.Policy policy,
+      ObjectProvider<PaymentProviderRegistry> providers) {
+    return new SavedPaymentMethods(subscriptions, policy, providers.getIfAvailable(), Clock.systemUTC());
+  }
+
+  @Bean
   AutopayStore autopayStore(
       SubscriptionStore subscriptions,
       AutopayDependencies.Policy policy,
       ObjectProvider<PaymentProviderRegistry> providers,
-      ObjectProvider<PaymentSettlementDependencies.TenantAuthority> roots) {
+      ObjectProvider<PaymentSettlementDependencies.TenantAuthority> roots, SavedPaymentMethods methods) {
     var root = roots.getIfAvailable();
     if (root == null)
       root =
           tenant ->
               Mono.error(CatalogErrors.fail(DomainStatus.UNAVAILABLE, "AUTOPAY_ROOT_UNAVAILABLE"));
     return new AutopayStore(
-        subscriptions, policy, providers.getIfAvailable(), Clock.systemUTC(), root);
+        subscriptions, policy, providers.getIfAvailable(), Clock.systemUTC(), root, methods);
   }
 
   @Bean

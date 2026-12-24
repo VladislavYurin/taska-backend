@@ -15,6 +15,10 @@ public final class TenantRestViews {
 
   private static final Map<String, String> FIELDS =
       Map.ofEntries(
+          Map.entry("AutopayOptions", "available payment_methods terms_version terms_text unavailable_reason"),
+          Map.entry("AutopayPaymentMethod", "payment_method_id display_name"),
+          Map.entry("PaymentMethodSetup", "setup_id state redirect_url expires_at"),
+          Map.entry("PaymentMethodRevocation", "payment_method_id state"),
           Map.entry(
               "AccessSession",
               "session_id user_id tenant_id access_token refresh_token token_type expires_in"

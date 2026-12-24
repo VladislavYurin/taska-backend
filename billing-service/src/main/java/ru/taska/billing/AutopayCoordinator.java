@@ -191,7 +191,10 @@ public final class AutopayCoordinator {
   private static void matching(Grant g, Map<String, Object> mandate) {
     if (!g.owner().equals(mandate.get("owner_id"))
         || !Long.valueOf(g.ownerVersion()).equals(mandate.get("owner_version"))
-        || !g.revocationBarrier().equals(mandate.get("revocation_barrier")))
+        || !g.revocationBarrier().equals(mandate.get("revocation_barrier"))
+        || !java.util.Objects.equals(g.termsVersion(), mandate.get("consent_terms_version"))
+        || !java.util.Objects.equals(g.termsText(), mandate.get("consent_text"))
+        || !java.util.Objects.equals(g.configurationVersion(), mandate.get("configuration_version")))
       throw new ConsentChanged((UUID) mandate.get("id"));
     var b = g.method();
     if (b == null

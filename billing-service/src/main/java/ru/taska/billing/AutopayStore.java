@@ -44,6 +44,7 @@ public final class AutopayStore {
   final PaymentProviderRegistry providers;
   final Clock clock;
   private final FinancialAccess access;
+  final SavedPaymentMethods savedMethods;
   private final PaymentSettlementDependencies.TenantAuthority root;
   private final JsonMapper json = JsonMapper.builder().build();
 
@@ -53,6 +54,12 @@ public final class AutopayStore {
       PaymentProviderRegistry providers,
       Clock clock,
       PaymentSettlementDependencies.TenantAuthority root) {
+    this(subscriptions, policy, providers, clock, root, null);
+  }
+
+  public AutopayStore(SubscriptionStore subscriptions, Policy policy, PaymentProviderRegistry providers,
+      Clock clock, PaymentSettlementDependencies.TenantAuthority root, SavedPaymentMethods savedMethods) {
+    this.savedMethods = savedMethods;
     this.root = java.util.Objects.requireNonNull(root);
     this.subscriptions = subscriptions;
     this.transactions = subscriptions.transactions();
@@ -78,6 +85,8 @@ public final class AutopayStore {
     } catch (NumberFormatException e) {
       return Mono.error(invalid());
     }
+    if (!payload.getConsent() && (payload.hasPaymentMethodId() || payload.hasTermsVersion()))
+      return Mono.error(invalid());
     UUID method = payload.hasPaymentMethodId() ? uuid(payload.getPaymentMethodId()) : null;
     if (payload.getConsent()
         && (method == null
@@ -124,7 +133,7 @@ public final class AutopayStore {
                         grant -> {
                           actor(c, grant);
                           requireSameOwner(initial, grant);
-                          return receipt(db, q.tenant(), c, q.key(), q.hash())
+                          return receipt(db, q.tenant(), c, q.key(), q.hash(), grant)
                               .flatMap(
                                   result -> audit(db, c, grant, result, true).thenReturn(result))
                               .switchIfEmpty(
@@ -156,7 +165,7 @@ public final class AutopayStore {
                   payload.getConsent()
                       ? enable(
                           db, q.tenant(), c, grant, q.method(), payload.getTermsVersion(), next)
-                      : disable(db, q.tenant());
+                      : disable(db, q.tenant(), grant);
               return change.flatMap(
                   result ->
                       db.sql(
@@ -320,7 +329,8 @@ public final class AutopayStore {
             .formatHex(digest(grant.termsText()))
             .equals(grant.termsSha256()))
       return Mono.error(fail(DomainStatus.FAILED_PRECONDITION, "CONSENT_TERMS_CHANGED"));
-    return method(db, tenant, method)
+    return (savedMethods == null ? Mono.<Void>empty() : savedMethods.verifyConsent(db, c, grant, method))
+        .then(method(db, tenant, method))
         .flatMap(
             m -> {
               if (!grant.owner().equals(m.get("owner_id")) || !"ACTIVE".equals(m.get("status")))
@@ -410,9 +420,13 @@ RETURNING *,consent_snapshot::text AS snapshot_document
         .rowsUpdated();
   }
 
-  private Mono<AutopayMandate> disable(DatabaseClient db, UUID tenant) {
+  private Mono<AutopayMandate> disable(DatabaseClient db, UUID tenant, Grant current) {
     return revoke(db, tenant, "OWNER_REVOKED")
         .then(latest(db, tenant).map(this::response))
+        .map(result -> current.owner().toString().equals(result.getOwnerId())
+                && Long.toString(current.ownerVersion()).equals(result.getOwnerVersion())
+            ? result : result.toBuilder().clearConsentSnapshot().clearConsentChannel()
+                .clearConsentTermsVersion().clearConsentedAt().build())
         .switchIfEmpty(Mono.error(fail(DomainStatus.FAILED_PRECONDITION, "NO_AUTOPAY_MANDATE")));
   }
 
@@ -474,9 +488,10 @@ VALUES(:id,:t,'SUBSCRIPTION',:t,:v,'AUTOPAY_INVALIDATED',1,jsonb_build_object('m
   }
 
   private Mono<AutopayMandate> receipt(
-      DatabaseClient db, UUID tenant, VerifiedTenantContext c, String key, byte[] hash) {
+      DatabaseClient db, UUID tenant, VerifiedTenantContext c, String key, byte[] hash, Grant grant) {
     return db.sql(
-            "SELECT request_hash,response->>'proto' AS response FROM taska.idempotency_records"
+            "SELECT request_hash,response->>'proto' AS response,response->>'authorizationOwner' AS authorization_owner,"
+                + " response->>'authorizationOwnerVersion' AS authorization_owner_version FROM taska.idempotency_records"
                 + " WHERE tenant_id=:t AND actor_id=:a AND operation_code='setAutopayConsent' AND"
                 + " key=:k")
         .bind("t", tenant)
@@ -496,12 +511,21 @@ VALUES(:id,:t,'SUBSCRIPTION',:t,:v,'AUTOPAY_INVALIDATED',1,jsonb_build_object('m
               }
               if (!MessageDigest.isEqual(hash, stored))
                 throw fail(DomainStatus.ALREADY_EXISTS, "IDEMPOTENCY_CONFLICT");
+              final AutopayMandate result;
               try {
-                return AutopayMandate.parseFrom(
-                    Base64.getDecoder().decode((String) r.get("response")));
+                result = AutopayMandate.parseFrom(Base64.getDecoder().decode((String) r.get("response")));
               } catch (Exception e) {
                 throw fail(DomainStatus.DATA_LOSS, "INVALID_AUTOPAY_RECEIPT");
               }
+              // Возвращение того же UUID владельца после передачи не восстанавливает прежнее поколение прав.
+              Object owner = r.get("authorization_owner"), generation = r.get("authorization_owner_version");
+              if (owner == null && generation == null) {
+                owner = result.getOwnerId(); generation = result.getOwnerVersion();
+              }
+              if (!grant.owner().toString().equals(owner)
+                  || !Long.toString(grant.ownerVersion()).equals(generation))
+                throw fail(DomainStatus.PERMISSION_DENIED, "AUTOPAY_AUTHORITY_CHANGED");
+              return result;
             });
   }
 
@@ -520,7 +544,7 @@ VALUES(:id,:t,'SUBSCRIPTION',:t,:v,'AUTOPAY_INVALIDATED',1,jsonb_build_object('m
             db.sql(
 """
 INSERT INTO taska.idempotency_records(tenant_id,actor_id,operation_code,key,request_hash,operation_id,state,response,created_at,expires_at)
-VALUES(:t,:a,'setAutopayConsent',:k,:hash,:op,'SUCCEEDED',jsonb_build_object('proto',CAST(:response AS text)),:now,:expires)
+VALUES(:t,:a,'setAutopayConsent',:k,:hash,:op,'SUCCEEDED',jsonb_build_object('proto',CAST(:response AS text),'authorizationOwner',CAST(:authorizationOwner AS text),'authorizationOwnerVersion',CAST(:authorizationOwnerVersion AS text)),:now,:expires)
 """)
                 .bind("t", tenant)
                 .bind("a", uuid(c.actorId()))
@@ -528,6 +552,8 @@ VALUES(:t,:a,'setAutopayConsent',:k,:hash,:op,'SUCCEEDED',jsonb_build_object('pr
                 .bind("hash", hash)
                 .bind("op", operation)
                 .bind("response", Base64.getEncoder().encodeToString(result.toByteArray()))
+                .bind("authorizationOwner", grant.owner().toString())
+                .bind("authorizationOwnerVersion", Long.toString(grant.ownerVersion()))
                 .bind("now", now())
                 .bind("expires", now().plusDays(1))
                 .fetch()

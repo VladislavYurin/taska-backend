@@ -467,6 +467,30 @@ public class TenantManagementController {
         });
   }
 
+  @GetMapping("/api/v1/tenants/{tenantId}/billing/autopay/options")
+  public Mono<ResponseEntity<Object>> getAutopayOptions(@PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PROTECTED, c -> client.getAutopayOptions(tenantId, c));
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/billing/payment-methods/setups")
+  public Mono<ResponseEntity<Object>> createPaymentMethodSetup(@PathVariable UUID tenantId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PROTECTED, c -> {
+      var mutation = TenantRestInput.mutation(e, false);
+      return TenantRestInput.body(e, Set.of()).flatMap(body -> client.createPaymentMethodSetup(tenantId, mutation, c));
+    });
+  }
+
+  @PostMapping("/api/v1/tenants/{tenantId}/billing/payment-methods/setups/{setupId}/confirm")
+  public Mono<ResponseEntity<Object>> confirmPaymentMethodSetup(@PathVariable UUID tenantId, @PathVariable UUID setupId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PROTECTED, c -> TenantRestInput.body(e, Set.of())
+        .flatMap(body -> client.confirmPaymentMethodSetup(tenantId, setupId, c)));
+  }
+
+  @DeleteMapping("/api/v1/tenants/{tenantId}/billing/payment-methods/{methodId}")
+  public Mono<ResponseEntity<Object>> revokePaymentMethod(@PathVariable UUID tenantId, @PathVariable UUID methodId, ServerWebExchange e) {
+    return response(e, 200, EndpointSecurity.PROTECTED, c -> client.revokePaymentMethod(tenantId, methodId, c));
+  }
+
   @PutMapping("/api/v1/tenants/{tenantId}/billing/autopay")
   public Mono<ResponseEntity<Object>> setAutopayConsent(
       @PathVariable UUID tenantId, ServerWebExchange e) {

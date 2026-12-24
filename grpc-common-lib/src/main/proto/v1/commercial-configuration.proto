@@ -41,6 +41,11 @@ message CommercialBank {
   bool calendar_verified = 8; bool fixture_calendar = 9;
 }
 message CommercialFxPolicy { string source = 1; string source_version = 2; int64 max_age_seconds = 3; }
+// Публикуется оператором; отсутствие профиля закрывает новое согласие, но не отзыв.
+message CommercialAutopay {
+  string terms_version = 1;
+  string terms_text = 2;
+}
 message MerchantConfiguration {
   uint32 schema_version = 1;
   bool enabled = 2;
@@ -51,6 +56,7 @@ message MerchantConfiguration {
   CommercialStripe stripe = 7;
   CommercialBank bank = 8;
   CommercialFxPolicy fx = 9;
+  CommercialAutopay autopay = 10;
 }
 message MerchantConfigurationView {
   string version = 1; string effective_at = 2;

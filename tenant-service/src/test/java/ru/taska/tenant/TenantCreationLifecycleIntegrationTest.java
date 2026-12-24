@@ -216,6 +216,28 @@ class TenantCreationLifecycleIntegrationTest {
         () -> service(c, "api-gateway", "getTenantPaymentState", lifecycle.paymentState(id(c))).block(WAIT));
   }
 
+  @Test
+  void financialBarrierSurvivesResolutionButPauseDoesNotChangeIt() {
+    var c = create("autopay-barrier", FREE);
+    String tenant = id(c).toString();
+    java.util.function.Supplier<String> barrier = () -> service(c, "billing-service", "getTenantPaymentState",
+        lifecycle.paymentState(id(c))).block(WAIT).getFinancialRevocationVersion();
+    assertEquals("0", barrier.get());
+    sql("INSERT INTO taska.tenant_restrictions(tenant_id,kind,source_id,active,version,reason_code,created_at)"
+        + " VALUES('" + tenant + "','OWNER_PAUSE','" + tenant + "',true,1,'OWNER_PAUSE',now())");
+    assertEquals("0", barrier.get());
+    String source = UUID.randomUUID().toString();
+    sql("INSERT INTO taska.tenant_restrictions(tenant_id,kind,source_id,active,version,reason_code,created_at)"
+        + " VALUES('" + tenant + "','FINANCIAL_DISPUTE','" + source + "',true,1,'FINANCIAL_DISPUTE',now())");
+    assertEquals("1", barrier.get());
+    sql("UPDATE taska.tenant_restrictions SET active=false,resolved_at=now(),version=2"
+        + " WHERE tenant_id='" + tenant + "' AND kind='FINANCIAL_DISPUTE'");
+    assertEquals("2", barrier.get());
+    sql("UPDATE taska.tenant_restrictions SET active=false,resolved_at=now(),version=3"
+        + " WHERE tenant_id='" + tenant + "' AND kind='OWNER_PAUSE'");
+    assertEquals("2", barrier.get());
+  }
+
   CreateTenantResponse create(String key, UUID plan) {
     return RegistryTestContext.as(
             OWNER,

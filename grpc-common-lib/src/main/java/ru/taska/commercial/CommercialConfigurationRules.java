@@ -50,6 +50,14 @@ public final class CommercialConfigurationRules {
   public static void validate(MerchantConfiguration c) {
     known(c);
     require(c.getSchemaVersion() == 1);
+    if (c.hasAutopay()) {
+      var a = c.getAutopay();
+      require(a.getTermsVersion().matches("[A-Za-z0-9][A-Za-z0-9._-]{0,49}")
+          && !a.getTermsText().isBlank() && a.getTermsText().length() <= 20000
+          && a.getTermsText().codePoints().noneMatch(n -> Character.isISOControl(n) && n != 10 && n != 13 && n != 9));
+      require(c.hasStripe() && c.getMarketsList().stream().anyMatch(
+          m -> m.getMethod() == CommercialMethod.COMMERCIAL_METHOD_PSP));
+    }
     require(
         c.getEnvironment() == CommercialEnvironment.COMMERCIAL_ENVIRONMENT_LIVE
             || c.getEnvironment() == CommercialEnvironment.COMMERCIAL_ENVIRONMENT_SANDBOX);

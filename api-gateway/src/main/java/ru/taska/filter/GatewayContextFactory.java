@@ -148,16 +148,22 @@ public class GatewayContextFactory {
     if (path.contains("/billing/")) {
       var ownerRoute =
           java.util.regex.Pattern.compile(
-                  "^/api/v1/tenants/([^/]+)/billing/(periods|plan-changes|renewal-cancellation|autopay|invoices(?:/[^/]+(?:/checkout)?)?|checkout/[^/]+)$")
+                  "^/api/v1/tenants/([^/]+)/billing/(periods|plan-changes|renewal-cancellation|autopay(?:/options)?|payment-methods(?:/setups(?:/[^/]+/confirm)?|/[^/]+)|invoices(?:/[^/]+(?:/checkout)?)?|checkout/[^/]+)$")
               .matcher(path);
       if (ownerRoute.matches()) {
-        String route = ownerRoute.group(2).replaceFirst("^(invoices|checkout)/[^/]+", "$1/{}");
+        String route = ownerRoute.group(2).replaceFirst("^(invoices|checkout)/[^/]+", "$1/{}")
+            .replaceFirst("^payment-methods/setups/[^/]+/confirm$", "payment-methods/setups/{}/confirm")
+            .replaceFirst("^payment-methods/(?!setups)[^/]+$", "payment-methods/{}");
         String action =
             switch (("HEAD".equals(method) ? "GET" : method) + " " + route) {
               case "GET periods" -> "listSubscriptionPeriods";
               case "POST plan-changes" -> "changeSubscriptionPlan";
               case "PUT renewal-cancellation" -> "cancelSubscriptionRenewal";
               case "DELETE renewal-cancellation" -> "resumeSubscriptionRenewal";
+              case "GET autopay/options" -> "getAutopayOptions";
+              case "POST payment-methods/setups" -> "createPaymentMethodSetup";
+              case "POST payment-methods/setups/{}/confirm" -> "confirmPaymentMethodSetup";
+              case "DELETE payment-methods/{}" -> "revokePaymentMethod";
               case "PUT autopay" -> "setAutopayConsent";
               case "GET invoices" -> "listInvoices";
               case "POST invoices" -> "createInvoice";

@@ -1049,6 +1049,50 @@ public class TenantManagementClient implements AutoCloseable {
         });
   }
 
+  public Mono<ru.taska.api.b2b.v1.AutopayOptions> getAutopayOptions(UUID id, GatewayContext c) {
+    return Mono.defer(() -> {
+      tenant(c, id, false);
+      return call(c, "billing-service", "getAutopayOptions", BillingServiceGrpc.getGetAutopayOptionsMethod().getFullMethodName(),
+          scopes(c, false, ""), true, false,
+          ctx -> ru.taska.api.b2b.v1.GetAutopayOptionsRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString()).build(),
+          (q, auth) -> ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+              .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).getAutopayOptions(q));
+    });
+  }
+
+  public Mono<ru.taska.api.b2b.v1.PaymentMethodSetup> createPaymentMethodSetup(UUID id,MutationOptions mutation, GatewayContext c) {
+    return Mono.defer(() -> {
+      tenant(c, id, false);
+      return call(c, "billing-service", "createPaymentMethodSetup", BillingServiceGrpc.getCreatePaymentMethodSetupMethod().getFullMethodName(),
+          scopes(c, true, ""), true, true,
+          ctx -> ru.taska.api.b2b.v1.CreatePaymentMethodSetupRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString()).setMutation(mutation).build(),
+          (q, auth) -> ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+              .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).createPaymentMethodSetup(q));
+    });
+  }
+
+  public Mono<ru.taska.api.b2b.v1.AutopayPaymentMethod> confirmPaymentMethodSetup(UUID id,UUID setupId, GatewayContext c) {
+    return Mono.defer(() -> {
+      tenant(c, id, false);
+      return call(c, "billing-service", "confirmPaymentMethodSetup", BillingServiceGrpc.getConfirmPaymentMethodSetupMethod().getFullMethodName(),
+          scopes(c, true, ""), true, true,
+          ctx -> ru.taska.api.b2b.v1.ConfirmPaymentMethodSetupRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString()).setSetupId(setupId.toString()).build(),
+          (q, auth) -> ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+              .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).confirmPaymentMethodSetup(q));
+    });
+  }
+
+  public Mono<ru.taska.api.b2b.v1.PaymentMethodRevocation> revokePaymentMethod(UUID id,UUID methodId, GatewayContext c) {
+    return Mono.defer(() -> {
+      tenant(c, id, false);
+      return call(c, "billing-service", "revokePaymentMethod", BillingServiceGrpc.getRevokePaymentMethodMethod().getFullMethodName(),
+          scopes(c, true, ""), true, true,
+          ctx -> ru.taska.api.b2b.v1.RevokePaymentMethodRpcRequest.newBuilder().setContext(ctx).setTenantId(id.toString()).setPaymentMethodId(methodId.toString()).build(),
+          (q, auth) -> ReactorBillingServiceGrpc.newReactorStub(channel("billing-service"))
+              .withDeadlineAfter(15, TimeUnit.SECONDS).withInterceptors(auth).revokePaymentMethod(q));
+    });
+  }
+
   public Mono<AutopayMandate> setAutopayConsent(
       UUID id, AutopayConsentRequest payload, MutationOptions mutation, GatewayContext c) {
     return Mono.defer(

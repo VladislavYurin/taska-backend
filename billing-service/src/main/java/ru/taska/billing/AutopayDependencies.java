@@ -11,6 +11,7 @@ public final class AutopayDependencies {
   private AutopayDependencies() {}
 
   public enum Use {
+    OPTIONS,
     REPLAY,
     CONSENT,
     REVOKE,

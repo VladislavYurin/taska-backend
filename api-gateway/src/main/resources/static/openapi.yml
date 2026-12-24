@@ -9493,6 +9493,139 @@ paths:
         '429': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
 
+  /api/v1/tenants/{tenantId}/billing/autopay/options:
+    get:
+      operationId: getAutopayOptions
+      summary: Варианты первого согласия на автоплатёж
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: read
+      description: >-
+        Актуальные полномочия проверяются сервером. Привязка доступна только текущему владельцу и не выражает
+        согласия на автоплатёж. PSP refs, реквизиты и redirect URL из тела клиента не принимаются.
+        Пустой список методов отличается от ошибок политики или провайдера (503).
+        RECURRING_UNSUPPORTED и AUTOPAY_UNAVAILABLE возвращаются как 422.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Результат операции без реквизитов PSP
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AutopayOptionsDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '413': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
+  /api/v1/tenants/{tenantId}/billing/payment-methods/setups:
+    post:
+      operationId: createPaymentMethodSetup
+      summary: Начать привязку метода без списания
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: write
+      description: >-
+        Актуальные полномочия проверяются сервером. Привязка доступна только текущему владельцу и не выражает
+        согласия на автоплатёж. PSP refs, реквизиты и redirect URL из тела клиента не принимаются.
+        Пустой список методов отличается от ошибок политики или провайдера (503).
+        RECURRING_UNSUPPORTED и AUTOPAY_UNAVAILABLE возвращаются как 422.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, maxProperties: 0}
+      responses:
+        '200':
+          description: Результат операции без реквизитов PSP
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentMethodSetupDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '413': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
+  /api/v1/tenants/{tenantId}/billing/payment-methods/setups/{setupId}/confirm:
+    post:
+      operationId: confirmPaymentMethodSetup
+      summary: Проверить привязку у провайдера
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: write
+      description: >-
+        Актуальные полномочия проверяются сервером. Привязка доступна только текущему владельцу и не выражает
+        согласия на автоплатёж. PSP refs, реквизиты и redirect URL из тела клиента не принимаются.
+        Пустой список методов отличается от ошибок политики или провайдера (503).
+        RECURRING_UNSUPPORTED и AUTOPAY_UNAVAILABLE возвращаются как 422.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: setupId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, maxProperties: 0}
+      responses:
+        '200':
+          description: Результат операции без реквизитов PSP
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AutopayPaymentMethodDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '413': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
+  /api/v1/tenants/{tenantId}/billing/payment-methods/{methodId}:
+    delete:
+      operationId: revokePaymentMethod
+      summary: Необратимо отозвать сохранённый метод
+      tags: [Billing]
+      security: [{bearerAuth: []}]
+      x-pat-scope: write
+      description: >-
+        Актуальные полномочия проверяются сервером. Привязка доступна только текущему владельцу и не выражает
+        согласия на автоплатёж. PSP refs, реквизиты и redirect URL из тела клиента не принимаются.
+        Пустой список методов отличается от ошибок политики или провайдера (503).
+        RECURRING_UNSUPPORTED и AUTOPAY_UNAVAILABLE возвращаются как 422.
+      parameters:
+        - {name: tenantId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: methodId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Результат операции без реквизитов PSP
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentMethodRevocationDto'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '413': {$ref: '#/components/responses/ErrorResponse'}
+        '422': {$ref: '#/components/responses/ErrorResponse'}
+        '429': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
   /api/v1/tenants/{tenantId}/billing/autopay:
     put:
       operationId: setAutopayConsent
@@ -12138,6 +12271,50 @@ components:
       - source
       - observedAt
       - expiresAt
+    AutopayOptionsDto:
+      type: object
+      additionalProperties: false
+      required: [available, paymentMethods, termsVersion, termsText]
+      properties:
+        available: {type: boolean}
+        paymentMethods:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/AutopayPaymentMethodDto'}
+        termsVersion: {type: string, minLength: 1, maxLength: 80}
+        termsText: {type: string, minLength: 1, maxLength: 20000}
+        unavailableReason: {type: string, enum: [NO_ELIGIBLE_PAYMENT_METHOD, PAYMENT_METHOD_REVOKED]}
+      description: >-
+        available=false означает отсутствие пригодного метода, а не ошибку зависимости.
+        Точные termsVersion и termsText относятся к одной утверждённой серверной конфигурации.
+        После смены условий перечитать варианты и запросить новое явное подтверждение.
+    AutopayPaymentMethodDto:
+      type: object
+      additionalProperties: false
+      required: [paymentMethodId, displayName]
+      properties:
+        paymentMethodId: {type: string, format: uuid}
+        displayName: {type: string, maxLength: 80}
+    PaymentMethodSetupDto:
+      type: object
+      additionalProperties: false
+      required: [setupId, state]
+      properties:
+        setupId: {type: string, format: uuid}
+        state: {type: string, enum: [NEW, SUBMITTED, UNKNOWN, READY, COMPLETED]}
+        redirectUrl: {type: string, format: uri}
+        expiresAt: {type: string, format: date-time}
+      description: >-
+        READY содержит временный адрес одобренного провайдера. После возврата вызвать confirm;
+        сам возврат не доказывает привязку. UNKNOWN восстанавливается с прежним Idempotency-Key,
+        новая операция не создаётся вслепую. COMPLETED не содержит redirectUrl.
+    PaymentMethodRevocationDto:
+      type: object
+      additionalProperties: false
+      required: [paymentMethodId, state]
+      properties:
+        paymentMethodId: {type: string, format: uuid}
+        state: {type: string, enum: [REVOKED]}
     AutopayConsentRequestDto:
       type: object
       additionalProperties: false
