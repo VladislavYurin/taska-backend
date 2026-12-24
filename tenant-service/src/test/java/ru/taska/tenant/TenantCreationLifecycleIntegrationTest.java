@@ -46,7 +46,6 @@ import ru.taska.api.b2b.v1.Operation;
 import ru.taska.api.b2b.v1.Tenant;
 import ru.taska.api.b2b.v1.TenantCreationLifecycle;
 import ru.taska.api.b2b.v1.TenantInitialPaymentResult;
-import ru.taska.api.b2b.v1.TenantProvisioning;
 import ru.taska.api.b2b.v1.TrustedTenantContext;
 import ru.taska.exception.DomainException;
 import ru.taska.r2dbc.TenantTransactionExecutor;
