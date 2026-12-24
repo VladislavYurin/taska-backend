@@ -107,6 +107,7 @@ class AutopayOptionsLocal(BillingOwnerLocal):
         e.require(before == self.financial_state(tenant), 'Binding implied financial consent')
         options = self.uncached(owner.expect('GET', path + 'autopay/options', 200))
         e.require(options['available'] and options['paymentMethods'] == [method], 'Confirmed method not discoverable')
+        e.require(options == self.uncached(scoped.expect('GET', path + 'autopay/options', 200)), 'Verified scoped admin read was denied')
         e.require('private-' not in json.dumps(options), 'Private PSP references escaped')
         initial_sub = self.uncached(owner.expect('GET', path + 'subscription', 200))
         self.change_terms(self.sql('tenant_db', "SELECT owner_id FROM taska.tenants WHERE id='%s';" % tenant).strip())

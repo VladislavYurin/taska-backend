@@ -37,6 +37,21 @@ class AutopayOptionsHttpTest {
         .isEqualTo(method.getPaymentMethodId()).jsonPath("$.paymentMethods[0].displayName").isEqualTo(method.getDisplayName());
   }
 
+  @Test void autopayPreconditionsKeepTheirTypedCodesAndDoNotChangeUnrelatedFailures() {
+    var id = UUID.randomUUID();
+    String path = "/api/v1/tenants/" + fixture.tenant + "/billing/payment-methods/setups/" + id + "/confirm";
+    for (String code : java.util.List.of("PAYMENT_METHOD_SETUP_PENDING", "PAYMENT_METHOD_SETUP_CHANGED",
+        "PAYMENT_METHOD_REVOKED", "CONSENT_TERMS_CHANGED", "RECURRING_UNSUPPORTED", "AUTOPAY_UNAVAILABLE", "UNRELATED_PRECONDITION")) {
+      var error = new ru.taska.exception.DomainException(ru.taska.exception.DomainStatus.FAILED_PRECONDITION,
+          code, Map.of("code",code));
+      when(fixture.client.confirmPaymentMethodSetup(eq(fixture.tenant),eq(id),any()))
+          .thenReturn(Mono.error(mapper.GrpcExceptionMapper.toStatusRuntimeException(error)));
+      fixture.http.post().uri(path).contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of()).exchange()
+          .expectStatus().isEqualTo(code.equals("UNRELATED_PRECONDITION") ? 400 : 422)
+          .expectBody().jsonPath("$.code").isEqualTo(code);
+    }
+  }
+
   @Test void setupDoesNotAcceptBrowserReferencesOrUrls() {
     var path = "/api/v1/tenants/" + fixture.tenant + "/billing/payment-methods/setups";
     var key = UUID.randomUUID().toString();

@@ -54,7 +54,7 @@ final class ManagedAutopayPolicy implements AutopayDependencies.Policy {
       var claims = RpcContextBridge.details(actor).getContext();
       if (actor.tenantId() == null || claims.getActorGeneration().isBlank()
           || !actor.scopes().contains(use == Use.OPTIONS && "getAutopayOptions".equals(actor.action()) ? "read" : "write")) throw denied();
-      boolean administrative = Set.of(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL,
+      boolean administrative = ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims) || Set.of(CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL,
           CredentialKind.CREDENTIAL_KIND_ADMIN_PAT, CredentialKind.CREDENTIAL_KIND_ADMIN_OAUTH)
           .contains(claims.getCredentialKind());
       if (worker) {

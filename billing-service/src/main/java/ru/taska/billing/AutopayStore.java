@@ -255,7 +255,7 @@ public final class AutopayStore {
   static void actor(VerifiedTenantContext c, Grant g) {
     var claims = RpcContextBridge.details(c).getContext();
     boolean adminCredential =
-        java.util.Set.of(
+        ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims) || java.util.Set.of(
                 CredentialKind.CREDENTIAL_KIND_WEB_GLOBAL,
                 CredentialKind.CREDENTIAL_KIND_ADMIN_PAT,
                 CredentialKind.CREDENTIAL_KIND_ADMIN_OAUTH)
