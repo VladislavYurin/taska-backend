@@ -1,5 +1,8 @@
 """The isolated SDK runner must fail closed even when Maven exits successfully."""
 import json
+import io
+import runpy
+import sys
 import os
 from pathlib import Path
 import tempfile
@@ -24,6 +27,17 @@ class NativeMcpRunnerTest(unittest.TestCase):
         self.fixture = {'read': 'test-only-sentinel'}
         self.file = self.local.material / 'mcp-fixture.json'
         self.success = '<testsuite tests="1" failures="0" errors="0" skipped="0"/>'
+
+    def test_old_interpreter_fails_before_creating_a_run(self):
+        runner = Path(__file__).resolve().parents[2] / 'mcp-server/src/test/compose/run.py'
+        errors = io.StringIO()
+        with patch.object(sys, 'version_info', (3, 9, 0)), patch.object(sys, 'argv', [str(runner)]), \
+                patch.object(sys, 'stderr', errors), patch.object(e.StateStore, 'create') as create:
+            with self.assertRaises(SystemExit) as stopped:
+                runpy.run_path(str(runner), run_name='__main__')
+            self.assertEqual(stopped.exception.code, 2)
+            create.assert_not_called()
+        self.assertIn('Python 3.10 or newer', errors.getvalue())
 
     def test_only_path_is_passed_and_removed_on_failure_and_success(self):
         for failed in (False, True):

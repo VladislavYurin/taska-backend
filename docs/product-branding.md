@@ -39,3 +39,7 @@ Node-проверки `infra/tests/product-brand.test.js` входят в harnes
 python3 -B scripts/harness/notification_delivery_e2e.py
 python3 -B mcp-server/src/test/compose/run.py
 ```
+
+Runner MCP требует Python 3.10+ и проверяет версию до подготовки окружения.
+Выберите подходящий интерпретатор перед запуском. Cleanup остаётся доступен
+с прежним интерпретатором для очистки уже созданного собственного контура.
