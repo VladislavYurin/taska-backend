@@ -17,6 +17,13 @@ from project_acl_e2e import ProjectAclLocal
 from tenant_rename_e2e import TenantRenameLocal
 
 
+
+def wait_notification_dependencies(client, tenant, project):
+    """Проверяет доступные текущему участнику primary перед первой публикацией."""
+    t.wait_protected_read(client, '/api/v1/tenants/' + tenant + '/capabilities', 200, timeout=120)
+    t.wait_protected_read(client, '/api/v1/projects/' + project + '/members', 200, timeout=120)
+
+
 class NotificationInboxLocal(ProjectAclLocal):
     modules = ProjectAclLocal.modules + ('notification-service',)
 
@@ -194,12 +201,11 @@ class NotificationInboxLocal(ProjectAclLocal):
         self.notification_fixture = {'tenant_a': a, 'tenant_b': b, 'project_b': projects[1], 'recipient': member}
         prefs = '/api/v1/users/me/notification-preferences'
         inbox = '/api/v1/notifications'
-        for client, project in zip(clients, projects):
+        for (tenant, _), client, project in zip(owners, clients, projects):
             client.timeout = 90
             t.wait_protected_read(client, prefs, 200)
             # До первой публикации проверяем холодные primary/RPC только чтением.
-            t.wait_protected_read(client, '/api/v1/capabilities', 200, timeout=120)
-            t.wait_protected_read(client, '/api/v1/projects/' + project + '/members', 200, timeout=120)
+            wait_notification_dependencies(client, tenant, project)
         self.probe('contact', 'notification-service', user=member, purpose='NOTIFICATION_CONTACT',
                    expectedEmail='inbox@harness.invalid')
         e.require(first.expect('GET', prefs, 200).json()['inAppEnabled'], 'Default inbox disabled')
