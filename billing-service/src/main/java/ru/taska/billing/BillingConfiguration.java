@@ -291,6 +291,15 @@ public class BillingConfiguration {
                   var request = ru.taska.security.tenant.RpcContextBridge.details(context);
                   var c = request.getContext();
                   if (actual != context) return Mono.just(false);
+                  if (ru.taska.security.tenant.AdministrativeAccess.selectedWeb(c)) {
+                    if (!"getEntitlement".equals(actual.action())
+                        || !actual.scopes().contains("read")) return Mono.just(false);
+                    return guard.authorize(
+                            request,
+                            BillingServiceGrpc.getGetEntitlementMethod().getFullMethodName(),
+                            new RpcContextSecurity.Policy(true, false))
+                        .thenReturn(true);
+                  }
                   if (c.getCredentialKind()
                           == ru.taska.api.b2b.v1.CredentialKind.CREDENTIAL_KIND_WEB_TENANT
                       || c.getCredentialKind()

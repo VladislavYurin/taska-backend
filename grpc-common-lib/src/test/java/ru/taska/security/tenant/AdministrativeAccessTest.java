@@ -1,16 +1,21 @@
 package ru.taska.security.tenant;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.AdminGrant;
+import ru.taska.api.b2b.v1.AdminScope;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.TrustedTenantContext;
 
 class AdministrativeAccessTest {
   @Test
   void billingActionsResolveToTheExactReadOrMutation() {
     for (String action : java.util.List.of("listSubscriptionPeriods", "changeSubscriptionPlan",
         "cancelSubscriptionRenewal", "resumeSubscriptionRenewal", "setAutopayConsent",
-        "getInvoice", "listInvoices", "createInvoice")) {
+        "getInvoice", "listInvoices", "createInvoice", "getEntitlement")) {
       boolean write = !(action.startsWith("get") || action.startsWith("list"));
       String rpc = "ru.taska.b2b.v1.BillingService/" + Character.toUpperCase(action.charAt(0))
           + action.substring(1);
@@ -29,6 +34,15 @@ class AdministrativeAccessTest {
     }
     assertFalse(AdministrativeAccess.readOnlyTarget("createTenantExport"));
     assertFalse(AdministrativeAccess.readOnlyTarget("createInvoice"));
+  }
+
+  @Test
+  void selfLeaveRequiresTheExactWriteRoute() {
+    String rpc = "ru.taska.b2b.v1.TenantService/LeaveTenant";
+    assertTrue(AdministrativeAccess.nativeResource(rpc, "leaveTenant", true));
+    assertTrue(AdministrativeAccess.nativeWrite(rpc));
+    assertFalse(AdministrativeAccess.readOnlyTarget("leaveTenant"));
+    assertFalse(AdministrativeAccess.nativeResource(rpc, "removeTenantMember", true));
   }
 
   @Test

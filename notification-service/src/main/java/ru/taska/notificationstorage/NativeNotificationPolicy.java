@@ -1,19 +1,45 @@
 package ru.taska.notificationstorage;
 
 import io.grpc.Status;
-import java.time.*;
-import java.util.*;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
-import reactor.core.publisher.*;
-import ru.taska.api.b2b.v1.*;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.Membership;
+import ru.taska.api.b2b.v1.MembershipValidationBatch;
+import ru.taska.api.b2b.v1.NotificationContact;
+import ru.taska.api.b2b.v1.NotificationContactRequest;
+import ru.taska.api.b2b.v1.NotificationContactServiceGrpc;
+import ru.taska.api.b2b.v1.PlanTermsOwnerRequest;
+import ru.taska.api.b2b.v1.PlanTermsOwnerServiceGrpc;
+import ru.taska.api.b2b.v1.ProjectNotificationScopesRequest;
+import ru.taska.api.b2b.v1.ProjectRecipientServiceGrpc;
+import ru.taska.api.b2b.v1.ProjectRecipientsRequest;
+import ru.taska.api.b2b.v1.ReactorNotificationContactServiceGrpc;
+import ru.taska.api.b2b.v1.ReactorPlanTermsOwnerServiceGrpc;
+import ru.taska.api.b2b.v1.ReactorProjectRecipientServiceGrpc;
+import ru.taska.api.b2b.v1.Tenant;
 import ru.taska.capability.ManagedDomainReads;
 import ru.taska.capability.TenantDecisionFacts;
 import ru.taska.configuration.PlatformConfigurationSnapshotCache;
-import ru.taska.exception.*;
-import ru.taska.security.tenant.*;
+import ru.taska.exception.DomainException;
+import ru.taska.exception.DomainStatus;
+import ru.taska.security.tenant.RpcContextBridge;
+import ru.taska.security.tenant.PlanTermsAuthority;
+import ru.taska.security.tenant.VerifiedTenantContext;
 
-/** Current actor, scope and recipient facts. No user/allow decision is cached. */
+/** Текущие факты actor, scope и получателя. Решения о доступе не кэшируются. */
 @Component
 @Profile("tenant-storage")
 public class NativeNotificationPolicy {
@@ -76,6 +102,9 @@ public class NativeNotificationPolicy {
                         if (!tenantRequired)
                           return Mono.just(new Principal(c, user, null, false, until));
                         return reads.actorMembershipForSelectedWebOperation(c, scope)
+                            .onErrorMap(ManagedDomainReads.MembershipRequiredException.class,
+                                failure -> new DomainException(DomainStatus.PERMISSION_DENIED,
+                                    failure.getMessage(), Map.of("code", "MEMBERSHIP_INACTIVE")))
                             .map(
                                 batch -> {
                                   if (batch.getTenantLifecycle()

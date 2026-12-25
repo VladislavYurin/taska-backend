@@ -1,7 +1,10 @@
 package ru.taska.security.tenant;
 
 import java.util.Set;
-import ru.taska.api.b2b.v1.*;
+import ru.taska.api.b2b.v1.AdminGrant;
+import ru.taska.api.b2b.v1.AdminScope;
+import ru.taska.api.b2b.v1.CredentialKind;
+import ru.taska.api.b2b.v1.TrustedTenantContext;
 
 /** A selected target is a constraint; current role/MFA/session are always primary facts. */
 public final class AdministrativeAccess {
@@ -21,7 +24,7 @@ public final class AdministrativeAccess {
   public static boolean readOnlyTarget(String action) {
     return Set.of("getTenant", "getTenantQuotas", "getProjectDeletion", "listSubscriptionPeriods", "listInvoices",
             "getInvoice", "getCheckout", "getBillingProfile", "getRefund", "listRefunds", "listDisputes",
-            "downloadInvoiceDocument", "getTenantExport", "downloadTenantExport")
+            "downloadInvoiceDocument", "getTenantExport", "downloadTenantExport", "getEntitlement")
         .contains(action);
   }
 
@@ -122,6 +125,7 @@ public final class AdministrativeAccess {
             java.util.Map.entry("TenantService/SetTenantMemberRole", "setTenantMemberRole"),
             java.util.Map.entry("TenantService/SetTenantMemberState", "setTenantMemberState"),
             java.util.Map.entry("TenantService/RemoveTenantMember", "removeTenantMember"),
+            java.util.Map.entry("TenantService/LeaveTenant", "leaveTenant"),
             java.util.Map.entry(
                 "TenantCapabilitiesService/GetTenantCapabilities", "getTenantCapabilities"),
             java.util.Map.entry("ProjectQuotaOwnerService/Inspect", "projectQuotaInspect"),
@@ -164,7 +168,7 @@ public final class AdministrativeAccess {
             "CreateTenantInvitation",
             "SetTenantMemberRole",
             "SetTenantMemberState",
-            "RemoveTenantMember")
+            "RemoveTenantMember", "LeaveTenant")
         .contains(rpc.substring(rpc.lastIndexOf('/') + 1));
   }
 }

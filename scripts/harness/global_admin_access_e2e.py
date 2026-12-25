@@ -126,7 +126,9 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         payload = {'tenantId': tenant, 'name': 'Owned TAS-607', 'scopes': ['read'], 'expiresInDays': 30}
         key = self.headers()
         before = self.count()
-        inactive_client.expect('POST', path, 403, payload, self.headers())
+        inactive_refusal = inactive_client.expect('POST', path, 403, payload, self.headers()).json()
+        e.require(inactive_refusal.get('code') == 'SCOPE_DENIED',
+                  'Новый код уведомлений изменил прежний отказ выпуска PAT')
         owner.expect('POST', path, 403, dict(payload, tenantId=foreign), self.headers())
         denial = owner.expect('POST', path, 403, payload, key).json()
         hint = self.action(self.capabilities(owner, tenant), 'pat.create')
@@ -189,7 +191,7 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         current.timeout = 60
         current.expect('GET', root, 200)
         current.expect('GET', root + '/members', 200)
-        current.expect('GET', root + '/billing/entitlement', 403)
+        current.expect('GET', root + '/billing/entitlement', 200)
         e.require(owner.expect('GET', root + '/billing/entitlement', 200).json()['tenantId'] == tenant,
                   'Чтение тарифа обычным владельцем изменилось')
         e.require(current.request('GET', '/api/v1/tenants/' + foreign + '/members').status in (401,403), 'Selected target escaped')
@@ -249,7 +251,7 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         self.sql('tenant_db', "INSERT INTO taska.tenant_memberships(tenant_id,user_id,role,status) VALUES('%s','%s','MEMBER','ACTIVE');" % (tenant, admin_id))
         refreshed_admin.expect('GET', root + '/billing/entitlement', 200)
         self.sql('tenant_db', "UPDATE taska.tenant_memberships SET status='SUSPENDED',version=version+1 WHERE tenant_id='%s' AND user_id='%s';" % (tenant, admin_id))
-        refreshed_admin.expect('GET', root + '/billing/entitlement', 403)
+        refreshed_admin.expect('GET', root + '/billing/entitlement', 200)
         refreshed_admin.expect('GET', '/api/v1/notifications', 403)
         refreshed_admin.expect('POST', '/api/v1/notifications/read-all', 403)
         self.board_reads(refreshed_admin, path)

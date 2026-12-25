@@ -89,7 +89,10 @@ final class TenantManagementContract {
       var params = new HashSet<String>();
       for (var param : op.path("parameters")) {
         var resolved = contract.at(param.path("$ref").asString().substring(1));
-        assertThat(resolved.path("required").asBoolean()).isTrue();
+        boolean optionalLeaveVersion = e.operation().equals("leaveTenant")
+            && resolved.path("name").asString().equals("If-Match")
+            && resolved.path("in").asString().equals("header");
+        assertThat(resolved.path("required").asBoolean()).isEqualTo(!optionalLeaveVersion);
         assertThat(
                 params.add(resolved.path("in").asString() + "/" + resolved.path("name").asString()))
             .isTrue();
@@ -97,10 +100,11 @@ final class TenantManagementContract {
       var expected = new HashSet<>(Set.of("path/tenantId"));
       if (e.path().contains("{userId}")) expected.add("path/userId");
       if (!"get".equals(e.method())) expected.add("header/Idempotency-Key");
-      if (e.version()) expected.add("header/If-Match");
+      if (e.version() || e.operation().equals("leaveTenant")) expected.add("header/If-Match");
       assertThat(params).isEqualTo(expected);
       assertThat(op.path("responses").has("428")).isEqualTo(e.version());
-      assertThat(op.path("responses").has("412")).isEqualTo(e.version());
+      assertThat(op.path("responses").has("412"))
+          .isEqualTo(e.version() || e.operation().equals("leaveTenant"));
       assertThat(op.has("requestBody")).isEqualTo(e.body() != null);
       if (e.body() != null) {
         assertThat(op.at("/requestBody/required").asBoolean()).isTrue();

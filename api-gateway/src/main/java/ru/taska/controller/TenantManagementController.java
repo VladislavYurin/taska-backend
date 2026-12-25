@@ -303,7 +303,7 @@ public class TenantManagementController {
         202,
         EndpointSecurity.PROTECTED,
         c -> {
-          var mutation = TenantRestInput.mutation(e, false);
+          var mutation = TenantRestInput.membershipLeaveMutation(e);
           return TenantRestInput.body(e, Set.of("confirmed"))
               .flatMap(b -> client.leave(tenantId, TenantRestInput.confirmed(b), mutation, c));
         });

@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -27,7 +28,7 @@ import ru.taska.r2dbc.TenantTransactionExecutor;
 import ru.taska.security.tenant.RpcContextBridge;
 import ru.taska.security.tenant.VerifiedTenantContext;
 
-/** Serializes membership changes on the tenant row, including the last-admin decision. */
+/** Сериализует изменения членства на строке компании, включая защиту последнего администратора. */
 public final class TenantMembershipMutationService {
   private final TenantTransactionExecutor transactions;
   private final Clock clock;
@@ -44,7 +45,8 @@ public final class TenantMembershipMutationService {
       byte[] hash,
       boolean leave,
       String actorGeneration,
-      boolean administrative) {}
+      boolean administrative,
+      boolean selectedAdministrativeLeave) {}
 
   private final SeatQuotaStore seats;
 
@@ -169,6 +171,8 @@ public final class TenantMembershipMutationService {
                           DomainStatus.PERMISSION_DENIED, "TENANT_MISMATCH");
                     boolean administrative =
                         !leave && ru.taska.security.tenant.AdministrativeAccess.selectedTarget(claims);
+                    boolean selectedAdministrativeLeave =
+                        leave && ru.taska.security.tenant.AdministrativeAccess.selectedWeb(claims);
                     boolean credential =
                         switch (claims.getCredentialKind()) {
                           case CREDENTIAL_KIND_WEB_TENANT ->
@@ -182,7 +186,7 @@ public final class TenantMembershipMutationService {
                         || verified.actorId() == null
                         || !verified.scopes().contains("write")
                         || claims.getActorGeneration().isBlank()
-                        || (!administrative
+                        || (!administrative && !selectedAdministrativeLeave
                             && (!claims.hasMembershipGeneration()
                         || claims.getMembershipGeneration().isBlank())))
                       throw TenantRegistryService.fail(
@@ -196,18 +200,24 @@ public final class TenantMembershipMutationService {
                           Long.parseLong(
                               mutation.hasExpectedVersion()
                                   ? mutation.getExpectedVersion()
-                                  : claims.getMembershipGeneration());
-                      if (expected < 1) throw new NumberFormatException();
+                                  : selectedAdministrativeLeave ? "0" : claims.getMembershipGeneration());
+                      if (expected < 0 || expected == 0
+                          && (!selectedAdministrativeLeave || mutation.hasExpectedVersion()))
+                        throw new NumberFormatException();
                     } catch (NumberFormatException error) {
                       throw TenantRegistryService.fail(
                           DomainStatus.INVALID_ARGUMENT, "VALIDATION_FAILED");
                     }
                     UUID actor = TenantRegistryService.uuid(verified.actorId());
                     UUID target = leave ? actor : TenantRegistryService.uuid(targetValue);
-                    // TAS-312 receipts remain replayable after the lifecycle rollout. Do not add
-                    // new digest fields to already published commands under the v1 namespace.
+                    // У selectedWeb нет membershipGeneration. Отдельный digest сохраняет повторы
+                    // выхода без If-Match, включая повтор после нового вступления. Старый v1 неизменен.
                     byte[] hash =
-                        leave || "setTenantMemberRole".equals(action)
+                        selectedAdministrativeLeave
+                            ? TenantRegistryService.digest(
+                                "taska:membership-leave:v3", action, tenant.toString(),
+                                target.toString(), Long.toString(expected))
+                            : leave || "setTenantMemberRole".equals(action)
                             ? TenantRegistryService.digest(
                                 "taska:membership-mutation:v1",
                                 action,
@@ -235,7 +245,8 @@ public final class TenantMembershipMutationService {
                         hash,
                         leave,
                         claims.getMembershipGeneration(),
-                        administrative);
+                        administrative,
+                        selectedAdministrativeLeave);
                   });
         });
   }
@@ -280,13 +291,17 @@ public final class TenantMembershipMutationService {
                       .switchIfEmpty(
                           Mono.error(
                               TenantRegistryService.fail(
-                                  DomainStatus.NOT_FOUND, "TENANT_NOT_FOUND")))
+                                  c.selectedAdministrativeLeave()
+                                      ? DomainStatus.PERMISSION_DENIED : DomainStatus.NOT_FOUND,
+                                  c.selectedAdministrativeLeave()
+                                      ? "MEMBERSHIP_INACTIVE" : "TENANT_NOT_FOUND")))
                       .doOnNext(
                           actor -> {
                             if (!"ACTIVE".equals(actor.get("status")))
                               throw TenantRegistryService.fail(
                                       DomainStatus.PERMISSION_DENIED, "MEMBERSHIP_INACTIVE");
-                            if (!actor.get("version").toString().equals(c.actorGeneration()))
+                            if (!c.selectedAdministrativeLeave()
+                                && !actor.get("version").toString().equals(c.actorGeneration()))
                               throw TenantRegistryService.fail(
                                       DomainStatus.UNAUTHENTICATED, "TOKEN_REVOKED");
                             if (!c.leave() && !"TENANT_ADMIN".equals(actor.get("role")))
@@ -309,9 +324,8 @@ public final class TenantMembershipMutationService {
                                         .check(db, c.tenant(), action, c.administrative(), snapshot)
                                         .then(Mono.defer(() -> change(db, c, target, owner)))));
                           }));
-              // A successful self-leave revokes the actor's membership generation. The same signed
-              // request can only retrieve its own saved receipt; it cannot perform another
-              // mutation.
+              // Успешный выход отзывает поколение членства. Тот же запрос читает лишь собственную
+              // квитанцию и не может удалить новое членство при повторном вступлении.
               return c.leave() ? replay(db, c, owner).switchIfEmpty(fresh) : fresh;
             });
   }
@@ -363,7 +377,7 @@ public final class TenantMembershipMutationService {
 
   private Mono<Result> change(
       DatabaseClient db, Command c, Map<String, Object> target, UUID owner) {
-    if (((Number) target.get("version")).longValue() != c.expected())
+    if (c.expected() != 0 && ((Number) target.get("version")).longValue() != c.expected())
       return Mono.error(TenantRegistryService.fail(DomainStatus.ABORTED, "VERSION_CONFLICT"));
     String oldRole = target.get("role").toString();
     String oldStatus = target.get("status").toString();
@@ -435,7 +449,8 @@ public final class TenantMembershipMutationService {
           if (count < 1)
             return Mono.error(
                 TenantRegistryService.fail(DomainStatus.FAILED_PRECONDITION, "LAST_ADMIN"));
-          Instant now = clock.instant();
+          // PostgreSQL хранит микросекунды: первый ответ и replay должны совпадать.
+          Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
           UUID operation = UUID.randomUUID();
           Mono<Map<String, Object>> updated =
               changed

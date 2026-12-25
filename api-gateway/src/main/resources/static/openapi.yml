@@ -758,7 +758,11 @@ paths:
     get:
       x-pat-scope: read
       summary: getNotificationPreferences
-      description: Первое чтение создаёт запись (emailEnabled true, telegramEnabled false). Email копируется из проверенного auth-контекста; при смене адреса письма в очереди на старый адрес не отправляются. Повторное чтение ничего не меняет. Работает при выключенной интеграции.
+      description: >-
+        Первое чтение создаёт запись (emailEnabled true, telegramEnabled false). Email копируется из проверенного auth-контекста;
+        при смене адреса письма в очереди на старый адрес не отправляются. Повторное чтение ничего не меняет.
+        Работает при выключенной интеграции. В выбранной компании требуется фактическое активное членство,
+        включая административную web-сессию. Иначе 403 с details.code=MEMBERSHIP_INACTIVE без создания настроек.
       operationId: getNotificationPreferences
       tags: [notification-settings]
       security:
@@ -805,7 +809,10 @@ paths:
     patch:
       x-pat-scope: write
       summary: updateNotificationPreferences
-      description: Неотправленный ключ сохраняет значение; отказ ничего не меняет; выключение канала не отклоняется. Уже отправленный HTTP/SMTP запрос может завершиться.
+      description: >-
+        Неотправленный ключ сохраняет значение; отказ ничего не меняет; выключение канала не отклоняется.
+        Уже отправленный HTTP/SMTP запрос может завершиться. Отсутствие активного членства выбранной компании,
+        включая административную web-сессию, возвращает 403 с details.code=MEMBERSHIP_INACTIVE.
       operationId: updateNotificationPreferences
       tags: [notification-settings]
       security:
@@ -1613,6 +1620,8 @@ paths:
         Недоступные записи проектов исключаются до подсчёта и пагинации.
         При закрытом чтении содержимого остаются адресованные получателю служебные сообщения,
         уведомления безопасности и финансовые извещения в пределах его прав.
+        Требуется фактическое активное членство выбранной компании, включая административную web-сессию.
+        При его отсутствии 403 с details.code=MEMBERSHIP_INACTIVE; чужие личные данные недоступны.
       operationId: listNotifications
       tags:
         - notifications
@@ -6544,11 +6553,14 @@ paths:
     get:
       operationId: listAdministrativeTenants
       tags: [tenant]
-      summary: List companies for the current global administrator
+      summary: Каталог компаний платформы для текущего глобального администратора
       description: >-
-        Current GLOBAL_ADMIN with completed email MFA and WEB_GLOBAL session only.
-        Reads company metadata without membership. No caller membership is fabricated.
-        Keyset order (createdAt,id), excludes DELETED. Every successful page is audited.
+        Текущий GLOBAL_ADMIN после завершённой email MFA в WEB_GLOBAL сессии.
+        Каталог платформы не является списком членств читателя; поле membership отсутствует.
+        Порядок (createdAt,id), DELETED исключены. DELETING видны в каталоге, но открыть
+        такую компанию нельзя: выбор сессии возвращает 404 с TENANT_NOT_FOUND.
+        Недостаточная роль даёт SCOPE_DENIED, отсутствие MFA — MFA_REQUIRED;
+        неактуальная сессия — TOKEN_REVOKED. Каждая успешная страница аудируется.
       x-pat-scope: session
       security:
         - bearerAuth: []
@@ -6563,7 +6575,7 @@ paths:
           schema: {type: integer, minimum: 1, maximum: 100, default: 50}
       responses:
         '200':
-          description: Current active memberships, with no shared cache.
+          description: Метаданные компаний платформы без фиктивного членства и общего кэша.
           headers:
             Cache-Control:
               schema: {type: string}
@@ -7335,9 +7347,15 @@ paths:
       operationId: leaveTenant
       x-tas-536-ready-contract: >-
         Пользователь выходит только сам с write и confirmed=true. If-Match не требуется. Владелец предварительно передаёт владение.
+        Выбранная административная web-сессия использует фактическое активное членство аккаунта;
+        административная роль его не заменяет. При переданном If-Match проверяется версия членства.
       summary: Выйти из компании
       description: >-
         Пользователь выходит только сам с write и confirmed=true. If-Match не требуется. Владелец предварительно передаёт владение.
+        Выбранная административная web-сессия использует фактическое активное членство аккаунта;
+        административная роль его не заменяет. При переданном If-Match проверяется версия членства.
+        Отсутствие или неактивное членство возвращает MEMBERSHIP_INACTIVE (403).
+        Повтор исходного ключа возвращает прежнюю операцию и не удаляет новое членство после повторного вступления.
       tags: [Tenant Management]
       security:
         - bearerAuth: []
@@ -7345,6 +7363,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/CompanyPathId'
         - $ref: '#/components/parameters/CompanyIdempotencyKey'
+        - $ref: '#/components/parameters/CompanyOptionalMembershipIfMatch'
       requestBody:
         required: true
         content:
@@ -7367,6 +7386,8 @@ paths:
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '412':
           $ref: '#/components/responses/ErrorResponse'
         '413':
           $ref: '#/components/responses/ErrorResponse'
@@ -9829,8 +9850,15 @@ paths:
     get:
       operationId: getEntitlement
       x-tas-536-ready-contract: >-
-        Текущий tenant-bound credential, read и активное membership по tenant primary. Финансовые документы сохраняют отдельные owner/admin правила; entitlement не даёт финансовых прав.
-      summary: getEntitlement
+        Текущий tenant-bound credential и read. Для обычного пользователя требуется активное членство
+        по tenant primary; проверенная административная web-сессия читает entitlement без членства
+        в подписанной компании. Роль, MFA и сессия проверяются заново. Финансовые документы сохраняют
+        отдельные owner/admin правила; entitlement не даёт финансовых прав.
+      summary: Текущий entitlement выбранной компании
+      description: >-
+        Обычный credential требует актуального активного членства. Проверенная административная
+        web-сессия с read получает entitlement в подписанной компании без членства.
+        Роль, MFA, сессия и область повторно проверяются. Финансовых прав это чтение не предоставляет.
       tags:
       - Tenant Management
       x-policy: TENANT_MEMBER_OR_ADMIN
@@ -9949,6 +9977,13 @@ components:
       required: true
       description: Версия изменяемой записи в двойных кавычках, от 0 до 9223372036854775807. Отсутствие заголовка даёт 428, устаревшая версия даёт 412.
       schema: {type: string, pattern: '^"(0|[1-9][0-9]{0,18})"$'}
+      example: '"12"'
+    CompanyOptionalMembershipIfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: Необязательная текущая версия членства в двойных кавычках, от 1 до 9223372036854775807. Устаревшая версия даёт 412; отсутствие заголовка разрешено.
+      schema: {type: string, pattern: '^"[1-9][0-9]{0,18}"$'}
       example: '"12"'
     OAuthProviderPath:
       name: provider
