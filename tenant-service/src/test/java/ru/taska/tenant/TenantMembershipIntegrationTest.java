@@ -438,6 +438,83 @@ class TenantMembershipIntegrationTest {
                 .build()));
   }
 
+  TrustedTenantContext selectedLeave(UUID actor) {
+    var c = writer(actor, A, "1", "leaveTenant");
+    return c.toBuilder().clearMembershipGeneration().setCredentialId(c.getSessionId())
+        .setAdministrativeScope(ru.taska.api.b2b.v1.AdminScope.newBuilder()
+            .setKind(ru.taska.api.b2b.v1.AdminScope.KindValue.KIND_TENANT_SET)
+            .addTenantIds(A.toString()))
+        .setAdministrativeLevel(ru.taska.api.b2b.v1.AdminGrant.LevelValue.LEVEL_MODIFY)
+        .build();
+  }
+
+  @Test
+  void selectedWebLeavesCurrentMembershipOnceAndOldReceiptCannotRemoveRejoinedMember() {
+    var selected = selectedLeave(SHARED);
+    String key = UUID.randomUUID().toString();
+    var receipt = leave(selected, null, key).block(WAIT);
+    assertEquals(receipt, leave(selected, null, key).block(WAIT));
+    assertEquals("4", get(A, SHARED).block(WAIT).getVersion());
+    assertEquals(Membership.StateValue.STATE_REMOVED, get(A, SHARED).block(WAIT).getState());
+    assertEquals(1L, count("SELECT count(*) n FROM taska.outbox_events"));
+    assertEquals(1L, count("SELECT count(*) n FROM taska.membership_audit"));
+    operator.sql("UPDATE taska.tenant_memberships SET status='ACTIVE',version=version+1"
+            + " WHERE tenant_id=:t AND user_id=:u")
+        .bind("t", A).bind("u", SHARED).then().block(WAIT);
+    assertEquals(receipt, leave(selected, null, key).block(WAIT));
+    assertEquals(Membership.StateValue.STATE_ACTIVE, get(A, SHARED).block(WAIT).getState());
+    assertEquals("5", get(A, SHARED).block(WAIT).getVersion());
+    rejects(DomainStatus.ABORTED, leave(selected, "5", key));
+    leave(selected, "5", UUID.randomUUID().toString()).block(WAIT);
+    assertEquals("6", get(A, SHARED).block(WAIT).getVersion());
+    assertEquals(2L, count("SELECT count(*) n FROM taska.outbox_events"));
+  }
+
+  @Test
+  void selectedWebLeavePreservesOwnerVersionScopeAndMembershipGuards() {
+    rejects(DomainStatus.ABORTED, leave(selectedLeave(SHARED), "2", UUID.randomUUID().toString()));
+    rejects(DomainStatus.FAILED_PRECONDITION,
+        leave(selectedLeave(OWNER), null, UUID.randomUUID().toString()));
+    for (UUID actor : List.of(SUSPENDED, REMOVED, FOREIGN))
+      rejects(DomainStatus.PERMISSION_DENIED,
+          leave(selectedLeave(actor), null, UUID.randomUUID().toString()));
+    rejects(DomainStatus.PERMISSION_DENIED,
+        leave(selectedLeave(SHARED).toBuilder().clearScopes().addScopes("read").build(),
+            null, UUID.randomUUID().toString()));
+    rejects(DomainStatus.PERMISSION_DENIED,
+        leave(selectedLeave(SHARED).toBuilder().setCredentialKind(CREDENTIAL_KIND_ADMIN_PAT).build(),
+            null, UUID.randomUUID().toString()));
+    assertEquals("3", get(A, SHARED).block(WAIT).getVersion());
+    assertEquals(0L, count("SELECT count(*) n FROM taska.outbox_events"));
+    assertEquals(0L, count("SELECT count(*) n FROM taska.membership_audit"));
+  }
+
+  @Test
+  void selectedWebReceiptRetainsItsTimestampAtPostgresPrecision() {
+    time.set(NOW.plusNanos(123456789));
+    var selected = selectedLeave(SHARED);
+    String key = UUID.randomUUID().toString();
+    var first = leave(selected, null, key).block(WAIT);
+    time.set(NOW.plusSeconds(5));
+    var replayed = leave(selected, null, key).block(WAIT);
+    assertEquals(first, replayed);
+    assertEquals(NOW.plusNanos(123456000).toString(), first.getCreatedAt());
+    assertEquals("4", get(A, SHARED).block(WAIT).getVersion());
+    assertEquals(1L, count("SELECT count(*) n FROM taska.outbox_events"));
+    assertEquals(1L, count("SELECT count(*) n FROM taska.membership_audit"));
+  }
+
+  @Test
+  void concurrentSelectedWebLeaveHasOneEffect() {
+    var c = selectedLeave(SHARED);
+    String key = UUID.randomUUID().toString();
+    var pair = Mono.zip(leave(c, null, key), leave(c, null, key)).block(WAIT);
+    assertEquals(pair.getT1(), pair.getT2());
+    assertEquals("4", get(A, SHARED).block(WAIT).getVersion());
+    assertEquals(1L, count("SELECT count(*) n FROM taska.outbox_events"));
+    assertEquals(1L, count("SELECT count(*) n FROM taska.membership_audit"));
+  }
+
   Mono<Membership> state(
       TrustedTenantContext claims, UUID target, String state, String version, String key) {
     return as(

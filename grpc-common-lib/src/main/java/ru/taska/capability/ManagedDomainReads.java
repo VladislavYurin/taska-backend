@@ -302,8 +302,16 @@ public final class ManagedDomainReads implements AutoCloseable {
   }
 
   private static DomainException denied() {
-    return new DomainException(
-        DomainStatus.PERMISSION_DENIED, "Current company membership required");
+    return new MembershipRequiredException();
+  }
+
+  /** Типизированный отказ членства; публичный код определяет владелец endpoint. */
+  public static final class MembershipRequiredException extends DomainException {
+    private static final long serialVersionUID = 1L;
+
+    public MembershipRequiredException() {
+      super(DomainStatus.PERMISSION_DENIED, "Current company membership required");
+    }
   }
 
   @Override

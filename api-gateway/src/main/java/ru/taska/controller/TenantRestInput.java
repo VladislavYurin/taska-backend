@@ -121,6 +121,15 @@ final class TenantRestInput {
     }
   }
 
+  /** Выход допускает отсутствие версии, но переданный If-Match нельзя игнорировать. */
+  static MutationOptions membershipLeaveMutation(ServerWebExchange exchange) {
+    var result = mutation(exchange,
+        !exchange.getRequest().getHeaders().getOrEmpty("If-Match").isEmpty());
+    if (result.hasExpectedVersion() && "0".equals(result.getExpectedVersion()))
+      throw invalid("If-Match");
+    return result;
+  }
+
   static MutationOptions mutation(ServerWebExchange exchange, boolean version) {
     var keys = exchange.getRequest().getHeaders().getOrEmpty("Idempotency-Key");
     if (keys.isEmpty()) throw invalid("Idempotency-Key", "REQUIRED");
