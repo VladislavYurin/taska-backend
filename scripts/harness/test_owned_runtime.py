@@ -20,9 +20,6 @@ class Parent:
     def activate(self, name, kid):
         (self.material / name / 'active.signing.json').write_text(kid)
 
-    def cleanup(self):
-        self.state['cleanupStatus'] = 'PASS'
-
 
 class Runtime(OwnedRuntime, Parent):
     pass
@@ -66,7 +63,7 @@ class OwnedRuntimeTest(unittest.TestCase):
 
     def test_runtime_keeps_other_mounts_and_environment(self):
         service = self.service()
-        self.assertEqual(['/other:/untouched:ro', '/app', '/run/identity'], service['volumes'])
+        self.assertEqual(['/other:/untouched:ro'], service['volumes'])
         self.assertEqual({'UNCHANGED': 'owned'}, service['environment'])
 
     def test_invalid_revision_stops_before_container_start(self):
@@ -115,14 +112,11 @@ class OwnedRuntimeTest(unittest.TestCase):
         runner.compose = Mock(return_value='a' * 64)
         runner.store = Mock()
         runner._runtime_installed = False
-        runner._runtime_volumes = set()
         return runner
 
     @staticmethod
     def inspection(nonce='owned'):
-        return json.dumps({'labels': {e.LABEL: nonce, 'com.docker.compose.project': 'taska-owned-test'},
-                           'mounts': [{'Name': c * 64, 'Type': 'volume', 'Destination': path}
-                                      for c, path in [('b', '/app'), ('c', '/run/identity')]]})
+        return json.dumps({e.LABEL: nonce, 'com.docker.compose.project': 'taska-owned-test'})
 
     def test_foreign_container_is_rejected_before_delivery(self):
         runner = self.prepared()
@@ -174,15 +168,6 @@ class OwnedRuntimeTest(unittest.TestCase):
         runner.compose.side_effect = e.Failure('delivery failed')
         with self.assertRaises(e.Failure):
             runner.activate('auth-service', 'three')
-
-    def test_cleanup_reports_owned_volume_leftover_without_pruning(self):
-        runner = self.prepared(); runner._runtime_volumes = {'b' * 64}
-        with patch('owned_runtime.e.run_command', return_value='b' * 64) as command:
-            with self.assertRaises(e.Failure):
-                runner.cleanup()
-        self.assertEqual('PARTIAL', runner.state['cleanupStatus'])
-        self.assertEqual(['docker', 'volume', 'ls', '-q', '--filter', 'name=^' + 'b' * 64 + '$'],
-                         command.call_args.args[0])
 
 
 if __name__ == '__main__':

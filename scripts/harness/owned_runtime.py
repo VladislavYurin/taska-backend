@@ -47,17 +47,15 @@ class OwnedRuntime:
     def __init__(self, *args):
         super().__init__(*args)
         self._runtime_installed = False
-        self._runtime_volumes = set()
 
     def configure_container(self, name, service):
         super().configure_container(name, service)
         expected = self.state['jarRevisions'].get(name, '')
         if not re.fullmatch(r'[0-9a-f]{64}', expected):
             raise e.Invalid('Missing packaged revision for runtime')
-        # Anonymous volumes находятся в Linux и удаляются штатным docker rm -v.
+        # Файлы останутся в Linux-слое контейнера, который удаляет штатный cleanup.
         service['volumes'] = [v for v in service.get('volumes', [])
                               if ':' not in v or v.split(':')[1] not in ('/app/app.jar', '/run/identity')]
-        service['volumes'] += ['/app', '/run/identity']
         service['user'] = str(os.getuid() or 65532) + ':' + str(os.getgid())
         service['entrypoint'] = ['sh', '-ceu']
         service['command'] = [JAR_COMMAND, 'runtime-integrity', expected, '/app/app.jar']
@@ -71,15 +69,10 @@ class OwnedRuntime:
             if not re.fullmatch(r'[0-9a-f]{12,64}', container):
                 raise e.Invalid('Expected exactly one prepared runtime container')
             inspection = json.loads(e.run_command(['docker', 'inspect', '--format',
-                '{"labels":{{json .Config.Labels}},"mounts":{{json .Mounts}}}', container], self.root))
-            if (inspection['labels'].get(e.LABEL) != self.state['ownerNonce']
-                    or inspection['labels'].get('com.docker.compose.project') != self.project):
+                '{{json .Config.Labels}}', container], self.root))
+            if (inspection.get(e.LABEL) != self.state['ownerNonce']
+                    or inspection.get('com.docker.compose.project') != self.project):
                 raise e.Invalid('Foreign runtime ownership')
-            volumes = [m['Name'] for m in inspection['mounts']
-                       if m['Type'] == 'volume' and m['Destination'] in ('/app', '/run/identity')]
-            if len(volumes) != 2 or any(not re.fullmatch(r'[0-9a-f]{64}', v) for v in volumes):
-                raise e.Invalid('Expected two anonymous owned runtime volumes')
-            self._runtime_volumes.update(volumes)
             jar = self.dir / 'jars' / (name + '.jar')
             if hashlib.sha256(jar.read_bytes()).hexdigest() != self.state['jarRevisions'][name]:
                 raise e.Invalid('Packaged bytes changed before runtime install')
@@ -118,20 +111,6 @@ class OwnedRuntime:
             'chown 0:"$1" /run/identity/.active.next; chmod 440 /run/identity/.active.next; '
             'mv -f /run/identity/.active.next /run/identity/active.signing.json',
             'runtime-key', str(os.getgid()), input_text=material)
-
-    def cleanup(self):
-        super().cleanup()
-        self.verify_daemon()
-        remaining = []
-        for volume in self._runtime_volumes:
-            if e.run_command(['docker', 'volume', 'ls', '-q', '--filter', 'name=^' + volume + '$'],
-                             self.root).strip():
-                remaining.append(volume)
-        if remaining:
-            self.state['cleanupStatus'] = 'PARTIAL'
-            self.state['resources'] = [{'kind': 'runtime-volume', 'id': v} for v in remaining]
-            self.store.save(self.state)
-            raise e.Failure('Owned runtime volumes remain after cleanup')
 
     def verify_runtime_security(self, client, tenant):
         """Те же JVM обязаны принять ротацию и закрыть запись при отзыве/утрате trust."""
