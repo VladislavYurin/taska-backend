@@ -7,12 +7,24 @@ from account_avatar_e2e import AccountAvatarLocal, AvatarStorage
 from notification_inbox_e2e import NotificationInboxLocal
 from tenant_management_e2e import TenantManagementLocal
 from tenant_tokens_e2e import TenantTokensLocal
+from owned_runtime import OwnedRuntime
 
-class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationInboxLocal, TenantTokensLocal):
+class GlobalAdminAccessLocal(OwnedRuntime, AvatarStorage, TenantManagementLocal, NotificationInboxLocal, TenantTokensLocal):
     modules = NotificationInboxLocal.modules
 
+    def configure_container(self, name, service):
+        super().configure_container(name, service)
+        # Профиль относится только к восьми собственным тестовым JVM на Docker 4 ГБ.
+        service['environment']['MALLOC_ARENA_MAX'] = '2'
+        service['environment']['JAVA_TOOL_OPTIONS'] = (
+            '-Xms32m -Xmx96m -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 '
+            '-XX:MaxDirectMemorySize=32m -XX:MetaspaceSize=96m '
+            '-XX:ReservedCodeCacheSize=32m -XX:+UseSerialGC -Xss512k')
+
     def start_applications(self):
+        self.install_runtime()
         NotificationInboxLocal.start_applications(self)
+        self.verify_runtime_permissions()
 
     def prepare_extra_databases(self):
         super().prepare_extra_databases()
@@ -148,6 +160,7 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         owner.expect('DELETE', token_path + '/' + metadata['id'], 204)
         owner.expect('DELETE', token_path + '/' + metadata['id'], 204)
         e.require(owner.expect('GET', token_path, 200).json()['items'] == [], 'Отозванный токен остался активным')
+        return owner
 
     def board_reads(self, client, project_path):
         client.expect('GET', project_path + '/context', 200)
@@ -163,6 +176,7 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
             e.require(data['items'] == [], 'Пустой личный список содержит посторонние записи')
 
     def scenarios(self):
+        initial = e.ASSERTIONS
         actor, clients = self.seed()
         tenant, owner = clients[0]
         foreign, other = clients[1]
@@ -170,6 +184,12 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         for company, client in clients:
             self.sql('billing_db', "INSERT INTO taska.subscriptions(tenant_id,selected_plan_version_id,selected_terms_snapshot,mode) SELECT '%s',id,to_jsonb(p),'FREE' FROM taska.catalog_plan_versions p WHERE id='00000000-0000-8000-8000-000000000001';" % company)
             self.sql('workflow_db', "INSERT INTO taska.tenant_workflow_templates(tenant_id,template_id,code,version,name,graph_schema_version,graph) SELECT '%s',id,code,version,name,graph_schema_version,graph FROM taska.workflow_templates WHERE code='DEFAULT';" % company)
+        # Actuator и каталог не устанавливают все ленивые mTLS/control-каналы.
+        # Повтор допустим только здесь, для чтения до проверяемых бизнес-команд.
+        before_readiness = self.counts()
+        readiness = [t.wait_protected_read(owner, root + suffix, 200)
+                     for suffix in ('/members', '/capabilities', '/quotas', '/billing/entitlement')]
+        e.require(self.counts() == before_readiness, 'Read readiness changed domain/outbox state')
         admin_id = self.user('global-administrator@harness.invalid', 'GLOBAL_ADMIN')
         weak = self.web_client(admin_id)
         admin = self.web_client(admin_id, assurance='ADMIN_EMAIL_MFA')
@@ -184,7 +204,7 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         key = self.headers()
         selected = admin.expect('POST', '/api/v1/auth/tenant-sessions', 201, {'tenantId': tenant}, key).json()
         replay = admin.expect('POST', '/api/v1/auth/tenant-sessions', 201, {'tenantId': tenant}, key).json()
-        e.require(selected['administrative'] and self.same_session_receipt(selected, replay), 'Administrative selection/replay failed')
+        e.require(selected['administrative'] and self.same_session_receipt(replay, selected), 'Administrative selection/replay failed')
         current = e.Http(self.state['origin'], selected['accessToken'])
         current.timeout = 60
         current.expect('GET', root, 200)
@@ -295,7 +315,9 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
         e.require(renewed.expect('GET', self.profile, 200).json().get('avatar') is None,
                   'Фото осталось после удаления')
         # Вторая компания не участвует в сценарии ограничений платформы выше.
-        self.owner_tokens(own_admin, actor, foreign, tenant, inactive_admin)
+        runtime_owner = self.owner_tokens(own_admin, actor, foreign, tenant, inactive_admin)
+        # После повышения GLOBAL_ADMIN прежняя PASSWORD-сессия закономерно требует MFA.
+        self.verify_runtime_security(runtime_owner, foreign)
         return {'currentRoleMfaAndSelectedTarget':'PASS', 'nonMemberProjectIssueWorkflow':'PASS',
             'membershipAndQuotaReads':'PASS', 'honestFinanceRestrictionsAndAudit':'PASS',
             'administrativeBoardAndOwnerReads':'PASS', 'administrativeSessionMembershipRevocation':'PASS',
@@ -303,6 +325,8 @@ class GlobalAdminAccessLocal(AvatarStorage, TenantManagementLocal, NotificationI
             'ownerSelectedProfileAvatarAndRefresh':'PASS',
             'ownerSelectedBoundTokenIssueAndRevoke':'PASS',
             'ownerSelectedPasswordEmailAndTelegram':'PASS',
+            'runtimeRotationRevokeOutage':'PASS', 'testCount': e.ASSERTIONS - initial,
+            'protectedReadinessAttempts': readiness,
             'scope':'Owned fixture sessions; actual MFA delivery/enrollment is covered by TAS-481.'}
 
 if __name__ == '__main__':
