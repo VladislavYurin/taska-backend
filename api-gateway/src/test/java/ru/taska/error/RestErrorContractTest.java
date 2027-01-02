@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -31,7 +32,7 @@ class RestErrorContractTest {
 
   @Test
   @SuppressWarnings("unchecked")
-  void publishedErrorCodeListsMatchBlueprint() throws Exception {
+  void publishedErrorCodeListsPreserveBlueprintAndDocumentedRuntimeExtension() throws Exception {
     var blueprint = Files.readString(Path.of("..", "docs", "b2b", "contracts", "b2b.proto"));
     var enumBlock = Pattern.compile("(?s)enum ErrorCode \\{([^}]+)}").matcher(blueprint);
     assertThat(enumBlock.find()).isTrue();
@@ -45,7 +46,9 @@ class RestErrorContractTest {
       Map<String, Object> spec = new Yaml().load(input);
       var components = (Map<String, Object>) spec.get("components");
       var schemas = (Map<String, Map<String, Object>>) components.get("schemas");
-      assertThat(schemas.get("ErrorCodeDto").get("enum")).isEqualTo(expected);
+      var restCodes = new ArrayList<>(expected);
+      restCodes.add("OWNERSHIP_TRANSFER_PENDING");
+      assertThat(schemas.get("ErrorCodeDto").get("enum")).isEqualTo(restCodes);
       assertThat(schemas.get("CapabilityDenialCode").get("enum")).isEqualTo(expected);
     }
   }

@@ -9717,7 +9717,40 @@ paths:
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '409':
-          $ref: '#/components/responses/ErrorResponse'
+          description: >-
+            Незавершённая передача владения: details.code=OWNERSHIP_TRANSFER_PENDING.
+            Buyer не возвращается. В trusted-контуре code=OWNERSHIP_TRANSFER_PENDING,
+            в legacy — ABORTED; HTTP 409 в обоих случаях.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-RequestId-Header'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
+              examples:
+                ownershipTransferPending:
+                  summary: Незавершённая передача владения в legacy-контуре
+                  value:
+                    code: ABORTED
+                    message: OWNERSHIP_TRANSFER_PENDING
+                    requestId: billing-profile-conflict-example
+                    reasons: []
+                    details: {code: OWNERSHIP_TRANSFER_PENDING}
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
+              examples:
+                ownershipTransferPending:
+                  summary: Незавершённая передача владения в trusted-контуре
+                  value:
+                    code: OWNERSHIP_TRANSFER_PENDING
+                    message: OWNERSHIP_TRANSFER_PENDING
+                    title: Conflict
+                    status: 409
+                    requestId: billing-profile-conflict-example
+                    reasons: []
+                    details: {code: OWNERSHIP_TRANSFER_PENDING}
         '429':
           $ref: '#/components/responses/ErrorResponse'
         '503':
@@ -9772,7 +9805,42 @@ paths:
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '409':
-          $ref: '#/components/responses/ErrorResponse'
+          description: >-
+            Незавершённая передача владения: details.code=OWNERSHIP_TRANSFER_PENDING.
+            Профиль, его версия и квитанции повторов сохраняются. В trusted-контуре
+            code=OWNERSHIP_TRANSFER_PENDING, в legacy — ABORTED; HTTP 409 в обоих случаях.
+            Сохраняется IDEMPOTENCY_CONFLICT для повтора ключа с иным содержимым.
+            VERSION_CONFLICT возвращает 412 в trusted-контуре и 409 в legacy-контуре.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-RequestId-Header'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
+              examples:
+                ownershipTransferPending:
+                  summary: Незавершённая передача владения в legacy-контуре
+                  value:
+                    code: ABORTED
+                    message: OWNERSHIP_TRANSFER_PENDING
+                    requestId: billing-profile-conflict-example
+                    reasons: []
+                    details: {code: OWNERSHIP_TRANSFER_PENDING}
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
+              examples:
+                ownershipTransferPending:
+                  summary: Незавершённая передача владения в trusted-контуре
+                  value:
+                    code: OWNERSHIP_TRANSFER_PENDING
+                    message: OWNERSHIP_TRANSFER_PENDING
+                    title: Conflict
+                    status: 409
+                    requestId: billing-profile-conflict-example
+                    reasons: []
+                    details: {code: OWNERSHIP_TRANSFER_PENDING}
         '412':
           $ref: '#/components/responses/ErrorResponse'
         '413':
@@ -11231,6 +11299,7 @@ components:
       - OPERATOR_REQUIRED
       - REAUTHENTICATION_REQUIRED
       - ACCOUNT_DELETING
+      - OWNERSHIP_TRANSFER_PENDING
       x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
     PaymentFactDto:
       type: object
