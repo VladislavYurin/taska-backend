@@ -33,6 +33,7 @@ class ApiContractIntegrationTest {
         var mapper = JsonMapper.builder().build();
         JsonNode contract = mapper.readTree(json);
         TenantManagementContract.verify(contract);
+        RefundReasonContractTest.verify(contract);
         assertThat(contract).isEqualTo(mapper.valueToTree(source));
         var schemas = contract.get("components").get("schemas");
         assertThat(schemas.get("ErrorCodeDto").get("enum").toString())
