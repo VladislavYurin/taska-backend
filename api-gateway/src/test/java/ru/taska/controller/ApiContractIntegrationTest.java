@@ -90,6 +90,7 @@ class ApiContractIntegrationTest {
         var query = contract.get("paths").get("/api/v1/issues/search").get("get").get("parameters").get(0).get("schema");
         assertThat(query.get("minLength").asInt()).isEqualTo(3);
         assertThat(query.has("default")).isFalse();
+        BillingProfileConflictContractTest.verify(contract);
         // Moving springdoc diagnostics must not break Swagger UI configuration.
         client.get().uri("/v3/api-docs/generated/swagger-config").exchange().expectStatus().isOk()
                 .expectBody().jsonPath("$.url").isEqualTo("/openapi.yml");
